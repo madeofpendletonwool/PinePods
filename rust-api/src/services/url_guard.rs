@@ -63,7 +63,10 @@ fn is_blocked_v4(v4: Ipv4Addr) -> bool {
         || v4.is_unspecified()  // 0.0.0.0
         || v4.is_broadcast()    // 255.255.255.255
         || v4.is_documentation()
+        || v4.is_multicast()    // 224.0.0.0/4
         || v4.octets()[0] >= 240 // 240.0.0.0/4 reserved
+        || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64) // 100.64.0.0/10 CGNAT, Tailscale
+        || (v4.octets()[0] == 198 && (v4.octets()[1] & 0xfe) == 18) // 198.18.0.0/15 benchmarking
 }
 
 fn is_blocked_v6(v6: Ipv6Addr) -> bool {
@@ -170,6 +173,12 @@ mod tests {
             "http://10.0.0.5/",
             "http://192.168.1.1/",
             "http://[::1]/",
+            "http://100.64.0.1/",
+            "http://100.127.255.254/",
+            "http://198.18.0.1/",
+            "http://198.19.255.255/",
+            "http://224.0.0.1/",
+            "http://[::ffff:100.100.100.100]/",
             "gopher://127.0.0.1/",
             "file:///etc/passwd",
         ] {
@@ -180,5 +189,8 @@ mod tests {
     #[test]
     fn allows_public_literal() {
         assert!(ensure_safe_public_url("http://93.184.216.34/audio.mp3").is_ok());
+        // Just outside the shared and benchmarking ranges.
+        assert!(ensure_safe_public_url("http://100.128.0.1/").is_ok());
+        assert!(ensure_safe_public_url("http://198.20.0.1/").is_ok());
     }
 }

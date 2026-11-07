@@ -219,7 +219,11 @@ fn non_mpeg_container(head: &[u8]) -> Option<&'static str> {
 
 /// Fetch artwork bytes (5MB cap). Shared by tagging and sidecar writers.
 pub async fn download_artwork(url: &str) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
-    let client = reqwest::Client::new();
+    // Artwork URLs come from the feed.
+    crate::services::url_guard::ensure_safe_public_url_async(url).await?;
+    let client = reqwest::Client::builder()
+        .redirect(crate::services::url_guard::guarded_redirect_policy())
+        .build()?;
     let response = client
         .get(url)
         .header("User-Agent", "PinePods/1.0")

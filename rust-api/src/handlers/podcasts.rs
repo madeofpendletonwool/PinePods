@@ -1539,6 +1539,7 @@ pub async fn download_all_podcast(
     if !check_user_access(&state, &api_key, request.user_id).await? {
         return Err(AppError::forbidden("You can only download content for yourself!"));
     }
+    crate::handlers::require_podcast_owner(&state, request.user_id, request.podcast_id).await?;
 
     let is_youtube = request.is_youtube.unwrap_or(false);
     

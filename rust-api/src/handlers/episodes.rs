@@ -446,7 +446,14 @@ pub async fn download_episode_file(
 
     // Download the episode file. Send a podcast-client User-Agent first; some hosts
     // (e.g. Buzzsprout) reject requests without one with 403 Forbidden.
-    let client = reqwest::Client::new();
+    // The enclosure URL comes from the feed, so it can point anywhere.
+    crate::services::url_guard::ensure_safe_public_url_async(&episode_url)
+        .await
+        .map_err(|reason| AppError::bad_request(format!("Refusing to download episode URL: {reason}")))?;
+    let client = reqwest::Client::builder()
+        .redirect(crate::services::url_guard::guarded_redirect_policy())
+        .build()
+        .map_err(|e| AppError::internal(&format!("Failed to build HTTP client: {}", e)))?;
     let build_request = |user_agent: &str| {
         let mut request = client
             .get(&episode_url)

@@ -530,6 +530,11 @@ impl TaskSpawner {
                 let status_message = format!("Preparing {}", episode_title);
                 task_manager.update_task_progress_with_details(&task_id_clone, 10.0, Some(status_message.clone()), Some(episode_id), Some("podcast_download".to_string()), Some(episode_title.clone())).await?;
                 
+                // The enclosure URL comes from the feed, so it can point anywhere.
+                crate::services::url_guard::ensure_safe_public_url_async(&episode_url)
+                    .await
+                    .map_err(|reason| crate::error::AppError::internal(&format!("Refusing to download episode URL: {}", reason)))?;
+
                 // Create download directory structure like Python version
                 let safe_podcast_name = podcast_name.chars()
                     .map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' })
@@ -573,7 +578,10 @@ impl TaskSpawner {
                 } else {
                     // Download the file. Send a podcast-client User-Agent first; some hosts
                     // (e.g. Buzzsprout) reject requests without one with 403 Forbidden.
-                    let client = reqwest::Client::new();
+                    let client = reqwest::Client::builder()
+                        .redirect(crate::services::url_guard::guarded_redirect_policy())
+                        .build()
+                        .map_err(|e| crate::error::AppError::internal(&format!("Failed to build HTTP client: {}", e)))?;
                     let build_request = |client: &reqwest::Client, user_agent: &str| {
                         let mut request = client
                             .get(&episode_url)

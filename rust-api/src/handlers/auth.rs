@@ -697,6 +697,9 @@ pub async fn verify_mfa_and_get_key(
         }
     };
 
+    // Each password login mints a new session, so sessions alone don't limit guesses.
+    enforce_rate_limit(&state, &format!("mfa_user:{}", user_id), 5, 60).await?;
+
     // Get MFA secret for user - matches existing verify_mfa function exactly
     let mfa_secret = match state.db_pool.get_mfa_secret(user_id).await? {
         Some(secret) => secret,

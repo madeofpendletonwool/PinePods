@@ -483,7 +483,6 @@ pub async fn add_local_podcast_artwork(
     let mut podcast_id: Option<i32> = None;
     let mut user_id: Option<i32> = None;
     let mut artwork_data: Option<Vec<u8>> = None;
-    let mut artwork_ext = "jpg".to_string();
 
     while let Some(field) = multipart
         .next_field()
@@ -509,17 +508,6 @@ pub async fn add_local_podcast_artwork(
                 user_id = text.parse::<i32>().ok();
             }
             "artwork" => {
-                // Detect extension from content type or filename
-                if let Some(ct) = field.content_type() {
-                    if ct.contains("png") {
-                        artwork_ext = "png".to_string();
-                    }
-                }
-                if let Some(filename) = field.file_name() {
-                    if let Some(ext) = Path::new(filename).extension().and_then(|e| e.to_str()) {
-                        artwork_ext = ext.to_lowercase();
-                    }
-                }
                 let data = field
                     .bytes()
                     .await
@@ -543,18 +531,26 @@ pub async fn add_local_podcast_artwork(
     if user_id != user_id_from_key && !is_web_key {
         return Err(AppError::forbidden("You can only update your own podcasts"));
     }
+    // The file is named after the podcast, so this has to come before the write.
+    crate::handlers::require_podcast_owner(&state, user_id, podcast_id).await?;
 
     // Validate it's actually an image (check magic bytes)
     if data.len() < 4 {
         return Err(AppError::bad_request("Invalid image file"));
     }
-    let is_jpeg = data.starts_with(&[0xFF, 0xD8, 0xFF]);
-    let is_png = data.starts_with(&[0x89, 0x50, 0x4E, 0x47]);
-    let is_gif = data.starts_with(b"GIF");
-    let is_webp = data.len() >= 12 && &data[8..12] == b"WEBP";
-    if !is_jpeg && !is_png && !is_gif && !is_webp {
+    // The extension decides the served content type, so it comes from the bytes and never
+    // from the client's filename.
+    let artwork_ext = if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "jpg"
+    } else if data.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+        "png"
+    } else if data.starts_with(b"GIF") {
+        "gif"
+    } else if data.len() >= 12 && &data[8..12] == b"WEBP" {
+        "webp"
+    } else {
         return Err(AppError::bad_request("File does not appear to be a valid image"));
-    }
+    };
 
     let artwork_dir = ensure_artwork_dir()?;
     let filename = format!("podcast_{}.{}", podcast_id, artwork_ext);
