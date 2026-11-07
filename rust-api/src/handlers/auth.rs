@@ -1510,6 +1510,24 @@ pub async fn oidc_callback(
 
     // Check if user exists - EXACT match to Python
     let existing_user = state.db_pool.get_user_by_email(&email).await?;
+
+    // An address the provider says it never checked doesn't prove ownership of a local
+    // account that shares it. Accounts OIDC created keep signing in, so providers that
+    // send false by default lock nobody out.
+    if let Some((user_id, ..)) = &existing_user {
+        let unverified = match userinfo_response.get("email_verified") {
+            Some(serde_json::Value::Bool(verified)) => !verified,
+            Some(serde_json::Value::String(verified)) => verified.eq_ignore_ascii_case("false"),
+            _ => false,
+        };
+        if unverified && !state.db_pool.is_oidc_account(*user_id).await? {
+            tracing::warn!(
+                "OIDC: refused login for user {}: the provider reports the email as unverified and the account has a password",
+                user_id
+            );
+            return Ok(create_oidc_response(&frontend_base, "error=email_not_verified"));
+        }
+    }
     
     let name_field = name_claim
         .as_deref()

@@ -4,6 +4,10 @@ use crate::harness::*;
 
 /// Registers a provider whose token and userinfo endpoints are fixtures; returns its client_id.
 async fn add_provider(app: &TestApp, email: &str) -> String {
+    add_provider_with(app, json!({ "email": email, "name": "Oidc User" })).await
+}
+
+async fn add_provider_with(app: &TestApp, userinfo: Value) -> String {
     let admin = app.admin().await;
     let fx = app.fixtures();
     let token_url = fx.serve(
@@ -12,7 +16,7 @@ async fn add_provider(app: &TestApp, email: &str) -> String {
     );
     let userinfo_url = fx.serve(
         "idp/userinfo",
-        Fixture::new("application/json", json!({ "email": email, "name": "Oidc User" }).to_string()),
+        Fixture::new("application/json", userinfo.to_string()),
     );
     let client_id = format!("pinepods-{}", fx.namespace);
     app.post("/api/data/add_oidc_provider")
@@ -208,7 +212,12 @@ async fn login_with_subject(app: &TestApp, email: &str, sub: &str) -> String {
         .send()
         .await
         .assert_ok();
-    let state = format!("state-{}", fx.namespace);
+    oidc_login(app, &client_id).await
+}
+
+/// Runs a login through the fixture IdP and returns the redirect location.
+async fn oidc_login(app: &TestApp, client_id: &str) -> String {
+    let state = format!("state-{}-{}", app.fixtures().namespace, uuid::Uuid::new_v4());
     app.post("/api/auth/store_state")
         .json(&json!({ "state": state, "client_id": client_id, "origin_url": "https://pods.example.test" }))
         .send()
@@ -237,4 +246,32 @@ async fn a_scalar_role_claim_must_match_exactly() {
     let location = login_with_subject(&app, "other@example.test", "owner-subject-2").await;
     assert!(location.contains("error=no_access"), "{location}");
     assert!(!location.contains("api_key="), "{location}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unverified_email_cannot_claim_a_password_account() {
+    let app = TestApp::new().await;
+    let alice = app.user("alice").await;
+
+    for unverified in [json!(false), json!("false")] {
+        let client = add_provider_with(&app, json!({ "email": alice.email, "name": "Not Alice", "email_verified": unverified })).await;
+        let location = oidc_login(&app, &client).await;
+        assert!(location.contains("error=email_not_verified"), "{location}");
+        assert!(!location.contains("api_key="), "{location}");
+    }
+
+    let verified = add_provider_with(&app, json!({ "email": alice.email, "name": "Alice", "email_verified": true })).await;
+    assert!(oidc_login(&app, &verified).await.contains("api_key="));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn providers_that_report_unverified_still_sign_in_their_own_accounts() {
+    let app = TestApp::new().await;
+    let email = format!("oidc-only-{}@example.test", app.fixtures().namespace);
+    let client = add_provider_with(&app, json!({ "email": email, "name": "Oidc Only", "email_verified": false })).await;
+
+    // First login creates the account, the second finds it by email.
+    assert!(oidc_login(&app, &client).await.contains("api_key="));
+    let again = oidc_login(&app, &client).await;
+    assert!(again.contains("api_key="), "{again}");
 }

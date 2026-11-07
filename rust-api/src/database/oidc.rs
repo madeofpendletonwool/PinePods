@@ -678,6 +678,25 @@ impl DatabasePool {
         })
     }
 
+    /// Whether the account was created by an OIDC login (it has no usable password).
+    pub async fn is_oidc_account(&self, user_id: i32) -> AppResult<bool> {
+        let hash: Option<String> = dialect_match!(self, {
+            pg(pool) => {
+                q::query_scalar(r#"SELECT hashed_pw FROM "Users" WHERE userid = $1"#)
+                    .bind(user_id)
+                    .fetch_optional(pool)
+                    .await?
+            },
+            mysql(pool) => {
+                sqlx::query_scalar("SELECT Hashed_PW FROM Users WHERE UserID = ?")
+                    .bind(user_id)
+                    .fetch_optional(pool)
+                    .await?
+            },
+        });
+        Ok(hash.is_some_and(|h| h.ends_with("_OIDC_ACCOUNT_NO_PASSWORD")))
+    }
+
     // Create OIDC user - matches Python create_oidc_user function EXACTLY
     pub async fn create_oidc_user(&self, email: &str, fullname: &str, username: &str) -> AppResult<i32> {
         use base64::{Engine as _, engine::general_purpose::STANDARD};
