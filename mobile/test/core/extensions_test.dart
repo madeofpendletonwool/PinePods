@@ -67,6 +67,24 @@ void main() {
       expect('http://172.16.0.5/api'.forceHttps, 'http://172.16.0.5/api');
     });
 
+    test('upgrades public 172.x addresses outside 172.16.0.0/12', () {
+      expect('http://172.217.1.1/api'.forceHttps, 'https://172.217.1.1/api');
+    });
+
+    test('leaves Tailscale 100.64.0.0/10 addresses over http unchanged', () {
+      expect('http://100.101.102.103:13378/feed'.forceHttps, 'http://100.101.102.103:13378/feed');
+      expect('http://100.64.0.1/a'.forceHttps, 'http://100.64.0.1/a');
+      expect('http://100.127.255.254/a'.forceHttps, 'http://100.127.255.254/a');
+    });
+
+    test('upgrades 100.x addresses outside 100.64.0.0/10', () {
+      expect('http://100.128.0.1/a'.forceHttps, 'https://100.128.0.1/a');
+    });
+
+    test('leaves single-label host names over http unchanged', () {
+      expect('http://nas:8040/api'.forceHttps, 'http://nas:8040/api');
+    });
+
     test('leaves .local hostnames over http unchanged', () {
       expect('http://pinepods.local/api'.forceHttps, 'http://pinepods.local/api');
     });
