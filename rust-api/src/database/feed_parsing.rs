@@ -742,10 +742,9 @@ impl DatabasePool {
         }
 
         // Build HTTP client with proper configuration
-        let client = reqwest::Client::builder()
+        let client = crate::services::url_guard::guarded_client()
             .user_agent("PinePods/1.0")
             .timeout(std::time::Duration::from_secs(30))
-            .redirect(crate::services::url_guard::guarded_redirect_policy())
             .build()
             .map_err(|e| AppError::external_error(&format!("Failed to build HTTP client: {}", e)))?;
         

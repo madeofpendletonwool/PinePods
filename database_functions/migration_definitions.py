@@ -9055,3 +9055,51 @@ def migration_122_gpodder_pinepods_feeds(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "123",
+    "trusted_networks",
+    "TrustedNetworks: private networks and host names an admin lets the server fetch feeds, audio and images from",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_123_trusted_networks(conn, db_type: str) -> None:
+    """Server-side fetches refuse private, loopback and other non-public addresses. Each row is
+    a network (CIDR) or a host name (exact, or *.suffix) the admin trusts anyway. Empty means
+    nothing private is reachable."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "TrustedNetworks" (
+                    EntryID SERIAL PRIMARY KEY,
+                    Pattern VARCHAR(255) NOT NULL UNIQUE,
+                    Label VARCHAR(255),
+                    CreatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "TrustedNetworks" (
+                    entryid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    pattern TEXT NOT NULL UNIQUE,
+                    label TEXT,
+                    createdat TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS TrustedNetworks (
+                    EntryID INT AUTO_INCREMENT PRIMARY KEY,
+                    Pattern VARCHAR(255) NOT NULL UNIQUE,
+                    Label VARCHAR(255),
+                    CreatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

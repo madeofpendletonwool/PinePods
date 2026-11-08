@@ -221,8 +221,7 @@ fn non_mpeg_container(head: &[u8]) -> Option<&'static str> {
 pub async fn download_artwork(url: &str) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
     // Artwork URLs come from the feed.
     crate::services::url_guard::ensure_safe_public_url_async(url).await?;
-    let client = reqwest::Client::builder()
-        .redirect(crate::services::url_guard::guarded_redirect_policy())
+    let client = crate::services::url_guard::guarded_client()
         .build()?;
     let response = client
         .get(url)

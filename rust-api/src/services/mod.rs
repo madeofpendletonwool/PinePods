@@ -28,6 +28,7 @@ pub mod tasks;
 pub mod transcript_search;
 pub mod transcription;
 pub mod transcription_openai;
+pub mod trusted_networks;
 pub mod url_guard;
 pub mod ytdlp;
 

@@ -759,6 +759,13 @@ CREATE TABLE "SyncTargets" (
     FOREIGN KEY (userid) REFERENCES "Users"(userid) ON DELETE CASCADE,
     UNIQUE (userid)
 );
+CREATE TABLE "TrustedNetworks" (
+    entryid INTEGER PRIMARY KEY AUTOINCREMENT,
+    pattern TEXT NOT NULL,
+    label TEXT,
+    createdat TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (pattern)
+);
 CREATE TABLE "UserEpisodeHistory" (
     userepisodehistoryid INTEGER PRIMARY KEY AUTOINCREMENT,
     userid INTEGER,

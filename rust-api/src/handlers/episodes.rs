@@ -450,8 +450,7 @@ pub async fn download_episode_file(
     crate::services::url_guard::ensure_safe_public_url_async(&episode_url)
         .await
         .map_err(|reason| AppError::bad_request(format!("Refusing to download episode URL: {reason}")))?;
-    let client = reqwest::Client::builder()
-        .redirect(crate::services::url_guard::guarded_redirect_policy())
+    let client = crate::services::url_guard::guarded_client()
         .build()
         .map_err(|e| AppError::internal(&format!("Failed to build HTTP client: {}", e)))?;
     let build_request = |user_agent: &str| {

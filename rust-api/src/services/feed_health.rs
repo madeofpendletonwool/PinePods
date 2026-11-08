@@ -35,6 +35,8 @@ pub enum FeedErrorKind {
     Server,
     /// 429 / 503 with Retry-After: the host asked Pinepods to wait.
     Throttled,
+    /// The feed is on a private address the server's trusted networks don't include.
+    Blocked,
     Other,
 }
 
@@ -47,6 +49,7 @@ impl FeedErrorKind {
             FeedErrorKind::Unreachable => "unreachable",
             FeedErrorKind::Server => "server",
             FeedErrorKind::Throttled => "throttled",
+            FeedErrorKind::Blocked => "blocked",
             FeedErrorKind::Other => "other",
         }
     }
@@ -59,6 +62,7 @@ impl FeedErrorKind {
             "unreachable" => FeedErrorKind::Unreachable,
             "server" => FeedErrorKind::Server,
             "throttled" => FeedErrorKind::Throttled,
+            "blocked" => FeedErrorKind::Blocked,
             _ => FeedErrorKind::Other,
         }
     }
@@ -76,6 +80,9 @@ impl FeedErrorKind {
     /// The kind of a fetch or import error: the HTTP status when there was one, otherwise
     /// whether the host answered at all.
     pub fn of(e: &AppError) -> FeedErrorKind {
+        if is_guard_refusal(e) {
+            return FeedErrorKind::Blocked;
+        }
         if let AppError::Http(e) = e {
             return match e.status() {
                 Some(status) => FeedErrorKind::from_status(status.as_u16()),
@@ -96,6 +103,19 @@ impl FeedErrorKind {
             FeedErrorKind::Other
         }
     }
+}
+
+/// Whether the SSRF guard refused the address, up front or when connecting (the resolver's
+/// reason is in the error's source chain).
+fn is_guard_refusal(e: &AppError) -> bool {
+    let mut current: Option<&dyn std::error::Error> = Some(e);
+    while let Some(err) = current {
+        if err.to_string().contains("a private/reserved address") {
+            return true;
+        }
+        current = err.source();
+    }
+    false
 }
 
 /// The status in our own fetch errors ("... HTTP 404", "HTTP 403 Forbidden").

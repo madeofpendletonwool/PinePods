@@ -65,6 +65,7 @@ fernet = "0.2.2"
 # Pinned: 3.0.0 drops an item's <enclosure> whenever it also has <media:content>, losing the audio URL.
 feed-rs = "=2.3.1"
 url = "2.5.8"
+ipnet = "2.12.2"
 regex = "1.13.1"
 
 # Audio metadata tagging

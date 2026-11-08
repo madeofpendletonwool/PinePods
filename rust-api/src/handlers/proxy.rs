@@ -203,8 +203,7 @@ async fn original_image(
         tracing::warn!("Blocked image proxy request to non-public host");
         return Err(StatusCode::FORBIDDEN);
     }
-    let client = reqwest::Client::builder()
-        .redirect(crate::services::url_guard::guarded_redirect_policy())
+    let client = crate::services::url_guard::guarded_client()
         .timeout(std::time::Duration::from_secs(10))
         .build()
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;

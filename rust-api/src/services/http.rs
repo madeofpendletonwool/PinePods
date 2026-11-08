@@ -21,10 +21,9 @@ static BROWSER_FEED_CLIENT: LazyLock<reqwest::Client> =
     LazyLock::new(|| feed_builder(BROWSER_USER_AGENT).build().expect("browser feed HTTP client"));
 
 static PROBE_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
-    reqwest::Client::builder()
+    crate::services::url_guard::guarded_client()
         .user_agent(BROWSER_USER_AGENT)
         .timeout(PROBE_TIMEOUT)
-        .redirect(crate::services::url_guard::guarded_redirect_policy())
         // HEAD probes read Content-Length, which reqwest drops when it decodes a compressed body.
         .no_gzip()
         .no_brotli()
@@ -45,10 +44,9 @@ static SERVICE_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
 fn feed_builder(user_agent: &str) -> reqwest::ClientBuilder {
     // gzip/brotli/deflate/zstd are enabled crate-wide, so Accept-Encoding is sent and bodies are
     // decoded transparently.
-    reqwest::Client::builder()
+    crate::services::url_guard::guarded_client()
         .user_agent(user_agent)
         .timeout(FEED_TIMEOUT)
-        .redirect(crate::services::url_guard::guarded_redirect_policy())
 }
 
 /// A podcast's stored feed login, or None when there isn't one. Blank fields count as absent:

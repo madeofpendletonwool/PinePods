@@ -105,13 +105,7 @@ async fn download_episode_and_wait(
 
         // Download the file. Redirects are re-validated by the same guard so a
         // public URL cannot 30x-redirect into the internal network.
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                match crate::services::url_guard::ensure_safe_public_url(attempt.url().as_str()) {
-                    Ok(()) => attempt.follow(),
-                    Err(_) => attempt.stop(),
-                }
-            }))
+        let client = crate::services::url_guard::guarded_client()
             .build()
             .map_err(|e| crate::error::AppError::Internal(format!("Failed to build HTTP client: {}", e)))?;
         let mut response = client.get(&episode_url)
@@ -578,8 +572,7 @@ impl TaskSpawner {
                 } else {
                     // Download the file. Send a podcast-client User-Agent first; some hosts
                     // (e.g. Buzzsprout) reject requests without one with 403 Forbidden.
-                    let client = reqwest::Client::builder()
-                        .redirect(crate::services::url_guard::guarded_redirect_policy())
+                    let client = crate::services::url_guard::guarded_client()
                         .build()
                         .map_err(|e| crate::error::AppError::internal(&format!("Failed to build HTTP client: {}", e)))?;
                     let build_request = |client: &reqwest::Client, user_agent: &str| {
