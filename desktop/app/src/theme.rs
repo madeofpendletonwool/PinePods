@@ -1,0 +1,206 @@
+//! Paints gpui-kit's theme with the web app's colour themes, so a user's theme looks
+//! the same here as in the browser. The server stores the theme by name.
+
+use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::{App, Hsla, SharedString, px, rgb};
+use pinepods_core::theme::Tokens;
+
+pub const FONT_FAMILY: &str = "IBM Plex Sans";
+
+/// A theme's colour as GPUI's.
+fn c(hex: u32) -> Hsla {
+    rgb(hex).into()
+}
+
+/// `a` moved `amount` (0–1) of the way to `b`.
+fn mix(a: u32, b: u32, amount: f32) -> Hsla {
+    let channel = |shift: u32| {
+        let (x, y) = (((a >> shift) & 0xFF) as f32, ((b >> shift) & 0xFF) as f32);
+        (x + (y - x) * amount).round().clamp(0.0, 255.0) as u32
+    };
+    c((channel(16) << 16) | (channel(8) << 8) | channel(0))
+}
+
+/// WCAG contrast ratio between two colours.
+fn contrast(a: u32, b: u32) -> f32 {
+    let (la, lb) = (
+        pinepods_core::theme::luminance(a),
+        pinepods_core::theme::luminance(b),
+    );
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// The colour for primary actions (play, sign in). The web themes' button colour is
+/// often a quiet step off the background; when it barely shows, the highlight colour
+/// stands in so the main action still stands out.
+fn primary_of(t: &Tokens) -> (u32, u32) {
+    let fill = if contrast(t.button, t.background) >= 1.6 {
+        t.button
+    } else {
+        t.hover
+    };
+    // White reads best on these mid-tone fills once it clears 3:1 (large text).
+    let text = if contrast(0xFFFFFF, fill) >= 3.0 {
+        0xFFFFFF
+    } else {
+        0x111111
+    };
+    (fill, text)
+}
+
+/// The theme's name, kept for the settings page.
+pub struct ActiveTheme {
+    pub name: SharedString,
+    pub tokens: Tokens,
+}
+
+impl gpui_kit::Global for ActiveTheme {}
+
+/// Applies `tokens` (named `name`) to every window.
+pub fn apply(name: &str, tokens: &Tokens, cx: &mut App) {
+    let dark = tokens.is_dark();
+    Theme::change(
+        if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        None,
+        cx,
+    );
+    let t = tokens.clone();
+    // Hover and selection washes: the text colour faded into the surface it sits on.
+    let wash = |base: u32, amount: f32| mix(base, t.text, amount);
+    Theme::update(cx, |theme| {
+        theme.font_family = FONT_FAMILY.into();
+        theme.font_size = px(15.);
+        theme.radius = px(8.);
+        theme.radius_lg = px(12.);
+        theme.shadow = true;
+
+        let k = &mut theme.colors;
+        k.background = c(t.background);
+        k.foreground = c(t.text);
+        k.muted = c(t.container);
+        k.muted_foreground = c(t.text_secondary);
+        k.border = mix(t.background, t.border, 0.22);
+        k.input = mix(t.background, t.border, 0.3);
+        k.ring = c(t.link);
+        k.caret = c(t.text);
+        k.selection = c(t.link).opacity(0.35);
+        k.link = c(t.link);
+        k.link_hover = c(t.link).opacity(0.8);
+        k.link_active = c(t.link);
+
+        let (primary, primary_text) = primary_of(&t);
+        k.primary = c(primary);
+        k.primary_hover = mix(primary, t.text, 0.12);
+        k.primary_active = mix(primary, t.text, 0.2);
+        k.primary_foreground = c(primary_text);
+        k.button_primary = k.primary;
+        k.button_primary_hover = k.primary_hover;
+        k.button_primary_active = k.primary_active;
+        k.button_primary_foreground = k.primary_foreground;
+
+        k.secondary = c(t.container);
+        k.secondary_hover = wash(t.container, 0.08);
+        k.secondary_active = wash(t.container, 0.14);
+        k.secondary_foreground = c(t.text);
+        k.button = k.secondary;
+        k.button_hover = k.secondary_hover;
+        k.button_active = k.secondary_active;
+        k.button_foreground = k.secondary_foreground;
+        k.button_secondary = k.secondary;
+        k.button_secondary_hover = k.secondary_hover;
+        k.button_secondary_active = k.secondary_active;
+        k.button_secondary_foreground = k.secondary_foreground;
+
+        k.accent = wash(t.background, 0.08);
+        k.accent_foreground = c(t.text);
+        k.popover = c(t.container);
+        k.popover_foreground = c(t.text);
+        k.overlay = gpui_kit::black().opacity(if dark { 0.55 } else { 0.35 });
+
+        k.list = c(t.background);
+        k.list_even = c(t.background);
+        k.list_hover = wash(t.background, 0.06);
+        k.list_active = wash(t.background, 0.1);
+        k.list_active_border = c(t.link);
+        k.list_head = c(t.container);
+        k.table = c(t.background);
+        k.table_hover = k.list_hover;
+        k.table_head = c(t.container);
+        k.table_head_foreground = c(t.text_secondary);
+
+        k.sidebar = c(t.container);
+        k.sidebar_foreground = c(t.text);
+        k.sidebar_border = mix(t.container, t.border, 0.18);
+        k.sidebar_accent = wash(t.container, 0.1);
+        k.sidebar_accent_foreground = c(t.text);
+        k.sidebar_primary = c(primary);
+        k.sidebar_primary_foreground = c(primary_text);
+
+        k.title_bar = c(t.container);
+        k.title_bar_border = k.sidebar_border;
+        k.status_bar = c(t.container);
+        k.status_bar_border = k.sidebar_border;
+        k.tab_bar = c(t.container);
+        k.tab = c(t.container);
+        k.tab_active = c(t.background);
+        k.tab_foreground = c(t.text_secondary);
+        k.tab_active_foreground = c(t.text);
+
+        k.progress_bar = c(t.prog_bar);
+        k.slider_bar = c(t.prog_bar);
+        k.slider_thumb = c(t.prog_bar);
+        k.switch = mix(t.container, t.text, 0.25);
+        k.skeleton = wash(t.container, 0.08);
+        k.scrollbar = gpui_kit::transparent_black();
+        k.scrollbar_thumb = c(t.text).opacity(0.25);
+        k.scrollbar_thumb_hover = c(t.text).opacity(0.4);
+
+        k.danger = c(t.error);
+        k.danger_hover = mix(t.error, t.text, 0.12);
+        k.danger_active = mix(t.error, t.text, 0.2);
+        k.danger_foreground = gpui_kit::white();
+        k.button_danger = k.danger;
+        k.button_danger_hover = k.danger_hover;
+        k.button_danger_active = k.danger_active;
+        k.button_danger_foreground = k.danger_foreground;
+        k.chart_1 = c(t.prog_bar);
+        k.chart_2 = c(t.link);
+        k.chart_3 = c(t.standout);
+        k.chart_4 = c(t.button);
+        k.chart_5 = c(t.text_secondary);
+    });
+    cx.set_global(ActiveTheme {
+        name: name.to_string().into(),
+        tokens: tokens.clone(),
+    });
+    cx.refresh_windows();
+}
+
+/// Applies the built-in theme called `name`, or the default.
+pub fn apply_named(name: &str, cx: &mut App) {
+    let tokens = Tokens::named(name);
+    apply(tokens.name, tokens, cx);
+}
+
+/// The theme's accent: progress bars, the current episode, highlights.
+pub fn accent(cx: &App) -> Hsla {
+    c(cx.global::<ActiveTheme>().tokens.prog_bar)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{contrast, primary_of};
+    use pinepods_core::theme::BUILTIN;
+
+    #[test]
+    fn primary_actions_stand_out_in_every_theme() {
+        for t in BUILTIN {
+            let (fill, text) = primary_of(t);
+            assert!(contrast(text, fill) >= 3.0, "{}: text on primary", t.name);
+        }
+    }
+}

@@ -1,0 +1,249 @@
+//! One episode in a list: cover, title, where it's from, how far in, and its actions.
+
+use std::rc::Rc;
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use pinepods_core::api::Episode;
+
+use crate::i18n::t;
+use crate::icons::{Fill, Ph};
+use crate::ui::actions::{self, Change};
+
+pub const ROW_HEIGHT: Pixels = px(84.);
+
+/// Called after an action changes an episode, to update the list.
+pub type OnChanged = Rc<dyn Fn(i64, Change, &mut Window, &mut App)>;
+
+#[derive(IntoElement)]
+pub struct EpisodeRow {
+    episode: Episode,
+    /// This episode is the one loaded in the player.
+    current: bool,
+    playing: bool,
+    show_podcast: bool,
+    on_changed: Option<OnChanged>,
+}
+
+impl EpisodeRow {
+    pub fn new(episode: Episode) -> Self {
+        Self {
+            episode,
+            current: false,
+            playing: false,
+            show_podcast: true,
+            on_changed: None,
+        }
+    }
+
+    pub fn current(mut self, current: bool, playing: bool) -> Self {
+        self.current = current;
+        self.playing = playing;
+        self
+    }
+
+    /// Leave out the podcast name, on the podcast's own page.
+    pub fn hide_podcast(mut self) -> Self {
+        self.show_podcast = false;
+        self
+    }
+
+    pub fn on_changed(mut self, f: OnChanged) -> Self {
+        self.on_changed = Some(f);
+        self
+    }
+}
+
+/// How far into the episode, 0–1, if started and not finished.
+fn progress(episode: &Episode) -> Option<f32> {
+    let listened = episode.listen_duration? as f32;
+    let total = episode.episode_duration as f32;
+    (!episode.completed && listened > 0.0 && total > 0.0)
+        .then(|| (listened / total).clamp(0.0, 1.0))
+}
+
+impl RenderOnce for EpisodeRow {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let episode = self.episode;
+        let id = episode.episode_id;
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let accent = crate::theme::accent(cx);
+
+        let mut meta: Vec<SharedString> = Vec::new();
+        if self.show_podcast
+            && let Some(name) = episode.podcast_name.clone().filter(|n| !n.is_empty())
+        {
+            meta.push(name.into());
+        }
+        if !episode.episode_pub_date.is_empty() {
+            meta.push(super::date(&episode.episode_pub_date).into());
+        }
+        if let Some(length) = super::length(episode.episode_duration, cx) {
+            meta.push(length);
+        }
+        let meta = meta.join("  ·  ");
+        let preview = super::plain_text(&episode.episode_description);
+        let progress = progress(&episode);
+
+        let play_icon: Icon = if self.current && self.playing {
+            Fill(Ph::Pause).into()
+        } else {
+            Fill(Ph::Play).into()
+        };
+        let play_episode = episode.clone();
+        let current = self.current;
+
+        let menu_episode = episode.clone();
+        let on_changed = self.on_changed.clone();
+
+        h_flex()
+            .id(("episode", id as u64))
+            .h(ROW_HEIGHT)
+            .w_full()
+            .px_3()
+            .gap_4()
+            .rounded(theme.radius_lg)
+            .when(self.current, |row| row.bg(theme.list_active))
+            .hover(|row| row.bg(theme.list_hover))
+            .child(super::cover(
+                ("episode-art", id as u64),
+                &episode.episode_artwork,
+                px(60.),
+                cx,
+            ))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if self.current {
+                                accent
+                            } else {
+                                theme.foreground
+                            })
+                            .truncate()
+                            .child(episode.episode_title.clone()),
+                    )
+                    .child(div().text_xs().text_color(muted).truncate().child(meta))
+                    .when(!preview.is_empty(), |col| {
+                        col.child(
+                            div()
+                                .text_sm()
+                                .text_color(muted)
+                                .line_clamp(1)
+                                .child(preview),
+                        )
+                    })
+                    .when_some(progress, |col, fraction| {
+                        col.child(
+                            div()
+                                .mt_1()
+                                .h(px(3.))
+                                .w(px(160.))
+                                .rounded_full()
+                                .bg(theme.muted)
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .rounded_full()
+                                        .bg(accent)
+                                        .w(relative(fraction)),
+                                ),
+                        )
+                    }),
+            )
+            .when(episode.completed, |row| {
+                row.child(Icon::new(Ph::CheckCircle).small().text_color(accent))
+            })
+            .child(
+                Button::new(("play", id as u64))
+                    .icon(play_icon)
+                    .rounded_full()
+                    .primary()
+                    .tooltip(t(cx, "player.play"))
+                    .on_click(move |_, _, cx| {
+                        if current {
+                            actions::toggle_play(cx);
+                        } else {
+                            actions::play(play_episode.clone(), cx);
+                        }
+                    }),
+            )
+            .child(
+                Button::new(("menu", id as u64))
+                    .icon(Ph::DotsThree)
+                    .ghost()
+                    .small()
+                    .dropdown_menu(move |menu, _, cx| {
+                        let ep = menu_episode.clone();
+                        let item = |label: &str, icon: Ph, change: Change| {
+                            let key = ep.key();
+                            let on_changed = on_changed.clone();
+                            PopupMenuItem::new(t(cx, label)).icon(icon).on_click(
+                                move |_, window, cx| {
+                                    let on_changed = on_changed.clone();
+                                    actions::apply(
+                                        change,
+                                        key,
+                                        window,
+                                        cx,
+                                        move |ok, window, cx| {
+                                            if ok && let Some(f) = on_changed {
+                                                f(id, change, window, cx);
+                                            }
+                                        },
+                                    );
+                                },
+                            )
+                        };
+                        menu.item(if ep.queued {
+                            item("episode.remove_from_queue", Ph::Queue, Change::Unqueue)
+                        } else {
+                            item("episode.add_to_queue", Ph::Queue, Change::Queue)
+                        })
+                        .item(if ep.saved {
+                            item("episode.unsave", Ph::BookmarkSimple, Change::Unsave)
+                        } else {
+                            item("episode.save", Ph::BookmarkSimple, Change::Save)
+                        })
+                        .item(if ep.downloaded {
+                            item("episode.delete_download", Ph::Trash, Change::DeleteDownload)
+                        } else {
+                            item("episode.download", Ph::DownloadSimple, Change::Download)
+                        })
+                        .separator()
+                        .item(if ep.completed {
+                            item(
+                                "episode.mark_unplayed",
+                                Ph::ArrowCounterClockwise,
+                                Change::MarkUnplayed,
+                            )
+                        } else {
+                            item("episode.mark_played", Ph::CheckCircle, Change::MarkPlayed)
+                        })
+                    }),
+            )
+    }
+}
+
+/// Applies a successful change to an episode in a list the page holds.
+pub fn apply_change(episode: &mut Episode, change: Change) {
+    match change {
+        Change::Queue => episode.queued = true,
+        Change::Unqueue => episode.queued = false,
+        Change::Save => episode.saved = true,
+        Change::Unsave => episode.saved = false,
+        Change::Download => {}
+        Change::DeleteDownload => episode.downloaded = false,
+        Change::MarkPlayed => episode.completed = true,
+        Change::MarkUnplayed => episode.completed = false,
+    }
+}

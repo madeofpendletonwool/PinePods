@@ -1,0 +1,21 @@
+{
+  "common": {
+    "back": "Tilbage",
+    "refresh": "Opdater"
+  },
+  "episode": {
+    "saved": "Gemte"
+  },
+  "login": {
+    "password": "Kodeord",
+    "username": "Brugernavn"
+  },
+  "nav": {
+    "downloads": "Downloads",
+    "feed": "Feed",
+    "history": "Historik",
+    "podcasts": "Podcasts",
+    "saved": "Gemte",
+    "settings": "Indstillinger"
+  }
+}

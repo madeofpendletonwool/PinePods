@@ -1,0 +1,69 @@
+//! PinePods for the desktop: a native client built on GPUI.
+
+mod assets;
+mod i18n;
+mod icons;
+mod images;
+mod runtime;
+mod session;
+mod settings;
+mod theme;
+mod ui;
+
+use gpui_kit::component::TitleBar;
+use gpui_kit::*;
+use pinepods_core::identity::{self, Identity};
+
+use crate::settings::Settings;
+use crate::ui::actions::Quit;
+use crate::ui::root::RootView;
+
+fn main() {
+    identity::set(Identity {
+        name: "PinePods",
+        slug: "pinepods-desktop",
+        device_type: "Desktop",
+        version: env!("CARGO_PKG_VERSION"),
+    });
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "warn,pinepods_desktop=info,pinepods_core=info".into()),
+        )
+        .init();
+
+    let art = images::ArtClient::new();
+    gpui_kit::application()
+        .with_assets(assets::Assets)
+        .with_http_client(art.clone())
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            if let Err(e) = cx.text_system().add_fonts(assets::fonts()) {
+                tracing::warn!("couldn't load the bundled fonts: {e:#}");
+            }
+            icons::init(cx);
+            let settings = Settings::load();
+            i18n::init(settings.language.as_deref(), cx);
+            cx.set_global(settings);
+            cx.set_global(session::Art(art.clone()));
+            theme::apply_named(pinepods_core::theme::DEFAULT_THEME, cx);
+            ui::shell::bind_keys(cx);
+            cx.on_action(|_: &Quit, cx| cx.quit());
+            cx.set_menus(vec![Menu {
+                name: "PinePods".into(),
+                items: vec![MenuItem::action("Quit PinePods", Quit)],
+                disabled: false,
+            }]);
+
+            let mut options = TitleBar::window_options();
+            options.window_bounds =
+                Some(WindowBounds::centered(None, size(px(1280.), px(820.)), cx));
+            options.window_min_size = Some(size(px(900.), px(600.)));
+            options.app_id = Some("com.gooseberrydevelopment.pinepods.desktop".into());
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| RootView::new(window, cx))
+            })
+            .expect("couldn't open the window");
+            cx.activate(true);
+        });
+}

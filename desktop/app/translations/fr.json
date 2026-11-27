@@ -1,0 +1,25 @@
+{
+  "common": {
+    "back": "Retour"
+  },
+  "episode": {
+    "saved": "Enregistrés"
+  },
+  "login": {
+    "password": "Mot de passe",
+    "server": "Serveur",
+    "username": "Nom d'utilisateur"
+  },
+  "nav": {
+    "downloads": "Téléchargements",
+    "feed": "Flux",
+    "history": "Historique",
+    "home": "Accueil",
+    "podcasts": "Podcasts",
+    "saved": "Enregistrés",
+    "settings": "Paramètres"
+  },
+  "settings": {
+    "appearance": "Thème"
+  }
+}

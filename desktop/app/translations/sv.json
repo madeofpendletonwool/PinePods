@@ -1,0 +1,22 @@
+{
+  "common": {
+    "back": "Tillbaka"
+  },
+  "episode": {
+    "saved": "Sparat"
+  },
+  "login": {
+    "password": "Lösenord",
+    "server": "Server",
+    "username": "Användarnamn"
+  },
+  "nav": {
+    "downloads": "Nedladdningar",
+    "feed": "Flöde",
+    "history": "Historik",
+    "home": "Hem",
+    "podcasts": "Poddar",
+    "saved": "Sparat",
+    "settings": "Inställningar"
+  }
+}

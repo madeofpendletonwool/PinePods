@@ -1,0 +1,17 @@
+{
+  "episode": {
+    "saved": "Guardado"
+  },
+  "login": {
+    "password": "Contraseña",
+    "username": "Nombre de Usuario"
+  },
+  "nav": {
+    "downloads": "Descargas",
+    "feed": "Feed",
+    "history": "Historial",
+    "podcasts": "Podcasts",
+    "saved": "Guardado",
+    "settings": "Configuración"
+  }
+}

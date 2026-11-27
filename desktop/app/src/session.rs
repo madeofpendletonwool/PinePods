@@ -1,0 +1,85 @@
+//! The signed-in account and the services running for it.
+
+use std::sync::Arc;
+
+use gpui_kit::{App, AppContext as _, Global};
+use pinepods_core::api::Api;
+use pinepods_core::auth::{AuthState, SessionStorage};
+use pinepods_core::playback::Playback;
+use pinepods_core::services::{Services, ServicesConfig};
+
+use crate::images::ArtClient;
+use crate::runtime::{self, RUNTIME};
+use crate::settings::Settings;
+
+pub struct Session {
+    pub auth: AuthState,
+    pub services: Arc<Services>,
+}
+
+impl Global for Session {}
+
+impl Session {
+    pub fn api(&self) -> Api {
+        self.services.api.clone()
+    }
+
+    pub fn playback(&self) -> &Playback {
+        &self.services.playback
+    }
+
+    pub fn display_name(&self) -> String {
+        let user = &self.auth.user_details;
+        user.Fullname
+            .clone()
+            .filter(|n| !n.trim().is_empty())
+            .or_else(|| user.Username.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn server(&self) -> &str {
+        &self.auth.server_name
+    }
+}
+
+/// The art client GPUI's `img()` loads covers through.
+pub struct Art(pub Arc<ArtClient>);
+
+impl Global for Art {}
+
+/// Starts the services for `auth` and makes it the current session.
+pub fn start(auth: AuthState, cx: &mut App) -> anyhow::Result<()> {
+    let settings = cx.global::<Settings>();
+    let config = ServicesConfig {
+        volume: settings.volume,
+        media_keys: settings.media_keys,
+        skip_interval: settings.skip_forward(),
+        ..ServicesConfig::default()
+    };
+    let services = {
+        let _guard = RUNTIME.enter();
+        Services::start(&auth, config)?
+    };
+    cx.global::<Art>()
+        .0
+        .set_artwork(Some(services.artwork.clone()));
+    cx.set_global(Session {
+        auth,
+        services: Arc::new(services),
+    });
+    Ok(())
+}
+
+/// Stops playback, forgets the saved login and drops the session.
+pub fn sign_out(cx: &mut App) {
+    if let Some(session) = cx.try_global::<Session>() {
+        let services = session.services.clone();
+        cx.background_spawn(runtime::spawn(async move { services.shutdown().await }))
+            .detach();
+    }
+    if let Err(e) = SessionStorage::clear_session() {
+        tracing::warn!("couldn't clear the saved session: {e:#}");
+    }
+    cx.global::<Art>().0.set_artwork(None);
+    cx.remove_global::<Session>();
+}

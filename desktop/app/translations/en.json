@@ -1,0 +1,112 @@
+{
+  "common": {
+    "back": "Back",
+    "episode_count": "{count} episodes",
+    "load_failed": "Couldn't load this page",
+    "loading": "Loading…",
+    "refresh": "Refresh",
+    "something_went_wrong": "Something went wrong"
+  },
+  "empty": {
+    "downloads_body": "Episodes you download to the server show up here.",
+    "downloads_title": "No downloads yet",
+    "feed_body": "New episodes from your podcasts land here.",
+    "feed_title": "Nothing new",
+    "history_body": "Episodes you play show up here.",
+    "history_title": "No history yet",
+    "podcast_body": "This podcast hasn't published any episodes yet.",
+    "podcast_title": "No episodes",
+    "podcasts_body": "Add podcasts from the web app and they'll show up here.",
+    "podcasts_title": "No podcasts yet",
+    "queue_body": "Add episodes to your queue and they'll play one after another.",
+    "queue_title": "Your queue is empty",
+    "saved_body": "Save episodes to come back to them later.",
+    "saved_title": "Nothing saved"
+  },
+  "episode": {
+    "add_to_queue": "Add to queue",
+    "delete_download": "Delete download",
+    "download": "Download",
+    "download_deleted": "Download deleted",
+    "download_started": "Download started",
+    "mark_played": "Mark as played",
+    "mark_unplayed": "Mark as unplayed",
+    "marked_played": "Marked as played",
+    "marked_unplayed": "Marked as unplayed",
+    "queued": "Added to queue",
+    "remove_from_queue": "Remove from queue",
+    "save": "Save",
+    "saved": "Saved",
+    "unqueued": "Removed from queue",
+    "unsave": "Remove from saved",
+    "unsaved": "Removed from saved"
+  },
+  "home": {
+    "continue_listening": "Continue listening",
+    "good_afternoon": "Good afternoon, {name}",
+    "good_evening": "Good evening, {name}",
+    "good_morning": "Good morning, {name}",
+    "recent_episodes": "Recent episodes",
+    "time_left": "{time} left",
+    "top_podcasts": "Top podcasts"
+  },
+  "login": {
+    "fill_everything": "Enter your server, username and password.",
+    "first_admin_required": "This server has no admin account yet. Finish setting it up in the web app, then sign in here.",
+    "mfa_code": "Code",
+    "mfa_prompt": "Enter the code from your authenticator app.",
+    "password": "Password",
+    "server": "Server",
+    "session_expired": "Your session ended. Sign in again.",
+    "sign_in": "Sign in",
+    "tagline": "A forest of podcasts, rooted in self-hosting",
+    "username": "Username",
+    "verify": "Verify"
+  },
+  "nav": {
+    "downloads": "Downloads",
+    "feed": "Feed",
+    "history": "History",
+    "home": "Home",
+    "library": "Library",
+    "app": "App",
+    "podcasts": "Podcasts",
+    "queue": "Queue",
+    "saved": "Saved",
+    "settings": "Settings"
+  },
+  "player": {
+    "pause": "Pause",
+    "play": "Play",
+    "seek": "Seek",
+    "skip_back": "Back {seconds} seconds",
+    "skip_forward": "Forward {seconds} seconds",
+    "speed": "Playback speed",
+    "volume": "Volume"
+  },
+  "podcasts": {
+    "count": "{count} podcasts",
+    "filter": "Filter podcasts"
+  },
+  "settings": {
+    "about": "About",
+    "account": "Account",
+    "appearance": "Theme",
+    "custom_themes": "Your custom themes",
+    "language": "Language",
+    "language_description": "The language PinePods uses on this computer.",
+    "language_system": "Same as the system",
+    "media_keys": "Media keys and Now Playing",
+    "media_keys_description": "Control playback from your keyboard's media keys and the system's media controls. Takes effect the next time PinePods starts.",
+    "playback": "Playback",
+    "seconds": "{seconds} seconds",
+    "sign_out": "Sign out",
+    "skip_back": "Skip back",
+    "skip_forward": "Skip forward",
+    "version": "Version {version}"
+  },
+  "time": {
+    "hours_minutes": "{hours}h {minutes}m",
+    "minutes": "{minutes}m"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "common": {
+    "back": "Zurück"
+  },
+  "episode": {
+    "saved": "Gespeichert"
+  },
+  "login": {
+    "password": "Passwort",
+    "server": "Server",
+    "username": "Benutzername"
+  },
+  "nav": {
+    "downloads": "Downloads",
+    "feed": "Feed",
+    "history": "Verlauf",
+    "home": "Startseite",
+    "podcasts": "Podcasts",
+    "saved": "Gespeichert",
+    "settings": "Einstellungen"
+  },
+  "settings": {
+    "appearance": "Design"
+  }
+}
