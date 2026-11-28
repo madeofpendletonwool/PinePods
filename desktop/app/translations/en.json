@@ -9,6 +9,30 @@
     "version": "Version {version}",
     "website": "Website"
   },
+  "collections": {
+    "add": "Add to collection…",
+    "add_title": "Add to collection",
+    "create": "Create",
+    "delete": "Delete",
+    "delete_body": "Delete “{name}”? The episodes in it stay in your library.",
+    "delete_title": "Delete this collection?",
+    "deleted": "Collection deleted",
+    "description": "Description",
+    "done": "Done",
+    "empty_body": "Make a collection to group episodes your own way.",
+    "empty_collection_body": "Add episodes from their ⋯ menu or the episode page.",
+    "empty_collection_title": "Nothing here yet",
+    "empty_title": "No collections",
+    "name": "Name",
+    "name_taken": "You already have a collection with that name.",
+    "new": "New collection",
+    "new_placeholder": "New collection name",
+    "new_title": "New collection",
+    "rename": "Rename",
+    "rename_title": "Rename collection",
+    "save": "Save",
+    "title": "Collections"
+  },
   "common": {
     "back": "Back",
     "cancel": "Cancel",
@@ -46,8 +70,8 @@
     "retry": "Try again",
     "settings_section": "Downloads",
     "space_used": "{size} used",
-    "starting": "Starting download…",
     "started": "Downloading to this computer",
+    "starting": "Starting download…",
     "still_offline": "Still can't reach the server",
     "tab_local": "On this computer",
     "tab_server": "On the server"
@@ -75,19 +99,25 @@
   "episode": {
     "add_to_queue": "Add to queue",
     "chapters": "Chapters",
+    "copy_share_link": "Copy share link",
     "delete_download": "Delete download",
     "delete_from_server": "Delete from the server",
     "download": "Download",
     "download_deleted": "Download deleted",
     "download_started": "Download started",
     "download_to_server": "Download to the server",
+    "link_copied": "Link copied. Anyone with it can listen.",
     "mark_played": "Mark as played",
     "mark_unplayed": "Mark as unplayed",
     "marked_played": "Marked as played",
     "marked_unplayed": "Marked as unplayed",
     "move_to_top": "Move to top of queue",
     "moved_to_top": "Moved to the top of the queue",
+    "open_in_browser": "Open in web app",
     "played": "Played",
+    "played_on": "Played {date}",
+    "played_today": "Played today",
+    "played_yesterday": "Played yesterday",
     "queued": "Added to queue",
     "remove_from_queue": "Remove from queue",
     "resume": "Resume",
@@ -97,6 +127,22 @@
     "unqueued": "Removed from queue",
     "unsave": "Remove from saved",
     "unsaved": "Removed from saved"
+  },
+  "filters": {
+    "all": "All",
+    "in_progress": "In progress",
+    "longest": "Longest",
+    "mark_all_played": "Mark all played",
+    "mark_all_played_body": "Mark {count} episodes of {name} as played?",
+    "mark_all_played_title": "Mark all as played?",
+    "marked_all_played": "Marked as played",
+    "newest": "Newest",
+    "no_matches_body": "Try other words or another filter.",
+    "no_matches_title": "No episodes match",
+    "oldest": "Oldest",
+    "search_episodes": "Search episodes",
+    "shortest": "Shortest",
+    "unplayed": "Unplayed"
   },
   "home": {
     "completed": "completed",
@@ -186,6 +232,14 @@
     "open": "Open Now Playing",
     "title": "Now playing"
   },
+  "people": {
+    "co_host": "Co-host",
+    "guest": "Guest",
+    "host": "Host",
+    "no_episodes_body": "Episodes of theirs from podcasts you follow show up here.",
+    "no_episodes_title": "No episodes in your library",
+    "title": "People"
+  },
   "player": {
     "buffering": "Buffering…",
     "pause": "Pause",
@@ -205,6 +259,28 @@
     "unsubscribe_title": "Unsubscribe?",
     "unsubscribed": "Unsubscribed from {name}",
     "website": "Website"
+  },
+  "podcast_settings": {
+    "auto_download": "Download new episodes",
+    "auto_download_body": "The server downloads each new episode when it arrives.",
+    "done": "Done",
+    "new_episodes": "New episodes",
+    "notifications": "Notify me",
+    "notifications_body": "Get a notification when a new episode comes out.",
+    "open": "Settings",
+    "playback": "Playback",
+    "seconds": "{seconds}s",
+    "skip_intro": "Skip intro",
+    "skip_intro_body": "Start episodes this far in.",
+    "skip_outro": "Skip outro",
+    "skip_outro_body": "Finish episodes this long before the end.",
+    "speed": "Speed",
+    "speed_custom": "Just for this podcast.",
+    "speed_default": "Your usual speed.",
+    "title": "{name} settings",
+    "trim_silence": "Trim silence",
+    "trim_silence_body": "Skip long quiet stretches.",
+    "use_default": "Use usual"
   },
   "podcasts": {
     "count": "{count} podcasts",
@@ -260,6 +336,13 @@
     "hours": "{hours}h",
     "hours_minutes": "{hours}h {minutes}m",
     "minutes": "{minutes}m"
+  },
+  "transcript": {
+    "generate": "Make a transcript",
+    "generating": "A transcript is being made. Check back in a few minutes.",
+    "none": "This episode has no transcript.",
+    "started": "Transcribing. This can take a few minutes.",
+    "title": "Transcript"
   },
   "tray": {
     "nothing_playing": "Nothing playing",

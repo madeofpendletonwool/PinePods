@@ -29,6 +29,7 @@ pub struct EpisodeRow {
     /// Started from this playlist, its next episode follows.
     playlist: Option<i64>,
     on_changed: Option<OnChanged>,
+    note: Option<SharedString>,
 }
 
 impl EpisodeRow {
@@ -40,6 +41,7 @@ impl EpisodeRow {
             show_podcast: true,
             playlist: None,
             on_changed: None,
+            note: None,
         }
     }
 
@@ -57,6 +59,12 @@ impl EpisodeRow {
 
     pub fn playlist(mut self, playlist: Option<i64>) -> Self {
         self.playlist = playlist;
+        self
+    }
+
+    /// Text to lead the details line with, like when it was played.
+    pub fn note(mut self, note: Option<SharedString>) -> Self {
+        self.note = note;
         self
     }
 
@@ -83,7 +91,7 @@ impl RenderOnce for EpisodeRow {
         let muted = theme.muted_foreground;
         let accent = crate::theme::accent(cx);
 
-        let mut meta: Vec<SharedString> = Vec::new();
+        let mut meta: Vec<SharedString> = self.note.into_iter().collect();
         if self.show_podcast
             && let Some(name) = episode.podcast_name.clone().filter(|n| !n.is_empty())
         {
@@ -252,6 +260,24 @@ impl RenderOnce for EpisodeRow {
                                 .icon(icon)
                                 .on_click(move |_, window, cx| run(window, cx))
                         })
+                        .item({
+                            let key = ep.key();
+                            let on_changed = on_changed.clone();
+                            PopupMenuItem::new(t(cx, "collections.add"))
+                                .icon(Ph::FolderSimplePlus)
+                                .on_click(move |_, window, cx| {
+                                    let on_changed = on_changed.clone();
+                                    let on_saved: crate::ui::collections::OnSaved =
+                                        Rc::new(move |saved, window, cx| {
+                                            let change =
+                                                if saved { Change::Save } else { Change::Unsave };
+                                            if let Some(f) = &on_changed {
+                                                f(id, change, window, cx);
+                                            }
+                                        });
+                                    crate::ui::collections::pick(key, Some(on_saved), window, cx)
+                                })
+                        })
                         .item(if ep.downloaded {
                             item(
                                 "episode.delete_from_server",
@@ -274,6 +300,24 @@ impl RenderOnce for EpisodeRow {
                             )
                         } else {
                             item("episode.mark_played", Ph::CheckCircle, Change::MarkPlayed)
+                        })
+                        .separator()
+                        .when(!ep.is_youtube, |menu| {
+                            menu.item(
+                                PopupMenuItem::new(t(cx, "episode.copy_share_link"))
+                                    .icon(Ph::ShareNetwork)
+                                    .on_click(move |_, window, cx| {
+                                        crate::ui::share::copy_share_link(id, window, cx)
+                                    }),
+                            )
+                        })
+                        .item({
+                            let key = ep.key();
+                            PopupMenuItem::new(t(cx, "episode.open_in_browser"))
+                                .icon(Ph::ArrowSquareOut)
+                                .on_click(move |_, _, cx| {
+                                    crate::ui::share::open_in_browser(key, cx)
+                                })
                         })
                     }),
             );

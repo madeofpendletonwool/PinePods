@@ -1,5 +1,6 @@
-//! One episode: cover, title, actions, chapters and the show notes.
+//! One episode: cover, title, actions, chapters, the show notes and the transcript.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -7,7 +8,7 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use pinepods_core::api::{Chapter, Episode};
+use pinepods_core::api::{Chapter, CreditedPerson, Episode};
 
 use crate::i18n::t;
 use crate::icons::{Fill, Ph};
@@ -16,16 +17,21 @@ use crate::session::Session;
 use crate::ui::actions::{self, Change};
 use crate::ui::player::Player;
 use crate::ui::shell;
-use crate::ui::{clock, cover, episode_row};
+use crate::ui::transcript::{TranscriptView, dev_tab_is_transcript};
+use crate::ui::{clock, cover, episode_row, segmented};
 
 pub struct EpisodePage {
     episode: Episode,
     chapters: Vec<Chapter>,
     /// The full episode (with its show notes) is still on its way.
     loading: bool,
+    people: Vec<CreditedPerson>,
     player: Entity<Player>,
+    transcript: Entity<TranscriptView>,
+    showing_transcript: bool,
     _tasks: Vec<Task<()>>,
     _observe: Subscription,
+    _observe_transcript: Subscription,
 }
 
 impl EpisodePage {
@@ -67,6 +73,24 @@ impl EpisodePage {
                 .ok();
             }
         });
+        let people = {
+            let api = cx.global::<Session>().api();
+            runtime::spawn(async move {
+                if key.is_youtube {
+                    return Ok(Vec::new());
+                }
+                api.get_episode_people(key.episode_id).await
+            })
+        };
+        let load_people = cx.spawn(async move |this, cx| {
+            if let Ok(Ok(people)) = people.await {
+                this.update(cx, |page, cx| {
+                    page.people = people;
+                    cx.notify();
+                })
+                .ok();
+            }
+        });
         let load_extras = cx.spawn(async move |this, cx| {
             if let Ok(Ok(extras)) = extras.await {
                 this.update(cx, |page, cx| {
@@ -76,14 +100,70 @@ impl EpisodePage {
                 .ok();
             }
         });
+        let transcript = cx.new(|cx| {
+            let mut view = TranscriptView::new(player.clone(), false, cx);
+            view.set_episode(episode.clone(), cx);
+            view
+        });
+        let _observe_transcript = cx.observe(&transcript, |_, _, cx| cx.notify());
         Self {
             episode,
             chapters: Vec::new(),
             loading: true,
+            people: Vec::new(),
             player,
-            _tasks: vec![load_metadata, load_extras],
+            transcript,
+            showing_transcript: dev_tab_is_transcript(),
+            _tasks: vec![load_metadata, load_extras, load_people],
             _observe,
+            _observe_transcript,
         }
+    }
+
+    /// Show notes, or the transcript when there is one, under a switch.
+    fn notes_and_transcript(&self, notes: String, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let has_transcript = self.transcript.read(cx).has_content();
+        if notes.is_empty() && !has_transcript {
+            return None;
+        }
+        let showing_transcript = has_transcript && (self.showing_transcript || notes.is_empty());
+        let title = if has_transcript {
+            h_flex()
+                .pt_8()
+                .pb_3()
+                .child(segmented(
+                    "episode-tabs",
+                    vec![t(cx, "episode.show_notes"), t(cx, "transcript.title")],
+                    showing_transcript as usize,
+                    cx.listener(|page, index: &usize, _, cx| {
+                        page.showing_transcript = *index == 1;
+                        cx.notify();
+                    }),
+                    cx,
+                ))
+                .into_any_element()
+        } else {
+            section_title(t(cx, "episode.show_notes"), cx).into_any_element()
+        };
+        let body = if showing_transcript {
+            // The transcript scrolls on its own, so its lines can be virtualized.
+            div()
+                .h(px(520.))
+                .child(self.transcript.clone())
+                .into_any_element()
+        } else {
+            TextView::html(("notes", self.episode.episode_id as u64), notes)
+                .selectable(true)
+                .text_color(cx.theme().foreground)
+                .into_any_element()
+        };
+        Some(
+            v_flex()
+                .max_w(px(760.))
+                .child(title)
+                .child(body)
+                .into_any_element(),
+        )
     }
 
     fn changed(&mut self, change: Change, cx: &mut Context<Self>) {
@@ -112,6 +192,23 @@ impl EpisodePage {
                         page.update(cx, |page, cx| page.changed(change, cx)).ok();
                     }
                 });
+            })
+    }
+
+    fn collections_button(&self, cx: &mut Context<Self>) -> Button {
+        let key = self.episode.key();
+        let page = cx.entity().downgrade();
+        Button::new("collections")
+            .icon(Ph::FolderSimplePlus)
+            .label(t(cx, "collections.add"))
+            .outline()
+            .on_click(move |_, window, cx| {
+                let page = page.clone();
+                let on_saved: crate::ui::collections::OnSaved = Rc::new(move |saved, _, cx| {
+                    let change = if saved { Change::Save } else { Change::Unsave };
+                    page.update(cx, |page, cx| page.changed(change, cx)).ok();
+                });
+                crate::ui::collections::pick(key, Some(on_saved), window, cx)
             })
     }
 
@@ -263,6 +360,7 @@ impl Render for EpisodePage {
                 self.action_button("save", Ph::BookmarkSimple, "episode.save", Change::Save, cx)
             })
             .child(crate::downloads::episode_button(&episode, cx))
+            .child(self.collections_button(cx))
             .child(if episode.downloaded {
                 self.action_button(
                     "download",
@@ -394,6 +492,14 @@ impl Render for EpisodePage {
             .pt_6()
             .pb_8()
             .child(crate::ui::hero_backdrop(wash, &theme).child(div().max_w(px(960.)).child(hero)))
+            .children(
+                crate::ui::people::people_row("episode-person", &self.people, 12, cx).map(|row| {
+                    v_flex()
+                        .max_w(px(960.))
+                        .child(section_title(t(cx, "people.title"), cx))
+                        .child(row)
+                }),
+            )
             .when(!self.chapters.is_empty(), |page| {
                 page.child(div().max_w(px(960.)).child(self.chapters(cx)))
             })
@@ -405,17 +511,6 @@ impl Render for EpisodePage {
                         .child(crate::ui::skeleton::paragraph(7)),
                 )
             })
-            .when(!notes.is_empty(), |page| {
-                page.child(
-                    v_flex()
-                        .max_w(px(760.))
-                        .child(section_title(t(cx, "episode.show_notes"), cx))
-                        .child(
-                            TextView::html(("notes", episode.episode_id as u64), notes)
-                                .selectable(true)
-                                .text_color(cx.theme().foreground),
-                        ),
-                )
-            })
+            .children(self.notes_and_transcript(notes, cx))
     }
 }

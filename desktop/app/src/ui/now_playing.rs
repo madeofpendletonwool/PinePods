@@ -1,5 +1,5 @@
-//! The full Now Playing view: big cover, transport, and the episode's chapters and
-//! show notes. It slides up over the window from the player bar.
+//! The full Now Playing view: big cover, transport, and the episode's chapters, notes and
+//! transcript. It slides up over the window from the player bar.
 
 use std::time::Duration;
 
@@ -21,12 +21,14 @@ use crate::ui::cover::Cover;
 use crate::ui::motion::PlayIcon;
 use crate::ui::player::Player;
 use crate::ui::shell::{self, Route};
+use crate::ui::transcript::TranscriptView;
 use crate::ui::{clock, segmented};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Chapters,
     Notes,
+    Transcript,
 }
 
 pub struct NowPlaying {
@@ -34,6 +36,7 @@ pub struct NowPlaying {
     /// The episode the chapters are for.
     loaded_for: Option<EpisodeKey>,
     chapters: Vec<Chapter>,
+    transcript: Entity<TranscriptView>,
     tab: Tab,
     _load: Option<Task<()>>,
     _observe: Subscription,
@@ -45,11 +48,18 @@ impl NowPlaying {
             view.load_chapters(cx);
             cx.notify();
         });
+        let transcript = cx.new(|cx| TranscriptView::new(player.clone(), true, cx));
+        cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
         let mut view = Self {
             player,
             loaded_for: None,
             chapters: Vec::new(),
-            tab: Tab::Chapters,
+            transcript,
+            tab: if crate::ui::transcript::dev_tab_is_transcript() {
+                Tab::Transcript
+            } else {
+                Tab::Chapters
+            },
             _load: None,
             _observe,
         };
@@ -68,6 +78,8 @@ impl NowPlaying {
         }
         self.loaded_for = Some(key);
         self.chapters.clear();
+        self.transcript
+            .update(cx, |view, cx| view.set_episode(episode.clone(), cx));
         if key.is_youtube {
             return;
         }
@@ -321,17 +333,51 @@ impl Render for NowPlaying {
 
         let notes = episode.episode_description.trim().to_string();
         let has_chapters = !self.chapters.is_empty();
-        let tab = if has_chapters { self.tab } else { Tab::Notes };
-        let tabs: Vec<(Tab, &str)> = if has_chapters {
-            vec![
-                (Tab::Chapters, "episode.chapters"),
-                (Tab::Notes, "episode.show_notes"),
-            ]
+        let has_transcript = self.transcript.read(cx).has_content();
+        let mut tabs: Vec<(Tab, &str)> = Vec::new();
+        if has_chapters {
+            tabs.push((Tab::Chapters, "episode.chapters"));
+        }
+        tabs.push((Tab::Notes, "episode.show_notes"));
+        if has_transcript {
+            tabs.push((Tab::Transcript, "transcript.title"));
+        }
+        let tab = if tabs.iter().any(|(t, _)| *t == self.tab) {
+            self.tab
         } else {
-            vec![(Tab::Notes, "episode.show_notes")]
+            tabs[0].0
         };
         let selected = tabs.iter().position(|(t, _)| *t == tab).unwrap_or(0);
         let choices: Vec<Tab> = tabs.iter().map(|(t, _)| *t).collect();
+        let detail = if tab == Tab::Transcript {
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(self.transcript.clone())
+                .into_any_element()
+        } else {
+            div()
+                .id("np-detail")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .pr_2()
+                .map(|d| match tab {
+                    Tab::Chapters => d.child(self.chapter_list(position, cx)),
+                    Tab::Notes if notes.is_empty() => d.child(
+                        div()
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child(t(cx, "now_playing.no_notes")),
+                    ),
+                    _ => d.child(
+                        TextView::html(("np-notes", episode.episode_id as u64), notes.clone())
+                            .selectable(true)
+                            .text_color(theme.foreground),
+                    ),
+                })
+                .into_any_element()
+        };
         let right = v_flex()
             .flex_1()
             .min_w_0()
@@ -343,7 +389,7 @@ impl Render for NowPlaying {
                 }
             })
             .gap_4()
-            .child(if has_chapters {
+            .child(if tabs.len() > 1 {
                 h_flex()
                     .child(segmented(
                         "np-tabs",
@@ -363,28 +409,7 @@ impl Render for NowPlaying {
                     .child(t(cx, "episode.show_notes"))
                     .into_any_element()
             })
-            .child(
-                div()
-                    .id("np-detail")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .pr_2()
-                    .map(|d| match tab {
-                        Tab::Chapters => d.child(self.chapter_list(position, cx)),
-                        Tab::Notes if notes.is_empty() => d.child(
-                            div()
-                                .text_sm()
-                                .text_color(theme.muted_foreground)
-                                .child(t(cx, "now_playing.no_notes")),
-                        ),
-                        Tab::Notes => d.child(
-                            TextView::html(("np-notes", episode.episode_id as u64), notes.clone())
-                                .selectable(true)
-                                .text_color(theme.foreground),
-                        ),
-                    }),
-            );
+            .child(detail);
 
         v_flex()
             .size_full()

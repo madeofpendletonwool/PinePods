@@ -65,6 +65,13 @@ pub struct Episode {
     /// Saved position in seconds.
     #[serde(rename = "listenduration", alias = "Listenduration", default)]
     pub listen_duration: Option<i64>,
+    /// When this user last played it, in history lists (server time, UTC).
+    #[serde(
+        rename = "listendate",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub listen_date: Option<String>,
     #[serde(alias = "Completed", default, deserialize_with = "flexible_bool")]
     pub completed: bool,
     #[serde(alias = "is_saved", default, deserialize_with = "flexible_bool")]
@@ -295,6 +302,89 @@ pub struct StoredTranscript {
     pub segments: Option<String>,
 }
 
+impl StoredTranscript {
+    pub fn is_complete(&self) -> bool {
+        self.status == "complete"
+    }
+
+    /// Queued or being made.
+    pub fn is_in_progress(&self) -> bool {
+        matches!(self.status.as_str(), "pending" | "running")
+    }
+}
+
+/// Someone credited on a podcast or episode: a host, co-host, guest, …
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CreditedPerson {
+    /// For the person's page.
+    pub id: i64,
+    #[serde(default, deserialize_with = "null_default")]
+    pub name: String,
+    #[serde(default)]
+    pub img: Option<String>,
+    /// The most significant role: `host`, `co-host`, `guest`, …
+    #[serde(default, deserialize_with = "null_default")]
+    pub role: String,
+    /// Episodes of this podcast they're credited on.
+    #[serde(default, deserialize_with = "null_default")]
+    pub episode_count: i64,
+}
+
+/// People on a podcast: its regulars, then guests, most frequent first.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct PodcastCredits {
+    #[serde(default)]
+    pub people: Vec<CreditedPerson>,
+    #[serde(default)]
+    pub guests: Vec<CreditedPerson>,
+}
+
+/// A person's page: who they are, their shows and their episodes in your library.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PersonProfile {
+    pub person: Person,
+    #[serde(default)]
+    pub podcasts: Vec<PersonPodcast>,
+    #[serde(default)]
+    pub episodes: Vec<Episode>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Person {
+    pub id: i64,
+    #[serde(default, deserialize_with = "null_default")]
+    pub name: String,
+    #[serde(default)]
+    pub img: Option<String>,
+    /// Their website.
+    #[serde(default)]
+    pub href: Option<String>,
+}
+
+/// A podcast a person is credited on.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PersonPodcast {
+    /// Your podcast's id; `None` for a show you don't follow.
+    #[serde(default)]
+    pub podcastid: Option<i64>,
+    #[serde(default, deserialize_with = "null_default")]
+    pub podcastname: String,
+    #[serde(default)]
+    pub artworkurl: Option<String>,
+    #[serde(default)]
+    pub roles: Vec<String>,
+}
+
+/// The server's optional AI service, which transcribes episodes and finds ads.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+pub struct AiStatus {
+    /// Turned on and connected: transcription requests will be taken.
+    #[serde(default)]
+    pub available: bool,
+    #[serde(default)]
+    pub transcription_ready: bool,
+}
+
 /// A podcast from the Podcast Index or iTunes directory, not (necessarily) one you
 /// follow.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -389,6 +479,9 @@ pub struct PlayDetails {
     /// Seconds of outro to skip; the episode counts as finished this far from the end.
     #[serde(default, deserialize_with = "null_default")]
     pub end_skip: i64,
+    /// The podcast has its own speed, rather than the account default.
+    #[serde(default)]
+    pub playback_speed_customized: bool,
 }
 
 impl Default for PlayDetails {
@@ -397,6 +490,7 @@ impl Default for PlayDetails {
             playback_speed: 1.0,
             start_skip: 0,
             end_skip: 0,
+            playback_speed_customized: false,
         }
     }
 }
@@ -527,6 +621,11 @@ pub(crate) struct PlaylistsEnvelope {
 #[derive(Debug, Deserialize)]
 pub(crate) struct CollectionsEnvelope {
     pub collections: Vec<Collection>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct CreatedCollection {
+    pub collection_id: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -697,6 +796,57 @@ pub(crate) struct CollectionEpisodeRequest {
     pub user_id: i64,
     pub episode_id: i64,
     pub is_youtube: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct CreateCollectionRequest<'a> {
+    pub user_id: i64,
+    pub name: &'a str,
+    pub description: Option<&'a str>,
+    pub icon: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct UpdateCollectionRequest<'a> {
+    pub name: &'a str,
+    pub description: &'a str,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct ShareLink {
+    pub url_key: String,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct PodcastRequest {
+    pub user_id: i64,
+    pub podcast_id: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct AutoDownloadStatus {
+    #[serde(default, deserialize_with = "flexible_bool")]
+    pub auto_download: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct NotificationStatus {
+    #[serde(default, deserialize_with = "flexible_bool")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct BulkEpisodesRequest<'a> {
+    pub episode_ids: &'a [i64],
+    pub user_id: i64,
+    pub is_youtube: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct TranscribeRequest {
+    pub episode_id: i64,
+    pub user_id: i64,
+    pub force: bool,
 }
 
 #[derive(Debug, Serialize)]

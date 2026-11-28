@@ -16,6 +16,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const HISTORY_LIMIT: usize = 200;
 const PLAYLIST_LIMIT: usize = 200;
 const COLLECTION_LIMIT: usize = 500;
+/// The most a person's page asks for; the server caps it here.
+const PERSON_EPISODE_LIMIT: usize = 200;
+/// What the web app gives a collection made without picking an icon.
+const DEFAULT_COLLECTION_ICON: &str = "ph-bookmark-simple";
 /// The server runs yt-dlp for each search, so keep it to a screenful.
 const YOUTUBE_RESULTS: usize = 10;
 
@@ -186,6 +190,17 @@ impl PinepodsApi for HttpApi {
             url.push_str("&type=youtube");
         }
         url
+    }
+
+    fn web_url(&self, path: &str) -> String {
+        format!("{}{}", self.server, path)
+    }
+
+    async fn share_episode(&self, episode_id: i64) -> ApiResult<String> {
+        let path = format!("/api/data/share_episode/{episode_id}");
+        let body = self.send(self.request(Method::POST, &path), &path).await?;
+        let r: ShareLink = decode(&body, &path)?;
+        Ok(r.url_key)
     }
 
     async fn get_theme(&self) -> ApiResult<String> {
@@ -423,6 +438,23 @@ impl PinepodsApi for HttpApi {
         .await
     }
 
+    async fn mark_all_completed(&self, episode_ids: &[i64], is_youtube: bool) -> ApiResult<()> {
+        if episode_ids.is_empty() {
+            return Ok(());
+        }
+        let body = BulkEpisodesRequest {
+            episode_ids,
+            user_id: self.user_id,
+            is_youtube,
+        };
+        self.call(
+            Method::POST,
+            "/api/data/bulk_mark_episodes_completed",
+            Some(&body),
+        )
+        .await
+    }
+
     async fn get_history(&self) -> ApiResult<Vec<Episode>> {
         let query = [
             ("limit", HISTORY_LIMIT.to_string()),
@@ -523,6 +555,37 @@ impl PinepodsApi for HttpApi {
         self.call(Method::POST, &path, Some(&body)).await
     }
 
+    async fn create_collection(&self, name: &str, description: Option<&str>) -> ApiResult<i64> {
+        let body = CreateCollectionRequest {
+            user_id: self.user_id,
+            name,
+            description,
+            icon: DEFAULT_COLLECTION_ICON,
+        };
+        let r: CreatedCollection = self.post("/api/data/collections/create", &body).await?;
+        Ok(r.collection_id)
+    }
+
+    async fn update_collection(
+        &self,
+        collection_id: i64,
+        name: &str,
+        description: Option<&str>,
+    ) -> ApiResult<()> {
+        // The server keeps a field it isn't sent, so a cleared description goes as "".
+        let body = UpdateCollectionRequest {
+            name,
+            description: description.unwrap_or_default(),
+        };
+        let path = format!("/api/data/collections/{collection_id}");
+        self.call(Method::PATCH, &path, Some(&body)).await
+    }
+
+    async fn delete_collection(&self, collection_id: i64) -> ApiResult<()> {
+        let path = format!("/api/data/collections/{collection_id}");
+        self.call::<()>(Method::DELETE, &path, None).await
+    }
+
     async fn get_podcasting2(&self, episode_id: i64) -> ApiResult<Podcasting2> {
         self.get(
             "/api/data/fetch_podcasting_2_data",
@@ -564,6 +627,38 @@ impl PinepodsApi for HttpApi {
             )
             .await?;
         Ok(r.transcript)
+    }
+
+    async fn get_podcast_people(&self, podcast_id: i64) -> ApiResult<PodcastCredits> {
+        self.get(&format!("/api/data/people/podcast/{podcast_id}"), &[])
+            .await
+    }
+
+    async fn get_episode_people(&self, episode_id: i64) -> ApiResult<Vec<CreditedPerson>> {
+        self.get(&format!("/api/data/people/episode/{episode_id}"), &[])
+            .await
+    }
+
+    async fn get_person(&self, person_id: i64) -> ApiResult<PersonProfile> {
+        self.get(
+            &format!("/api/data/people/{person_id}"),
+            &[("limit", PERSON_EPISODE_LIMIT.to_string())],
+        )
+        .await
+    }
+
+    async fn get_ai_status(&self) -> ApiResult<AiStatus> {
+        self.get("/api/data/ai_status", &[]).await
+    }
+
+    async fn transcribe_episode(&self, episode_id: i64, force: bool) -> ApiResult<()> {
+        let body = TranscribeRequest {
+            episode_id,
+            user_id: self.user_id,
+            force,
+        };
+        self.call(Method::POST, "/api/data/transcribe_episode", Some(&body))
+            .await
     }
 
     async fn search_directory(
@@ -709,5 +804,74 @@ impl PinepodsApi for HttpApi {
         };
         self.call(Method::POST, "/api/data/adjust_silence_trim", Some(&body))
             .await
+    }
+
+    async fn set_podcast_speed(&self, podcast_id: i64, speed: Option<f64>) -> ApiResult<()> {
+        let mut body = serde_json::json!({ "user_id": self.user_id, "podcast_id": podcast_id });
+        let path = match speed {
+            Some(speed) => {
+                body["playback_speed"] = speed.into();
+                "/api/data/podcast/set_playback_speed"
+            }
+            None => "/api/data/clear_podcast_playback_speed",
+        };
+        self.call(Method::POST, path, Some(&body)).await
+    }
+
+    async fn set_skip_times(&self, podcast_id: i64, start: i64, end: i64) -> ApiResult<()> {
+        let body = serde_json::json!({
+            "user_id": self.user_id,
+            "podcast_id": podcast_id,
+            "start_skip": start.max(0),
+            "end_skip": end.max(0),
+        });
+        self.call(Method::POST, "/api/data/adjust_skip_times", Some(&body))
+            .await
+    }
+
+    async fn get_auto_download(&self, podcast_id: i64) -> ApiResult<bool> {
+        let body = PodcastRequest {
+            user_id: self.user_id,
+            podcast_id,
+        };
+        let r: AutoDownloadStatus = self
+            .post("/api/data/get_auto_download_status", &body)
+            .await?;
+        Ok(r.auto_download)
+    }
+
+    async fn set_auto_download(&self, podcast_id: i64, on: bool) -> ApiResult<()> {
+        let body = serde_json::json!({
+            "user_id": self.user_id,
+            "podcast_id": podcast_id,
+            "auto_download": on,
+        });
+        self.call(Method::POST, "/api/data/enable_auto_download", Some(&body))
+            .await
+    }
+
+    async fn get_podcast_notifications(&self, podcast_id: i64) -> ApiResult<bool> {
+        let body = PodcastRequest {
+            user_id: self.user_id,
+            podcast_id,
+        };
+        let r: NotificationStatus = self
+            .post("/api/data/podcast/notification_status", &body)
+            .await?;
+        Ok(r.enabled)
+    }
+
+    async fn set_podcast_notifications(&self, podcast_id: i64, on: bool) -> ApiResult<()> {
+        let body = serde_json::json!({
+            "user_id": self.user_id,
+            "podcast_id": podcast_id,
+            "enabled": on,
+        });
+        self.call(
+            Method::PUT,
+            "/api/data/podcast/toggle_notifications",
+            Some(&body),
+        )
+        .await
     }
 }

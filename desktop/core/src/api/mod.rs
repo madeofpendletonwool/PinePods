@@ -7,6 +7,8 @@ mod de;
 pub mod error;
 pub mod http;
 pub mod models;
+#[cfg(test)]
+mod tests;
 
 use std::sync::Arc;
 
@@ -26,6 +28,13 @@ pub trait PinepodsApi: Send + Sync {
     /// The server's `/stream` URL for an episode it has a copy of. It carries the API
     /// key in the query (the endpoint takes no header), so never log it.
     fn stream_url(&self, episode: EpisodeKey) -> String;
+
+    /// A page of the server's web app, like `/episode?episode_id=4`.
+    fn web_url(&self, path: &str) -> String;
+
+    /// Makes a public link to an episode, for people without an account; returns
+    /// the link's key (the web app serves it at `/shared_episode/{key}`).
+    async fn share_episode(&self, episode_id: i64) -> ApiResult<String>;
 
     /// The theme name chosen in the web app.
     async fn get_theme(&self) -> ApiResult<String>;
@@ -79,6 +88,9 @@ pub trait PinepodsApi: Send + Sync {
     async fn increment_played(&self) -> ApiResult<()>;
     async fn mark_completed(&self, episode: EpisodeKey) -> ApiResult<()>;
     async fn mark_uncompleted(&self, episode: EpisodeKey) -> ApiResult<()>;
+    /// Marks many episodes played at once. They must all be podcast episodes, or
+    /// all YouTube videos.
+    async fn mark_all_completed(&self, episode_ids: &[i64], is_youtube: bool) -> ApiResult<()>;
 
     /// What this user has played, newest first.
     async fn get_history(&self) -> ApiResult<Vec<Episode>>;
@@ -104,6 +116,17 @@ pub trait PinepodsApi: Send + Sync {
         collection_id: i64,
         episode: EpisodeKey,
     ) -> ApiResult<()>;
+    /// Makes an empty collection; returns its id. Names are unique per account.
+    async fn create_collection(&self, name: &str, description: Option<&str>) -> ApiResult<i64>;
+    /// Renames a collection and replaces its description. The default one can't be
+    /// changed.
+    async fn update_collection(
+        &self,
+        collection_id: i64,
+        name: &str,
+        description: Option<&str>,
+    ) -> ApiResult<()>;
+    async fn delete_collection(&self, collection_id: i64) -> ApiResult<()>;
 
     // Chapters and transcripts
     async fn get_podcasting2(&self, episode_id: i64) -> ApiResult<Podcasting2>;
@@ -114,6 +137,17 @@ pub trait PinepodsApi: Send + Sync {
         &self,
         episode_id: i64,
     ) -> ApiResult<Option<StoredTranscript>>;
+    /// Whether the server's optional AI service is connected, for transcribing.
+    async fn get_ai_status(&self) -> ApiResult<AiStatus>;
+    /// Asks the server to transcribe an episode in the background. `force` replaces a
+    /// finished transcript.
+    async fn transcribe_episode(&self, episode_id: i64, force: bool) -> ApiResult<()>;
+
+    // People
+    async fn get_podcast_people(&self, podcast_id: i64) -> ApiResult<PodcastCredits>;
+    async fn get_episode_people(&self, episode_id: i64) -> ApiResult<Vec<CreditedPerson>>;
+    /// A person and the episodes of theirs in this user's library, newest first.
+    async fn get_person(&self, person_id: i64) -> ApiResult<PersonProfile>;
 
     // Finding and following podcasts
     async fn search_directory(
@@ -139,4 +173,14 @@ pub trait PinepodsApi: Send + Sync {
     async fn get_skip_segments(&self, episode_id: i64) -> ApiResult<Vec<SkipSegment>>;
     async fn get_silence_trim(&self, podcast_id: i64) -> ApiResult<SilenceTrim>;
     async fn set_silence_trim(&self, podcast_id: i64, trim: SilenceTrim) -> ApiResult<()>;
+    /// Gives a podcast its own speed; `None` goes back to the account default.
+    async fn set_podcast_speed(&self, podcast_id: i64, speed: Option<f64>) -> ApiResult<()>;
+    /// Seconds to skip at the start and end of a podcast's episodes.
+    async fn set_skip_times(&self, podcast_id: i64, start: i64, end: i64) -> ApiResult<()>;
+    /// Whether the server downloads a podcast's new episodes itself.
+    async fn get_auto_download(&self, podcast_id: i64) -> ApiResult<bool>;
+    async fn set_auto_download(&self, podcast_id: i64, on: bool) -> ApiResult<()>;
+    /// Whether new episodes of a podcast send a notification.
+    async fn get_podcast_notifications(&self, podcast_id: i64) -> ApiResult<bool>;
+    async fn set_podcast_notifications(&self, podcast_id: i64, on: bool) -> ApiResult<()>;
 }

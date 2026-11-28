@@ -47,6 +47,13 @@ Two more variables help when checking a screen:
 - `PINEPODS_THEME=Nordic` holds the app in a built-in theme (whatever the account
   uses), to check a screen in light and dark themes.
 - `PINEPODS_WINDOW=900x600` opens the window at that size, to check narrow layouts.
+- `PINEPODS_PAGE` also takes `collections`, `collection` (the first one you made) and
+  `person` (id from `PINEPODS_DEV_PERSON`, else 1).
+- `PINEPODS_DEV_EPISODE=<id>` picks the episode `episode` and `now-playing` open.
+- `PINEPODS_DEV_DIALOG` opens a dialog over that page: `collections` (on `episode`),
+  `rename-collection` (on `collection`), `podcast-settings` (on `podcast`).
+- `PINEPODS_DEV_TAB=transcript` opens the episode page and Now Playing on the
+  transcript.
 
 ## How it fits together
 
@@ -102,4 +109,4 @@ Two more variables help when checking a screen:
 
 ## Not yet
 
-Video (YouTube episodes play as audio only), collections, packaging and updates.
+Video (YouTube episodes play as audio only), packaging and updates.

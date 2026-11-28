@@ -1,18 +1,23 @@
 //! The windows' views.
 
 pub mod actions;
+pub mod collections;
 pub mod cover;
 pub mod episode_row;
 pub mod login;
 pub mod motion;
 pub mod now_playing;
 pub mod pages;
+pub mod people;
 pub mod player;
 pub mod player_bar;
+pub mod podcast_settings;
 pub mod root;
 pub mod segmented;
+pub mod share;
 pub mod shell;
 pub mod skeleton;
+pub mod transcript;
 
 use gpui_kit::component::h_flex;
 use gpui_kit::component::v_flex;
