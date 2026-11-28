@@ -1,5 +1,16 @@
 {
+  "collections": {
+    "done": "হয়ে গেছে"
+  },
+  "downloads": {
+    "offline_retry": "আবার চেষ্টা করুন",
+    "retry": "আবার চেষ্টা করুন"
+  },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "হয়ে গেছে",
+    "trim_silence": "Trim silence"
   }
 }

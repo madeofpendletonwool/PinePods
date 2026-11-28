@@ -1,8 +1,16 @@
 {
+  "collections": {
+    "done": "Færdig"
+  },
   "common": {
     "back": "Tilbage",
     "cancel": "Annuller",
     "refresh": "Opdater"
+  },
+  "downloads": {
+    "offline_retry": "Prøv igen",
+    "retry": "Prøv igen",
+    "settings_section": "Downloads"
   },
   "episode": {
     "chapters": "Kapitler",
@@ -11,6 +19,12 @@
   "login": {
     "password": "Kodeord",
     "username": "Brugernavn"
+  },
+  "menu": {
+    "back": "Tilbage",
+    "copy": "Kopiér",
+    "edit": "Redigér",
+    "sign_out": "Log ud"
   },
   "nav": {
     "downloads": "Downloads",
@@ -23,5 +37,10 @@
   "now_playing": {
     "close": "Luk",
     "title": "Afspilles nu"
+  },
+  "podcast_settings": {
+    "done": "Færdig",
+    "open": "Indstillinger",
+    "trim_silence": "Trim silence"
   }
 }

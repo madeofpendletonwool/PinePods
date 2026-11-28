@@ -1,5 +1,16 @@
 {
+  "collections": {
+    "done": "Klaar"
+  },
+  "downloads": {
+    "offline_retry": "Opnieuw proberen",
+    "retry": "Opnieuw proberen"
+  },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "Klaar",
+    "trim_silence": "Trim silence"
   }
 }

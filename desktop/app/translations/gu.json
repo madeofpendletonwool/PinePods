@@ -1,5 +1,16 @@
 {
+  "collections": {
+    "done": "થઈ ગયું"
+  },
+  "downloads": {
+    "offline_retry": "ફરી પ્રયત્ન કરો",
+    "retry": "ફરી પ્રયત્ન કરો"
+  },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "થઈ ગયું",
+    "trim_silence": "Trim silence"
   }
 }

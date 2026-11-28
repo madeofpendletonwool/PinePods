@@ -1,5 +1,16 @@
 {
+  "collections": {
+    "done": "完了"
+  },
+  "downloads": {
+    "offline_retry": "再試行",
+    "retry": "再試行"
+  },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "完了",
+    "trim_silence": "Trim silence"
   }
 }

@@ -1,5 +1,16 @@
 {
+  "collections": {
+    "done": "हो गया"
+  },
+  "downloads": {
+    "offline_retry": "फिर कोशिश करें",
+    "retry": "फिर कोशिश करें"
+  },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "हो गया",
+    "trim_silence": "Trim silence"
   }
 }

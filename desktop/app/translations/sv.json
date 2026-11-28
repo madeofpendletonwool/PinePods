@@ -1,15 +1,35 @@
 {
+  "collections": {
+    "description": "Beskrivning",
+    "done": "Klar"
+  },
   "common": {
     "back": "Tillbaka"
+  },
+  "downloads": {
+    "in_progress": "Laddar ner",
+    "offline_retry": "Försök igen",
+    "retry": "Försök igen",
+    "settings_section": "Nedladdningar"
   },
   "episode": {
     "chapters": "Kapitel",
     "saved": "Sparat"
   },
+  "home": {
+    "playlists": "Spellistor"
+  },
   "login": {
     "password": "Lösenord",
     "server": "Server",
     "username": "Användarnamn"
+  },
+  "menu": {
+    "back": "Tillbaka",
+    "copy": "Kopiera",
+    "edit": "Redigera",
+    "select_all": "Avmarkera",
+    "sign_out": "Logga ut"
   },
   "nav": {
     "downloads": "Nedladdningar",
@@ -28,9 +48,17 @@
   "podcast": {
     "unsubscribe": "Avprenumerera"
   },
+  "podcast_settings": {
+    "done": "Klar",
+    "open": "Inställningar",
+    "trim_silence": "Trim silence"
+  },
   "search": {
     "podcast_index": "Podcast Index",
     "search": "Sök",
     "youtube": "YouTube"
+  },
+  "transcript": {
+    "title": "Transkribering"
   }
 }

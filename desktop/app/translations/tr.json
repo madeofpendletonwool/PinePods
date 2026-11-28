@@ -1,5 +1,16 @@
 {
+  "collections": {
+    "done": "Tamam"
+  },
+  "downloads": {
+    "offline_retry": "Yeniden dene",
+    "retry": "Yeniden dene"
+  },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "Tamam",
+    "trim_silence": "Trim silence"
   }
 }

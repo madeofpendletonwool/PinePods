@@ -1,5 +1,16 @@
 {
+  "collections": {
+    "done": "Fet"
+  },
+  "downloads": {
+    "offline_retry": "Torna-ho a provar",
+    "retry": "Torna-ho a provar"
+  },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "Fet",
+    "trim_silence": "Trim silence"
   }
 }

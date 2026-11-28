@@ -1,4 +1,12 @@
 {
+  "collections": {
+    "done": "Готово"
+  },
+  "downloads": {
+    "offline_retry": "Повторить",
+    "retry": "Повторить",
+    "settings_section": "Загрузки"
+  },
   "episode": {
     "chapters": "Главы",
     "saved": "Сохранённое"
@@ -6,6 +14,9 @@
   "login": {
     "password": "Пароль",
     "username": "Имя пользователя"
+  },
+  "menu": {
+    "sign_out": "Выход"
   },
   "nav": {
     "downloads": "Загрузки",
@@ -17,5 +28,10 @@
   },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "Готово",
+    "open": "Настройки",
+    "trim_silence": "Trim silence"
   }
 }

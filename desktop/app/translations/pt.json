@@ -1,5 +1,16 @@
 {
+  "collections": {
+    "done": "Concluído"
+  },
+  "downloads": {
+    "offline_retry": "Tentar novamente",
+    "retry": "Tentar novamente"
+  },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "Concluído",
+    "trim_silence": "Trim silence"
   }
 }

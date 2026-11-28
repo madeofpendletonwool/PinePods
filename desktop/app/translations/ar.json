@@ -1,5 +1,16 @@
 {
+  "collections": {
+    "done": "تم"
+  },
+  "downloads": {
+    "offline_retry": "أعد المحاولة",
+    "retry": "أعد المحاولة"
+  },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "تم",
+    "trim_silence": "Trim silence"
   }
 }

@@ -1,9 +1,20 @@
 {
+  "collections": {
+    "done": "Gotowe"
+  },
+  "downloads": {
+    "offline_retry": "Spróbuj ponownie",
+    "retry": "Spróbuj ponownie"
+  },
   "login": {
     "password": "Hasło",
     "username": "Użytkownik"
   },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "Gotowe",
+    "trim_silence": "Trim silence"
   }
 }

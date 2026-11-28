@@ -1,6 +1,14 @@
 {
+  "collections": {
+    "done": "Listo"
+  },
   "common": {
     "cancel": "Cancelar"
+  },
+  "downloads": {
+    "offline_retry": "Reintentar",
+    "retry": "Reintentar",
+    "settings_section": "Descargas"
   },
   "episode": {
     "chapters": "Capítulos",
@@ -9,6 +17,9 @@
   "login": {
     "password": "Contraseña",
     "username": "Nombre de Usuario"
+  },
+  "menu": {
+    "sign_out": "Desconectar"
   },
   "nav": {
     "downloads": "Descargas",
@@ -21,5 +32,10 @@
   "now_playing": {
     "close": "Close",
     "title": "Reproduciendo"
+  },
+  "podcast_settings": {
+    "done": "Listo",
+    "open": "Configuración",
+    "trim_silence": "Trim silence"
   }
 }

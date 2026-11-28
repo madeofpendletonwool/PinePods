@@ -1,5 +1,16 @@
 {
+  "collections": {
+    "done": "انجام شد"
+  },
+  "downloads": {
+    "offline_retry": "تلاش دوباره",
+    "retry": "تلاش دوباره"
+  },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "انجام شد",
+    "trim_silence": "Trim silence"
   }
 }

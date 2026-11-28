@@ -1,5 +1,16 @@
 {
+  "collections": {
+    "done": "Atlikta"
+  },
+  "downloads": {
+    "offline_retry": "Bandyti dar kartą",
+    "retry": "Bandyti dar kartą"
+  },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "Atlikta",
+    "trim_silence": "Trim silence"
   }
 }

@@ -1,5 +1,16 @@
 {
+  "collections": {
+    "done": "Valmis"
+  },
+  "downloads": {
+    "offline_retry": "Proovi uuesti",
+    "retry": "Proovi uuesti"
+  },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "Valmis",
+    "trim_silence": "Trim silence"
   }
 }

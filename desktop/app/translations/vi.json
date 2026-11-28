@@ -1,5 +1,16 @@
 {
+  "collections": {
+    "done": "Xong"
+  },
+  "downloads": {
+    "offline_retry": "Thử lại",
+    "retry": "Thử lại"
+  },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "Xong",
+    "trim_silence": "Trim silence"
   }
 }

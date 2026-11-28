@@ -1,5 +1,16 @@
 {
+  "collections": {
+    "done": "Kész"
+  },
+  "downloads": {
+    "offline_retry": "Újra",
+    "retry": "Újra"
+  },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "Kész",
+    "trim_silence": "Trim silence"
   }
 }

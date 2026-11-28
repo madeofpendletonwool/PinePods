@@ -1,16 +1,37 @@
 {
+  "collections": {
+    "description": "Beschreibung",
+    "done": "Fertig",
+    "name": "Name"
+  },
   "common": {
     "back": "Zurück",
     "cancel": "Abbrechen"
+  },
+  "downloads": {
+    "in_progress": "Lade herunter",
+    "offline_retry": "Erneut versuchen",
+    "retry": "Erneut versuchen",
+    "settings_section": "Downloads"
   },
   "episode": {
     "chapters": "Kapitel",
     "saved": "Gespeichert"
   },
+  "home": {
+    "playlists": "Wiedergabelisten"
+  },
   "login": {
     "password": "Passwort",
     "server": "Server",
     "username": "Benutzername"
+  },
+  "menu": {
+    "back": "Zurück",
+    "copy": "Kopieren",
+    "edit": "Bearbeiten",
+    "select_all": "Alles auswahlen",
+    "sign_out": "Ausloggen"
   },
   "nav": {
     "downloads": "Downloads",
@@ -29,6 +50,11 @@
   "podcast": {
     "unsubscribe": "Abbestellen"
   },
+  "podcast_settings": {
+    "done": "Fertig",
+    "open": "Einstellungen",
+    "trim_silence": "Trim silence"
+  },
   "search": {
     "podcast_index": "Podcast-Index",
     "search": "Suchen",
@@ -36,5 +62,8 @@
   },
   "settings": {
     "appearance": "Design"
+  },
+  "transcript": {
+    "title": "Transkript"
   }
 }

@@ -1,5 +1,16 @@
 {
+  "collections": {
+    "done": "Gata"
+  },
+  "downloads": {
+    "offline_retry": "Încearcă din nou",
+    "retry": "Încearcă din nou"
+  },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "Gata",
+    "trim_silence": "Trim silence"
   }
 }

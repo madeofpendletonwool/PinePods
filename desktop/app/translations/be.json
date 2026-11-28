@@ -1,5 +1,16 @@
 {
+  "collections": {
+    "done": "Гатова"
+  },
+  "downloads": {
+    "offline_retry": "Паўтарыць",
+    "retry": "Паўтарыць"
+  },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "Гатова",
+    "trim_silence": "Trim silence"
   }
 }

@@ -1,5 +1,16 @@
 {
+  "collections": {
+    "done": "Eginda"
+  },
+  "downloads": {
+    "offline_retry": "Saiatu berriro",
+    "retry": "Saiatu berriro"
+  },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "Eginda",
+    "trim_silence": "Trim silence"
   }
 }

@@ -1,5 +1,16 @@
 {
+  "collections": {
+    "done": "완료"
+  },
+  "downloads": {
+    "offline_retry": "다시 시도",
+    "retry": "다시 시도"
+  },
   "now_playing": {
     "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "완료",
+    "trim_silence": "Trim silence"
   }
 }
