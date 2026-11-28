@@ -24,7 +24,10 @@ impl ArtClient {
 
     /// Covers come from this server's cache once signed in.
     pub fn set_artwork(&self, artwork: Option<Artwork>) {
-        *self.artwork.write().expect("art client lock") = artwork;
+        *self
+            .artwork
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = artwork;
     }
 }
 
@@ -42,7 +45,11 @@ impl HttpClient for ArtClient {
         req: Request<AsyncBody>,
     ) -> BoxFuture<'static, anyhow::Result<Response<AsyncBody>>> {
         let url = req.uri().to_string();
-        let artwork = self.artwork.read().expect("art client lock").clone();
+        let artwork = self
+            .artwork
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         async move {
             let Some(artwork) = artwork else {
                 anyhow::bail!("not signed in");
