@@ -1,5 +1,6 @@
 //! One episode: cover, title, actions, chapters and the show notes.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -103,6 +104,23 @@ impl EpisodePage {
                         page.update(cx, |page, cx| page.changed(change, cx)).ok();
                     }
                 });
+            })
+    }
+
+    fn collections_button(&self, cx: &mut Context<Self>) -> Button {
+        let key = self.episode.key();
+        let page = cx.entity().downgrade();
+        Button::new("collections")
+            .icon(Ph::FolderSimplePlus)
+            .label(t(cx, "collections.add"))
+            .outline()
+            .on_click(move |_, window, cx| {
+                let page = page.clone();
+                let on_saved: crate::ui::collections::OnSaved = Rc::new(move |saved, _, cx| {
+                    let change = if saved { Change::Save } else { Change::Unsave };
+                    page.update(cx, |page, cx| page.changed(change, cx)).ok();
+                });
+                crate::ui::collections::pick(key, Some(on_saved), window, cx)
             })
     }
 
@@ -256,6 +274,7 @@ impl Render for EpisodePage {
             } else {
                 self.action_button("save", Ph::BookmarkSimple, "episode.save", Change::Save, cx)
             })
+            .child(self.collections_button(cx))
             .child(if episode.downloaded {
                 self.action_button(
                     "download",

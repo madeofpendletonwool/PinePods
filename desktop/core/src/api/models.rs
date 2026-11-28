@@ -519,6 +519,11 @@ pub(crate) struct CollectionsEnvelope {
 }
 
 #[derive(Debug, Deserialize)]
+pub(crate) struct CreatedCollection {
+    pub collection_id: i64,
+}
+
+#[derive(Debug, Deserialize)]
 pub(crate) struct EpisodeCollectionsEnvelope {
     pub collection_ids: Vec<i64>,
 }
@@ -686,6 +691,20 @@ pub(crate) struct CollectionEpisodeRequest {
     pub user_id: i64,
     pub episode_id: i64,
     pub is_youtube: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct CreateCollectionRequest<'a> {
+    pub user_id: i64,
+    pub name: &'a str,
+    pub description: Option<&'a str>,
+    pub icon: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct UpdateCollectionRequest<'a> {
+    pub name: &'a str,
+    pub description: &'a str,
 }
 
 #[derive(Debug, Serialize)]

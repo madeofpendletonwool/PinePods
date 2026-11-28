@@ -47,12 +47,18 @@ impl PlaylistsPage {
 
 /// The playlist's icon: a Phosphor name from the web app (`ph-car`), when bundled.
 pub fn playlist_icon(playlist: &Playlist) -> Icon {
-    let name = playlist.icon_name.trim().trim_start_matches("ph ").trim();
+    named_icon(&playlist.icon_name, Ph::Playlist)
+}
+
+/// A Phosphor icon named the web app's way (`ph-car`), or `fallback` when it isn't
+/// bundled.
+pub fn named_icon(name: &str, fallback: Ph) -> Icon {
+    let name = name.trim().trim_start_matches("ph ").trim();
     let name = name.strip_prefix("ph-").unwrap_or(name);
     if !name.is_empty() && crate::assets::exists(&format!("icons/ph/{name}.svg")) {
         Icon::empty().path(format!("icons/ph/{name}.svg"))
     } else {
-        Ph::Playlist.into()
+        fallback.into()
     }
 }
 

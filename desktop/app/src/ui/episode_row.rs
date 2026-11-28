@@ -240,6 +240,24 @@ impl RenderOnce for EpisodeRow {
                         } else {
                             item("episode.save", Ph::BookmarkSimple, Change::Save)
                         })
+                        .item({
+                            let key = ep.key();
+                            let on_changed = on_changed.clone();
+                            PopupMenuItem::new(t(cx, "collections.add"))
+                                .icon(Ph::FolderSimplePlus)
+                                .on_click(move |_, window, cx| {
+                                    let on_changed = on_changed.clone();
+                                    let on_saved: crate::ui::collections::OnSaved =
+                                        Rc::new(move |saved, window, cx| {
+                                            let change =
+                                                if saved { Change::Save } else { Change::Unsave };
+                                            if let Some(f) = &on_changed {
+                                                f(id, change, window, cx);
+                                            }
+                                        });
+                                    crate::ui::collections::pick(key, Some(on_saved), window, cx)
+                                })
+                        })
                         .item(if ep.downloaded {
                             item("episode.delete_download", Ph::Trash, Change::DeleteDownload)
                         } else {

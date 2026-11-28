@@ -1,4 +1,28 @@
 {
+  "collections": {
+    "add": "Add to collection…",
+    "add_title": "Add to collection",
+    "create": "Create",
+    "delete": "Delete",
+    "delete_body": "Delete “{name}”? The episodes in it stay in your library.",
+    "delete_title": "Delete this collection?",
+    "deleted": "Collection deleted",
+    "description": "Description",
+    "done": "Done",
+    "empty_body": "Make a collection to group episodes your own way.",
+    "empty_collection_body": "Add episodes from their ⋯ menu or the episode page.",
+    "empty_collection_title": "Nothing here yet",
+    "empty_title": "No collections",
+    "name": "Name",
+    "name_taken": "You already have a collection with that name.",
+    "new": "New collection",
+    "new_placeholder": "New collection name",
+    "new_title": "New collection",
+    "rename": "Rename",
+    "rename_title": "Rename collection",
+    "save": "Save",
+    "title": "Collections"
+  },
   "common": {
     "back": "Back",
     "cancel": "Cancel",

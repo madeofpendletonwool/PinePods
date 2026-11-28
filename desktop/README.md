@@ -39,6 +39,10 @@ Two more variables help when checking a screen:
   unfinished episode muted, pauses it and opens Now Playing.
 - `PINEPODS_SEARCH=itunes:some words` searches on opening Search. Scopes: `library`,
   `podcastindex`, `itunes`, `youtube`.
+- `PINEPODS_PAGE` also takes `collections`, and `collection` (the first one you made).
+- `PINEPODS_DEV_EPISODE=<id>` picks the episode `episode` and `now-playing` open.
+- `PINEPODS_DEV_DIALOG` opens a dialog over that page: `collections` (on `episode`),
+  `rename-collection` (on `collection`).
 
 ## How it fits together
 
@@ -67,5 +71,5 @@ Two more variables help when checking a screen:
 
 ## Not yet
 
-Video (YouTube episodes play as audio only), collections, offline downloads to
+Video (YouTube episodes play as audio only), offline downloads to
 this computer, a tray icon, Windows media controls (SMTC), packaging and updates.

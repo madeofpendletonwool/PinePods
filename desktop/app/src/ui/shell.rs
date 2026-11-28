@@ -10,7 +10,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use pinepods_core::api::{Episode, Playlist, Podcast};
+use pinepods_core::api::{Collection, Episode, Playlist, Podcast};
 use std::time::Duration;
 
 use crate::i18n::t;
@@ -21,8 +21,8 @@ use crate::ui::actions::{
 };
 use crate::ui::now_playing::NowPlaying;
 use crate::ui::pages::{
-    EpisodePage, EpisodesPage, HomePage, PlaylistsPage, PodcastsPage, SearchPage, SettingsPage,
-    Source,
+    CollectionsPage, EpisodePage, EpisodesPage, HomePage, PlaylistsPage, PodcastsPage, SearchPage,
+    SettingsPage, Source,
 };
 use crate::ui::player::Player;
 use crate::ui::player_bar::PlayerBar;
@@ -37,6 +37,8 @@ pub enum Route {
     Search,
     Playlists,
     Playlist(Box<Playlist>),
+    Collections,
+    Collection(Box<Collection>),
     Queue,
     Saved,
     History,
@@ -50,6 +52,7 @@ impl PartialEq for Route {
             (Route::Podcast(a), Route::Podcast(b)) => a.podcastid == b.podcastid,
             (Route::Episode(a), Route::Episode(b)) => a.key() == b.key(),
             (Route::Playlist(a), Route::Playlist(b)) => a.playlist_id == b.playlist_id,
+            (Route::Collection(a), Route::Collection(b)) => a.collection_id == b.collection_id,
             (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
         }
     }
@@ -60,7 +63,7 @@ impl Route {
     fn in_sidebar(&self) -> bool {
         !matches!(
             self,
-            Route::Podcast(_) | Route::Episode(_) | Route::Playlist(_)
+            Route::Podcast(_) | Route::Episode(_) | Route::Playlist(_) | Route::Collection(_)
         )
     }
 }
@@ -74,6 +77,7 @@ const NAV: &[NavEntry] = &[
     (|| Route::Feed, Ph::Rss, "nav.feed"),
     (|| Route::Podcasts, Ph::MicrophoneStage, "nav.podcasts"),
     (|| Route::Playlists, Ph::Playlist, "nav.playlists"),
+    (|| Route::Collections, Ph::FolderSimple, "collections.title"),
     (|| Route::Queue, Ph::Queue, "nav.queue"),
     (|| Route::Saved, Ph::BookmarkSimple, "nav.saved"),
     (|| Route::History, Ph::ClockCounterClockwise, "nav.history"),
@@ -121,6 +125,7 @@ fn start_route() -> Route {
         "feed" => Route::Feed,
         "podcasts" => Route::Podcasts,
         "playlists" => Route::Playlists,
+        "collections" => Route::Collections,
         "queue" => Route::Queue,
         "saved" => Route::Saved,
         "history" => Route::History,
@@ -144,14 +149,23 @@ fn dev_open(window: &mut Window, cx: &mut App) {
     let api = cx.global::<crate::session::Session>().api();
     let request = crate::runtime::spawn(async move {
         Some(match page.as_str() {
-            "episode" => Route::Episode(Box::new(
-                api.get_recent_episodes().await.ok()?.into_iter().next()?,
-            )),
+            "episode" => Route::Episode(Box::new(match dev_episode() {
+                Some(key) => api.get_episode_metadata(key).await.ok()?,
+                None => api.get_recent_episodes().await.ok()?.into_iter().next()?,
+            })),
             "podcast" => {
                 Route::Podcast(Box::new(api.get_podcasts().await.ok()?.into_iter().next()?))
             }
             "playlist" => Route::Playlist(Box::new(
                 api.get_playlists().await.ok()?.into_iter().next()?,
+            )),
+            // The first collection you made, else the default one.
+            "collection" => Route::Collection(Box::new(
+                api.get_collections()
+                    .await
+                    .ok()?
+                    .into_iter()
+                    .max_by_key(|c| !c.is_default)?,
             )),
             _ => return None,
         })
@@ -159,15 +173,52 @@ fn dev_open(window: &mut Window, cx: &mut App) {
     window
         .spawn(cx, async move |cx| {
             if let Ok(Some(route)) = request.await {
-                cx.update(|window, cx| go(route, window, cx)).ok();
+                cx.update(|window, cx| {
+                    go(route.clone(), window, cx);
+                    dev_dialog(&route, window, cx);
+                })
+                .ok();
             }
         })
         .detach();
 }
 
+/// `PINEPODS_DEV_EPISODE=<id>` picks the episode `PINEPODS_PAGE=episode` and
+/// `now-playing` open.
+fn dev_episode() -> Option<pinepods_core::api::EpisodeKey> {
+    let id = std::env::var("PINEPODS_DEV_EPISODE").ok()?.parse().ok()?;
+    Some(pinepods_core::api::EpisodeKey {
+        episode_id: id,
+        is_youtube: false,
+    })
+}
+
+/// `PINEPODS_DEV_DIALOG` opens a dialog over the page `PINEPODS_PAGE` opened:
+/// `collections` (on an episode) or `rename-collection` (on a collection).
+fn dev_dialog(route: &Route, window: &mut Window, cx: &mut App) {
+    let Ok(dialog) = std::env::var("PINEPODS_DEV_DIALOG") else {
+        return;
+    };
+    match (dialog.as_str(), route) {
+        ("collections", Route::Episode(episode)) => {
+            crate::ui::collections::pick(episode.key(), None, window, cx)
+        }
+        ("rename-collection", Route::Collection(collection)) => crate::ui::collections::edit(
+            Some((**collection).clone()),
+            std::rc::Rc::new(|_, _, _| {}),
+            window,
+            cx,
+        ),
+        _ => {}
+    }
+}
+
 fn dev_now_playing(window: &mut Window, cx: &mut App) {
     let api = cx.global::<crate::session::Session>().api();
     let request = crate::runtime::spawn(async move {
+        if let Some(key) = dev_episode() {
+            return api.get_episode_metadata(key).await.ok();
+        }
         let home = api.get_home_overview().await.ok()?;
         home.in_progress_episodes
             .into_iter()
@@ -358,6 +409,10 @@ impl Shell {
                 .into(),
             Route::Search => cx.new(|cx| SearchPage::new(window, cx)).into(),
             Route::Playlists => cx.new(PlaylistsPage::new).into(),
+            Route::Collections => cx.new(CollectionsPage::new).into(),
+            Route::Collection(collection) => cx
+                .new(|cx| EpisodesPage::new(Source::Collection(collection.clone()), player, cx))
+                .into(),
             Route::Playlist(playlist) => cx
                 .new(|cx| EpisodesPage::new(Source::Playlist(playlist.clone()), player, cx))
                 .into(),
@@ -414,6 +469,7 @@ impl Shell {
             .cloned()
             .unwrap_or(match self.route {
                 Route::Playlist(_) => Route::Playlists,
+                Route::Collection(_) => Route::Collections,
                 _ => Route::Podcasts,
             })
     }

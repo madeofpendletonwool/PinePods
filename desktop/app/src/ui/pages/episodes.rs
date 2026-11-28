@@ -10,7 +10,7 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use pinepods_core::api::{Episode, Playlist, Podcast};
+use pinepods_core::api::{Collection, Episode, Playlist, Podcast};
 
 use crate::i18n::{t, tf, tn};
 use crate::icons::Ph;
@@ -30,6 +30,7 @@ pub enum Source {
     Downloads,
     Podcast(Box<Podcast>),
     Playlist(Box<Playlist>),
+    Collection(Box<Collection>),
 }
 
 impl Source {
@@ -40,7 +41,7 @@ impl Source {
             Source::Saved => "nav.saved",
             Source::History => "nav.history",
             Source::Downloads => "nav.downloads",
-            Source::Podcast(_) | Source::Playlist(_) => "",
+            Source::Podcast(_) | Source::Playlist(_) | Source::Collection(_) => "",
         }
     }
 
@@ -65,6 +66,11 @@ impl Source {
                 "empty.podcast_body",
             ),
             Source::Playlist(_) => (Ph::Playlist, "empty.playlist_title", "empty.playlist_body"),
+            Source::Collection(_) => (
+                Ph::FolderSimple,
+                "collections.empty_collection_title",
+                "collections.empty_collection_body",
+            ),
         }
     }
 
@@ -75,7 +81,7 @@ impl Source {
             (Source::Queue, Change::Unqueue)
                 | (Source::Saved, Change::Unsave)
                 | (Source::Downloads, Change::DeleteDownload)
-        )
+        ) || matches!((self, change), (Source::Collection(c), Change::Unsave) if c.is_default)
     }
 }
 
@@ -135,6 +141,10 @@ impl EpisodesPage {
                     .collect(),
                 Source::Playlist(playlist) => {
                     api.get_playlist_episodes(playlist.playlist_id).await?
+                }
+                Source::Collection(collection) => {
+                    api.get_collection_episodes(collection.collection_id)
+                        .await?
                 }
                 Source::Podcast(podcast) => {
                     let mut episodes = api.get_podcast_episodes(podcast.podcastid).await?;
@@ -257,10 +267,28 @@ impl EpisodesPage {
         });
     }
 
+    fn collection_header(
+        &self,
+        collection: &Collection,
+        count: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let page = cx.entity().downgrade();
+        let renamed: crate::ui::collections::OnEdited = Rc::new(move |collection, _, cx| {
+            page.update(cx, |page, cx| {
+                page.source = Source::Collection(Box::new(collection));
+                cx.notify();
+            })
+            .ok();
+        });
+        super::collections::collection_header(collection, count, renamed, cx)
+    }
+
     fn header(&self, count: Option<usize>, cx: &mut Context<Self>) -> AnyElement {
         match &self.source {
             Source::Podcast(podcast) => podcast_header(podcast, count, cx),
             Source::Playlist(playlist) => playlist_header(playlist, count, cx),
+            Source::Collection(collection) => self.collection_header(collection, count, cx),
             source => page_header(t(cx, source.title_key()), cx)
                 .when_some(count.filter(|c| *c > 0), |row, count| {
                     row.child(

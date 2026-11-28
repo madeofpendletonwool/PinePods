@@ -16,6 +16,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const HISTORY_LIMIT: usize = 200;
 const PLAYLIST_LIMIT: usize = 200;
 const COLLECTION_LIMIT: usize = 500;
+/// What the web app gives a collection made without picking an icon.
+const DEFAULT_COLLECTION_ICON: &str = "ph-bookmark-simple";
 /// The server runs yt-dlp for each search, so keep it to a screenful.
 const YOUTUBE_RESULTS: usize = 10;
 
@@ -521,6 +523,37 @@ impl PinepodsApi for HttpApi {
         };
         let path = format!("/api/data/collections/{collection_id}/remove_episode");
         self.call(Method::POST, &path, Some(&body)).await
+    }
+
+    async fn create_collection(&self, name: &str, description: Option<&str>) -> ApiResult<i64> {
+        let body = CreateCollectionRequest {
+            user_id: self.user_id,
+            name,
+            description,
+            icon: DEFAULT_COLLECTION_ICON,
+        };
+        let r: CreatedCollection = self.post("/api/data/collections/create", &body).await?;
+        Ok(r.collection_id)
+    }
+
+    async fn update_collection(
+        &self,
+        collection_id: i64,
+        name: &str,
+        description: Option<&str>,
+    ) -> ApiResult<()> {
+        // The server keeps a field it isn't sent, so a cleared description goes as "".
+        let body = UpdateCollectionRequest {
+            name,
+            description: description.unwrap_or_default(),
+        };
+        let path = format!("/api/data/collections/{collection_id}");
+        self.call(Method::PATCH, &path, Some(&body)).await
+    }
+
+    async fn delete_collection(&self, collection_id: i64) -> ApiResult<()> {
+        let path = format!("/api/data/collections/{collection_id}");
+        self.call::<()>(Method::DELETE, &path, None).await
     }
 
     async fn get_podcasting2(&self, episode_id: i64) -> ApiResult<Podcasting2> {

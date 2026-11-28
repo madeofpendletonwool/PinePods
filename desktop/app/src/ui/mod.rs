@@ -1,6 +1,7 @@
 //! The windows' views.
 
 pub mod actions;
+pub mod collections;
 pub mod episode_row;
 pub mod login;
 pub mod now_playing;

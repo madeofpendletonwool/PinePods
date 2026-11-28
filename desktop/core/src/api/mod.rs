@@ -7,6 +7,8 @@ mod de;
 pub mod error;
 pub mod http;
 pub mod models;
+#[cfg(test)]
+mod tests;
 
 use std::sync::Arc;
 
@@ -104,6 +106,17 @@ pub trait PinepodsApi: Send + Sync {
         collection_id: i64,
         episode: EpisodeKey,
     ) -> ApiResult<()>;
+    /// Makes an empty collection; returns its id. Names are unique per account.
+    async fn create_collection(&self, name: &str, description: Option<&str>) -> ApiResult<i64>;
+    /// Renames a collection and replaces its description. The default one can't be
+    /// changed.
+    async fn update_collection(
+        &self,
+        collection_id: i64,
+        name: &str,
+        description: Option<&str>,
+    ) -> ApiResult<()>;
+    async fn delete_collection(&self, collection_id: i64) -> ApiResult<()>;
 
     // Chapters and transcripts
     async fn get_podcasting2(&self, episode_id: i64) -> ApiResult<Podcasting2>;
