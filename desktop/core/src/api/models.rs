@@ -196,6 +196,17 @@ pub struct HomeOverview {
     pub downloaded_count: i64,
     #[serde(default, deserialize_with = "null_default")]
     pub queue_count: i64,
+    /// The last seven days' listening; zero from servers that don't send it.
+    #[serde(default, deserialize_with = "null_default")]
+    pub weekly_stats: WeeklyStats,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WeeklyStats {
+    #[serde(default, deserialize_with = "null_default")]
+    pub seconds_listened: i64,
+    #[serde(default, deserialize_with = "null_default")]
+    pub episodes_completed: i64,
 }
 
 /// A playlist. Its episodes are a query the server runs (unplayed episodes under an

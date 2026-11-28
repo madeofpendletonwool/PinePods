@@ -93,6 +93,19 @@ pub fn wash(url: &str, cx: &mut App) -> Option<Hsla> {
     Some(Hsla::from(rgb(art)).opacity(alpha))
 }
 
+/// White or near-black, whichever reads better on `fill`.
+pub fn text_on(fill: Hsla) -> Hsla {
+    let c = fill.to_rgb();
+    let channel = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let hex = (channel(c.r) << 16) | (channel(c.g) << 8) | channel(c.b);
+    let dark = 0x111111;
+    if contrast(0xFFFFFF, hex) >= contrast(dark, hex) {
+        gpui_kit::white()
+    } else {
+        rgb(dark).into()
+    }
+}
+
 /// `a` moved `amount` (0–1) of the way to `b`.
 pub fn mix(a: u32, b: u32, amount: f32) -> u32 {
     let channel = |shift: u32| {

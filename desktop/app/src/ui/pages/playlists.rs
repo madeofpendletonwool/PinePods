@@ -56,7 +56,7 @@ pub fn playlist_icon(playlist: &Playlist) -> Icon {
     }
 }
 
-fn card(playlist: &Playlist, cx: &App) -> AnyElement {
+pub fn card(playlist: &Playlist, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let accent = crate::theme::accent(cx);
     let target = playlist.clone();
