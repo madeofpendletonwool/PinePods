@@ -70,6 +70,7 @@ phosphor! {
     HourglassMedium => "hourglass-medium",
     House => "house",
     Info => "info",
+    Laptop => "laptop",
     Link => "link",
     List => "list",
     LockSimple => "lock-simple",

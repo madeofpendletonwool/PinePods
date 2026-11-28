@@ -89,7 +89,7 @@ impl DownloadsPage {
         let snapshot = entity.read(cx).snapshot().clone();
         if snapshot.done.is_empty() && snapshot.active.is_empty() {
             return empty(
-                Ph::HardDrive,
+                Ph::Laptop,
                 t(cx, "downloads.empty_title"),
                 t(cx, "downloads.empty_body"),
                 cx,
@@ -105,7 +105,7 @@ impl DownloadsPage {
             .pb_3()
             .text_sm()
             .text_color(muted)
-            .child(Icon::new(Ph::HardDrive).small())
+            .child(Icon::new(Ph::Laptop).small())
             .child(tf(
                 cx,
                 "downloads.space_used",

@@ -263,16 +263,20 @@ pub fn row_indicator(episode: &Episode, cx: &App) -> Option<AnyElement> {
         LocalState::None => None,
         LocalState::Done => {
             let tip = t(cx, "downloads.on_computer");
+            let accent = crate::theme::accent(cx);
+            // The size of the progress ring it replaces.
             Some(
                 div()
                     .id(("local-done", id))
                     .flex_shrink_0()
+                    .size(px(26.))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(accent.opacity(0.16))
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                    .child(
-                        Icon::new(Fill(Ph::ArrowCircleDown))
-                            .small()
-                            .text_color(crate::theme::accent(cx)),
-                    )
+                    .child(Icon::new(Fill(Ph::Laptop)).size(px(16.)).text_color(accent))
                     .into_any_element(),
             )
         }
@@ -326,7 +330,7 @@ pub fn menu_item(episode: &Episode, cx: &App) -> (SharedString, Ph, MenuAction) 
             let episode = episode.clone();
             (
                 t(cx, "downloads.download"),
-                Ph::HardDrive,
+                Ph::DownloadSimple,
                 Rc::new(move |window, cx| download(episode.clone(), window, cx)),
             )
         }
