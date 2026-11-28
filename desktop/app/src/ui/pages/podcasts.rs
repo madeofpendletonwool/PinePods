@@ -5,7 +5,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use pinepods_core::api::Podcast;
 
-use crate::i18n::{t, tf};
+use crate::i18n::{t, tn};
 use crate::icons::Ph;
 use crate::runtime;
 use crate::session::Session;
@@ -72,7 +72,7 @@ impl Render for PodcastsPage {
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child(tf(cx, "podcasts.count", &[("count", &count)])),
+                    .child(tn(cx, "podcasts.count", count as i64)),
             )
             .child(div().flex_1())
             .child(

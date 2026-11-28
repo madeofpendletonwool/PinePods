@@ -13,6 +13,7 @@ will replace the Tauri app in `web/src-tauri` once it covers what that app does.
 | `app/translations/` | Strings, one JSON file per language, in the web app's format. |
 | `app/assets/` | IBM Plex Sans, Phosphor icons (SVG), the logo and placeholders. Built into the binary. |
 | `scripts/seed_translations.py` | Fills desktop strings from the web app's translations where the English text matches. |
+| `scripts/fetch_icons.sh` | Downloads Phosphor icons: those listed in `src/icons.rs` (regular and filled) and the web app's playlist icons. |
 
 ## Run it
 
@@ -30,6 +31,15 @@ To sign in without the login screen, and without saving anything, set:
 PINEPODS_SERVER=https://pods.example.com PINEPODS_API_KEY=... cargo run -p pinepods-desktop
 ```
 
+Two more variables help when checking a screen:
+
+- `PINEPODS_PAGE` opens on a page instead of Home: `search`, `feed`, `podcasts`,
+  `playlists`, `queue`, `saved`, `history`, `downloads`, `settings`. `episode`,
+  `podcast` and `playlist` open the first one there is; `now-playing` starts the first
+  unfinished episode muted, pauses it and opens Now Playing.
+- `PINEPODS_SEARCH=itunes:some words` searches on opening Search. Scopes: `library`,
+  `podcastindex`, `itunes`, `youtube`.
+
 ## How it fits together
 
 - **Async.** The core runs on Tokio; GPUI has its own executors. `runtime::spawn`
@@ -41,6 +51,9 @@ PINEPODS_SERVER=https://pods.example.com PINEPODS_API_KEY=... cargo run -p pinep
 - **Themes.** The web app's themes (`core/src/theme`) are mapped onto gpui-kit's
   theme in `app/src/theme.rs`. The account's theme comes from the server and
   changes made here are saved back to it.
+- **Navigation.** `ui::shell::go(Route::…, window, cx)` opens a page from anywhere;
+  the back button and ⌘[ walk back. Now Playing slides over the window
+  (⌘⇧P, Esc closes it).
 - **Icons.** `icons::Ph` names Phosphor icons. gpui-kit's own Lucide icons inside
   components are redrawn as their Phosphor twins by an icon resolver.
 - **Translations.** `t(cx, "nav.home")`, `tf(cx, "common.episode_count", &[("count", &n)])`.
@@ -54,6 +67,5 @@ PINEPODS_SERVER=https://pods.example.com PINEPODS_API_KEY=... cargo run -p pinep
 
 ## Not yet
 
-Video (YouTube episodes play as audio only), discovery and adding podcasts,
-playlists, offline downloads to this computer, a tray icon, Windows media
-controls (SMTC), packaging and updates.
+Video (YouTube episodes play as audio only), collections, offline downloads to
+this computer, a tray icon, Windows media controls (SMTC), packaging and updates.

@@ -15,13 +15,25 @@ gpui_kit::actions!(
     player,
     [TogglePlay, SkipForward, SkipBack, VolumeUp, VolumeDown]
 );
-gpui_kit::actions!(app, [GoBack, Quit, FocusSearch]);
+gpui_kit::actions!(
+    app,
+    [GoBack, Quit, FocusSearch, ToggleNowPlaying, CloseNowPlaying]
+);
 
 pub fn play(episode: Episode, cx: &mut App) {
     let Some(session) = cx.try_global::<Session>() else {
         return;
     };
     if let Err(e) = session.playback().play_episode(episode) {
+        tracing::warn!("couldn't start playback: {e}");
+    }
+}
+
+pub fn play_from_playlist(episode: Episode, playlist: i64, cx: &mut App) {
+    let Some(session) = cx.try_global::<Session>() else {
+        return;
+    };
+    if let Err(e) = session.playback().play_from_playlist(episode, playlist) {
         tracing::warn!("couldn't start playback: {e}");
     }
 }
@@ -61,10 +73,12 @@ pub fn set_speed(speed: f32, cx: &mut App) {
 }
 
 /// An episode change that may fail.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Change {
     Queue,
     Unqueue,
+    /// To the front of the queue.
+    QueueTop,
     Save,
     Unsave,
     Download,
@@ -78,6 +92,7 @@ impl Change {
         match self {
             Change::Queue => "episode.queued",
             Change::Unqueue => "episode.unqueued",
+            Change::QueueTop => "episode.moved_to_top",
             Change::Save => "episode.saved",
             Change::Unsave => "episode.unsaved",
             Change::Download => "episode.download_started",
@@ -105,6 +120,7 @@ pub fn apply(
         let result: ApiResult<()> = match change {
             Change::Queue => api.queue_episode(episode, None).await,
             Change::Unqueue => api.remove_from_queue(episode).await,
+            Change::QueueTop => api.queue_bump(episode).await,
             Change::Save => api.save_episode(episode).await,
             Change::Unsave => api.unsave_episode(episode).await,
             Change::Download => api.download_episode(episode).await,

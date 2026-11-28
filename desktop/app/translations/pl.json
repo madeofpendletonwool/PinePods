@@ -2,5 +2,8 @@
   "login": {
     "password": "Hasło",
     "username": "Użytkownik"
+  },
+  "now_playing": {
+    "close": "Close"
   }
 }

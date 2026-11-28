@@ -1,0 +1,406 @@
+//! One episode: cover, title, actions, chapters and the show notes.
+
+use std::time::Duration;
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::text::TextView;
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use pinepods_core::api::{Chapter, Episode};
+
+use crate::i18n::t;
+use crate::icons::{Fill, Ph};
+use crate::runtime;
+use crate::session::Session;
+use crate::ui::actions::{self, Change};
+use crate::ui::player::Player;
+use crate::ui::shell;
+use crate::ui::{clock, cover, episode_row};
+
+pub struct EpisodePage {
+    episode: Episode,
+    chapters: Vec<Chapter>,
+    player: Entity<Player>,
+    _tasks: Vec<Task<()>>,
+    _observe: Subscription,
+}
+
+impl EpisodePage {
+    pub fn new(episode: Episode, player: Entity<Player>, cx: &mut Context<Self>) -> Self {
+        let _observe = cx.observe(&player, |_, _, cx| cx.notify());
+        let api = cx.global::<Session>().api();
+        let key = episode.key();
+        // List rows can be missing the show notes or flags; the metadata call has all.
+        let metadata = {
+            let api = api.clone();
+            runtime::spawn(async move { api.get_episode_metadata(key).await })
+        };
+        let extras = runtime::spawn(async move {
+            if key.is_youtube {
+                return Ok(Default::default());
+            }
+            api.get_podcasting2(key.episode_id).await
+        });
+        let load_metadata = cx.spawn(async move |this, cx| {
+            if let Ok(Ok(full)) = metadata.await {
+                this.update(cx, |page, cx| {
+                    let artwork = std::mem::take(&mut page.episode.episode_artwork);
+                    let podcast_name = page.episode.podcast_name.take();
+                    page.episode = full;
+                    if page.episode.episode_artwork.is_empty() {
+                        page.episode.episode_artwork = artwork;
+                    }
+                    if page.episode.podcast_name.is_none() {
+                        page.episode.podcast_name = podcast_name;
+                    }
+                    cx.notify();
+                })
+                .ok();
+            }
+        });
+        let load_extras = cx.spawn(async move |this, cx| {
+            if let Ok(Ok(extras)) = extras.await {
+                this.update(cx, |page, cx| {
+                    page.chapters = extras.chapters.into_iter().filter(|c| c.toc).collect();
+                    cx.notify();
+                })
+                .ok();
+            }
+        });
+        Self {
+            episode,
+            chapters: Vec::new(),
+            player,
+            _tasks: vec![load_metadata, load_extras],
+            _observe,
+        }
+    }
+
+    fn changed(&mut self, change: Change, cx: &mut Context<Self>) {
+        episode_row::apply_change(&mut self.episode, change);
+        cx.notify();
+    }
+
+    fn action_button(
+        &self,
+        id: &'static str,
+        icon: impl Into<Icon>,
+        label: &str,
+        change: Change,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let key = self.episode.key();
+        let page = cx.entity().downgrade();
+        Button::new(id)
+            .icon(icon)
+            .label(t(cx, label))
+            .outline()
+            .on_click(move |_, window, cx| {
+                let page = page.clone();
+                actions::apply(change, key, window, cx, move |ok, _, cx| {
+                    if ok {
+                        page.update(cx, |page, cx| page.changed(change, cx)).ok();
+                    }
+                });
+            })
+    }
+
+    fn chapters(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let player = self.player.read(cx);
+        let is_current = player.current_id() == Some(self.episode.episode_id);
+        let position = player.state().current_position.as_secs_f64();
+        let playing_index = is_current
+            .then(|| self.chapters.iter().rposition(|c| c.start <= position))
+            .flatten();
+        let accent = crate::theme::accent(cx);
+        let theme = cx.theme();
+        v_flex()
+            .gap_1()
+            .child(section_title(t(cx, "episode.chapters"), cx))
+            .children(self.chapters.iter().enumerate().map(|(i, chapter)| {
+                let active = playing_index == Some(i);
+                let start = Duration::from_secs_f64(chapter.start.max(0.0));
+                let episode = self.episode.clone();
+                h_flex()
+                    .id(("chapter", i))
+                    .gap_4()
+                    .px_3()
+                    .py_2()
+                    .rounded(theme.radius)
+                    .cursor_pointer()
+                    .when(active, |row| row.bg(theme.list_active))
+                    .hover(|row| row.bg(theme.list_hover))
+                    .on_click(move |_, _, cx| {
+                        let Some(session) = cx.try_global::<Session>() else {
+                            return;
+                        };
+                        if is_current {
+                            let _ = session.playback().seek(start);
+                        } else {
+                            let _ = session.playback().play_episode_from(episode.clone(), start);
+                        }
+                    })
+                    .child(
+                        div()
+                            .w(px(64.))
+                            .text_sm()
+                            .text_color(if active {
+                                accent
+                            } else {
+                                theme.muted_foreground
+                            })
+                            .child(clock(start.as_secs())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .child(chapter.title.clone()),
+                    )
+            }))
+    }
+}
+
+fn section_title(title: SharedString, cx: &App) -> Div {
+    div()
+        .pt_8()
+        .pb_2()
+        .text_lg()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(cx.theme().foreground)
+        .child(title)
+}
+
+impl Render for EpisodePage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let episode = self.episode.clone();
+        let player = self.player.read(cx);
+        let current = player.current_id() == Some(episode.episode_id);
+        let playing = current && player.is_playing();
+        let theme = cx.theme().clone();
+        let muted = theme.muted_foreground;
+        let accent = crate::theme::accent(cx);
+
+        let mut meta: Vec<SharedString> = Vec::new();
+        if !episode.episode_pub_date.is_empty() {
+            meta.push(crate::ui::date(&episode.episode_pub_date).into());
+        }
+        if let Some(length) = crate::ui::length(episode.episode_duration, cx) {
+            meta.push(length);
+        }
+        let listened = episode.listen_duration.unwrap_or(0).max(0);
+        let progress = (!episode.completed && listened > 0 && episode.episode_duration > 0)
+            .then(|| (listened as f32 / episode.episode_duration as f32).clamp(0.0, 1.0));
+
+        let play_episode = episode.clone();
+        let play = Button::new("play")
+            .icon(if playing {
+                Fill(Ph::Pause)
+            } else {
+                Fill(Ph::Play)
+            })
+            .label(t(
+                cx,
+                if playing {
+                    "player.pause"
+                } else if progress.is_some() {
+                    "episode.resume"
+                } else {
+                    "player.play"
+                },
+            ))
+            .primary()
+            .rounded_full()
+            .on_click(move |_, _, cx| {
+                if current {
+                    actions::toggle_play(cx);
+                } else {
+                    actions::play(play_episode.clone(), cx);
+                }
+            });
+
+        let buttons = h_flex()
+            .flex_wrap()
+            .gap_2()
+            .pt_4()
+            .child(play)
+            .child(if episode.queued {
+                self.action_button(
+                    "queue",
+                    Fill(Ph::Queue),
+                    "episode.remove_from_queue",
+                    Change::Unqueue,
+                    cx,
+                )
+            } else {
+                self.action_button(
+                    "queue",
+                    Ph::Queue,
+                    "episode.add_to_queue",
+                    Change::Queue,
+                    cx,
+                )
+            })
+            .child(if episode.saved {
+                self.action_button(
+                    "save",
+                    Fill(Ph::BookmarkSimple),
+                    "episode.unsave",
+                    Change::Unsave,
+                    cx,
+                )
+            } else {
+                self.action_button("save", Ph::BookmarkSimple, "episode.save", Change::Save, cx)
+            })
+            .child(if episode.downloaded {
+                self.action_button(
+                    "download",
+                    Ph::Trash,
+                    "episode.delete_download",
+                    Change::DeleteDownload,
+                    cx,
+                )
+            } else {
+                self.action_button(
+                    "download",
+                    Ph::DownloadSimple,
+                    "episode.download",
+                    Change::Download,
+                    cx,
+                )
+            })
+            .child(if episode.completed {
+                self.action_button(
+                    "played",
+                    Ph::ArrowCounterClockwise,
+                    "episode.mark_unplayed",
+                    Change::MarkUnplayed,
+                    cx,
+                )
+            } else {
+                self.action_button(
+                    "played",
+                    Ph::CheckCircle,
+                    "episode.mark_played",
+                    Change::MarkPlayed,
+                    cx,
+                )
+            });
+
+        let podcast_id = episode.podcast_id;
+        let hero = h_flex()
+            .w_full()
+            .items_start()
+            .gap_6()
+            .child(cover(
+                ("episode-hero", episode.episode_id as u64),
+                &episode.episode_artwork,
+                px(200.),
+                cx,
+            ))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .when_some(episode.podcast_name.clone(), |col, name| {
+                        col.child(
+                            div()
+                                .id("podcast-link")
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(accent)
+                                .when_some(podcast_id, |link, id| {
+                                    link.cursor_pointer().hover(|l| l.underline()).on_click(
+                                        move |_, window, cx| shell::go_to_podcast(id, window, cx),
+                                    )
+                                })
+                                .child(name),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_3xl()
+                            .font_weight(FontWeight::BOLD)
+                            .line_clamp(3)
+                            .child(episode.episode_title.clone()),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .text_sm()
+                            .text_color(muted)
+                            .child(meta.join("  ·  "))
+                            .when(episode.completed, |row| {
+                                row.child(
+                                    Icon::new(Fill(Ph::CheckCircle)).small().text_color(accent),
+                                )
+                                .child(t(cx, "episode.played"))
+                            }),
+                    )
+                    .when_some(progress, |col, fraction| {
+                        col.child(
+                            h_flex()
+                                .gap_3()
+                                .pt_2()
+                                .child(
+                                    div()
+                                        .h(px(4.))
+                                        .w(px(220.))
+                                        .rounded_full()
+                                        .bg(theme.muted)
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .rounded_full()
+                                                .bg(accent)
+                                                .w(relative(fraction)),
+                                        ),
+                                )
+                                .when_some(
+                                    crate::ui::length(episode.episode_duration - listened, cx),
+                                    |row, left| {
+                                        row.child(div().text_xs().text_color(muted).child(
+                                            crate::i18n::tf(
+                                                cx,
+                                                "home.time_left",
+                                                &[("time", &left)],
+                                            ),
+                                        ))
+                                    },
+                                ),
+                        )
+                    })
+                    .child(buttons),
+            );
+
+        let notes = episode.episode_description.trim().to_string();
+        div()
+            .id("episode-page")
+            .size_full()
+            .overflow_y_scroll()
+            .px_8()
+            .pt_6()
+            .pb_8()
+            .child(div().max_w(px(960.)).child(hero))
+            .when(!self.chapters.is_empty(), |page| {
+                page.child(div().max_w(px(960.)).child(self.chapters(cx)))
+            })
+            .when(!notes.is_empty(), |page| {
+                page.child(
+                    v_flex()
+                        .max_w(px(760.))
+                        .child(section_title(t(cx, "episode.show_notes"), cx))
+                        .child(
+                            TextView::html(("notes", episode.episode_id as u64), notes)
+                                .selectable(true)
+                                .text_color(cx.theme().foreground),
+                        ),
+                )
+            })
+    }
+}

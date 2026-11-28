@@ -1,9 +1,11 @@
 {
   "common": {
     "back": "Tilbage",
+    "cancel": "Annuller",
     "refresh": "Opdater"
   },
   "episode": {
+    "chapters": "Kapitler",
     "saved": "Gemte"
   },
   "login": {
@@ -17,5 +19,9 @@
     "podcasts": "Podcasts",
     "saved": "Gemte",
     "settings": "Indstillinger"
+  },
+  "now_playing": {
+    "close": "Luk",
+    "title": "Afspilles nu"
   }
 }

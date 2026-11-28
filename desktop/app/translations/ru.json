@@ -1,5 +1,6 @@
 {
   "episode": {
+    "chapters": "Главы",
     "saved": "Сохранённое"
   },
   "login": {
@@ -13,5 +14,8 @@
     "podcasts": "Подкасты",
     "saved": "Сохранённое",
     "settings": "Настройки"
+  },
+  "now_playing": {
+    "close": "Close"
   }
 }

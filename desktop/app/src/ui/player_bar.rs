@@ -125,7 +125,12 @@ impl Render for PlayerBar {
         };
 
         let now_playing = h_flex()
+            .id("now-playing")
             .w(px(300.))
+            .cursor_pointer()
+            .on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(actions::ToggleNowPlaying), cx)
+            })
             .flex_shrink_0()
             .gap_3()
             .child(cover("player-art", &episode.episode_artwork, px(56.), cx))
@@ -264,6 +269,16 @@ impl Render for PlayerBar {
                 div()
                     .w(px(96.))
                     .child(Slider::new(&self.volume).accessibility_label(t(cx, "player.volume"))),
+            )
+            .child(
+                Button::new("expand")
+                    .icon(Ph::CaretUp)
+                    .ghost()
+                    .small()
+                    .tooltip(t(cx, "now_playing.open"))
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(actions::ToggleNowPlaying), cx)
+                    }),
             );
 
         h_flex()

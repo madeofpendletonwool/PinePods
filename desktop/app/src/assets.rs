@@ -39,3 +39,8 @@ pub fn fonts() -> Vec<Cow<'static, [u8]>> {
         .filter_map(|p| Embedded::get(&p).map(|f| f.data))
         .collect()
 }
+
+/// Whether the app bundles a file at `path`.
+pub fn exists(path: &str) -> bool {
+    Embedded::get(path).is_some()
+}

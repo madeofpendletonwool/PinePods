@@ -11,6 +11,11 @@ macro_rules! phosphor {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub enum Ph { $($name),* }
 
+        impl Ph {
+            #[cfg(test)]
+            const ALL: &[Ph] = &[$(Ph::$name),*];
+        }
+
         impl IconNamed for Ph {
             fn path(self) -> SharedString {
                 match self { $(Ph::$name => concat!("icons/ph/", $file, ".svg")),* }.into()
@@ -24,6 +29,7 @@ phosphor! {
     ArrowClockwise => "arrow-clockwise",
     ArrowCounterClockwise => "arrow-counter-clockwise",
     ArrowLeft => "arrow-left",
+    ArrowLineUp => "arrow-line-up",
     ArrowRight => "arrow-right",
     ArrowSquareOut => "arrow-square-out",
     ArrowsClockwise => "arrows-clockwise",
@@ -42,6 +48,7 @@ phosphor! {
     ClockCounterClockwise => "clock-counter-clockwise",
     CloudArrowDown => "cloud-arrow-down",
     Compass => "compass",
+    DotsSixVertical => "dots-six-vertical",
     DotsThree => "dots-three",
     DownloadSimple => "download-simple",
     Gauge => "gauge",
@@ -226,9 +233,13 @@ mod tests {
                 "{path}"
             );
         }
-        for icon in [Ph::House, Ph::Play, Ph::Tray, Ph::Gear, Ph::Queue] {
-            assert!(std::path::Path::new(&format!("{root}{}", icon.path())).exists());
-            assert!(std::path::Path::new(&format!("{root}{}", Fill(icon).path())).exists());
+        for &icon in Ph::ALL {
+            for path in [icon.path(), Fill(icon).path()] {
+                assert!(
+                    std::path::Path::new(&format!("{root}{path}")).exists(),
+                    "{path}"
+                );
+            }
         }
     }
 }

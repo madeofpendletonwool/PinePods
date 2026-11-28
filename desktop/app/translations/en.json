@@ -1,7 +1,9 @@
 {
   "common": {
     "back": "Back",
+    "cancel": "Cancel",
     "episode_count": "{count} episodes",
+    "episode_count_one": "1 episode",
     "load_failed": "Couldn't load this page",
     "loading": "Loading…",
     "refresh": "Refresh",
@@ -14,9 +16,13 @@
     "feed_title": "Nothing new",
     "history_body": "Episodes you play show up here.",
     "history_title": "No history yet",
+    "playlist_body": "Episodes that fit this playlist's rules show up here.",
+    "playlist_title": "Nothing matches yet",
+    "playlists_body": "Create playlists in the web app and they'll show up here.",
+    "playlists_title": "No playlists",
     "podcast_body": "This podcast hasn't published any episodes yet.",
     "podcast_title": "No episodes",
-    "podcasts_body": "Add podcasts from the web app and they'll show up here.",
+    "podcasts_body": "Search for podcasts to subscribe to, and they'll show up here.",
     "podcasts_title": "No podcasts yet",
     "queue_body": "Add episodes to your queue and they'll play one after another.",
     "queue_title": "Your queue is empty",
@@ -25,6 +31,7 @@
   },
   "episode": {
     "add_to_queue": "Add to queue",
+    "chapters": "Chapters",
     "delete_download": "Delete download",
     "download": "Download",
     "download_deleted": "Download deleted",
@@ -33,10 +40,15 @@
     "mark_unplayed": "Mark as unplayed",
     "marked_played": "Marked as played",
     "marked_unplayed": "Marked as unplayed",
+    "move_to_top": "Move to top of queue",
+    "moved_to_top": "Moved to the top of the queue",
+    "played": "Played",
     "queued": "Added to queue",
     "remove_from_queue": "Remove from queue",
+    "resume": "Resume",
     "save": "Save",
     "saved": "Saved",
+    "show_notes": "Show notes",
     "unqueued": "Removed from queue",
     "unsave": "Remove from saved",
     "unsaved": "Removed from saved"
@@ -64,16 +76,24 @@
     "verify": "Verify"
   },
   "nav": {
+    "app": "App",
     "downloads": "Downloads",
     "feed": "Feed",
     "history": "History",
     "home": "Home",
     "library": "Library",
-    "app": "App",
+    "playlists": "Playlists",
     "podcasts": "Podcasts",
     "queue": "Queue",
     "saved": "Saved",
+    "search": "Search",
     "settings": "Settings"
+  },
+  "now_playing": {
+    "close": "Close",
+    "no_notes": "This episode has no show notes.",
+    "open": "Open Now Playing",
+    "title": "Now playing"
   },
   "player": {
     "pause": "Pause",
@@ -84,9 +104,40 @@
     "speed": "Playback speed",
     "volume": "Volume"
   },
+  "podcast": {
+    "unsubscribe": "Unsubscribe",
+    "unsubscribe_body": "{name} will be removed from your library.",
+    "unsubscribe_title": "Unsubscribe?",
+    "unsubscribed": "Unsubscribed from {name}",
+    "website": "Website"
+  },
   "podcasts": {
     "count": "{count} podcasts",
+    "count_one": "1 podcast",
     "filter": "Filter podcasts"
+  },
+  "queue": {
+    "clear": "Clear queue",
+    "clear_body": "Every episode will be removed from the queue. The episodes themselves stay in your library.",
+    "clear_title": "Clear your queue?"
+  },
+  "search": {
+    "channel_added": "Channel added. Its videos will appear shortly.",
+    "directory_hint_body": "Search the directory, then subscribe to what you like.",
+    "directory_hint_title": "Find new podcasts",
+    "itunes": "iTunes",
+    "library": "Your library",
+    "library_hint_body": "Find episodes from the podcasts you follow by title or description.",
+    "library_hint_title": "Search your library",
+    "no_results_body": "Try different words, or another source.",
+    "no_results_title": "No results",
+    "placeholder": "Search episodes or find new podcasts",
+    "podcast_index": "Podcast Index",
+    "search": "Search",
+    "subscribe": "Subscribe",
+    "subscribed": "Subscribed",
+    "subscribed_to": "Subscribed to {name}",
+    "youtube": "YouTube"
   },
   "settings": {
     "about": "About",

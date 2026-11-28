@@ -1,5 +1,9 @@
 {
+  "common": {
+    "cancel": "Cancelar"
+  },
   "episode": {
+    "chapters": "Capítulos",
     "saved": "Guardado"
   },
   "login": {
@@ -13,5 +17,9 @@
     "podcasts": "Podcasts",
     "saved": "Guardado",
     "settings": "Configuración"
+  },
+  "now_playing": {
+    "close": "Close",
+    "title": "Reproduciendo"
   }
 }

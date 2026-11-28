@@ -3,6 +3,7 @@
 pub mod actions;
 pub mod episode_row;
 pub mod login;
+pub mod now_playing;
 pub mod pages;
 pub mod player;
 pub mod player_bar;
@@ -13,6 +14,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::v_flex;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::t;
@@ -205,6 +207,48 @@ pub fn empty(
                 .text_color(cx.theme().muted_foreground)
                 .child(body),
         )
+        .into_any_element()
+}
+
+/// A row of choices, one selected, like tabs: on a muted track, the selected one raised.
+pub fn segmented(
+    id: impl Into<ElementId>,
+    labels: Vec<SharedString>,
+    selected: usize,
+    on_select: impl Fn(&usize, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let on_select = std::rc::Rc::new(on_select);
+    h_flex()
+        .id(id.into())
+        .p_1()
+        .gap_1()
+        .rounded(theme.radius_lg)
+        .bg(theme.muted)
+        .children(labels.into_iter().enumerate().map(|(i, label)| {
+            let active = i == selected;
+            let on_select = on_select.clone();
+            div()
+                .id(i)
+                .px_3()
+                .py_1()
+                .rounded(theme.radius)
+                .text_sm()
+                .cursor_pointer()
+                .when(active, |d| {
+                    d.bg(theme.background)
+                        .shadow_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.foreground)
+                })
+                .when(!active, |d| {
+                    d.text_color(theme.muted_foreground)
+                        .hover(|d| d.text_color(theme.foreground))
+                })
+                .on_click(move |_, window, cx| on_select(&i, window, cx))
+                .child(label)
+        }))
         .into_any_element()
 }
 

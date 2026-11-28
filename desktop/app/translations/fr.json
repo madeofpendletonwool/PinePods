@@ -1,8 +1,10 @@
 {
   "common": {
-    "back": "Retour"
+    "back": "Retour",
+    "cancel": "Annuler"
   },
   "episode": {
+    "chapters": "Chapitres",
     "saved": "Enregistrés"
   },
   "login": {
@@ -15,9 +17,23 @@
     "feed": "Flux",
     "history": "Historique",
     "home": "Accueil",
+    "playlists": "Listes de lecture",
     "podcasts": "Podcasts",
     "saved": "Enregistrés",
+    "search": "Rechercher",
     "settings": "Paramètres"
+  },
+  "now_playing": {
+    "close": "Close",
+    "title": "Lecture en cours"
+  },
+  "podcast": {
+    "unsubscribe": "Se désabonner"
+  },
+  "search": {
+    "podcast_index": "Podcast Index",
+    "search": "Rechercher",
+    "youtube": "YouTube"
   },
   "settings": {
     "appearance": "Thème"

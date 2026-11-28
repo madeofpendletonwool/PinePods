@@ -150,9 +150,9 @@ pub fn apply(name: &str, tokens: &Tokens, cx: &mut App) {
         k.tab_foreground = c(t.text_secondary);
         k.tab_active_foreground = c(t.text);
 
-        k.progress_bar = c(t.prog_bar);
-        k.slider_bar = c(t.prog_bar);
-        k.slider_thumb = c(t.prog_bar);
+        k.progress_bar = c(accent_of(&t));
+        k.slider_bar = c(accent_of(&t));
+        k.slider_thumb = c(accent_of(&t));
         k.switch = mix(t.container, t.text, 0.25);
         k.skeleton = wash(t.container, 0.08);
         k.scrollbar = gpui_kit::transparent_black();
@@ -186,14 +186,26 @@ pub fn apply_named(name: &str, cx: &mut App) {
     apply(tokens.name, tokens, cx);
 }
 
-/// The theme's accent: progress bars, the current episode, highlights.
+/// The theme's accent: progress bars, the current episode, highlights, links.
 pub fn accent(cx: &App) -> Hsla {
-    c(cx.global::<ActiveTheme>().tokens.prog_bar)
+    c(accent_of(&cx.global::<ActiveTheme>().tokens))
+}
+
+/// The progress-bar colour, or the hover colour where that one barely shows against
+/// the background (Nordic's dark blue on slate) and the hover colour does better.
+fn accent_of(t: &Tokens) -> u32 {
+    if contrast(t.prog_bar, t.background) < 2.5
+        && contrast(t.hover, t.background) > contrast(t.prog_bar, t.background)
+    {
+        t.hover
+    } else {
+        t.prog_bar
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{contrast, primary_of};
+    use super::{accent_of, contrast, primary_of};
     use pinepods_core::theme::BUILTIN;
 
     #[test]
@@ -202,5 +214,11 @@ mod tests {
             let (fill, text) = primary_of(t);
             assert!(contrast(text, fill) >= 3.0, "{}: text on primary", t.name);
         }
+    }
+
+    #[test]
+    fn nordic_accent_is_readable() {
+        let nordic = BUILTIN.iter().find(|t| t.name == "Nordic").unwrap();
+        assert_eq!(accent_of(nordic), nordic.hover);
     }
 }

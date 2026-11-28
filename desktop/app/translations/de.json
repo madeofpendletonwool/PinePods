@@ -1,8 +1,10 @@
 {
   "common": {
-    "back": "Zurück"
+    "back": "Zurück",
+    "cancel": "Abbrechen"
   },
   "episode": {
+    "chapters": "Kapitel",
     "saved": "Gespeichert"
   },
   "login": {
@@ -15,9 +17,22 @@
     "feed": "Feed",
     "history": "Verlauf",
     "home": "Startseite",
+    "playlists": "Wiedergabelisten",
     "podcasts": "Podcasts",
     "saved": "Gespeichert",
+    "search": "Suchen",
     "settings": "Einstellungen"
+  },
+  "now_playing": {
+    "close": "Close"
+  },
+  "podcast": {
+    "unsubscribe": "Abbestellen"
+  },
+  "search": {
+    "podcast_index": "Podcast-Index",
+    "search": "Suchen",
+    "youtube": "YouTube"
   },
   "settings": {
     "appearance": "Design"

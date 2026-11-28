@@ -25,7 +25,9 @@ pub struct RootView {
 
 impl RootView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let from_env = std::env::var("PINEPODS_SERVER").ok().zip(std::env::var("PINEPODS_API_KEY").ok());
+        let from_env = std::env::var("PINEPODS_SERVER")
+            .ok()
+            .zip(std::env::var("PINEPODS_API_KEY").ok());
         let restore = runtime::spawn(async move {
             let flow = match LoginFlow::new() {
                 Ok(flow) => flow,

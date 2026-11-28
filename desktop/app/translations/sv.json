@@ -3,6 +3,7 @@
     "back": "Tillbaka"
   },
   "episode": {
+    "chapters": "Kapitel",
     "saved": "Sparat"
   },
   "login": {
@@ -15,8 +16,21 @@
     "feed": "Flöde",
     "history": "Historik",
     "home": "Hem",
+    "playlists": "Spellistor",
     "podcasts": "Poddar",
     "saved": "Sparat",
+    "search": "Sök",
     "settings": "Inställningar"
+  },
+  "now_playing": {
+    "close": "Close"
+  },
+  "podcast": {
+    "unsubscribe": "Avprenumerera"
+  },
+  "search": {
+    "podcast_index": "Podcast Index",
+    "search": "Sök",
+    "youtube": "YouTube"
   }
 }

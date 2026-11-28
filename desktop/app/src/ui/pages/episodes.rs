@@ -3,13 +3,16 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogButtonProps;
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use pinepods_core::api::{Episode, Podcast};
+use pinepods_core::api::{Episode, Playlist, Podcast};
 
-use crate::i18n::{t, tf};
+use crate::i18n::{t, tf, tn};
 use crate::icons::Ph;
 use crate::runtime;
 use crate::session::Session;
@@ -26,6 +29,7 @@ pub enum Source {
     History,
     Downloads,
     Podcast(Box<Podcast>),
+    Playlist(Box<Playlist>),
 }
 
 impl Source {
@@ -36,7 +40,7 @@ impl Source {
             Source::Saved => "nav.saved",
             Source::History => "nav.history",
             Source::Downloads => "nav.downloads",
-            Source::Podcast(_) => "",
+            Source::Podcast(_) | Source::Playlist(_) => "",
         }
     }
 
@@ -60,6 +64,7 @@ impl Source {
                 "empty.podcast_title",
                 "empty.podcast_body",
             ),
+            Source::Playlist(_) => (Ph::Playlist, "empty.playlist_title", "empty.playlist_body"),
         }
     }
 
@@ -128,6 +133,9 @@ impl EpisodesPage {
                         episode
                     })
                     .collect(),
+                Source::Playlist(playlist) => {
+                    api.get_playlist_episodes(playlist.playlist_id).await?
+                }
                 Source::Podcast(podcast) => {
                     let mut episodes = api.get_podcast_episodes(podcast.podcastid).await?;
                     for e in &mut episodes {
@@ -156,7 +164,12 @@ impl EpisodesPage {
 
     fn changed(&mut self, id: i64, change: Change, cx: &mut Context<Self>) {
         if let Loadable::Ready(episodes) = &mut self.episodes {
-            if self.source.drops(change) {
+            if matches!(self.source, Source::Queue) && change == Change::QueueTop {
+                if let Some(from) = episodes.iter().position(|e| e.episode_id == id) {
+                    let episode = episodes.remove(from);
+                    episodes.insert(0, episode);
+                }
+            } else if self.source.drops(change) {
                 episodes.retain(|e| e.episode_id != id);
             } else if let Some(episode) = episodes.iter_mut().find(|e| e.episode_id == id) {
                 episode_row::apply_change(episode, change);
@@ -165,19 +178,114 @@ impl EpisodesPage {
         }
     }
 
+    /// Moves a queued episode from `from` to `to` and saves the new order.
+    fn move_queued(&mut self, from: usize, to: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Loadable::Ready(episodes) = &mut self.episodes else {
+            return;
+        };
+        if from == to || from >= episodes.len() || to >= episodes.len() {
+            return;
+        }
+        let episode = episodes.remove(from);
+        episodes.insert(to, episode);
+        let order: Vec<_> = episodes.iter().map(|e| e.key()).collect();
+        cx.notify();
+        let api = cx.global::<Session>().api();
+        let request = runtime::spawn(async move { api.reorder_queue(&order).await });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = request
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r.map_err(|e| e.to_string()));
+            if let Err(e) = result {
+                this.update_in(cx, |page, window, cx| {
+                    window.push_notification(
+                        Notification::error(e).title(t(cx, "common.something_went_wrong")),
+                        cx,
+                    );
+                    page.reload(cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn clear_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let page = page.clone();
+            alert
+                .confirm()
+                .title(t(cx, "queue.clear_title"))
+                .description(t(cx, "queue.clear_body"))
+                .button_props(
+                    DialogButtonProps::default()
+                        .ok_text(t(cx, "queue.clear"))
+                        .ok_variant(ButtonVariant::Danger)
+                        .cancel_text(t(cx, "common.cancel")),
+                )
+                .on_ok(move |_, window, cx| {
+                    let api = cx.global::<Session>().api();
+                    let request = runtime::spawn(async move { api.clear_queue().await });
+                    let page = page.clone();
+                    window
+                        .spawn(cx, async move |cx| {
+                            let result = request
+                                .await
+                                .map_err(|e| e.to_string())
+                                .and_then(|r| r.map_err(|e| e.to_string()));
+                            cx.update(|window, cx| match result {
+                                Ok(()) => {
+                                    page.update(cx, |page, cx| {
+                                        page.episodes = Loadable::Ready(Vec::new());
+                                        cx.notify();
+                                    })
+                                    .ok();
+                                }
+                                Err(e) => window.push_notification(
+                                    Notification::error(e)
+                                        .title(t(cx, "common.something_went_wrong")),
+                                    cx,
+                                ),
+                            })
+                            .ok();
+                        })
+                        .detach();
+                    true
+                })
+        });
+    }
+
     fn header(&self, count: Option<usize>, cx: &mut Context<Self>) -> AnyElement {
         match &self.source {
             Source::Podcast(podcast) => podcast_header(podcast, count, cx),
+            Source::Playlist(playlist) => playlist_header(playlist, count, cx),
             source => page_header(t(cx, source.title_key()), cx)
                 .when_some(count.filter(|c| *c > 0), |row, count| {
                     row.child(
                         div()
                             .text_sm()
                             .text_color(cx.theme().muted_foreground)
-                            .child(tf(cx, "common.episode_count", &[("count", &count)])),
+                            .child(tn(cx, "common.episode_count", count as i64)),
                     )
                 })
                 .child(div().flex_1())
+                .when(
+                    matches!(source, Source::Queue) && count.is_some_and(|c| c > 0),
+                    |row| {
+                        row.child(
+                            Button::new("clear-queue")
+                                .icon(Ph::Trash)
+                                .label(t(cx, "queue.clear"))
+                                .ghost()
+                                .small()
+                                .on_click(
+                                    cx.listener(|page, _, window, cx| page.clear_queue(window, cx)),
+                                ),
+                        )
+                    },
+                )
                 .child(
                     Button::new("refresh")
                         .icon(Ph::ArrowsClockwise)
@@ -189,6 +297,52 @@ impl EpisodesPage {
                 .into_any_element(),
         }
     }
+}
+
+fn playlist_header(playlist: &Playlist, count: Option<usize>, cx: &App) -> AnyElement {
+    let accent = crate::theme::accent(cx);
+    h_flex()
+        .w_full()
+        .gap_4()
+        .pb_4()
+        .child(
+            div()
+                .size(px(56.))
+                .flex_shrink_0()
+                .rounded(cx.theme().radius_lg)
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(accent.opacity(0.15))
+                .child(
+                    super::playlists::playlist_icon(playlist)
+                        .size(px(28.))
+                        .text_color(accent),
+                ),
+        )
+        .child(
+            v_flex()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_2xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(playlist.name.clone()),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .truncate()
+                        .child(match count {
+                            Some(count) if playlist.description.is_empty() => {
+                                tn(cx, "common.episode_count", count as i64)
+                            }
+                            _ => playlist.description.clone().into(),
+                        }),
+                ),
+        )
+        .into_any_element()
 }
 
 fn podcast_header(podcast: &Podcast, count: Option<usize>, cx: &App) -> AnyElement {
@@ -228,7 +382,7 @@ fn podcast_header(podcast: &Podcast, count: Option<usize>, cx: &App) -> AnyEleme
                     div()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
-                        .child(tf(cx, "common.episode_count", &[("count", &count)])),
+                        .child(tn(cx, "common.episode_count", count as i64)),
                 )
                 .when(!description.is_empty(), |col| {
                     col.child(
@@ -239,8 +393,154 @@ fn podcast_header(podcast: &Podcast, count: Option<usize>, cx: &App) -> AnyEleme
                             .line_clamp(4)
                             .child(description),
                     )
-                }),
+                })
+                .child(podcast_actions(podcast, cx)),
         )
+        .into_any_element()
+}
+
+fn podcast_actions(podcast: &Podcast, cx: &App) -> impl IntoElement {
+    let website = podcast.websiteurl.trim().to_string();
+    let target = podcast.clone();
+    h_flex()
+        .gap_2()
+        .pt_3()
+        .when(!website.is_empty(), |row| {
+            row.child(
+                Button::new("website")
+                    .icon(Ph::Globe)
+                    .label(t(cx, "podcast.website"))
+                    .outline()
+                    .small()
+                    .on_click(move |_, _, cx| cx.open_url(&website)),
+            )
+        })
+        .child(
+            Button::new("unsubscribe")
+                .icon(Ph::XCircle)
+                .label(t(cx, "podcast.unsubscribe"))
+                .outline()
+                .small()
+                .on_click(move |_, window, cx| confirm_unsubscribe(target.clone(), window, cx)),
+        )
+}
+
+fn confirm_unsubscribe(podcast: Podcast, window: &mut Window, cx: &mut App) {
+    window.open_alert_dialog(cx, move |alert, _, cx| {
+        let podcast = podcast.clone();
+        alert
+            .confirm()
+            .title(t(cx, "podcast.unsubscribe_title"))
+            .description(tf(
+                cx,
+                "podcast.unsubscribe_body",
+                &[("name", &podcast.podcastname)],
+            ))
+            .button_props(
+                DialogButtonProps::default()
+                    .ok_text(t(cx, "podcast.unsubscribe"))
+                    .ok_variant(ButtonVariant::Danger)
+                    .cancel_text(t(cx, "common.cancel")),
+            )
+            .on_ok(move |_, window, cx| {
+                unsubscribe(podcast.clone(), window, cx);
+                true
+            })
+    });
+}
+
+fn unsubscribe(podcast: Podcast, window: &mut Window, cx: &mut App) {
+    let api = cx.global::<Session>().api();
+    let name = podcast.podcastname.clone();
+    let request = runtime::spawn(async move { api.remove_podcast(&podcast).await });
+    window
+        .spawn(cx, async move |cx| {
+            let result = request
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r.map_err(|e| e.to_string()));
+            cx.update(|window, cx| match result {
+                Ok(()) => {
+                    window.push_notification(
+                        Notification::success(tf(cx, "podcast.unsubscribed", &[("name", &name)])),
+                        cx,
+                    );
+                    crate::ui::shell::go(crate::ui::shell::Route::Podcasts, window, cx);
+                }
+                Err(e) => window.push_notification(
+                    Notification::error(e).title(t(cx, "common.something_went_wrong")),
+                    cx,
+                ),
+            })
+            .ok();
+        })
+        .detach();
+}
+
+/// A queued episode being dragged to a new place.
+struct DraggedEpisode {
+    from: usize,
+    title: SharedString,
+}
+
+/// What follows the pointer while dragging.
+struct DragPreview(SharedString);
+
+impl Render for DragPreview {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        h_flex()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .max_w(px(360.))
+            .rounded(theme.radius_lg)
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .shadow_lg()
+            .text_sm()
+            .child(gpui_kit::component::Icon::new(Ph::DotsSixVertical).small())
+            .child(div().truncate().child(self.0.clone()))
+    }
+}
+
+/// A queue row: a handle to drag it by, and a drop target to move others onto.
+fn queue_row(
+    index: usize,
+    episode: &Episode,
+    row: EpisodeRow,
+    cx: &mut Context<EpisodesPage>,
+) -> AnyElement {
+    let accent = crate::theme::accent(cx);
+    let muted = cx.theme().muted_foreground;
+    let dragged = DraggedEpisode {
+        from: index,
+        title: episode.episode_title.clone().into(),
+    };
+    h_flex()
+        .id(("queued", index))
+        .w_full()
+        .rounded(cx.theme().radius_lg)
+        .drag_over::<DraggedEpisode>(move |style, _, _, _| style.bg(accent.opacity(0.12)))
+        .on_drop(
+            cx.listener(move |page, dragged: &DraggedEpisode, window, cx| {
+                page.move_queued(dragged.from, index, window, cx)
+            }),
+        )
+        .child(
+            div()
+                .id(("drag", index))
+                .flex_shrink_0()
+                .px_1()
+                .cursor_grab()
+                .text_color(muted)
+                .on_drag(dragged, |d, _, _, cx| {
+                    cx.new(|_| DragPreview(d.title.clone()))
+                })
+                .child(gpui_kit::component::Icon::new(Ph::DotsSixVertical)),
+        )
+        .child(div().flex_1().min_w_0().child(row))
         .into_any_element()
 }
 
@@ -265,6 +565,11 @@ impl Render for EpisodesPage {
                         .ok();
                 });
                 let in_podcast = matches!(self.source, Source::Podcast(_));
+                let in_queue = matches!(self.source, Source::Queue);
+                let playlist = match &self.source {
+                    Source::Playlist(p) => Some(p.playlist_id),
+                    _ => None,
+                };
                 uniform_list(
                     "episodes",
                     episodes.len(),
@@ -275,13 +580,18 @@ impl Render for EpisodesPage {
                         let player = page.player.read(cx);
                         let (current, playing) = (player.current_id(), player.is_playing());
                         range
-                            .filter_map(|i| episodes.get(i))
-                            .map(|episode| {
+                            .filter_map(|i| episodes.get(i).map(|e| (i, e)))
+                            .map(|(i, episode)| {
                                 let is_current = current == Some(episode.episode_id);
-                                EpisodeRow::new(episode.clone())
+                                let row = EpisodeRow::new(episode.clone())
                                     .current(is_current, playing)
                                     .when(in_podcast, |row| row.hide_podcast())
-                                    .on_changed(on_changed.clone())
+                                    .playlist(playlist)
+                                    .on_changed(on_changed.clone());
+                                if !in_queue {
+                                    return row.into_any_element();
+                                }
+                                queue_row(i, episode, row, cx)
                             })
                             .collect()
                     }),

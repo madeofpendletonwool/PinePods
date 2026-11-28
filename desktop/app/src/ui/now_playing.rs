@@ -1,0 +1,407 @@
+//! The full Now Playing view: big cover, transport, and the episode's chapters and
+//! show notes. It slides up over the window from the player bar.
+
+use std::time::Duration;
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::text::TextView;
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use pinepods_core::api::{Chapter, EpisodeKey};
+
+use crate::i18n::{t, tf};
+use crate::icons::{Fill, Ph};
+use crate::runtime;
+use crate::session::Session;
+use crate::settings::Settings;
+use crate::ui::actions::{self, CloseNowPlaying};
+use crate::ui::player::Player;
+use crate::ui::shell::{self, Route};
+use crate::ui::{clock, cover, segmented};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Chapters,
+    Notes,
+}
+
+pub struct NowPlaying {
+    player: Entity<Player>,
+    /// The episode the chapters are for.
+    loaded_for: Option<EpisodeKey>,
+    chapters: Vec<Chapter>,
+    tab: Tab,
+    _load: Option<Task<()>>,
+    _observe: Subscription,
+}
+
+impl NowPlaying {
+    pub fn new(player: Entity<Player>, cx: &mut Context<Self>) -> Self {
+        let _observe = cx.observe(&player, |view, _, cx| {
+            view.load_chapters(cx);
+            cx.notify();
+        });
+        let mut view = Self {
+            player,
+            loaded_for: None,
+            chapters: Vec::new(),
+            tab: Tab::Chapters,
+            _load: None,
+            _observe,
+        };
+        view.load_chapters(cx);
+        view
+    }
+
+    /// Fetches the chapters when the episode changes.
+    fn load_chapters(&mut self, cx: &mut Context<Self>) {
+        let Some(episode) = self.player.read(cx).state().current_episode.clone() else {
+            return;
+        };
+        let key = episode.key();
+        if self.loaded_for == Some(key) {
+            return;
+        }
+        self.loaded_for = Some(key);
+        self.chapters.clear();
+        if key.is_youtube {
+            return;
+        }
+        let api = cx.global::<Session>().api();
+        let request = runtime::spawn(async move { api.get_podcasting2(key.episode_id).await });
+        self._load = Some(cx.spawn(async move |this, cx| {
+            if let Ok(Ok(extras)) = request.await {
+                this.update(cx, |view, cx| {
+                    view.chapters = extras.chapters.into_iter().filter(|c| c.toc).collect();
+                    cx.notify();
+                })
+                .ok();
+            }
+        }));
+    }
+
+    fn chapter_list(&self, position: f64, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let accent = crate::theme::accent(cx);
+        let current = self.chapters.iter().rposition(|c| c.start <= position);
+        v_flex()
+            .gap_0p5()
+            .children(self.chapters.iter().enumerate().map(|(i, chapter)| {
+                let active = current == Some(i);
+                let start = Duration::from_secs_f64(chapter.start.max(0.0));
+                h_flex()
+                    .id(("np-chapter", i))
+                    .gap_4()
+                    .px_3()
+                    .py_2()
+                    .rounded(theme.radius)
+                    .cursor_pointer()
+                    .when(active, |row| row.bg(theme.list_active))
+                    .hover(|row| row.bg(theme.list_hover))
+                    .on_click(move |_, _, cx| {
+                        if let Some(session) = cx.try_global::<Session>() {
+                            let _ = session.playback().seek(start);
+                        }
+                    })
+                    .child(
+                        div()
+                            .w(px(64.))
+                            .text_sm()
+                            .text_color(if active {
+                                accent
+                            } else {
+                                theme.muted_foreground
+                            })
+                            .child(clock(start.as_secs())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .child(chapter.title.clone()),
+                    )
+                    .when(active, |row| {
+                        row.child(Icon::new(Ph::SpeakerHigh).small().text_color(accent))
+                    })
+            }))
+            .into_any_element()
+    }
+}
+
+impl Render for NowPlaying {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let player = self.player.read(cx);
+        let state = player.state().clone();
+        let playing = player.is_playing();
+        let loading = player.is_loading();
+        let Some(episode) = state.current_episode.clone() else {
+            return div().into_any_element();
+        };
+        let theme = cx.theme().clone();
+        let accent = crate::theme::accent(cx);
+        let settings = cx.global::<Settings>();
+        let (back, forward) = (settings.skip_back_secs, settings.skip_forward_secs);
+        let position = state.current_position.as_secs_f64();
+        let total = state.total_duration.as_secs();
+        let fraction = if total > 0 {
+            (position / total as f64).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+
+        let play = div()
+            .id("np-play")
+            .size(px(72.))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme.primary)
+            .shadow_lg()
+            .cursor_pointer()
+            .hover(|b| b.bg(theme.primary_hover))
+            .on_click(|_, _, cx| actions::toggle_play(cx))
+            .map(|b| {
+                if loading {
+                    b.child(Spinner::new().large().color(theme.primary_foreground))
+                } else {
+                    b.child(
+                        Icon::new(if playing {
+                            Fill(Ph::Pause)
+                        } else {
+                            Fill(Ph::Play)
+                        })
+                        .size(px(30.))
+                        .text_color(theme.primary_foreground),
+                    )
+                }
+            });
+
+        let podcast_id = episode.podcast_id;
+        let open_episode = episode.clone();
+        let left = v_flex()
+            .w(px(380.))
+            .flex_shrink_0()
+            .items_center()
+            .gap_5()
+            .child(div().rounded(px(16.)).shadow_2xl().child(cover(
+                "np-art",
+                &episode.episode_artwork,
+                px(360.),
+                cx,
+            )))
+            .child(
+                v_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_1()
+                    .when_some(episode.podcast_name.clone(), |col, name| {
+                        col.child(
+                            div()
+                                .id("np-podcast")
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(accent)
+                                .truncate()
+                                .when_some(podcast_id, |d, id| {
+                                    d.cursor_pointer().hover(|d| d.underline()).on_click(
+                                        move |_, window, cx| {
+                                            window.dispatch_action(Box::new(CloseNowPlaying), cx);
+                                            shell::go_to_podcast(id, window, cx);
+                                        },
+                                    )
+                                })
+                                .child(name),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("np-title")
+                            .w_full()
+                            .text_xl()
+                            .font_weight(FontWeight::BOLD)
+                            .text_center()
+                            .line_clamp(2)
+                            .cursor_pointer()
+                            .hover(|d| d.underline())
+                            .on_click(move |_, window, cx| {
+                                window.dispatch_action(Box::new(CloseNowPlaying), cx);
+                                shell::go(
+                                    Route::Episode(Box::new(open_episode.clone())),
+                                    window,
+                                    cx,
+                                );
+                            })
+                            .child(episode.episode_title.clone()),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap_1()
+                    .child(
+                        div()
+                            .h(px(4.))
+                            .w_full()
+                            .rounded_full()
+                            .bg(theme.muted)
+                            .child(
+                                div()
+                                    .h_full()
+                                    .rounded_full()
+                                    .bg(accent)
+                                    .w(relative(fraction)),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(clock(position as u64))
+                            .child(format!("-{}", clock(total.saturating_sub(position as u64)))),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_6()
+                    .items_center()
+                    .child(
+                        Button::new("np-back")
+                            .icon(Icon::new(Ph::ArrowCounterClockwise).size(px(26.)))
+                            .ghost()
+                            .large()
+                            .rounded_full()
+                            .tooltip(tf(cx, "player.skip_back", &[("seconds", &back)]))
+                            .on_click(|_, _, cx| actions::skip_back(cx)),
+                    )
+                    .child(play)
+                    .child(
+                        Button::new("np-forward")
+                            .icon(Icon::new(Ph::ArrowClockwise).size(px(26.)))
+                            .ghost()
+                            .large()
+                            .rounded_full()
+                            .tooltip(tf(cx, "player.skip_forward", &[("seconds", &forward)]))
+                            .on_click(|_, _, cx| actions::skip_forward(cx)),
+                    ),
+            );
+
+        let notes = episode.episode_description.trim().to_string();
+        let has_chapters = !self.chapters.is_empty();
+        let tab = if has_chapters { self.tab } else { Tab::Notes };
+        let tabs: Vec<(Tab, &str)> = if has_chapters {
+            vec![
+                (Tab::Chapters, "episode.chapters"),
+                (Tab::Notes, "episode.show_notes"),
+            ]
+        } else {
+            vec![(Tab::Notes, "episode.show_notes")]
+        };
+        let selected = tabs.iter().position(|(t, _)| *t == tab).unwrap_or(0);
+        let choices: Vec<Tab> = tabs.iter().map(|(t, _)| *t).collect();
+        let right = v_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .gap_4()
+            .child(if has_chapters {
+                h_flex()
+                    .child(segmented(
+                        "np-tabs",
+                        tabs.iter().map(|(_, key)| t(cx, key)).collect(),
+                        selected,
+                        cx.listener(move |view, index: &usize, _, cx| {
+                            view.tab = choices[*index];
+                            cx.notify();
+                        }),
+                        cx,
+                    ))
+                    .into_any_element()
+            } else {
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(t(cx, "episode.show_notes"))
+                    .into_any_element()
+            })
+            .child(
+                div()
+                    .id("np-detail")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .pr_2()
+                    .map(|d| match tab {
+                        Tab::Chapters => d.child(self.chapter_list(position, cx)),
+                        Tab::Notes if notes.is_empty() => d.child(
+                            div()
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .child(t(cx, "now_playing.no_notes")),
+                        ),
+                        Tab::Notes => d.child(
+                            TextView::html(("np-notes", episode.episode_id as u64), notes.clone())
+                                .selectable(true)
+                                .text_color(theme.foreground),
+                        ),
+                    }),
+            );
+
+        v_flex()
+            .size_full()
+            .bg(theme.background)
+            .child(
+                div()
+                    .size_full()
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(accent.opacity(0.22), 0.),
+                        linear_color_stop(accent.opacity(0.0), 0.6),
+                    ))
+                    .child(
+                        v_flex()
+                            .size_full()
+                            .px_10()
+                            .pt_4()
+                            .pb_8()
+                            .gap_4()
+                            .child(
+                                h_flex()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.muted_foreground)
+                                            .child(t(cx, "now_playing.title").to_uppercase()),
+                                    )
+                                    .child(
+                                        Button::new("np-close")
+                                            .icon(Ph::CaretDown)
+                                            .ghost()
+                                            .tooltip(t(cx, "now_playing.close"))
+                                            .on_click(|_, window, cx| {
+                                                window
+                                                    .dispatch_action(Box::new(CloseNowPlaying), cx)
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .items_start()
+                                    .gap_12()
+                                    .child(left)
+                                    .child(right),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+}

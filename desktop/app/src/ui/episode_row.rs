@@ -12,6 +12,7 @@ use pinepods_core::api::Episode;
 use crate::i18n::t;
 use crate::icons::{Fill, Ph};
 use crate::ui::actions::{self, Change};
+use crate::ui::shell::Route;
 
 pub const ROW_HEIGHT: Pixels = px(84.);
 
@@ -25,6 +26,8 @@ pub struct EpisodeRow {
     current: bool,
     playing: bool,
     show_podcast: bool,
+    /// Started from this playlist, its next episode follows.
+    playlist: Option<i64>,
     on_changed: Option<OnChanged>,
 }
 
@@ -35,6 +38,7 @@ impl EpisodeRow {
             current: false,
             playing: false,
             show_podcast: true,
+            playlist: None,
             on_changed: None,
         }
     }
@@ -48,6 +52,11 @@ impl EpisodeRow {
     /// Leave out the podcast name, on the podcast's own page.
     pub fn hide_podcast(mut self) -> Self {
         self.show_podcast = false;
+        self
+    }
+
+    pub fn playlist(mut self, playlist: Option<i64>) -> Self {
+        self.playlist = playlist;
         self
     }
 
@@ -96,8 +105,10 @@ impl RenderOnce for EpisodeRow {
         };
         let play_episode = episode.clone();
         let current = self.current;
+        let playlist = self.playlist;
 
         let menu_episode = episode.clone();
+        let open_episode = episode.clone();
         let on_changed = self.on_changed.clone();
 
         h_flex()
@@ -117,9 +128,15 @@ impl RenderOnce for EpisodeRow {
             ))
             .child(
                 v_flex()
+                    .id(("episode-info", id as u64))
                     .flex_1()
                     .min_w_0()
                     .gap_0p5()
+                    .cursor_pointer()
+                    .on_click(move |_, window, cx| {
+                        let route = Route::Episode(Box::new(open_episode.clone()));
+                        crate::ui::shell::go(route, window, cx);
+                    })
                     .child(
                         div()
                             .text_base()
@@ -172,6 +189,8 @@ impl RenderOnce for EpisodeRow {
                     .on_click(move |_, _, cx| {
                         if current {
                             actions::toggle_play(cx);
+                        } else if let Some(playlist) = playlist {
+                            actions::play_from_playlist(play_episode.clone(), playlist, cx);
                         } else {
                             actions::play(play_episode.clone(), cx);
                         }
@@ -204,7 +223,14 @@ impl RenderOnce for EpisodeRow {
                                 },
                             )
                         };
-                        menu.item(if ep.queued {
+                        menu.when(ep.queued, |menu| {
+                            menu.item(item(
+                                "episode.move_to_top",
+                                Ph::ArrowLineUp,
+                                Change::QueueTop,
+                            ))
+                        })
+                        .item(if ep.queued {
                             item("episode.remove_from_queue", Ph::Queue, Change::Unqueue)
                         } else {
                             item("episode.add_to_queue", Ph::Queue, Change::Queue)
@@ -239,6 +265,7 @@ pub fn apply_change(episode: &mut Episode, change: Change) {
     match change {
         Change::Queue => episode.queued = true,
         Change::Unqueue => episode.queued = false,
+        Change::QueueTop => episode.queued = true,
         Change::Save => episode.saved = true,
         Change::Unsave => episode.saved = false,
         Change::Download => {}

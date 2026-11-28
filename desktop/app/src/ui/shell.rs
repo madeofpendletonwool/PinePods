@@ -10,13 +10,20 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use pinepods_core::api::Podcast;
+use pinepods_core::api::{Episode, Playlist, Podcast};
+use std::time::Duration;
 
 use crate::i18n::t;
 use crate::icons::{Fill, Ph};
 use crate::settings::Settings;
-use crate::ui::actions::{self, GoBack, SkipBack, SkipForward, TogglePlay};
-use crate::ui::pages::{EpisodesPage, HomePage, PodcastsPage, SettingsPage, Source};
+use crate::ui::actions::{
+    self, CloseNowPlaying, GoBack, SkipBack, SkipForward, ToggleNowPlaying, TogglePlay,
+};
+use crate::ui::now_playing::NowPlaying;
+use crate::ui::pages::{
+    EpisodePage, EpisodesPage, HomePage, PlaylistsPage, PodcastsPage, SearchPage, SettingsPage,
+    Source,
+};
 use crate::ui::player::Player;
 use crate::ui::player_bar::PlayerBar;
 
@@ -26,6 +33,10 @@ pub enum Route {
     Feed,
     Podcasts,
     Podcast(Box<Podcast>),
+    Episode(Box<Episode>),
+    Search,
+    Playlists,
+    Playlist(Box<Playlist>),
     Queue,
     Saved,
     History,
@@ -37,18 +48,20 @@ impl PartialEq for Route {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Route::Podcast(a), Route::Podcast(b)) => a.podcastid == b.podcastid,
+            (Route::Episode(a), Route::Episode(b)) => a.key() == b.key(),
+            (Route::Playlist(a), Route::Playlist(b)) => a.playlist_id == b.playlist_id,
             (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
         }
     }
 }
 
 impl Route {
-    /// Where the route sits in the sidebar.
-    fn nav(&self) -> Route {
-        match self {
-            Route::Podcast(_) => Route::Podcasts,
-            other => other.clone(),
-        }
+    /// A page of its own in the sidebar, not one opened from another.
+    fn in_sidebar(&self) -> bool {
+        !matches!(
+            self,
+            Route::Podcast(_) | Route::Episode(_) | Route::Playlist(_)
+        )
     }
 }
 
@@ -57,13 +70,130 @@ type NavEntry = (fn() -> Route, Ph, &'static str);
 
 const NAV: &[NavEntry] = &[
     (|| Route::Home, Ph::House, "nav.home"),
+    (|| Route::Search, Ph::MagnifyingGlass, "nav.search"),
     (|| Route::Feed, Ph::Rss, "nav.feed"),
     (|| Route::Podcasts, Ph::MicrophoneStage, "nav.podcasts"),
+    (|| Route::Playlists, Ph::Playlist, "nav.playlists"),
     (|| Route::Queue, Ph::Queue, "nav.queue"),
     (|| Route::Saved, Ph::BookmarkSimple, "nav.saved"),
     (|| Route::History, Ph::ClockCounterClockwise, "nav.history"),
     (|| Route::Downloads, Ph::DownloadSimple, "nav.downloads"),
 ];
+
+/// The signed-in window's shell, so any view can navigate.
+struct CurrentShell(WeakEntity<Shell>);
+
+impl Global for CurrentShell {}
+
+/// Opens `route` in the window's shell.
+pub fn go(route: Route, window: &mut Window, cx: &mut App) {
+    if let Some(shell) = cx.try_global::<CurrentShell>().map(|s| s.0.clone()) {
+        shell
+            .update(cx, |shell, cx| shell.navigate(route, window, cx))
+            .ok();
+    }
+}
+
+/// Opens a podcast's page when only its id is known, as from an episode.
+pub fn go_to_podcast(podcast_id: i64, window: &mut Window, cx: &mut App) {
+    let api = cx.global::<crate::session::Session>().api();
+    let request = crate::runtime::spawn(async move { api.get_podcasts().await });
+    window
+        .spawn(cx, async move |cx| {
+            if let Ok(Ok(podcasts)) = request.await
+                && let Some(podcast) = podcasts.into_iter().find(|p| p.podcastid == podcast_id)
+            {
+                cx.update(|window, cx| go(Route::Podcast(Box::new(podcast)), window, cx))
+                    .ok();
+            }
+        })
+        .detach();
+}
+
+/// The first page: Home, or the one `PINEPODS_PAGE` names (`queue`, `search`, …), for
+/// development and screenshots.
+fn start_route() -> Route {
+    let Ok(page) = std::env::var("PINEPODS_PAGE") else {
+        return Route::Home;
+    };
+    match page.to_lowercase().as_str() {
+        "search" => Route::Search,
+        "feed" => Route::Feed,
+        "podcasts" => Route::Podcasts,
+        "playlists" => Route::Playlists,
+        "queue" => Route::Queue,
+        "saved" => Route::Saved,
+        "history" => Route::History,
+        "downloads" => Route::Downloads,
+        "settings" => Route::Settings,
+        _ => Route::Home,
+    }
+}
+
+/// `PINEPODS_PAGE=episode`, `podcast` or `playlist` opens the first one there is, and
+/// `now-playing` loads the first unfinished episode (muted, then paused) and opens the
+/// Now Playing view. For development and screenshots.
+fn dev_open(window: &mut Window, cx: &mut App) {
+    let Ok(page) = std::env::var("PINEPODS_PAGE") else {
+        return;
+    };
+    if page == "now-playing" {
+        dev_now_playing(window, cx);
+        return;
+    }
+    let api = cx.global::<crate::session::Session>().api();
+    let request = crate::runtime::spawn(async move {
+        Some(match page.as_str() {
+            "episode" => Route::Episode(Box::new(
+                api.get_recent_episodes().await.ok()?.into_iter().next()?,
+            )),
+            "podcast" => {
+                Route::Podcast(Box::new(api.get_podcasts().await.ok()?.into_iter().next()?))
+            }
+            "playlist" => Route::Playlist(Box::new(
+                api.get_playlists().await.ok()?.into_iter().next()?,
+            )),
+            _ => return None,
+        })
+    });
+    window
+        .spawn(cx, async move |cx| {
+            if let Ok(Some(route)) = request.await {
+                cx.update(|window, cx| go(route, window, cx)).ok();
+            }
+        })
+        .detach();
+}
+
+fn dev_now_playing(window: &mut Window, cx: &mut App) {
+    let api = cx.global::<crate::session::Session>().api();
+    let request = crate::runtime::spawn(async move {
+        let home = api.get_home_overview().await.ok()?;
+        home.in_progress_episodes
+            .into_iter()
+            .chain(home.recent_episodes)
+            .next()
+    });
+    window
+        .spawn(cx, async move |cx| {
+            let Ok(Some(episode)) = request.await else {
+                return;
+            };
+            cx.update(|_, cx| {
+                let playback = cx.global::<crate::session::Session>().playback();
+                let _ = playback.set_volume(0.0);
+                let _ = playback.play_episode(episode);
+            })
+            .ok();
+            cx.background_executor().timer(Duration::from_secs(4)).await;
+            cx.update(|window, cx| {
+                let _ = cx.global::<crate::session::Session>().playback().pause();
+                window.dispatch_action(Box::new(ToggleNowPlaying), cx);
+            })
+            .ok();
+        })
+        .detach();
+}
 
 pub enum ShellEvent {
     SignedOut,
@@ -77,30 +207,127 @@ pub struct Shell {
     page: AnyView,
     player: Entity<Player>,
     player_bar: Entity<PlayerBar>,
+    now_playing: Entity<NowPlaying>,
+    overlay: Overlay,
+    /// Counts page changes, to replay the page's entrance.
+    shown: usize,
     focus: FocusHandle,
 }
+
+/// Whether the Now Playing view is up, and which way it's moving.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Overlay {
+    Hidden,
+    /// Sliding in, then staying; the number restarts the animation each time.
+    Open(usize),
+    Closing(usize),
+}
+
+const OVERLAY_IN: Duration = Duration::from_millis(320);
+const OVERLAY_OUT: Duration = Duration::from_millis(200);
 
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let player = cx.new(Player::new);
         let player_bar = cx.new(|cx| PlayerBar::new(player.clone(), window, cx));
-        let page = Self::build(
-            &Route::Home,
-            cx.entity().downgrade(),
-            player.clone(),
-            window,
-            cx,
-        );
+        let now_playing = cx.new(|cx| NowPlaying::new(player.clone(), cx));
+        // Nothing to show once playback stops.
+        cx.observe(&player, |shell: &mut Shell, player, cx| {
+            if player.read(cx).state().current_episode.is_none() && shell.overlay != Overlay::Hidden
+            {
+                shell.overlay = Overlay::Hidden;
+                cx.notify();
+            }
+        })
+        .detach();
+        let route = start_route();
+        let page = Self::build(&route, cx.entity().downgrade(), player.clone(), window, cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        cx.set_global(CurrentShell(cx.entity().downgrade()));
+        dev_open(window, cx);
         Self {
-            route: Route::Home,
+            route,
             back: Vec::new(),
             page,
             player,
             player_bar,
+            now_playing,
+            overlay: Overlay::Hidden,
+            shown: 0,
             focus,
         }
+    }
+
+    fn toggle_now_playing(
+        &mut self,
+        _: &ToggleNowPlaying,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.overlay {
+            Overlay::Open(_) => self.close_now_playing(&CloseNowPlaying, window, cx),
+            _ => {
+                if self.player.read(cx).state().current_episode.is_none() {
+                    return;
+                }
+                let n = match self.overlay {
+                    Overlay::Closing(n) => n + 1,
+                    _ => 0,
+                };
+                self.overlay = Overlay::Open(n);
+                cx.notify();
+            }
+        }
+    }
+
+    fn close_now_playing(&mut self, _: &CloseNowPlaying, _: &mut Window, cx: &mut Context<Self>) {
+        let Overlay::Open(n) = self.overlay else {
+            return;
+        };
+        self.overlay = Overlay::Closing(n + 1);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(OVERLAY_OUT).await;
+            this.update(cx, |shell, cx| {
+                if shell.overlay == Overlay::Closing(n + 1) {
+                    shell.overlay = Overlay::Hidden;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn overlay(&self) -> Option<AnyElement> {
+        let (n, opening) = match self.overlay {
+            Overlay::Hidden => return None,
+            Overlay::Open(n) => (n, true),
+            Overlay::Closing(n) => (n, false),
+        };
+        let panel = div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .child(self.now_playing.clone());
+        Some(if opening {
+            panel
+                .with_animation(
+                    ("now-playing-in", n),
+                    Animation::new(OVERLAY_IN).with_easing(ease_out_quint()),
+                    |panel, delta| panel.top(px(48. * (1. - delta))).opacity(delta),
+                )
+                .into_any_element()
+        } else {
+            panel
+                .with_animation(
+                    ("now-playing-out", n),
+                    Animation::new(OVERLAY_OUT).with_easing(ease_in_out),
+                    |panel, delta| panel.top(px(48. * delta)).opacity(1. - delta),
+                )
+                .into_any_element()
+        })
     }
 
     fn build(
@@ -129,6 +356,14 @@ impl Shell {
             Route::Downloads => cx
                 .new(|cx| EpisodesPage::new(Source::Downloads, player, cx))
                 .into(),
+            Route::Search => cx.new(|cx| SearchPage::new(window, cx)).into(),
+            Route::Playlists => cx.new(PlaylistsPage::new).into(),
+            Route::Playlist(playlist) => cx
+                .new(|cx| EpisodesPage::new(Source::Playlist(playlist.clone()), player, cx))
+                .into(),
+            Route::Episode(episode) => cx
+                .new(|cx| EpisodePage::new((**episode).clone(), player, cx))
+                .into(),
             Route::Podcast(podcast) => cx
                 .new(|cx| EpisodesPage::new(Source::Podcast(podcast.clone()), player, cx))
                 .into(),
@@ -155,6 +390,7 @@ impl Shell {
     }
 
     fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shown += 1;
         self.page = Self::build(
             &self.route,
             cx.entity().downgrade(),
@@ -165,13 +401,30 @@ impl Shell {
         cx.notify();
     }
 
+    /// The sidebar entry to highlight: the page itself, or for a podcast, episode or
+    /// playlist, the sidebar page it was opened from.
+    fn nav(&self) -> Route {
+        if self.route.in_sidebar() {
+            return self.route.clone();
+        }
+        self.back
+            .iter()
+            .rev()
+            .find(|r| r.in_sidebar())
+            .cloned()
+            .unwrap_or(match self.route {
+                Route::Playlist(_) => Route::Playlists,
+                _ => Route::Podcasts,
+            })
+    }
+
     pub fn sign_out(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(ShellEvent::SignedOut);
     }
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let collapsed = cx.global::<Settings>().sidebar_collapsed;
-        let current = self.route.nav();
+        let current = self.nav();
         let shell = cx.entity().downgrade();
         let item = |route: Route, icon: Ph, key: &str, cx: &App| {
             let active = current == route;
@@ -206,9 +459,19 @@ impl Shell {
                     h_flex()
                         .w_full()
                         .gap_2()
-                        .child(img("images/logo.png").size(px(28.)).rounded(px(6.)).flex_shrink_0())
+                        .child(
+                            img("images/logo.png")
+                                .size(px(28.))
+                                .rounded(px(6.))
+                                .flex_shrink_0(),
+                        )
                         .when(!collapsed, |h| {
-                            h.child(div().text_lg().font_weight(FontWeight::BOLD).child("PinePods"))
+                            h.child(
+                                div()
+                                    .text_lg()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child("PinePods"),
+                            )
                         }),
                 ),
             )
@@ -244,6 +507,8 @@ impl Render for Shell {
             .track_focus(&self.focus)
             .key_context("Shell")
             .on_action(cx.listener(Self::go_back))
+            .on_action(cx.listener(Self::toggle_now_playing))
+            .on_action(cx.listener(Self::close_now_playing))
             .on_action(|_: &TogglePlay, _, cx| actions::toggle_play(cx))
             .on_action(|_: &SkipForward, _, cx| actions::skip_forward(cx))
             .on_action(|_: &SkipBack, _, cx| actions::skip_back(cx))
@@ -277,11 +542,28 @@ impl Render for Shell {
             )
             .child(
                 h_flex()
+                    .relative()
                     .items_stretch()
                     .flex_1()
                     .min_h_0()
                     .child(self.sidebar(cx))
-                    .child(div().flex_1().min_w_0().h_full().child(self.page.clone())),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .relative()
+                            .child(self.page.clone())
+                            .with_animation(
+                                ("page", self.shown),
+                                Animation::new(Duration::from_millis(220))
+                                    .with_easing(ease_out_quint()),
+                                |page, delta| {
+                                    page.top(px(10. * (1. - delta))).opacity(0.4 + 0.6 * delta)
+                                },
+                            ),
+                    )
+                    .children(self.overlay()),
             )
             .child(self.player_bar.clone())
     }
@@ -293,6 +575,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", SkipForward, Some("Shell && !Input")),
         KeyBinding::new("left", SkipBack, Some("Shell && !Input")),
         KeyBinding::new("cmd-[", GoBack, Some("Shell")),
+        KeyBinding::new("escape", CloseNowPlaying, Some("Shell && !Input")),
+        KeyBinding::new("cmd-shift-p", ToggleNowPlaying, Some("Shell")),
         KeyBinding::new("alt-left", GoBack, Some("Shell")),
         KeyBinding::new("cmd-q", actions::Quit, None),
     ]);

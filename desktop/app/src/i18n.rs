@@ -82,6 +82,14 @@ impl I18n {
     }
 
     /// The text for `key`, falling back to English, then to the key itself.
+    /// Whether this language itself has `key`, without falling back to English, so a
+    /// singular form isn't English inside a translated page.
+    pub fn has_key(&self, key: &str) -> bool {
+        parsed()
+            .get(self.language)
+            .is_some_and(|strings| lookup(strings, key).is_some())
+    }
+
     pub fn t(&self, key: &str) -> String {
         let all = parsed();
         all.get(self.language)
@@ -154,6 +162,19 @@ pub fn tf(cx: &App, key: &str, args: &[(&str, &dyn std::fmt::Display)]) -> Share
         text = text.replace(&format!("{{{name}}}"), &value.to_string());
     }
     text.into()
+}
+
+/// A count: `{key}_one` for exactly one when the language has it, else `key`, with
+/// `{count}` filled.
+pub fn tn(cx: &App, key: &str, count: impl Into<i64>) -> SharedString {
+    let count = count.into();
+    let one = format!("{key}_one");
+    let key = if count == 1 && cx.global::<I18n>().has_key(&one) {
+        one.as_str()
+    } else {
+        key
+    };
+    tf(cx, key, &[("count", &count)])
 }
 
 #[cfg(test)]
