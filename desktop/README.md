@@ -60,6 +60,15 @@ Two more variables help when checking a screen:
 - **Navigation.** `ui::shell::go(Route::…, window, cx)` opens a page from anywhere;
   the back button and ⌘[ walk back. Now Playing slides over the window
   (⌘⇧P, Esc closes it).
+- **Look and motion.** `ui::skeleton` draws placeholders shaped like the content
+  while a page loads, and `ui::cover::Cover` fades covers in as they arrive.
+  `ui::motion` has the lift on cards and rows, the play/pause morph and the
+  staggered entrance of fresh lists; everything animated goes through GPUI's
+  animations, which stand still when "Reduce motion" (Settings, Theme) is on. Below
+  1080px wide the sidebar folds to icons, rows drop their description line, the
+  player bar trades its seek bar for a thin line along its top, and Now Playing
+  stacks. Shared sizes (title and section type, spacing steps) are noted in
+  `ui/mod.rs`.
 - **Icons.** `icons::Ph` names Phosphor icons. gpui-kit's own Lucide icons inside
   components are redrawn as their Phosphor twins by an icon resolver.
 - **Translations.** `t(cx, "nav.home")`, `tf(cx, "common.episode_count", &[("count", &n)])`.
