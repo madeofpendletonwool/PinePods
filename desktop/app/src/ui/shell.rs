@@ -56,6 +56,31 @@ impl PartialEq for Route {
 }
 
 impl Route {
+    /// The name a sidebar page is saved and opened by (`PINEPODS_PAGE`).
+    pub fn name(&self) -> Option<&'static str> {
+        Some(match self {
+            Route::Home => "home",
+            Route::Search => "search",
+            Route::Feed => "feed",
+            Route::Podcasts => "podcasts",
+            Route::Playlists => "playlists",
+            Route::Queue => "queue",
+            Route::Saved => "saved",
+            Route::History => "history",
+            Route::Downloads => "downloads",
+            Route::Settings => "settings",
+            Route::Podcast(_) | Route::Episode(_) | Route::Playlist(_) => return None,
+        })
+    }
+
+    pub fn from_name(name: &str) -> Option<Route> {
+        let name = name.to_lowercase();
+        NAV.iter()
+            .map(|(route, _, _)| route())
+            .chain([Route::Settings])
+            .find(|route| route.name() == Some(name.as_str()))
+    }
+
     /// A page of its own in the sidebar, not one opened from another.
     fn in_sidebar(&self) -> bool {
         !matches!(
@@ -80,8 +105,18 @@ const NAV: &[NavEntry] = &[
     (|| Route::Downloads, Ph::DownloadSimple, "nav.downloads"),
 ];
 
+/// The sidebar's pages and their label keys, in order.
+pub fn nav_pages() -> Vec<(Route, &'static str)> {
+    NAV.iter().map(|(route, _, key)| (route(), *key)).collect()
+}
+
 /// The signed-in window's shell, so any view can navigate.
 struct CurrentShell(WeakEntity<Shell>);
+
+/// The shell, while the window is open and signed in.
+pub fn current(cx: &App) -> Option<WeakEntity<Shell>> {
+    cx.try_global::<CurrentShell>().map(|s| s.0.clone())
+}
 
 impl Global for CurrentShell {}
 
@@ -110,24 +145,14 @@ pub fn go_to_podcast(podcast_id: i64, window: &mut Window, cx: &mut App) {
         .detach();
 }
 
-/// The first page: Home, or the one `PINEPODS_PAGE` names (`queue`, `search`, …), for
-/// development and screenshots.
-fn start_route() -> Route {
-    let Ok(page) = std::env::var("PINEPODS_PAGE") else {
-        return Route::Home;
-    };
-    match page.to_lowercase().as_str() {
-        "search" => Route::Search,
-        "feed" => Route::Feed,
-        "podcasts" => Route::Podcasts,
-        "playlists" => Route::Playlists,
-        "queue" => Route::Queue,
-        "saved" => Route::Saved,
-        "history" => Route::History,
-        "downloads" => Route::Downloads,
-        "settings" => Route::Settings,
-        _ => Route::Home,
-    }
+/// The first page: the one `PINEPODS_PAGE` names (`queue`, `search`, …, for
+/// development and screenshots), else the one open last time, else Home.
+fn start_route(cx: &App) -> Route {
+    let page = std::env::var("PINEPODS_PAGE")
+        .ok()
+        .or_else(|| crate::platform::window_state::last_page(cx));
+    page.and_then(|page| Route::from_name(&page))
+        .unwrap_or(Route::Home)
 }
 
 /// `PINEPODS_PAGE=episode`, `podcast` or `playlist` opens the first one there is, and
@@ -240,7 +265,7 @@ impl Shell {
             }
         })
         .detach();
-        let route = start_route();
+        let route = start_route(cx);
         let page = Self::build(&route, cx.entity().downgrade(), player.clone(), window, cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -259,7 +284,7 @@ impl Shell {
         }
     }
 
-    fn toggle_now_playing(
+    pub(crate) fn toggle_now_playing(
         &mut self,
         _: &ToggleNowPlaying,
         window: &mut Window,
@@ -382,7 +407,7 @@ impl Shell {
         self.show(window, cx);
     }
 
-    fn go_back(&mut self, _: &GoBack, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn go_back(&mut self, _: &GoBack, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(route) = self.back.pop() {
             self.route = route;
             self.show(window, cx);
@@ -391,6 +416,7 @@ impl Shell {
 
     fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shown += 1;
+        crate::platform::window_state::remember_page(self.nav().name(), cx);
         self.page = Self::build(
             &self.route,
             cx.entity().downgrade(),
@@ -569,15 +595,67 @@ impl Render for Shell {
     }
 }
 
+/// ⌘ on macOS, Ctrl elsewhere. (`KeyBinding::new` doesn't resolve `secondary-`.)
+#[cfg(target_os = "macos")]
+macro_rules! secondary {
+    ($keys:literal) => {
+        concat!("cmd-", $keys)
+    };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! secondary {
+    ($keys:literal) => {
+        concat!("ctrl-", $keys)
+    };
+}
+
+/// A menu item shows its action's first binding, so the ones with a modifier come
+/// first: a bare key in a menu would be taken from text fields.
 pub fn bind_keys(cx: &mut App) {
+    use crate::platform::*;
     cx.bind_keys([
+        KeyBinding::new(secondary!("p"), TogglePlay, None),
+        KeyBinding::new(secondary!("right"), SkipForward, None),
+        KeyBinding::new(secondary!("left"), SkipBack, None),
+        KeyBinding::new(secondary!("shift-."), SpeedUp, None),
+        KeyBinding::new(secondary!("shift-,"), SpeedDown, None),
+        KeyBinding::new(secondary!("up"), actions::VolumeUp, None),
+        KeyBinding::new(secondary!("down"), actions::VolumeDown, None),
         KeyBinding::new("space", TogglePlay, Some("Shell && !Input")),
         KeyBinding::new("right", SkipForward, Some("Shell && !Input")),
         KeyBinding::new("left", SkipBack, Some("Shell && !Input")),
-        KeyBinding::new("cmd-[", GoBack, Some("Shell")),
-        KeyBinding::new("escape", CloseNowPlaying, Some("Shell && !Input")),
-        KeyBinding::new("cmd-shift-p", ToggleNowPlaying, Some("Shell")),
+        KeyBinding::new(secondary!("["), GoBack, Some("Shell")),
         KeyBinding::new("alt-left", GoBack, Some("Shell")),
-        KeyBinding::new("cmd-q", actions::Quit, None),
+        KeyBinding::new("escape", CloseNowPlaying, Some("Shell && !Input")),
+        KeyBinding::new(secondary!("shift-p"), ToggleNowPlaying, None),
+        KeyBinding::new(secondary!("alt-s"), ToggleSidebar, None),
+        KeyBinding::new(secondary!("f"), actions::FocusSearch, None),
+        KeyBinding::new(secondary!(","), OpenSettings, None),
+        KeyBinding::new(secondary!("w"), CloseWindow, None),
+        KeyBinding::new(secondary!("q"), actions::Quit, None),
     ]);
+    const PAGES: [&str; 9] = [
+        secondary!("1"),
+        secondary!("2"),
+        secondary!("3"),
+        secondary!("4"),
+        secondary!("5"),
+        secondary!("6"),
+        secondary!("7"),
+        secondary!("8"),
+        secondary!("9"),
+    ];
+    cx.bind_keys(
+        PAGES
+            .iter()
+            .enumerate()
+            .map(|(i, keys)| KeyBinding::new(keys, GoToPage(i), None)),
+    );
+    if cfg!(target_os = "macos") {
+        cx.bind_keys([
+            KeyBinding::new("cmd-h", HideApp, None),
+            KeyBinding::new("cmd-alt-h", HideOthers, None),
+            KeyBinding::new("cmd-m", Minimize, None),
+        ]);
+    }
 }

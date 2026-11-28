@@ -1,4 +1,14 @@
 {
+  "about": {
+    "docs": "Docs",
+    "license": "Free software under the GPL-3.0 license.",
+    "server": "Connected to {server}",
+    "source": "Source",
+    "tagline": "A forest of podcasts, rooted in the spirit of self-hosting.",
+    "title": "About PinePods",
+    "version": "Version {version}",
+    "website": "Website"
+  },
   "common": {
     "back": "Back",
     "cancel": "Cancel",
@@ -75,6 +85,45 @@
     "username": "Username",
     "verify": "Verify"
   },
+  "menu": {
+    "about": "About PinePods",
+    "back": "Back",
+    "close_window": "Close Window",
+    "copy": "Copy",
+    "cut": "Cut",
+    "docs": "Documentation",
+    "edit": "Edit",
+    "help": "Help",
+    "hide": "Hide PinePods",
+    "hide_others": "Hide Others",
+    "minimize": "Minimize",
+    "now_playing": "Now Playing",
+    "paste": "Paste",
+    "pause": "Pause",
+    "play": "Play",
+    "playback": "Playback",
+    "quit": "Quit PinePods",
+    "redo": "Redo",
+    "report_issue": "Report an Issue",
+    "select_all": "Select All",
+    "services": "Services",
+    "settings": "Settings…",
+    "show_all": "Show All",
+    "show_window": "PinePods",
+    "sign_out": "Sign Out",
+    "skip_back": "Skip Back",
+    "skip_forward": "Skip Forward",
+    "speed_down": "Slower",
+    "speed_up": "Faster",
+    "toggle_sidebar": "Toggle Sidebar",
+    "undo": "Undo",
+    "view": "View",
+    "volume_down": "Volume Down",
+    "volume_up": "Volume Up",
+    "website": "PinePods Website",
+    "window": "Window",
+    "zoom": "Zoom"
+  },
   "nav": {
     "app": "App",
     "downloads": "Downloads",
@@ -141,9 +190,12 @@
   },
   "settings": {
     "about": "About",
+    "about_open": "About PinePods",
     "account": "Account",
     "appearance": "Theme",
     "custom_themes": "Your custom themes",
+    "keep_playing": "Keep playing when the window is closed",
+    "keep_playing_description": "PinePods stays in the menu bar or tray. Quit it from there.",
     "language": "Language",
     "language_description": "The language PinePods uses on this computer.",
     "language_system": "Same as the system",
@@ -159,5 +211,14 @@
   "time": {
     "hours_minutes": "{hours}h {minutes}m",
     "minutes": "{minutes}m"
+  },
+  "tray": {
+    "nothing_playing": "Nothing playing",
+    "pause": "Pause",
+    "play": "Play",
+    "quit": "Quit PinePods",
+    "show": "Show PinePods",
+    "skip_back": "Skip back",
+    "skip_forward": "Skip forward"
   }
 }

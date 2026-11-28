@@ -17,6 +17,8 @@ pub struct Settings {
     pub skip_back_secs: u64,
     pub media_keys: bool,
     pub sidebar_collapsed: bool,
+    /// Closing the window leaves the app running in the tray or dock.
+    pub keep_playing_on_close: bool,
 }
 
 impl Default for Settings {
@@ -28,6 +30,7 @@ impl Default for Settings {
             skip_back_secs: 15,
             media_keys: true,
             sidebar_collapsed: false,
+            keep_playing_on_close: true,
         }
     }
 }

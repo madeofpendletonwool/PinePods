@@ -1,5 +1,5 @@
 //! Media keys and the system's now-playing controls: MPRIS on Linux, Now Playing
-//! and the media keys on macOS.
+//! and the media keys on macOS, the system media transport controls on Windows.
 //!
 //! Like the now-playing socket, this is another consumer of [`Playback`]: it reads
 //! the player's state and sends it the same commands a key press would. Nothing
@@ -15,6 +15,8 @@
 mod macos;
 #[cfg(target_os = "linux")]
 mod mpris;
+#[cfg(windows)]
+mod smtc;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -205,7 +207,9 @@ fn serve(
     macos::serve(controls, updates, skip);
     #[cfg(target_os = "linux")]
     mpris::serve(controls, updates, skip);
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    smtc::serve(controls, updates, skip);
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         let _ = (controls, updates, skip);
         tracing::info!("media keys aren't supported on this platform");

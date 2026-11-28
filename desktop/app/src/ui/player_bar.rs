@@ -16,7 +16,7 @@ use crate::ui::actions;
 use crate::ui::player::Player;
 use crate::ui::{clock, cover};
 
-const SPEEDS: &[f32] = &[0.75, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+pub(crate) const SPEEDS: &[f32] = &[0.75, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
 
 pub struct PlayerBar {
     player: Entity<Player>,
@@ -88,6 +88,12 @@ impl PlayerBar {
             self.seek.update(cx, |seek, cx| {
                 seek.set_value(fraction.clamp(0.0, 1.0), window, cx)
             });
+        }
+        // The volume also changes from the menu and its shortcuts.
+        let volume = self.player.read(cx).state().volume;
+        if (self.volume.read(cx).value().start() - volume).abs() > 0.005 {
+            self.volume
+                .update(cx, |slider, cx| slider.set_value(volume, window, cx));
         }
         cx.notify();
     }

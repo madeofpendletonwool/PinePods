@@ -67,6 +67,7 @@ pub fn start(auth: AuthState, cx: &mut App) -> anyhow::Result<()> {
         auth,
         services: Arc::new(services),
     });
+    crate::platform::session_started(cx);
     Ok(())
 }
 
@@ -82,4 +83,5 @@ pub fn sign_out(cx: &mut App) {
     }
     cx.global::<Art>().0.set_artwork(None);
     cx.remove_global::<Session>();
+    crate::platform::session_ended(cx);
 }

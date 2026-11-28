@@ -4,19 +4,17 @@ mod assets;
 mod i18n;
 mod icons;
 mod images;
+mod platform;
 mod runtime;
 mod session;
 mod settings;
 mod theme;
 mod ui;
 
-use gpui_kit::component::TitleBar;
-use gpui_kit::*;
 use pinepods_core::identity::{self, Identity};
 
+use crate::platform::single_instance::{self, Instance};
 use crate::settings::Settings;
-use crate::ui::actions::Quit;
-use crate::ui::root::RootView;
 
 fn main() {
     identity::set(Identity {
@@ -32,38 +30,31 @@ fn main() {
         )
         .init();
 
-    let art = images::ArtClient::new();
-    gpui_kit::application()
-        .with_assets(assets::Assets)
-        .with_http_client(art.clone())
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            if let Err(e) = cx.text_system().add_fonts(assets::fonts()) {
-                tracing::warn!("couldn't load the bundled fonts: {e:#}");
-            }
-            icons::init(cx);
-            let settings = Settings::load();
-            i18n::init(settings.language.as_deref(), cx);
-            cx.set_global(settings);
-            cx.set_global(session::Art(art.clone()));
-            theme::apply_named(pinepods_core::theme::DEFAULT_THEME, cx);
-            ui::shell::bind_keys(cx);
-            cx.on_action(|_: &Quit, cx| cx.quit());
-            cx.set_menus(vec![Menu {
-                name: "PinePods".into(),
-                items: vec![MenuItem::action("Quit PinePods", Quit)],
-                disabled: false,
-            }]);
+    let others = match single_instance::claim() {
+        Instance::First(others) => others,
+        Instance::Other => {
+            tracing::info!("PinePods is already running; showing it instead");
+            return;
+        }
+    };
 
-            let mut options = TitleBar::window_options();
-            options.window_bounds =
-                Some(WindowBounds::centered(None, size(px(1280.), px(820.)), cx));
-            options.window_min_size = Some(size(px(900.), px(600.)));
-            options.app_id = Some("com.gooseberrydevelopment.pinepods.desktop".into());
-            gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| RootView::new(window, cx))
-            })
-            .expect("couldn't open the window");
-            cx.activate(true);
-        });
+    let art = images::ArtClient::new();
+    let app = gpui_kit::application()
+        .with_assets(assets::Assets)
+        .with_http_client(art.clone());
+    app.on_reopen(platform::on_reopen);
+    app.run(move |cx| {
+        gpui_kit::init(cx);
+        if let Err(e) = cx.text_system().add_fonts(assets::fonts()) {
+            tracing::warn!("couldn't load the bundled fonts: {e:#}");
+        }
+        icons::init(cx);
+        let settings = Settings::load();
+        i18n::init(settings.language.as_deref(), cx);
+        cx.set_global(settings);
+        cx.set_global(session::Art(art.clone()));
+        theme::apply_named(pinepods_core::theme::DEFAULT_THEME, cx);
+        ui::shell::bind_keys(cx);
+        platform::init(others, cx);
+    });
 }

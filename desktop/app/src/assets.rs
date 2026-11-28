@@ -40,6 +40,11 @@ pub fn fonts() -> Vec<Cow<'static, [u8]>> {
         .collect()
 }
 
+/// A bundled file's bytes.
+pub fn load(path: &str) -> Option<Cow<'static, [u8]>> {
+    Embedded::get(path).map(|f| f.data)
+}
+
 /// Whether the app bundles a file at `path`.
 pub fn exists(path: &str) -> bool {
     Embedded::get(path).is_some()
