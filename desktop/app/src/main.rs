@@ -1,9 +1,11 @@
 //! PinePods for the desktop: a native client built on GPUI.
 
 mod assets;
+mod downloads;
 mod i18n;
 mod icons;
 mod images;
+mod offline;
 mod runtime;
 mod session;
 mod settings;

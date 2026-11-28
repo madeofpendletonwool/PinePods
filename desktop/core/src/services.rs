@@ -10,9 +10,10 @@ use crate::api::http::{build_client, build_media_client};
 use crate::api::{HttpApi, PinepodsApi};
 use crate::art::Artwork;
 use crate::auth::AuthState;
+use crate::downloads::{self, Downloads};
 use crate::mediakeys;
 use crate::nowplaying::{self, NowPlaying};
-use crate::playback::{Playback, PlaybackConfig};
+use crate::playback::{self as playback, LocalAudio, Playback, PlaybackConfig};
 
 /// How to start the services. Clients keep their own settings and pass them in.
 #[derive(Debug, Clone)]
@@ -43,6 +44,8 @@ pub struct Services {
     pub playback: Playback,
     pub remote: NowPlaying,
     pub artwork: Artwork,
+    /// Episodes downloaded to this computer.
+    pub downloads: Downloads,
 }
 
 impl Services {
@@ -55,6 +58,22 @@ impl Services {
             auth.api_key.clone(),
             i64::from(auth.user_details.UserID),
         ));
+        let user_id = i64::from(auth.user_details.UserID);
+        let downloads_dir = downloads::account_dir(&auth.server_name, user_id)
+            .context("couldn't find a folder for downloads")?;
+        let artwork = Artwork::with_saved(
+            build_client()?,
+            &auth.server_name,
+            Some(downloads_dir.join(downloads::index::ART_DIR)),
+        );
+        let url_api = api.clone();
+        let downloads = Downloads::start(
+            downloads_dir,
+            build_media_client()?,
+            Arc::new(move |episode| playback::playback_url(url_api.as_ref(), episode)),
+            Some(artwork.clone()),
+        )
+        .context("couldn't open the downloads folder")?;
         let playback = Playback::start(
             api.clone(),
             build_media_client()?,
@@ -62,9 +81,9 @@ impl Services {
                 device: config.audio_device,
                 volume: config.volume,
             },
+            Some(Arc::new(downloads.clone()) as Arc<dyn LocalAudio>),
         )
         .context("couldn't start audio")?;
-        let artwork = Artwork::new(build_client()?, &auth.server_name);
         if config.media_keys {
             mediakeys::start(
                 playback.clone(),
@@ -89,11 +108,13 @@ impl Services {
             playback,
             remote,
             artwork,
+            downloads,
         })
     }
 
     /// Saves the position and closes the socket so other devices drop this one now.
     pub async fn shutdown(&self) {
         tokio::join!(self.remote.shutdown(), self.playback.shutdown());
+        self.downloads.flush();
     }
 }

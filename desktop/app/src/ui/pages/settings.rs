@@ -335,6 +335,10 @@ impl Render for SettingsPage {
                             )),
                     )
                     .child(
+                        section(t(cx, "downloads.settings_section"), cx)
+                            .children(super::download_settings_rows(row, cx)),
+                    )
+                    .child(
                         section(t(cx, "settings.account"), cx).child(row(
                             account.into(),
                             Some(server.into()),

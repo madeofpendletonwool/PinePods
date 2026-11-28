@@ -26,6 +26,7 @@ macro_rules! phosphor {
 
 phosphor! {
     AppWindow => "app-window",
+    ArrowCircleDown => "arrow-circle-down",
     ArrowClockwise => "arrow-clockwise",
     ArrowCounterClockwise => "arrow-counter-clockwise",
     ArrowLeft => "arrow-left",
@@ -51,9 +52,11 @@ phosphor! {
     DotsSixVertical => "dots-six-vertical",
     DotsThree => "dots-three",
     DownloadSimple => "download-simple",
+    FolderOpen => "folder-open",
     Gauge => "gauge",
     Gear => "gear",
     Globe => "globe",
+    HardDrive => "hard-drive",
     HourglassMedium => "hourglass-medium",
     House => "house",
     Info => "info",

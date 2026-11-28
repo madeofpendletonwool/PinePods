@@ -4,7 +4,9 @@
 //! the first bytes arrive, and seeking past what's downloaded starts a new request at
 //! that offset instead of waiting for everything before it.
 
-use std::io::{self, Cursor, Read, Seek, SeekFrom};
+use std::fs::File;
+use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use super::range_reader::{self, OpenFailure};
@@ -54,6 +56,26 @@ impl Media {
             mime_type: opened.mime_type,
             extension,
             cancel: Some(Box::new(move || handle.cancel())),
+        })
+    }
+
+    /// A file on this computer, such as a downloaded episode.
+    pub fn open_file(path: &Path) -> Result<Self, OpenError> {
+        let file = File::open(path).map_err(|e| OpenError {
+            message: format!("couldn't open the downloaded episode: {e}"),
+            retryable: false,
+        })?;
+        let byte_len = file.metadata().ok().map(|m| m.len());
+        let extension = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase);
+        Ok(Self {
+            reader: MediaReader::new(BufReader::new(file)),
+            byte_len,
+            mime_type: None,
+            extension,
+            cancel: None,
         })
     }
 

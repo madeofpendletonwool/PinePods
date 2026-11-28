@@ -256,19 +256,20 @@ impl Render for EpisodePage {
             } else {
                 self.action_button("save", Ph::BookmarkSimple, "episode.save", Change::Save, cx)
             })
+            .child(crate::downloads::episode_button(&episode, cx))
             .child(if episode.downloaded {
                 self.action_button(
                     "download",
                     Ph::Trash,
-                    "episode.delete_download",
+                    "episode.delete_from_server",
                     Change::DeleteDownload,
                     cx,
                 )
             } else {
                 self.action_button(
                     "download",
-                    Ph::DownloadSimple,
-                    "episode.download",
+                    Ph::CloudArrowDown,
+                    "episode.download_to_server",
                     Change::Download,
                     cx,
                 )

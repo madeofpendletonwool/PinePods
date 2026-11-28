@@ -7,6 +7,7 @@
 pub mod sync;
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -99,6 +100,16 @@ pub struct PlaybackConfig {
     pub volume: f32,
 }
 
+/// Episodes saved on this computer, played from disk instead of streamed. Progress
+/// still goes to the server; these hooks keep a local copy for offline use.
+pub trait LocalAudio: Send + Sync {
+    fn local_file(&self, episode: EpisodeKey) -> Option<PathBuf>;
+    /// The position was just saved (or would have been, if offline).
+    fn position_saved(&self, _episode: EpisodeKey, _seconds: f64) {}
+    /// The episode played to the end.
+    fn finished(&self, _episode: EpisodeKey) {}
+}
+
 #[derive(Debug, Error)]
 #[error("the playback task has stopped")]
 pub struct PlaybackClosed;
@@ -131,11 +142,12 @@ pub struct Playback {
 impl Playback {
     /// Opens the audio device and starts the controller task. Must be called inside a
     /// Tokio runtime. `http` fetches episode audio, so it shouldn't have an overall
-    /// request timeout.
+    /// request timeout. Episodes `local` has a file for play from that file.
     pub fn start(
         api: Arc<dyn PinepodsApi>,
         http: reqwest::Client,
         config: PlaybackConfig,
+        local: Option<Arc<dyn LocalAudio>>,
     ) -> Result<Self, EngineError> {
         let volume = config.volume.clamp(0.0, 1.0);
         let (engine_tx, engine_rx) = mpsc::unbounded_channel();
@@ -158,6 +170,7 @@ impl Playback {
         let controller = Controller {
             api,
             http,
+            local,
             engine,
             state: state_tx,
             tracker: ProgressTracker::new(),
@@ -322,6 +335,7 @@ enum Internal {
 struct Controller {
     api: Arc<dyn PinepodsApi>,
     http: reqwest::Client,
+    local: Option<Arc<dyn LocalAudio>>,
     engine: AudioEngine,
     state: watch::Sender<PlayerState>,
     tracker: ProgressTracker,
@@ -457,6 +471,10 @@ impl Controller {
     /// speed and intro skip.
     fn open(&mut self, track: TrackId, episode: &Episode, with_details: bool) {
         let url = playback_url(self.api.as_ref(), episode);
+        let file = self
+            .local
+            .as_ref()
+            .and_then(|local| local.local_file(episode.key()));
         let details_for = with_details
             .then_some(episode.podcast_id)
             .flatten()
@@ -481,6 +499,15 @@ impl Controller {
                 }
             };
             let media = async {
+                if let Some(path) = file {
+                    match Media::open_file(&path) {
+                        Ok(media) => {
+                            tracing::debug!("playing the downloaded file");
+                            return Ok(media);
+                        }
+                        Err(err) => tracing::warn!("{}; streaming instead", err.message),
+                    }
+                }
                 if url.is_empty() {
                     return Err(OpenError {
                         message: "this episode has no audio URL".into(),
@@ -671,6 +698,9 @@ impl Controller {
                 let playlist = current.playlist;
                 let end = self.state.borrow().total_duration;
                 tracing::info!(episode_id = key.episode_id, "episode finished");
+                if let Some(local) = &self.local {
+                    local.finished(key);
+                }
                 self.state.send_modify(|s| {
                     s.playback_state = PlaybackState::Stopped;
                     s.current_position = end;
@@ -1030,6 +1060,9 @@ impl Controller {
             .filter(|c| c.started)
             .map(|c| c.episode.key());
         if let (Some(key), Some(SyncAction::SavePosition(secs))) = (key, self.checkpoint_action()) {
+            if let Some(local) = &self.local {
+                local.position_saved(key, secs);
+            }
             let save = self.api.record_listen_duration(key, secs);
             match tokio::time::timeout(SHUTDOWN_SYNC_TIMEOUT, save).await {
                 Ok(Ok(())) => tracing::debug!(secs, "saved position on quit"),
@@ -1047,6 +1080,9 @@ impl Controller {
                     return;
                 };
                 tracing::debug!(secs, "saving position");
+                if let Some(local) = &self.local {
+                    local.position_saved(key, secs);
+                }
                 self.call("save the position", move |api| async move {
                     api.record_listen_duration(key, secs).await
                 });
@@ -1100,7 +1136,7 @@ fn resume_position(episode: &Episode) -> Duration {
 /// Where to fetch an episode's audio, by the mobile app's rule: the server's copy
 /// when it has one (and always for YouTube, whose feed URL is a web page), otherwise
 /// the original feed URL.
-fn playback_url(api: &dyn PinepodsApi, episode: &Episode) -> String {
+pub fn playback_url(api: &dyn PinepodsApi, episode: &Episode) -> String {
     if episode.is_youtube || episode.downloaded {
         api.stream_url(episode.key())
     } else {

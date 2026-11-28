@@ -8,7 +8,7 @@ will replace the Tauri app in `web/src-tauri` once it covers what that app does.
 
 | Path | What |
 | --- | --- |
-| `core/` | `pinepods-core`: the API client, sign-in and saved session (keychain), cover-art cache, audio engine (rodio, streaming, speed, ad and silence skips), the player, system media controls (macOS Now Playing, Linux MPRIS) and the cross-device now-playing socket. It started as Firewood's engine and serves any native client. |
+| `core/` | `pinepods-core`: the API client, sign-in and saved session (keychain), cover-art cache, downloads to this computer (`core/src/downloads`), audio engine (rodio, streaming, speed, ad and silence skips), the player, system media controls (macOS Now Playing, Linux MPRIS) and the cross-device now-playing socket. It started as Firewood's engine and serves any native client. |
 | `app/` | `pinepods-desktop`: the GPUI app. Views live in `src/ui`, one file per page under `src/ui/pages`. |
 | `app/translations/` | Strings, one JSON file per language, in the web app's format. |
 | `app/assets/` | IBM Plex Sans, Phosphor icons (SVG), the logo and placeholders. Built into the binary. |
@@ -39,6 +39,11 @@ Two more variables help when checking a screen:
   unfinished episode muted, pauses it and opens Now Playing.
 - `PINEPODS_SEARCH=itunes:some words` searches on opening Search. Scopes: `library`,
   `podcastindex`, `itunes`, `youtube`.
+- `PINEPODS_DEV_DOWNLOAD=3` downloads the first three Feed episodes to this computer
+  at startup; `PINEPODS_DEV_PLAY_DOWNLOAD=1` plays the newest download, muted.
+- `PINEPODS_DOWNLOADS_TAB=server` opens Downloads on its "On the server" tab.
+- `PINEPODS_DEV_OFFLINE=1` starts as if the server were unreachable: the offline
+  banner shows and the app opens on Downloads.
 
 ## How it fits together
 
@@ -51,6 +56,16 @@ Two more variables help when checking a screen:
 - **Themes.** The web app's themes (`core/src/theme`) are mapped onto gpui-kit's
   theme in `app/src/theme.rs`. The account's theme comes from the server and
   changes made here are saved back to it.
+- **Downloads.** `pinepods_core::downloads::Downloads` saves episodes for offline
+  listening in `<data dir>/pinepods-desktop/downloads/<server>-<user>/`, with an
+  `index.json` (episode details, file, cover) so the list works without the server.
+  Audio comes from where the player would stream it (the feed, or the server's
+  `/stream` copy for YouTube and server downloads). Two run at once; an interrupted
+  one resumes with a range request, and unfinished ones carry on at the next start.
+  The player plays the file instead of streaming and still reports progress to the
+  server. `app/src/downloads.rs` mirrors it for views.
+- **Offline start.** When the saved session's server doesn't answer within a few
+  seconds, the app opens anyway on Downloads with a banner to try again.
 - **Navigation.** `ui::shell::go(Route::…, window, cx)` opens a page from anywhere;
   the back button and ⌘[ walk back. Now Playing slides over the window
   (⌘⇧P, Esc closes it).
@@ -67,5 +82,4 @@ Two more variables help when checking a screen:
 
 ## Not yet
 
-Video (YouTube episodes play as audio only), collections, offline downloads to
-this computer, a tray icon, Windows media controls (SMTC), packaging and updates.
+Video (YouTube episodes play as audio only), collections, a tray icon, Windows media controls (SMTC), packaging and updates.

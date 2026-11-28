@@ -8,6 +8,7 @@ pub mod api;
 pub mod art;
 pub mod audio;
 pub mod auth;
+pub mod downloads;
 pub mod identity;
 pub mod mediakeys;
 pub mod nowplaying;

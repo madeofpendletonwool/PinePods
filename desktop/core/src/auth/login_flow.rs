@@ -5,6 +5,8 @@
 //! MFA session, an account waiting on first-run setup) comes back in the
 //! [`LoginResult`] and is handed back in by the screen.
 
+use std::time::Duration;
+
 use anyhow::Result;
 
 use super::auth_manager::{AuthManager, LoginOutcome, hash_password};
@@ -12,6 +14,9 @@ use super::models::*;
 use super::session_storage::SessionStorage;
 use crate::api::ApiError;
 use crate::api::http::normalize_server_url;
+
+/// How long starting up waits to hear from the server before going on offline.
+const RESTORE_TIMEOUT: Duration = Duration::from_secs(6);
 
 #[derive(Debug)]
 pub enum LoginResult {
@@ -42,6 +47,9 @@ impl std::fmt::Debug for MfaSession {
 #[derive(Debug)]
 pub enum Restored {
     Session(Box<SessionInfo>),
+    /// The server couldn't be reached, so the saved session wasn't checked. Clients
+    /// can start anyway and offer what works offline.
+    Offline(Box<SessionInfo>),
     /// Nothing saved.
     None,
     /// The saved key was revoked; the server it was for, to sign in again.
@@ -225,11 +233,14 @@ impl LoginFlow {
                 return Restored::None;
             }
         };
-        match self
+        let verify = self
             .auth
-            .verify_key(&auth_state.server_name, &auth_state.api_key)
-            .await
-        {
+            .verify_key(&auth_state.server_name, &auth_state.api_key);
+        let Ok(verified) = tokio::time::timeout(RESTORE_TIMEOUT, verify).await else {
+            tracing::warn!("the server didn't answer in time; continuing offline");
+            return Restored::Offline(Box::new(SessionInfo { auth_state }));
+        };
+        match verified {
             Ok(()) => {}
             Err(e) if matches!(e.downcast_ref::<ApiError>(), Some(ApiError::Unauthorized)) => {
                 tracing::warn!("the saved API key was rejected; logging out");
@@ -240,9 +251,12 @@ impl LoginFlow {
                     server: auth_state.server_name,
                 };
             }
-            Err(e) => tracing::warn!(
-                "couldn't reach the server to check the session; continuing offline: {e:#}"
-            ),
+            Err(e) => {
+                tracing::warn!(
+                    "couldn't reach the server to check the session; continuing offline: {e:#}"
+                );
+                return Restored::Offline(Box::new(SessionInfo { auth_state }));
+            }
         }
         Restored::Session(Box::new(SessionInfo { auth_state }))
     }
