@@ -16,7 +16,7 @@ use crate::ui::cover::Cover;
 use crate::ui::motion::{self, PlayIcon};
 use crate::ui::player::Player;
 use crate::ui::shell::{self, Route, Shell};
-use crate::ui::{Loadable, actions, cover, empty, failed};
+use crate::ui::{Loadable, actions, cover, empty, failed, section_title, title_tooltip};
 
 /// Episode and podcast tiles on the shelves.
 const TILE: Pixels = px(168.);
@@ -494,14 +494,6 @@ impl HomePage {
     }
 }
 
-fn section_title(title: SharedString, cx: &App) -> Div {
-    div()
-        .text_xl()
-        .font_weight(FontWeight::BOLD)
-        .text_color(cx.theme().foreground)
-        .child(title)
-}
-
 /// How far into the episode, 0–1, if started and not finished.
 fn progress(episode: &Episode) -> Option<f32> {
     let listened = episode.listen_duration? as f32;
@@ -602,7 +594,7 @@ fn episode_tile(
         })
         .child(art)
         .child(
-            div()
+            title_tooltip(div().id(("tile-title", id)), &episode.episode_title)
                 .pt_1()
                 .h(px(46.))
                 .text_sm()

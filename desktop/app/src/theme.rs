@@ -160,8 +160,8 @@ pub fn apply(name: &str, tokens: &Tokens, cx: &mut App) {
         k.switch = mix(t.container, t.text, 0.25);
         k.skeleton = wash(t.container, 0.08);
         k.scrollbar = gpui_kit::transparent_black();
-        k.scrollbar_thumb = c(t.text).opacity(0.25);
-        k.scrollbar_thumb_hover = c(t.text).opacity(0.4);
+        k.scrollbar_thumb = c(t.text).opacity(0.18);
+        k.scrollbar_thumb_hover = c(t.text).opacity(0.38);
 
         k.danger = c(t.error);
         k.danger_hover = mix(t.error, t.text, 0.12);

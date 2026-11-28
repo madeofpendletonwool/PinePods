@@ -175,13 +175,7 @@ impl EpisodePage {
 }
 
 fn section_title(title: SharedString, cx: &App) -> Div {
-    div()
-        .pt_8()
-        .pb_2()
-        .text_lg()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(cx.theme().foreground)
-        .child(title)
+    crate::ui::section_title(title, cx).pt_8().pb_3()
 }
 
 impl Render for EpisodePage {

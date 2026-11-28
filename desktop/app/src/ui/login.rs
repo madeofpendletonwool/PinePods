@@ -173,11 +173,16 @@ impl Render for LoginView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let mfa = matches!(self.step, Step::Mfa(_));
-        let field = |label: SharedString, input: &Entity<InputState>| {
+        let muted = theme.muted_foreground;
+        let field = |label: SharedString, icon: Ph, input: &Entity<InputState>| {
             v_flex()
                 .gap_1p5()
                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label))
-                .child(Input::new(input).large())
+                .child(
+                    Input::new(input)
+                        .large()
+                        .prefix(Icon::new(icon).small().text_color(muted)),
+                )
         };
 
         let form = if mfa {
@@ -189,12 +194,12 @@ impl Render for LoginView {
                         .text_color(theme.muted_foreground)
                         .child(t(cx, "login.mfa_prompt")),
                 )
-                .child(field(t(cx, "login.mfa_code"), &self.code))
+                .child(field(t(cx, "login.mfa_code"), Ph::LockSimple, &self.code))
         } else {
             v_flex()
                 .gap_4()
-                .child(field(t(cx, "login.server"), &self.server))
-                .child(field(t(cx, "login.username"), &self.username))
+                .child(field(t(cx, "login.server"), Ph::Globe, &self.server))
+                .child(field(t(cx, "login.username"), Ph::User, &self.username))
                 .child(
                     v_flex()
                         .gap_1p5()
@@ -204,7 +209,12 @@ impl Render for LoginView {
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(t(cx, "login.password")),
                         )
-                        .child(Input::new(&self.password).large().mask_toggle()),
+                        .child(
+                            Input::new(&self.password)
+                                .large()
+                                .mask_toggle()
+                                .prefix(Icon::new(Ph::LockSimple).small().text_color(muted)),
+                        ),
                 )
         };
 
@@ -213,14 +223,19 @@ impl Render for LoginView {
             .p_8()
             .gap_6()
             .rounded(px(20.))
-            .bg(theme.background.opacity(0.92))
+            .bg(theme.background.opacity(0.9))
             .border_1()
-            .border_color(theme.border)
-            .shadow_lg()
+            .border_color(theme.foreground.opacity(0.08))
+            .shadow_2xl()
             .child(
                 h_flex()
                     .gap_3()
-                    .child(img("images/logo.png").size(px(44.)).rounded(px(10.)))
+                    .child(
+                        img("images/logo.png")
+                            .size(px(52.))
+                            .rounded(px(12.))
+                            .shadow_md(),
+                    )
                     .child(
                         v_flex()
                             .child(
@@ -285,13 +300,26 @@ impl Render for LoginView {
                     .size_full()
                     .object_fit(ObjectFit::Cover),
             )
+            // Darkens the photo toward the bottom so the card stands out on it.
+            .child(div().absolute().inset_0().bg(linear_gradient(
+                180.,
+                linear_color_stop(black().opacity(0.05), 0.),
+                linear_color_stop(black().opacity(0.45), 1.),
+            )))
             .child(
                 v_flex()
                     .absolute()
                     .inset_0()
                     .items_center()
                     .justify_center()
-                    .child(card),
+                    .child(
+                        div().relative().child(card).with_animation(
+                            "login-in",
+                            Animation::new(std::time::Duration::from_millis(480))
+                                .with_easing(ease_out_quint()),
+                            |card, d| card.top(px(16. * (1. - d))).opacity(d),
+                        ),
+                    ),
             )
     }
 }
