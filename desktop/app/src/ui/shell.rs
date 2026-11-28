@@ -21,8 +21,8 @@ use crate::ui::actions::{
 };
 use crate::ui::now_playing::NowPlaying;
 use crate::ui::pages::{
-    EpisodePage, EpisodesPage, HomePage, PlaylistsPage, PodcastsPage, SearchPage, SettingsPage,
-    Source,
+    DownloadsPage, EpisodePage, EpisodesPage, HomePage, PlaylistsPage, PodcastsPage, SearchPage,
+    SettingsPage, Source,
 };
 use crate::ui::player::Player;
 use crate::ui::player_bar::PlayerBar;
@@ -240,7 +240,12 @@ impl Shell {
             }
         })
         .detach();
-        let route = start_route();
+        // Without the server, open on what still works.
+        let route = if crate::offline::is_offline(cx) {
+            Route::Downloads
+        } else {
+            start_route()
+        };
         let page = Self::build(&route, cx.entity().downgrade(), player.clone(), window, cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -353,9 +358,7 @@ impl Shell {
             Route::History => cx
                 .new(|cx| EpisodesPage::new(Source::History, player, cx))
                 .into(),
-            Route::Downloads => cx
-                .new(|cx| EpisodesPage::new(Source::Downloads, player, cx))
-                .into(),
+            Route::Downloads => cx.new(|cx| DownloadsPage::new(player, cx)).into(),
             Route::Search => cx.new(|cx| SearchPage::new(window, cx)).into(),
             Route::Playlists => cx.new(PlaylistsPage::new).into(),
             Route::Playlist(playlist) => cx
@@ -553,7 +556,10 @@ impl Render for Shell {
                             .min_w_0()
                             .h_full()
                             .relative()
-                            .child(self.page.clone())
+                            .flex()
+                            .flex_col()
+                            .children(crate::offline::banner(cx))
+                            .child(div().flex_1().min_h_0().child(self.page.clone()))
                             .with_animation(
                                 ("page", self.shown),
                                 Animation::new(Duration::from_millis(220))

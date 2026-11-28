@@ -63,10 +63,12 @@ pub fn start(auth: AuthState, cx: &mut App) -> anyhow::Result<()> {
     cx.global::<Art>()
         .0
         .set_artwork(Some(services.artwork.clone()));
+    let downloads = services.downloads.clone();
     cx.set_global(Session {
         auth,
         services: Arc::new(services),
     });
+    crate::downloads::init(downloads, cx);
     Ok(())
 }
 
@@ -81,5 +83,7 @@ pub fn sign_out(cx: &mut App) {
         tracing::warn!("couldn't clear the saved session: {e:#}");
     }
     cx.global::<Art>().0.set_artwork(None);
+    crate::downloads::clear(cx);
+    crate::offline::set(false, cx);
     cx.remove_global::<Session>();
 }

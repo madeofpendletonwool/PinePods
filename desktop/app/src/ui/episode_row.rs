@@ -180,6 +180,7 @@ impl RenderOnce for EpisodeRow {
             .when(episode.completed, |row| {
                 row.child(Icon::new(Ph::CheckCircle).small().text_color(accent))
             })
+            .children(crate::downloads::row_indicator(&episode, cx))
             .child(
                 Button::new(("play", id as u64))
                     .icon(play_icon)
@@ -240,10 +241,24 @@ impl RenderOnce for EpisodeRow {
                         } else {
                             item("episode.save", Ph::BookmarkSimple, Change::Save)
                         })
+                        .item({
+                            let (label, icon, run) = crate::downloads::menu_item(&ep, cx);
+                            PopupMenuItem::new(label)
+                                .icon(icon)
+                                .on_click(move |_, window, cx| run(window, cx))
+                        })
                         .item(if ep.downloaded {
-                            item("episode.delete_download", Ph::Trash, Change::DeleteDownload)
+                            item(
+                                "episode.delete_from_server",
+                                Ph::Trash,
+                                Change::DeleteDownload,
+                            )
                         } else {
-                            item("episode.download", Ph::DownloadSimple, Change::Download)
+                            item(
+                                "episode.download_to_server",
+                                Ph::CloudArrowDown,
+                                Change::Download,
+                            )
                         })
                         .separator()
                         .item(if ep.completed {

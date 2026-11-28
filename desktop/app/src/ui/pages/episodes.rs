@@ -84,6 +84,8 @@ pub struct EpisodesPage {
     episodes: Loadable<Vec<Episode>>,
     player: Entity<Player>,
     scroll: UniformListScrollHandle,
+    /// Shown inside another page, which draws the title and padding.
+    embedded: bool,
     _task: Option<Task<()>>,
     _observe: Subscription,
 }
@@ -96,11 +98,16 @@ impl EpisodesPage {
             episodes: Loadable::Loading,
             player,
             scroll: UniformListScrollHandle::new(),
+            embedded: false,
             _task: None,
             _observe,
         };
         page.load(cx);
         page
+    }
+
+    pub fn hide_header(&mut self) {
+        self.embedded = true;
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
@@ -601,6 +608,9 @@ impl Render for EpisodesPage {
                 .into_any_element()
             }
         };
+        if self.embedded {
+            return v_flex().size_full().child(body);
+        }
         v_flex()
             .size_full()
             .px_8()

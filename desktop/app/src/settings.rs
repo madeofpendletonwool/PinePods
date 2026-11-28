@@ -17,6 +17,8 @@ pub struct Settings {
     pub skip_back_secs: u64,
     pub media_keys: bool,
     pub sidebar_collapsed: bool,
+    /// Remove an episode downloaded to this computer once it plays to the end.
+    pub delete_downloads_after_playing: bool,
 }
 
 impl Default for Settings {
@@ -28,6 +30,7 @@ impl Default for Settings {
             skip_back_secs: 15,
             media_keys: true,
             sidebar_collapsed: false,
+            delete_downloads_after_playing: false,
         }
     }
 }

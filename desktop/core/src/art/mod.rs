@@ -88,6 +88,8 @@ struct Inner {
     http: reqwest::Client,
     server: String,
     dir: Option<PathBuf>,
+    /// Covers saved with downloaded episodes: read like the cache, never trimmed.
+    saved: Option<PathBuf>,
     store: Mutex<Store>,
 }
 
@@ -95,6 +97,12 @@ impl Artwork {
     /// Must be called inside a Tokio runtime. `server` is the PinePods server, for its
     /// image proxy.
     pub fn new(http: reqwest::Client, server: &str) -> Self {
+        Self::with_saved(http, server, None)
+    }
+
+    /// Like [`new`](Self::new), also answering from `saved`, a folder of covers named
+    /// by [`cache_file_name`], so downloaded episodes have art offline.
+    pub fn with_saved(http: reqwest::Client, server: &str, saved: Option<PathBuf>) -> Self {
         let dir = crate::paths::cache_dir().ok().map(|d| d.join("art"));
         if let Some(dir) = dir.clone() {
             tokio::task::spawn_blocking(move || {
@@ -110,6 +118,7 @@ impl Artwork {
                 http,
                 server: normalize_server_url(server),
                 dir,
+                saved,
                 store: Mutex::new(Store::default()),
             }),
         }
@@ -187,6 +196,17 @@ impl Artwork {
 
 impl Inner {
     async fn load(&self, url: &str) -> Result<Cover, String> {
+        if let Some(path) = self.saved.as_ref().map(|d| d.join(file_name(url)))
+            && path.is_file()
+        {
+            let read = path.clone();
+            if let Ok(Ok(image)) = tokio::task::spawn_blocking(move || read_cached(&read)).await {
+                return Ok(Cover {
+                    image,
+                    file: Some(path),
+                });
+            }
+        }
         let file = self.dir.as_ref().map(|d| d.join(file_name(url)));
         if let Some(path) = file.clone()
             && let Ok(Ok(image)) = tokio::task::spawn_blocking(move || read_cached(&path)).await
@@ -277,6 +297,11 @@ fn write_cached(path: &Path, image: &DynamicImage) -> Result<(), String> {
         .save_with_format(&tmp, ImageFormat::Jpeg)
         .map_err(|e| e.to_string())?;
     fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+/// The name a cover for `url` is kept under, in the cache and beside downloads.
+pub fn cache_file_name(url: &str) -> String {
+    file_name(url.trim())
 }
 
 /// A stable file name for `url`: FNV-1a, which unlike `DefaultHasher` doesn't

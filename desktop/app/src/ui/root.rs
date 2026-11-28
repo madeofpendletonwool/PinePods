@@ -51,7 +51,14 @@ impl RootView {
         cx.spawn_in(window, async move |this, cx| {
             let restored = restore.await.unwrap_or(Restored::None);
             this.update_in(cx, |root, window, cx| match restored {
-                Restored::Session(info) => root.signed_in(info.auth_state, window, cx),
+                Restored::Session(info) => {
+                    crate::offline::set(crate::offline::forced(), cx);
+                    root.signed_in(info.auth_state, window, cx)
+                }
+                Restored::Offline(info) => {
+                    crate::offline::set(true, cx);
+                    root.signed_in(info.auth_state, window, cx)
+                }
                 Restored::None => root.show_login(None, window, cx),
                 Restored::Rejected { server } => root.show_login(Some(server), window, cx),
             })
@@ -97,7 +104,7 @@ impl RootView {
 }
 
 /// Uses the account's theme, built in or one of its custom themes.
-fn load_theme(cx: &mut App) {
+pub(crate) fn load_theme(cx: &mut App) {
     let api = cx.global::<Session>().api();
     let request = runtime::spawn(async move {
         let name = api.get_theme().await.ok()?;
