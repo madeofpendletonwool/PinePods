@@ -35,8 +35,8 @@ mod imp {
     use super::*;
 
     pub fn claim() -> Instance {
-        let path = match pinepods_core::paths::config_dir() {
-            Ok(dir) => dir.join("instance.sock"),
+        let path = match socket_path() {
+            Ok(path) => path,
             Err(e) => {
                 tracing::warn!("can't keep to one running copy: {e}");
                 return Instance::First(unbounded().1);
@@ -64,6 +64,18 @@ mod imp {
             tracing::warn!("can't keep to one running copy: {e}");
         }
         Instance::First(rx)
+    }
+
+    /// Socket paths are limited to about 100 bytes, so a deep config folder falls
+    /// back to the per-user temp folder.
+    fn socket_path() -> std::io::Result<std::path::PathBuf> {
+        let path = pinepods_core::paths::config_dir()?.join("instance.sock");
+        if path.as_os_str().len() < 100 {
+            return Ok(path);
+        }
+        let slug = pinepods_core::identity::get().slug;
+        let user = std::env::var("USER").unwrap_or_default();
+        Ok(std::env::temp_dir().join(format!("{slug}-{user}.sock")))
     }
 
     fn listen(listener: UnixListener, tx: UnboundedSender<()>) {

@@ -182,33 +182,40 @@ fn main_window(cx: &App) -> Option<AnyWindowHandle> {
 }
 
 /// Brings the window forward, opening it again if it was closed.
+///
+/// Like the helpers below, this waits for the current update to finish: a command
+/// from the menu can arrive while the window is busy handling it, and a window
+/// can't be updated from inside its own update.
 pub fn show_window(cx: &mut App) {
-    match main_window(cx) {
-        Some(window) => {
-            window
-                .update(cx, |_, window, _| window.activate_window())
-                .ok();
+    cx.defer(|cx| {
+        match main_window(cx) {
+            Some(window) => {
+                window
+                    .update(cx, |_, window, _| window.activate_window())
+                    .ok();
+            }
+            None => open_main_window(cx),
         }
-        None => open_main_window(cx),
-    }
-    cx.activate(true);
+        cx.activate(true);
+    });
 }
 
-fn with_main_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App)) {
-    if let Some(window) = main_window(cx) {
-        window.update(cx, |_, window, cx| f(window, cx)).ok();
-    }
+fn with_main_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App) + 'static) {
+    cx.defer(move |cx| {
+        if let Some(window) = main_window(cx) {
+            window.update(cx, |_, window, cx| f(window, cx)).ok();
+        }
+    });
 }
 
 fn with_shell(
     cx: &mut App,
     f: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
 ) {
-    let Some(shell) = shell::current(cx) else {
-        return;
-    };
     with_main_window(cx, move |window, cx| {
-        shell.update(cx, |shell, cx| f(shell, window, cx)).ok();
+        if let Some(shell) = shell::current(cx) {
+            shell.update(cx, |shell, cx| f(shell, window, cx)).ok();
+        }
     });
 }
 
@@ -261,14 +268,17 @@ fn register_actions(cx: &mut App) {
     cx.on_action(|_: &Minimize, cx| with_main_window(cx, |window, _| window.minimize_window()));
     cx.on_action(|_: &Zoom, cx| with_main_window(cx, |window, _| window.zoom_window()));
     cx.on_action(|_: &CloseWindow, cx| {
-        if let Some(window) = cx.active_window().or_else(|| main_window(cx)) {
+        let Some(window) = cx.active_window().or_else(|| main_window(cx)) else {
+            return;
+        };
+        cx.defer(move |cx| {
             window
                 .update(cx, |_, window, cx| {
                     window_state::save_bounds(window, cx);
                     window.remove_window();
                 })
                 .ok();
-        }
+        });
     });
     cx.on_action(|_: &OpenWebsite, cx| cx.open_url(WEBSITE));
     cx.on_action(|_: &OpenDocs, cx| cx.open_url(DOCS));

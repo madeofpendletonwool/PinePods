@@ -26,7 +26,7 @@ fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "warn,pinepods_desktop=info,pinepods_core=info".into()),
+                .unwrap_or_else(|_| "warn,pinepods=info,pinepods_core=info".into()),
         )
         .init();
 

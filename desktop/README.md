@@ -8,7 +8,7 @@ will replace the Tauri app in `web/src-tauri` once it covers what that app does.
 
 | Path | What |
 | --- | --- |
-| `core/` | `pinepods-core`: the API client, sign-in and saved session (keychain), cover-art cache, audio engine (rodio, streaming, speed, ad and silence skips), the player, system media controls (macOS Now Playing, Linux MPRIS) and the cross-device now-playing socket. It started as Firewood's engine and serves any native client. |
+| `core/` | `pinepods-core`: the API client, sign-in and saved session (keychain), cover-art cache, audio engine (rodio, streaming, speed, ad and silence skips), the player, system media controls (macOS Now Playing, Linux MPRIS, Windows SMTC) and the cross-device now-playing socket. It started as Firewood's engine and serves any native client. |
 | `app/` | `pinepods-desktop`: the GPUI app. Views live in `src/ui`, one file per page under `src/ui/pages`. |
 | `app/translations/` | Strings, one JSON file per language, in the web app's format. |
 | `app/assets/` | IBM Plex Sans, Phosphor icons (SVG), the logo and placeholders. Built into the binary. |
@@ -54,6 +54,11 @@ Two more variables help when checking a screen:
 - **Navigation.** `ui::shell::go(Route::…, window, cx)` opens a page from anywhere;
   the back button and ⌘[ walk back. Now Playing slides over the window
   (⌘⇧P, Esc closes it).
+- **Desktop integration.** `app/src/platform` holds the menu bar, the tray icon
+  (`tray-icon`; KSNI on Linux, so no GTK), the macOS dock menu, the About window,
+  the saved window place and last page (`desktop-window.json`) and the
+  single-instance socket. App-wide commands are actions handled there, so they
+  work with the window closed; shortcuts are bound in `shell::bind_keys`.
 - **Icons.** `icons::Ph` names Phosphor icons. gpui-kit's own Lucide icons inside
   components are redrawn as their Phosphor twins by an icon resolver.
 - **Translations.** `t(cx, "nav.home")`, `tf(cx, "common.episode_count", &[("count", &n)])`.
@@ -68,4 +73,4 @@ Two more variables help when checking a screen:
 ## Not yet
 
 Video (YouTube episodes play as audio only), collections, offline downloads to
-this computer, a tray icon, Windows media controls (SMTC), packaging and updates.
+this computer, packaging and updates.
