@@ -135,7 +135,10 @@ impl NowPlaying {
 }
 
 impl Render for NowPlaying {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A narrow window stacks the cover above the notes.
+        let narrow = window.viewport_size().width < crate::ui::shell::NARROW_WINDOW;
+        let art_size = if narrow { 280. } else { 360. };
         let player = self.player.read(cx);
         let state = player.state().clone();
         let playing = player.is_playing();
@@ -194,7 +197,7 @@ impl Render for NowPlaying {
             .child(
                 // The cover sits back a little while paused.
                 div()
-                    .size(px(360.))
+                    .size(px(art_size))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -213,7 +216,7 @@ impl Render for NowPlaying {
                                 "np-art-scale",
                                 SpringAnimation::new(SpringConfig::new(170., 22., 1.))
                                     .to(if playing { 1.0_f32 } else { 0.9 }),
-                                |art, scale: f32| art.size(px(360. * scale)),
+                                move |art, scale: f32| art.size(px(art_size * scale)),
                             ),
                     ),
             )
@@ -248,7 +251,9 @@ impl Render for NowPlaying {
                             .text_xl()
                             .font_weight(FontWeight::BOLD)
                             .text_center()
-                            .line_clamp(2)
+                            // Two lines; `line_clamp` misplaces centred text.
+                            .max_h(px(64.))
+                            .overflow_hidden()
                             .cursor_pointer()
                             .hover(|d| d.underline())
                             .on_click(move |_, window, cx| {
@@ -330,7 +335,13 @@ impl Render for NowPlaying {
         let right = v_flex()
             .flex_1()
             .min_w_0()
-            .h_full()
+            .map(|col| {
+                if narrow {
+                    col.w_full().h(px(480.))
+                } else {
+                    col.h_full()
+                }
+            })
             .gap_4()
             .child(if has_chapters {
                 h_flex()
@@ -416,10 +427,14 @@ impl Render for NowPlaying {
                             )
                             .child(
                                 h_flex()
+                                    .id("np-body")
                                     .flex_1()
                                     .min_h_0()
                                     .items_start()
                                     .gap_12()
+                                    .when(narrow, |body| {
+                                        body.flex_col().items_center().gap_8().overflow_y_scroll()
+                                    })
                                     .child(left)
                                     .child(right),
                             ),

@@ -75,7 +75,8 @@ fn progress(episode: &Episode) -> Option<f32> {
 }
 
 impl RenderOnce for EpisodeRow {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let narrow = window.viewport_size().width < crate::ui::shell::NARROW_WINDOW;
         let episode = self.episode;
         let id = episode.episode_id;
         let theme = cx.theme();
@@ -151,7 +152,7 @@ impl RenderOnce for EpisodeRow {
                             .child(episode.episode_title.clone()),
                     )
                     .child(div().text_xs().text_color(muted).truncate().child(meta))
-                    .when(!preview.is_empty(), |col| {
+                    .when(!preview.is_empty() && !narrow, |col| {
                         col.child(
                             div()
                                 .text_sm()
