@@ -60,6 +60,7 @@
     "failed": "Download failed: {reason}",
     "folder": "Download folder",
     "in_progress": "Downloading",
+    "kept_for_later": "Saved on this computer. It goes to the server once it's back.",
     "offline_banner": "Can't reach the server. Episodes on this computer still play.",
     "offline_retry": "Try again",
     "on_computer": "On this computer",
@@ -74,7 +75,9 @@
     "starting": "Starting download…",
     "still_offline": "Still can't reach the server",
     "tab_local": "On this computer",
-    "tab_server": "On the server"
+    "tab_server": "On the server",
+    "waiting_changes": "{count} changes wait for the server",
+    "waiting_changes_one": "1 change waits for the server"
   },
   "empty": {
     "downloads_body": "Episodes you download to the server show up here.",

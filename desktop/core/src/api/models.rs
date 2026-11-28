@@ -739,6 +739,31 @@ pub(crate) struct ReorderRequest<'a> {
     pub episodes: &'a [EpisodeKey],
 }
 
+/// One observation of an episode's position, for `POST /api/data/progress`. The
+/// server keeps the newest observation of each episode, from any device.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ProgressUpdate {
+    pub episode_id: i64,
+    pub is_youtube: bool,
+    /// Seconds into the episode.
+    pub position: f64,
+    /// When the position was seen, in unix milliseconds on this computer's clock.
+    pub at: i64,
+    /// Seconds played since the previous report of this episode.
+    pub listened: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration: Option<f64>,
+    pub finished: bool,
+    pub downloaded: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct ProgressRequest<'a> {
+    pub sent_at: i64,
+    pub client: &'static str,
+    pub updates: &'a [ProgressUpdate],
+}
+
 #[derive(Debug, Serialize)]
 pub(crate) struct ListenDurationRequest {
     pub episode_id: i64,

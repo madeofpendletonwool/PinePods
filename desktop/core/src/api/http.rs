@@ -395,6 +395,16 @@ impl PinepodsApi for HttpApi {
         .await
     }
 
+    async fn record_progress(&self, sent_at: i64, updates: &[ProgressUpdate]) -> ApiResult<()> {
+        let body = ProgressRequest {
+            sent_at,
+            client: "desktop",
+            updates,
+        };
+        self.call(Method::POST, "/api/data/progress", Some(&body))
+            .await
+    }
+
     async fn increment_listen_time(&self) -> ApiResult<()> {
         let path = format!("/api/data/increment_listen_time/{}", self.user_id);
         self.call::<()>(Method::PUT, &path, None).await

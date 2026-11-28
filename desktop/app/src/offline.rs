@@ -4,9 +4,10 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::i18n::t;
+use crate::i18n::{t, tn};
 use crate::icons::Ph;
 use crate::session::Session;
 
@@ -56,6 +57,8 @@ fn try_again(window: &mut Window, cx: &mut App) {
             cx.update(|window, cx| {
                 set(!online, cx);
                 if online {
+                    // Send what was kept while offline.
+                    cx.global::<Session>().services.outbox.retry();
                     window.push_notification(
                         Notification::success(t(cx, "downloads.back_online")),
                         cx,
@@ -79,6 +82,9 @@ fn try_again(window: &mut Window, cx: &mut App) {
 pub fn banner(cx: &App) -> Option<AnyElement> {
     let connection = cx.try_global::<Connection>().filter(|c| c.offline)?;
     let theme = cx.theme();
+    let waiting = cx
+        .try_global::<Session>()
+        .map_or(0, |s| s.services.outbox.len());
     Some(
         h_flex()
             .w_full()
@@ -95,6 +101,14 @@ pub fn banner(cx: &App) -> Option<AnyElement> {
                     .truncate()
                     .child(t(cx, "downloads.offline_banner")),
             )
+            .when(waiting > 0, |banner| {
+                banner.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(theme.muted_foreground)
+                        .child(tn(cx, "downloads.waiting_changes", waiting as i64)),
+                )
+            })
             .child(
                 Button::new("offline-retry")
                     .icon(Ph::ArrowClockwise)

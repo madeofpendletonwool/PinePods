@@ -23,7 +23,8 @@ use crate::audio::engine::{AudioEngine, EngineError, EngineEvent, TrackId};
 use crate::audio::media::{Media, OpenError};
 use crate::audio::skip::{SkipKind, SkipPlan};
 use crate::audio::speed;
-use sync::{ProgressTracker, SyncAction};
+use crate::outbox::{self, Change, Outbox};
+use sync::{ProgressTracker, Save};
 
 /// How often the controller samples the engine and advances the sync clock.
 const TICK: Duration = Duration::from_millis(500);
@@ -31,6 +32,9 @@ const TICK: Duration = Duration::from_millis(500);
 /// A saved position this close to the end counts as finished, so playing the
 /// episode again starts from the top instead of the last few seconds.
 const RESTART_THRESHOLD: Duration = Duration::from_secs(15);
+
+/// How long finishing an episode waits for the server before reading the queue.
+const FINISH_SYNC_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long quitting waits for the final position save.
 const SHUTDOWN_SYNC_TIMEOUT: Duration = Duration::from_secs(3);
@@ -130,6 +134,7 @@ enum Command {
     SetVolume(f32),
     SetSpeed(f32),
     ToggleTrimSilence,
+    PodcastSettingsChanged(i64),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -148,6 +153,7 @@ impl Playback {
         http: reqwest::Client,
         config: PlaybackConfig,
         local: Option<Arc<dyn LocalAudio>>,
+        outbox: Outbox,
     ) -> Result<Self, EngineError> {
         let volume = config.volume.clamp(0.0, 1.0);
         let (engine_tx, engine_rx) = mpsc::unbounded_channel();
@@ -171,6 +177,7 @@ impl Playback {
             api,
             http,
             local,
+            outbox,
             engine,
             state: state_tx,
             tracker: ProgressTracker::new(),
@@ -275,6 +282,12 @@ impl Playback {
 
     /// Saves the current position and stops audio. Waits for the save, bounded by a
     /// short timeout so quitting never hangs on a dead server.
+    /// A podcast's speed, intro/outro skips or trim-silence setting changed on the
+    /// server; if one of its episodes is playing, they apply now.
+    pub fn podcast_settings_changed(&self, podcast_id: i64) -> Result<(), PlaybackClosed> {
+        self.send(Command::PodcastSettingsChanged(podcast_id))
+    }
+
     pub async fn shutdown(&self) {
         let (tx, rx) = oneshot::channel();
         if self.send(Command::Shutdown(tx)).is_ok() {
@@ -325,6 +338,12 @@ enum Internal {
     Retry {
         track: TrackId,
     },
+    /// The podcast's settings, fetched again after they changed.
+    Settings {
+        track: TrackId,
+        details: Option<PlayDetails>,
+        trim: Option<SilenceTrim>,
+    },
     Next {
         after: TrackId,
         episode: Option<Episode>,
@@ -336,6 +355,8 @@ struct Controller {
     api: Arc<dyn PinepodsApi>,
     http: reqwest::Client,
     local: Option<Arc<dyn LocalAudio>>,
+    /// Progress goes here first, so none is lost while the server is away.
+    outbox: Outbox,
     engine: AudioEngine,
     state: watch::Sender<PlayerState>,
     tracker: ProgressTracker,
@@ -408,6 +429,7 @@ impl Controller {
             }
             Command::SetSpeed(speed) => self.set_speed(speed),
             Command::ToggleTrimSilence => self.toggle_trim_silence(),
+            Command::PodcastSettingsChanged(podcast_id) => self.refetch_settings(podcast_id),
             Command::Shutdown(_) => unreachable!("handled in run"),
         }
     }
@@ -587,6 +609,11 @@ impl Controller {
                 current.trim = trim;
                 self.apply_skips();
             }
+            Internal::Settings {
+                track,
+                details,
+                trim,
+            } => self.on_settings(track, details, trim),
             Internal::Retry { track } => {
                 let Some(current) = self.current.as_ref().filter(|c| c.track == track) else {
                     return;
@@ -697,6 +724,7 @@ impl Controller {
                 let key = current.episode.key();
                 let playlist = current.playlist;
                 let end = self.state.borrow().total_duration;
+                let listened = self.tracker.on_checkpoint(end).map_or(0.0, |s| s.listened);
                 tracing::info!(episode_id = key.episode_id, "episode finished");
                 if let Some(local) = &self.local {
                     local.finished(key);
@@ -706,7 +734,15 @@ impl Controller {
                     s.current_position = end;
                     s.buffering = false;
                 });
-                self.finish_and_advance(track, key, end, playlist);
+                self.outbox.push(Change::Progress(outbox::Progress {
+                    episode: key,
+                    position: end.as_secs_f64().floor(),
+                    listened,
+                    duration: (!end.is_zero()).then_some(end.as_secs_f64()),
+                    finished: true,
+                    downloaded: self.is_local(key),
+                }));
+                self.finish_and_advance(track, key, playlist);
             }
             EngineEvent::Failed {
                 track,
@@ -793,22 +829,17 @@ impl Controller {
     /// Saves the end of the episode, marks it played, then starts what's next the way
     /// the web app does: the playlist's next episode if it came from one, otherwise
     /// (or once the playlist runs out) the next in the queue.
-    fn finish_and_advance(
-        &self,
-        track: TrackId,
-        key: EpisodeKey,
-        end: Duration,
-        playlist: Option<i64>,
-    ) {
+    fn finish_and_advance(&self, track: TrackId, key: EpisodeKey, playlist: Option<i64>) {
         let api = self.api.clone();
+        let outbox = self.outbox.clone();
         let tx = self.internal_tx.clone();
         tokio::spawn(async move {
-            if let Err(err) = api.record_listen_duration(key, end.as_secs_f64()).await {
-                tracing::warn!("couldn't save the final position: {err}");
-            }
-            // This also takes the episode out of the queue.
-            if let Err(err) = api.mark_completed(key).await {
-                tracing::warn!("couldn't mark the episode played: {err}");
+            // The finished report also takes the episode out of the queue, so it has to
+            // land before the queue is read.
+            if let Ok(outbox::Flushed::Stopped(why)) =
+                tokio::time::timeout(FINISH_SYNC_TIMEOUT, outbox.flush()).await
+            {
+                tracing::debug!("the finished episode waits for the server: {why}");
             }
             if let Some(playlist_id) = playlist {
                 match api.get_next_playlist_episode(key, playlist_id).await {
@@ -887,10 +918,12 @@ impl Controller {
                 };
             }
         });
-        if !paused && !status.paused && !status.buffering {
-            for action in self.tracker.on_playing(elapsed, status.position) {
-                self.sync(action);
-            }
+        if !paused
+            && !status.paused
+            && !status.buffering
+            && let Some(save) = self.tracker.on_playing(elapsed, status.position)
+        {
+            self.sync(save);
         }
     }
 
@@ -993,6 +1026,66 @@ impl Controller {
         }
     }
 
+    fn refetch_settings(&self, podcast_id: i64) {
+        let Some(current) = self
+            .current
+            .as_ref()
+            .filter(|c| c.episode.podcast_id == Some(podcast_id))
+        else {
+            return;
+        };
+        let (track, is_youtube) = (current.track, current.episode.is_youtube);
+        let api = self.api.clone();
+        let tx = self.internal_tx.clone();
+        tokio::spawn(async move {
+            let (details, trim) =
+                tokio::join!(api.get_play_details(podcast_id, is_youtube), async {
+                    if is_youtube {
+                        return None;
+                    }
+                    api.get_silence_trim(podcast_id).await.ok()
+                });
+            let details = details
+                .inspect_err(|err| tracing::warn!("couldn't get the podcast's settings: {err}"))
+                .ok();
+            let _ = tx.send(Internal::Settings {
+                track,
+                details,
+                trim,
+            });
+        });
+    }
+
+    /// The playing podcast's settings changed: the speed, outro skip and trim apply
+    /// from here on. The intro skip only matters at the start, so it waits.
+    fn on_settings(
+        &mut self,
+        track: TrackId,
+        details: Option<PlayDetails>,
+        trim: Option<SilenceTrim>,
+    ) {
+        let Some(current) = self.current.as_mut().filter(|c| c.track == track) else {
+            return;
+        };
+        if let Some(trim) = trim {
+            current.trim = Some(trim);
+        }
+        if let Some(details) = details {
+            let speed_changed = details.playback_speed != current.details.playback_speed;
+            current.details = details;
+            if speed_changed {
+                let speed = speed::clamp(details.playback_speed as f32);
+                current.speed_chosen = true;
+                let started = current.started;
+                self.state.send_modify(|s| s.speed = speed);
+                if started {
+                    self.engine.set_speed(speed);
+                }
+            }
+        }
+        self.apply_skips();
+    }
+
     fn toggle_trim_silence(&mut self) {
         let Some(current) = self.current.as_mut() else {
             return;
@@ -1040,12 +1133,12 @@ impl Controller {
 
     /// Saves the current position if an episode is in progress.
     fn checkpoint(&mut self) {
-        if let Some(action) = self.checkpoint_action() {
-            self.sync(action);
+        if let Some(save) = self.checkpoint_save() {
+            self.sync(save);
         }
     }
 
-    fn checkpoint_action(&mut self) -> Option<SyncAction> {
+    fn checkpoint_save(&mut self) -> Option<Save> {
         let current = self.current.as_ref().filter(|c| c.started)?;
         let position = self
             .engine_position(current.track)
@@ -1054,45 +1147,41 @@ impl Controller {
     }
 
     async fn shutdown(&mut self) {
-        let key = self
-            .current
-            .as_ref()
-            .filter(|c| c.started)
-            .map(|c| c.episode.key());
-        if let (Some(key), Some(SyncAction::SavePosition(secs))) = (key, self.checkpoint_action()) {
-            if let Some(local) = &self.local {
-                local.position_saved(key, secs);
+        self.checkpoint();
+        // Anything not sent in time is on disk and goes at the next start.
+        match tokio::time::timeout(SHUTDOWN_SYNC_TIMEOUT, self.outbox.flush()).await {
+            Ok(outbox::Flushed::Done) => tracing::debug!("saved progress on quit"),
+            Ok(outbox::Flushed::Stopped(why)) => {
+                tracing::info!("progress waits for the next start: {why}")
             }
-            let save = self.api.record_listen_duration(key, secs);
-            match tokio::time::timeout(SHUTDOWN_SYNC_TIMEOUT, save).await {
-                Ok(Ok(())) => tracing::debug!(secs, "saved position on quit"),
-                Ok(Err(err)) => tracing::warn!("couldn't save the position on quit: {err}"),
-                Err(_) => tracing::warn!("timed out saving the position on quit"),
-            }
+            Err(_) => tracing::info!("progress waits for the next start: no answer in time"),
         }
         self.cancel_loading();
     }
 
-    fn sync(&self, action: SyncAction) {
-        match action {
-            SyncAction::SavePosition(secs) => {
-                let Some(key) = self.current.as_ref().map(|c| c.episode.key()) else {
-                    return;
-                };
-                tracing::debug!(secs, "saving position");
-                if let Some(local) = &self.local {
-                    local.position_saved(key, secs);
-                }
-                self.call("save the position", move |api| async move {
-                    api.record_listen_duration(key, secs).await
-                });
-            }
-            SyncAction::AddListenMinute => {
-                self.call("add listening time", |api| async move {
-                    api.increment_listen_time().await
-                });
-            }
+    fn sync(&self, save: Save) {
+        let Some(key) = self.current.as_ref().map(|c| c.episode.key()) else {
+            return;
+        };
+        tracing::debug!(secs = save.position, "saving position");
+        if let Some(local) = &self.local {
+            local.position_saved(key, save.position);
         }
+        let total = self.state.borrow().total_duration;
+        self.outbox.push(Change::Progress(outbox::Progress {
+            episode: key,
+            position: save.position,
+            listened: save.listened,
+            duration: (!total.is_zero()).then_some(total.as_secs_f64()),
+            finished: false,
+            downloaded: self.is_local(key),
+        }));
+    }
+
+    fn is_local(&self, key: EpisodeKey) -> bool {
+        self.local
+            .as_ref()
+            .is_some_and(|l| l.local_file(key).is_some())
     }
 
     /// Runs an API call in the background, logging a failure at `warn` so a broken

@@ -14,11 +14,7 @@ use super::{Control, Snapshot, Status, Update};
 const MIN_RATE: f64 = 0.5;
 const MAX_RATE: f64 = 3.0;
 
-pub fn serve(
-    controls: UnboundedSender<Control>,
-    updates: UnboundedReceiver<Update>,
-    skip: Duration,
-) {
+pub fn serve(controls: UnboundedSender<Control>, updates: UnboundedReceiver<Update>) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -30,14 +26,10 @@ pub fn serve(
         }
     };
     let local = tokio::task::LocalSet::new();
-    local.block_on(&runtime, run(controls, updates, skip));
+    local.block_on(&runtime, run(controls, updates));
 }
 
-async fn run(
-    controls: UnboundedSender<Control>,
-    mut updates: UnboundedReceiver<Update>,
-    _skip: Duration,
-) {
+async fn run(controls: UnboundedSender<Control>, mut updates: UnboundedReceiver<Update>) {
     // One name per process, as MPRIS suggests for players that can run twice.
     let name = format!(
         "{}.instance{}",
@@ -189,7 +181,7 @@ mod tests {
     fn playerctl_sees_the_episode_and_controls_it() {
         let (controls_tx, mut controls) = tokio::sync::mpsc::unbounded_channel();
         let (updates, updates_rx) = tokio::sync::mpsc::unbounded_channel();
-        std::thread::spawn(move || serve(controls_tx, updates_rx, Duration::from_secs(15)));
+        std::thread::spawn(move || serve(controls_tx, updates_rx));
         let now = Snapshot {
             track: Some(super::super::Track {
                 id: "42".into(),

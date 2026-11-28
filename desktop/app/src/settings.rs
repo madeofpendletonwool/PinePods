@@ -80,7 +80,16 @@ impl Settings {
     /// Changes the settings and saves them.
     pub fn update(cx: &mut App, edit: impl FnOnce(&mut Settings)) {
         let settings = cx.global_mut::<Settings>();
+        let skips = (settings.skip_forward_secs, settings.skip_back_secs);
         edit(settings);
         settings.save();
+        if skips != (settings.skip_forward_secs, settings.skip_back_secs) {
+            settings.apply_skips();
+        }
+    }
+
+    /// The system's skip keys and Control Center buttons follow the skip lengths.
+    pub fn apply_skips(&self) {
+        pinepods_core::mediakeys::set_skip(self.skip_forward(), self.skip_back());
     }
 }

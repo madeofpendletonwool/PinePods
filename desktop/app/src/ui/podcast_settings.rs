@@ -164,6 +164,15 @@ impl PodcastSettings {
                 .map_err(|e| e.to_string())
                 .and_then(|r| r.map_err(|e| e.to_string()));
             this.update_in(cx, |view, window, cx| {
+                // An episode of this podcast that's playing picks the change up now.
+                if result.is_ok()
+                    && matches!(save, Save::Speed(_) | Save::Skips(..) | Save::Trim(_))
+                {
+                    let _ = cx
+                        .global::<Session>()
+                        .playback()
+                        .podcast_settings_changed(id);
+                }
                 match result {
                     Ok(Some(speed)) => {
                         if let Loadable::Ready(values) = &mut view.values {
