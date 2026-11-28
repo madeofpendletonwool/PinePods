@@ -190,6 +190,17 @@ impl PinepodsApi for HttpApi {
         url
     }
 
+    fn web_url(&self, path: &str) -> String {
+        format!("{}{}", self.server, path)
+    }
+
+    async fn share_episode(&self, episode_id: i64) -> ApiResult<String> {
+        let path = format!("/api/data/share_episode/{episode_id}");
+        let body = self.send(self.request(Method::POST, &path), &path).await?;
+        let r: ShareLink = decode(&body, &path)?;
+        Ok(r.url_key)
+    }
+
     async fn get_theme(&self) -> ApiResult<String> {
         let r: ThemeEnvelope = self
             .get(&format!("/api/data/get_theme/{}", self.user_id), &[])

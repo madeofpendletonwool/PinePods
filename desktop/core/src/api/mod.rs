@@ -29,6 +29,13 @@ pub trait PinepodsApi: Send + Sync {
     /// key in the query (the endpoint takes no header), so never log it.
     fn stream_url(&self, episode: EpisodeKey) -> String;
 
+    /// A page of the server's web app, like `/episode?episode_id=4`.
+    fn web_url(&self, path: &str) -> String;
+
+    /// Makes a public link to an episode, for people without an account; returns
+    /// the link's key (the web app serves it at `/shared_episode/{key}`).
+    async fn share_episode(&self, episode_id: i64) -> ApiResult<String>;
+
     /// The theme name chosen in the web app.
     async fn get_theme(&self) -> ApiResult<String>;
 

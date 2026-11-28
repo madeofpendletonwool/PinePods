@@ -10,6 +10,7 @@ pub mod player;
 pub mod player_bar;
 pub mod podcast_settings;
 pub mod root;
+pub mod share;
 pub mod shell;
 pub mod transcript;
 

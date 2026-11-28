@@ -739,6 +739,11 @@ pub(crate) struct UpdateCollectionRequest<'a> {
     pub description: &'a str,
 }
 
+#[derive(Debug, Deserialize)]
+pub(crate) struct ShareLink {
+    pub url_key: String,
+}
+
 #[derive(Debug, Serialize)]
 pub(crate) struct PodcastRequest {
     pub user_id: i64,

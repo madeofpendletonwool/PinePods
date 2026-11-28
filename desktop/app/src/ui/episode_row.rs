@@ -281,6 +281,24 @@ impl RenderOnce for EpisodeRow {
                         } else {
                             item("episode.mark_played", Ph::CheckCircle, Change::MarkPlayed)
                         })
+                        .separator()
+                        .when(!ep.is_youtube, |menu| {
+                            menu.item(
+                                PopupMenuItem::new(t(cx, "episode.copy_share_link"))
+                                    .icon(Ph::ShareNetwork)
+                                    .on_click(move |_, window, cx| {
+                                        crate::ui::share::copy_share_link(id, window, cx)
+                                    }),
+                            )
+                        })
+                        .item({
+                            let key = ep.key();
+                            PopupMenuItem::new(t(cx, "episode.open_in_browser"))
+                                .icon(Ph::ArrowSquareOut)
+                                .on_click(move |_, _, cx| {
+                                    crate::ui::share::open_in_browser(key, cx)
+                                })
+                        })
                     }),
             )
     }

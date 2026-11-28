@@ -273,3 +273,18 @@ async fn play_details_say_whether_the_speed_is_the_podcasts_own() {
     assert!(details.playback_speed_customized);
     assert_eq!(details.start_skip, 10);
 }
+
+#[tokio::test]
+async fn makes_a_share_link() {
+    let (server, api) = api().await;
+    Mock::given(method("POST"))
+        .and(path("/api/data/share_episode/40"))
+        .respond_with(ok(json!({"url_key": "abc123"})))
+        .mount(&server)
+        .await;
+    assert_eq!(api.share_episode(40).await.unwrap(), "abc123");
+    assert_eq!(
+        api.web_url("/shared_episode/abc123"),
+        format!("{}/shared_episode/abc123", server.uri())
+    );
+}
