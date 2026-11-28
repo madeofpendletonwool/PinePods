@@ -19,7 +19,7 @@ use crate::session::Session;
 use crate::ui::actions::Change;
 use crate::ui::episode_row::{self, EpisodeRow};
 use crate::ui::player::Player;
-use crate::ui::{Loadable, empty, failed, page_header};
+use crate::ui::{Loadable, empty, failed, motion, page_header};
 
 #[derive(Debug, Clone)]
 pub enum Source {
@@ -84,6 +84,8 @@ pub struct EpisodesPage {
     episodes: Loadable<Vec<Episode>>,
     player: Entity<Player>,
     scroll: UniformListScrollHandle,
+    /// When the list arrived, so its first rows settle in once (not on scrolling).
+    arrived: Option<std::time::Instant>,
     _task: Option<Task<()>>,
     _observe: Subscription,
 }
@@ -96,6 +98,7 @@ impl EpisodesPage {
             episodes: Loadable::Loading,
             player,
             scroll: UniformListScrollHandle::new(),
+            arrived: None,
             _task: None,
             _observe,
         };
@@ -152,7 +155,10 @@ impl EpisodesPage {
             let result = request.await;
             this.update(cx, |page, cx| {
                 page.episodes = match result {
-                    Ok(Ok(episodes)) => Loadable::Ready(episodes),
+                    Ok(Ok(episodes)) => {
+                        page.arrived = Some(std::time::Instant::now());
+                        Loadable::Ready(episodes)
+                    }
                     Ok(Err(e)) => Loadable::Failed(e.to_string().into()),
                     Err(e) => Loadable::Failed(e.to_string().into()),
                 };
@@ -588,6 +594,9 @@ impl Render for EpisodesPage {
                         };
                         let player = page.player.read(cx);
                         let (current, playing) = (player.current_id(), player.is_playing());
+                        let fresh = page
+                            .arrived
+                            .is_some_and(|t| t.elapsed() < motion::STAGGER_WINDOW);
                         range
                             .filter_map(|i| episodes.get(i).map(|e| (i, e)))
                             .map(|(i, episode)| {
@@ -597,10 +606,16 @@ impl Render for EpisodesPage {
                                     .when(in_podcast, |row| row.hide_podcast())
                                     .playlist(playlist)
                                     .on_changed(on_changed.clone());
-                                if !in_queue {
-                                    return row.into_any_element();
+                                let row = if in_queue {
+                                    queue_row(i, episode, row, cx)
+                                } else {
+                                    row.into_any_element()
+                                };
+                                if fresh {
+                                    motion::stagger(("row-in", i), i, row)
+                                } else {
+                                    row
                                 }
-                                queue_row(i, episode, row, cx)
                             })
                             .collect()
                     }),

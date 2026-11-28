@@ -17,6 +17,8 @@ pub struct Settings {
     pub skip_back_secs: u64,
     pub media_keys: bool,
     pub sidebar_collapsed: bool,
+    /// Keep the interface still: no sliding, lifting or fading.
+    pub reduce_motion: bool,
 }
 
 impl Default for Settings {
@@ -28,6 +30,7 @@ impl Default for Settings {
             skip_back_secs: 15,
             media_keys: true,
             sidebar_collapsed: false,
+            reduce_motion: false,
         }
     }
 }

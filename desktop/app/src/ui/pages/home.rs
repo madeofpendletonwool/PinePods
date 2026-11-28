@@ -88,7 +88,7 @@ fn continue_card(episode: &Episode, current: bool, playing: bool, cx: &App) -> A
     let accent = crate::theme::accent(cx);
     let theme = cx.theme();
     let play = episode.clone();
-    v_flex()
+    let card = v_flex()
         .id(("continue", id))
         .w(px(184.))
         .flex_shrink_0()
@@ -163,15 +163,15 @@ fn continue_card(episode: &Episode, current: bool, playing: bool, cx: &App) -> A
                 "home.time_left",
                 &[("time", &left)],
             )))
-        })
-        .into_any_element()
+        });
+    crate::ui::motion::lift(("continue-lift", id), theme.radius_lg, card).into_any_element()
 }
 
 pub fn podcast_card(podcast: &Podcast, shell: WeakEntity<Shell>, cx: &App) -> AnyElement {
     let id = podcast.podcastid as u64;
     let theme = cx.theme();
     let target = podcast.clone();
-    v_flex()
+    let card = v_flex()
         .id(("podcast-card", id))
         .w(px(168.))
         .flex_shrink_0()
@@ -207,8 +207,8 @@ pub fn podcast_card(podcast: &Podcast, shell: WeakEntity<Shell>, cx: &App) -> An
                     .truncate()
                     .child(podcast.author.clone()),
             )
-        })
-        .into_any_element()
+        });
+    crate::ui::motion::lift(("podcast-lift", id), theme.radius_lg, card).into_any_element()
 }
 
 impl Render for HomePage {

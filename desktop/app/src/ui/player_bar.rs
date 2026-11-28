@@ -10,11 +10,16 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::t;
-use crate::icons::{Fill, Ph};
+use std::time::Duration;
+
+use crate::icons::Ph;
 use crate::settings::Settings;
 use crate::ui::actions;
+use crate::ui::motion::PlayIcon;
 use crate::ui::player::Player;
 use crate::ui::{clock, cover};
+
+const BAR_HEIGHT: Pixels = px(88.);
 
 const SPEEDS: &[f32] = &[0.75, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
 
@@ -169,11 +174,12 @@ impl Render for PlayerBar {
                 if loading {
                     button.child(Spinner::new().color(theme.primary_foreground))
                 } else {
-                    button.icon(if playing {
-                        Fill(Ph::Pause)
-                    } else {
-                        Fill(Ph::Play)
-                    })
+                    button.child(PlayIcon::new(
+                        "bar-play-icon",
+                        playing,
+                        px(20.),
+                        theme.primary_foreground,
+                    ))
                 }
             })
             .on_click(|_, _, cx| actions::toggle_play(cx));
@@ -281,9 +287,9 @@ impl Render for PlayerBar {
                     }),
             );
 
-        h_flex()
+        let bar = h_flex()
             .w_full()
-            .h(px(88.))
+            .h(BAR_HEIGHT)
             .flex_shrink_0()
             .px_4()
             .gap_6()
@@ -292,7 +298,18 @@ impl Render for PlayerBar {
             .bg(theme.title_bar)
             .child(now_playing)
             .child(transport)
-            .child(extras)
+            .child(extras);
+        // Rises from the bottom edge the first time something plays.
+        div()
+            .w_full()
+            .flex_shrink_0()
+            .overflow_hidden()
+            .child(bar)
+            .with_animation(
+                "player-bar-in",
+                Animation::new(Duration::from_millis(420)).with_easing(ease_out_quint()),
+                |holder, d| holder.h(BAR_HEIGHT * d),
+            )
             .into_any_element()
     }
 }

@@ -10,7 +10,7 @@ use gpui_kit::*;
 use pinepods_core::api::Episode;
 
 use crate::i18n::t;
-use crate::icons::{Fill, Ph};
+use crate::icons::Ph;
 use crate::ui::actions::{self, Change};
 use crate::ui::shell::Route;
 
@@ -98,11 +98,12 @@ impl RenderOnce for EpisodeRow {
         let preview = super::plain_text(&episode.episode_description);
         let progress = progress(&episode);
 
-        let play_icon: Icon = if self.current && self.playing {
-            Fill(Ph::Pause).into()
-        } else {
-            Fill(Ph::Play).into()
-        };
+        let play_icon = crate::ui::motion::PlayIcon::new(
+            ("episode-play-icon", id as u64),
+            self.current && self.playing,
+            px(16.),
+            theme.primary_foreground,
+        );
         let play_episode = episode.clone();
         let current = self.current;
         let playlist = self.playlist;
@@ -111,7 +112,7 @@ impl RenderOnce for EpisodeRow {
         let open_episode = episode.clone();
         let on_changed = self.on_changed.clone();
 
-        h_flex()
+        let row = h_flex()
             .id(("episode", id as u64))
             .h(ROW_HEIGHT)
             .w_full()
@@ -182,7 +183,7 @@ impl RenderOnce for EpisodeRow {
             })
             .child(
                 Button::new(("play", id as u64))
-                    .icon(play_icon)
+                    .child(play_icon)
                     .rounded_full()
                     .primary()
                     .tooltip(t(cx, "player.play"))
@@ -256,7 +257,8 @@ impl RenderOnce for EpisodeRow {
                             item("episode.mark_played", Ph::CheckCircle, Change::MarkPlayed)
                         })
                     }),
-            )
+            );
+        crate::ui::motion::lift(("episode-lift", id as u64), theme.radius_lg, row).subtle()
     }
 }
 

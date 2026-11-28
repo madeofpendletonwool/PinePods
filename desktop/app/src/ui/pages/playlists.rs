@@ -60,7 +60,7 @@ fn card(playlist: &Playlist, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let accent = crate::theme::accent(cx);
     let target = playlist.clone();
-    v_flex()
+    let card = v_flex()
         .id(("playlist", playlist.playlist_id as u64))
         .w(px(240.))
         .h(px(148.))
@@ -109,8 +109,13 @@ fn card(playlist: &Playlist, cx: &App) -> AnyElement {
                     .line_clamp(2)
                     .child(playlist.description.clone()),
             )
-        })
-        .into_any_element()
+        });
+    crate::ui::motion::lift(
+        ("playlist-lift", playlist.playlist_id as u64),
+        theme.radius_lg,
+        card,
+    )
+    .into_any_element()
 }
 
 impl Render for PlaylistsPage {

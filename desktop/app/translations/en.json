@@ -150,6 +150,8 @@
     "media_keys": "Media keys and Now Playing",
     "media_keys_description": "Control playback from your keyboard's media keys and the system's media controls. Takes effect the next time PinePods starts.",
     "playback": "Playback",
+    "reduce_motion": "Reduce motion",
+    "reduce_motion_description": "Keep things still: no sliding, lifting or fading.",
     "seconds": "{seconds} seconds",
     "sign_out": "Sign out",
     "skip_back": "Skip back",

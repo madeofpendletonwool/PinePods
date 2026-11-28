@@ -299,7 +299,20 @@ impl Render for SettingsPage {
                                         .child(t(cx, "settings.custom_themes")),
                                 )
                                 .child(custom)
-                            }),
+                            })
+                            .child(row(
+                                t(cx, "settings.reduce_motion"),
+                                Some(t(cx, "settings.reduce_motion_description")),
+                                Switch::new("reduce-motion")
+                                    .checked(settings.reduce_motion)
+                                    .on_click(|checked, _, cx| {
+                                        let on = *checked;
+                                        Settings::update(cx, |s| s.reduce_motion = on);
+                                        cx.set_reduce_motion(on);
+                                        cx.refresh_windows();
+                                    }),
+                                cx,
+                            )),
                     )
                     .child(section(t(cx, "settings.language"), cx).child(row(
                         t(cx, "settings.language"),

@@ -12,14 +12,16 @@ use gpui_kit::*;
 use pinepods_core::api::{Chapter, EpisodeKey};
 
 use crate::i18n::{t, tf};
-use crate::icons::{Fill, Ph};
+use crate::icons::Ph;
 use crate::runtime;
 use crate::session::Session;
 use crate::settings::Settings;
 use crate::ui::actions::{self, CloseNowPlaying};
+use crate::ui::cover::Cover;
+use crate::ui::motion::PlayIcon;
 use crate::ui::player::Player;
 use crate::ui::shell::{self, Route};
-use crate::ui::{clock, cover, segmented};
+use crate::ui::{clock, segmented};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -173,15 +175,12 @@ impl Render for NowPlaying {
                 if loading {
                     b.child(Spinner::new().large().color(theme.primary_foreground))
                 } else {
-                    b.child(
-                        Icon::new(if playing {
-                            Fill(Ph::Pause)
-                        } else {
-                            Fill(Ph::Play)
-                        })
-                        .size(px(30.))
-                        .text_color(theme.primary_foreground),
-                    )
+                    b.child(PlayIcon::new(
+                        "np-play-icon",
+                        playing,
+                        px(30.),
+                        theme.primary_foreground,
+                    ))
                 }
             });
 
@@ -192,12 +191,32 @@ impl Render for NowPlaying {
             .flex_shrink_0()
             .items_center()
             .gap_5()
-            .child(div().rounded(px(16.)).shadow_2xl().child(cover(
-                "np-art",
-                &episode.episode_artwork,
-                px(360.),
-                cx,
-            )))
+            .child(
+                // The cover sits back a little while paused.
+                div()
+                    .size(px(360.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .size_full()
+                            .rounded(px(16.))
+                            .shadow_2xl()
+                            .child(Cover::new(
+                                "np-art",
+                                &episode.episode_artwork,
+                                None,
+                                px(16.),
+                            ))
+                            .with_spring(
+                                "np-art-scale",
+                                SpringAnimation::new(SpringConfig::new(170., 22., 1.))
+                                    .to(if playing { 1.0_f32 } else { 0.9 }),
+                                |art, scale: f32| art.size(px(360. * scale)),
+                            ),
+                    ),
+            )
             .child(
                 v_flex()
                     .w_full()

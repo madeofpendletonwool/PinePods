@@ -4,18 +4,19 @@ pub mod actions;
 pub mod cover;
 pub mod episode_row;
 pub mod login;
+pub mod motion;
 pub mod now_playing;
 pub mod pages;
 pub mod player;
 pub mod player_bar;
 pub mod root;
+pub mod segmented;
 pub mod shell;
 pub mod skeleton;
 
 use gpui_kit::component::h_flex;
 use gpui_kit::component::v_flex;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::t;
@@ -193,46 +194,16 @@ pub fn empty(
         .into_any_element()
 }
 
-/// A row of choices, one selected, like tabs: on a muted track, the selected one raised.
+/// A row of choices, one selected, like tabs: on a muted track, the selection raised
+/// and sliding between them.
 pub fn segmented(
     id: impl Into<ElementId>,
     labels: Vec<SharedString>,
     selected: usize,
     on_select: impl Fn(&usize, &mut Window, &mut App) + 'static,
-    cx: &App,
+    _cx: &App,
 ) -> AnyElement {
-    let theme = cx.theme();
-    let on_select = std::rc::Rc::new(on_select);
-    h_flex()
-        .id(id.into())
-        .p_1()
-        .gap_1()
-        .rounded(theme.radius_lg)
-        .bg(theme.muted)
-        .children(labels.into_iter().enumerate().map(|(i, label)| {
-            let active = i == selected;
-            let on_select = on_select.clone();
-            div()
-                .id(i)
-                .px_3()
-                .py_1()
-                .rounded(theme.radius)
-                .text_sm()
-                .cursor_pointer()
-                .when(active, |d| {
-                    d.bg(theme.background)
-                        .shadow_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.foreground)
-                })
-                .when(!active, |d| {
-                    d.text_color(theme.muted_foreground)
-                        .hover(|d| d.text_color(theme.foreground))
-                })
-                .on_click(move |_, window, cx| on_select(&i, window, cx))
-                .child(label)
-        }))
-        .into_any_element()
+    segmented::Segmented::new(id, labels, selected, on_select).into_any_element()
 }
 
 #[cfg(test)]
