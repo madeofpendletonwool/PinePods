@@ -103,11 +103,15 @@
     "title": "Now playing"
   },
   "player": {
+    "buffering": "Buffering…",
     "pause": "Pause",
     "play": "Play",
+    "reconnecting": "Reconnecting…",
     "seek": "Seek",
     "skip_back": "Back {seconds} seconds",
     "skip_forward": "Forward {seconds} seconds",
+    "skipped_ad": "Skipped an ad ({time})",
+    "skipped_silence": "Trimmed {time} of silence",
     "speed": "Playback speed",
     "volume": "Volume"
   },
