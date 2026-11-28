@@ -144,30 +144,77 @@ pub fn go(route: Route, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// Opens `route` once `request` answers, unless the window moved to another page in
+/// the meantime: a slow answer shouldn't yank the person away from where they went.
+pub fn go_when_ready<T: 'static>(
+    request: impl std::future::Future<Output = anyhow::Result<T>> + 'static,
+    route: impl FnOnce(T) -> Option<Route> + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let asked_at = navigations(cx);
+    window
+        .spawn(cx, async move |cx| {
+            let Ok(answer) = request.await else { return };
+            cx.update(|window, cx| {
+                if navigations(cx) != asked_at {
+                    return;
+                }
+                if let Some(route) = route(answer) {
+                    go(route, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+}
+
+/// How many times the shell has changed page; 0 without a shell.
+fn navigations(cx: &App) -> usize {
+    current(cx)
+        .and_then(|shell| shell.upgrade())
+        .map_or(0, |shell| shell.read(cx).shown)
+}
+
 /// Opens a podcast's page when only its id is known, as from an episode.
 pub fn go_to_podcast(podcast_id: i64, window: &mut Window, cx: &mut App) {
     let api = cx.global::<crate::session::Session>().api();
     let request = crate::runtime::spawn(async move { api.get_podcasts().await });
-    window
-        .spawn(cx, async move |cx| {
-            if let Ok(Ok(podcasts)) = request.await
-                && let Some(podcast) = podcasts.into_iter().find(|p| p.podcastid == podcast_id)
-            {
-                cx.update(|window, cx| go(Route::Podcast(Box::new(podcast)), window, cx))
-                    .ok();
-            }
-        })
-        .detach();
+    go_when_ready(
+        request,
+        move |podcasts| {
+            let podcast = podcasts
+                .ok()?
+                .into_iter()
+                .find(|p| p.podcastid == podcast_id)?;
+            Some(Route::Podcast(Box::new(podcast)))
+        },
+        window,
+        cx,
+    );
 }
 
 /// The first page: the one `PINEPODS_PAGE` names (`queue`, `search`, …, for
 /// development and screenshots), else the one open last time, else Home.
 fn start_route(cx: &App) -> Route {
-    let page = std::env::var("PINEPODS_PAGE")
-        .ok()
-        .or_else(|| crate::platform::window_state::last_page(cx));
-    page.and_then(|page| Route::from_name(&page))
-        .unwrap_or(Route::Home)
+    match std::env::var("PINEPODS_PAGE") {
+        Ok(page) => dev_start_route(&page),
+        Err(_) => crate::platform::window_state::last_page(cx)
+            .and_then(|page| Route::from_name(&page))
+            .unwrap_or(Route::Home),
+    }
+}
+
+/// The sidebar page `PINEPODS_PAGE` starts on. A podcast, episode and the like open
+/// over the sidebar page they belong to, so the sidebar shows where they came from.
+fn dev_start_route(page: &str) -> Route {
+    Route::from_name(page).unwrap_or(match page {
+        "podcast" | "person" => Route::Podcasts,
+        "episode" => Route::Feed,
+        "playlist" => Route::Playlists,
+        "collection" => Route::Collections,
+        _ => Route::Home,
+    })
 }
 
 /// `PINEPODS_PAGE=episode`, `podcast` or `playlist` opens the first one there is, and
