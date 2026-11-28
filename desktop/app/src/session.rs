@@ -69,6 +69,7 @@ pub fn start(auth: AuthState, cx: &mut App) -> anyhow::Result<()> {
         services: Arc::new(services),
     });
     crate::downloads::init(downloads, cx);
+    crate::platform::session_started(cx);
     Ok(())
 }
 
@@ -86,4 +87,5 @@ pub fn sign_out(cx: &mut App) {
     crate::downloads::clear(cx);
     crate::offline::set(false, cx);
     cx.remove_global::<Session>();
+    crate::platform::session_ended(cx);
 }

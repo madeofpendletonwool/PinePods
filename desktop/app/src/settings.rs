@@ -19,6 +19,8 @@ pub struct Settings {
     pub sidebar_collapsed: bool,
     /// Remove an episode downloaded to this computer once it plays to the end.
     pub delete_downloads_after_playing: bool,
+    /// Closing the window leaves the app running in the tray or dock.
+    pub keep_playing_on_close: bool,
 }
 
 impl Default for Settings {
@@ -31,6 +33,7 @@ impl Default for Settings {
             media_keys: true,
             sidebar_collapsed: false,
             delete_downloads_after_playing: false,
+            keep_playing_on_close: true,
         }
     }
 }

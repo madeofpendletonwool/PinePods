@@ -25,6 +25,15 @@ pub struct RootView {
 
 impl RootView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // The window was closed and opened again while signed in.
+        if cx.has_global::<Session>() {
+            let mut root = Self {
+                screen: Screen::Starting,
+                _subscription: None,
+            };
+            root.show_main(window, cx);
+            return root;
+        }
         let from_env = std::env::var("PINEPODS_SERVER")
             .ok()
             .zip(std::env::var("PINEPODS_API_KEY").ok());
@@ -89,6 +98,10 @@ impl RootView {
             return;
         }
         load_theme(cx);
+        self.show_main(window, cx);
+    }
+
+    fn show_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shell = cx.new(|cx| Shell::new(window, cx));
         self._subscription = Some(
             cx.subscribe_in(&shell, window, |root, _, event, window, cx| match event {

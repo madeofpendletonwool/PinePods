@@ -3,7 +3,7 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use pinepods_core::api::CustomTheme;
@@ -332,6 +332,18 @@ impl Render for SettingsPage {
                                         cx.refresh_windows();
                                     }),
                                 cx,
+                            ))
+                            .child(row(
+                                t(cx, "settings.keep_playing"),
+                                Some(t(cx, "settings.keep_playing_description")),
+                                Switch::new("keep-playing")
+                                    .checked(settings.keep_playing_on_close)
+                                    .on_click(|checked, _, cx| {
+                                        let on = *checked;
+                                        Settings::update(cx, |s| s.keep_playing_on_close = on);
+                                        cx.refresh_windows();
+                                    }),
+                                cx,
                             )),
                     )
                     .child(
@@ -355,16 +367,23 @@ impl Render for SettingsPage {
                             cx,
                         )),
                     )
-                    .child(section(t(cx, "settings.about"), cx).child(row(
-                        "PinePods Desktop".into(),
-                        Some(crate::i18n::tf(
+                    .child(
+                        section(t(cx, "settings.about"), cx).child(row(
+                            "PinePods Desktop".into(),
+                            Some(crate::i18n::tf(
+                                cx,
+                                "settings.version",
+                                &[("version", &env!("CARGO_PKG_VERSION"))],
+                            )),
+                            Button::new("about")
+                                .icon(Ph::Info)
+                                .label(t(cx, "settings.about_open"))
+                                .small()
+                                .outline()
+                                .on_click(|_, _, cx| crate::platform::about::open(cx)),
                             cx,
-                            "settings.version",
-                            &[("version", &env!("CARGO_PKG_VERSION"))],
                         )),
-                        Icon::new(Ph::Sparkle).text_color(crate::theme::accent(cx)),
-                        cx,
-                    ))),
+                    ),
             )
     }
 }
