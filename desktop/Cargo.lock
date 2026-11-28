@@ -5835,6 +5835,7 @@ dependencies = [
  "objc2-media-player",
  "reqwest",
  "rodio",
+ "roxmltree 0.21.2",
  "rustls",
  "rustls-platform-verifier",
  "serde",

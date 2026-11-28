@@ -7,6 +7,7 @@ mod de;
 pub mod error;
 pub mod http;
 pub mod models;
+pub mod settings;
 #[cfg(test)]
 mod tests;
 
@@ -17,12 +18,13 @@ use async_trait::async_trait;
 pub use error::{ApiError, ApiResult};
 pub use http::HttpApi;
 pub use models::*;
+pub use settings::*;
 
 /// The shared handle pages and the playback core hold.
 pub type Api = Arc<dyn PinepodsApi>;
 
 #[async_trait]
-pub trait PinepodsApi: Send + Sync {
+pub trait PinepodsApi: SettingsApi + Send + Sync {
     fn user_id(&self) -> i64;
 
     /// The server's `/stream` URL for an episode it has a copy of. It carries the API

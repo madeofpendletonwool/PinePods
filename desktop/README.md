@@ -34,7 +34,7 @@ PINEPODS_SERVER=https://pods.example.com PINEPODS_API_KEY=... cargo run -p pinep
 Two more variables help when checking a screen:
 
 - `PINEPODS_PAGE` opens on a page instead of Home: `search`, `feed`, `podcasts`,
-  `playlists`, `queue`, `saved`, `history`, `downloads`, `settings`. `episode`,
+  `playlists`, `queue`, `saved`, `history`, `downloads`, `stats`, `settings`. `episode`,
   `podcast` and `playlist` open the first one there is; `now-playing` starts the first
   unfinished episode muted, pauses it and opens Now Playing.
 - `PINEPODS_SEARCH=itunes:some words` searches on opening Search. Scopes: `library`,
@@ -51,7 +51,13 @@ Two more variables help when checking a screen:
   `person` (id from `PINEPODS_DEV_PERSON`, else 1).
 - `PINEPODS_DEV_EPISODE=<id>` picks the episode `episode` and `now-playing` open.
 - `PINEPODS_DEV_DIALOG` opens a dialog over that page: `collections` (on `episode`),
-  `rename-collection` (on `collection`), `podcast-settings` (on `podcast`).
+  `rename-collection` (on `collection`), `podcast-settings` (on `podcast`), `add-user`
+  (on `settings` with `PINEPODS_DEV_SETTINGS=users`).
+- `PINEPODS_DEV_SETTINGS` opens Settings on a section: `account`, `appearance`,
+  `playback`, `downloads`, `notifications`, `sync`, `import-export`, `about`, and for
+  admins `users`, `server`, `email`, `tasks`.
+- `PINEPODS_DEV_OPML=<file>` previews importing that OPML file when Settings opens on
+  `import-export`, without the file picker.
 - `PINEPODS_DEV_TAB=transcript` opens the episode page and Now Playing on the
   transcript.
 
@@ -82,6 +88,12 @@ Two more variables help when checking a screen:
 - **Navigation.** `ui::shell::go(Route::…, window, cx)` opens a page from anywhere;
   the back button and ⌘[ walk back. Now Playing slides over the window
   (⌘⇧P, Esc closes it).
+- **Settings.** `ui/pages/settings.rs` lists the sections and draws the chosen one;
+  each section is its own view in `ui/pages/settings/`. The server sections show
+  only for admins. What they read and change on the server goes through
+  `SettingsApi` (`core/src/api/settings.rs`), which every `Api` handle also has;
+  what belongs to this computer is `app/src/settings.rs`. OPML files are read by
+  `core/src/opml.rs`.
 - **Desktop integration.** `app/src/platform` holds the menu bar, the tray icon
   (`tray-icon`; KSNI on Linux, so no GTK), the macOS dock menu, the About window,
   the saved window place and last page (`desktop-window.json`) and the

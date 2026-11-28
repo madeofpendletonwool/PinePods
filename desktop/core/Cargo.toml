@@ -20,6 +20,7 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 keyring = "4.2.0"
 reqwest = { version = "0.13.5", features = ["json", "query", "gzip"] }
 rodio = { version = "0.23.0", default-features = false, features = ["playback", "mp3", "mp4", "flac", "vorbis", "wav"] }
+roxmltree = "0.21.2"
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7.1"
 serde = { version = "1.0.229", features = ["derive"] }

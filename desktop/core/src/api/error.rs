@@ -25,6 +25,10 @@ pub enum ApiError {
         #[source]
         source: serde_json::Error,
     },
+
+    /// Saving a download (a backup, say) to disk failed.
+    #[error("couldn't save the file: {0}")]
+    Io(#[from] std::io::Error),
 }
 
 impl ApiError {
@@ -34,7 +38,7 @@ impl ApiError {
         match self {
             Self::Network(_) => true,
             Self::Status { status, .. } => *status >= 500 || *status == 429,
-            Self::Unauthorized | Self::Decode { .. } => false,
+            Self::Unauthorized | Self::Decode { .. } | Self::Io(_) => false,
         }
     }
 }
