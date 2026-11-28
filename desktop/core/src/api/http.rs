@@ -425,6 +425,23 @@ impl PinepodsApi for HttpApi {
         .await
     }
 
+    async fn mark_all_completed(&self, episode_ids: &[i64], is_youtube: bool) -> ApiResult<()> {
+        if episode_ids.is_empty() {
+            return Ok(());
+        }
+        let body = BulkEpisodesRequest {
+            episode_ids,
+            user_id: self.user_id,
+            is_youtube,
+        };
+        self.call(
+            Method::POST,
+            "/api/data/bulk_mark_episodes_completed",
+            Some(&body),
+        )
+        .await
+    }
+
     async fn get_history(&self) -> ApiResult<Vec<Episode>> {
         let query = [
             ("limit", HISTORY_LIMIT.to_string()),

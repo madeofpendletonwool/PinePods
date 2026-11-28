@@ -65,6 +65,13 @@ pub struct Episode {
     /// Saved position in seconds.
     #[serde(rename = "listenduration", alias = "Listenduration", default)]
     pub listen_duration: Option<i64>,
+    /// When this user last played it, in history lists (server time, UTC).
+    #[serde(
+        rename = "listendate",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub listen_date: Option<String>,
     #[serde(alias = "Completed", default, deserialize_with = "flexible_bool")]
     pub completed: bool,
     #[serde(alias = "is_saved", default, deserialize_with = "flexible_bool")]
@@ -726,6 +733,13 @@ pub(crate) struct CreateCollectionRequest<'a> {
 pub(crate) struct UpdateCollectionRequest<'a> {
     pub name: &'a str,
     pub description: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct BulkEpisodesRequest<'a> {
+    pub episode_ids: &'a [i64],
+    pub user_id: i64,
+    pub is_youtube: bool,
 }
 
 #[derive(Debug, Serialize)]

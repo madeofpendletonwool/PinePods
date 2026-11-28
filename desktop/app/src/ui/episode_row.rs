@@ -29,6 +29,7 @@ pub struct EpisodeRow {
     /// Started from this playlist, its next episode follows.
     playlist: Option<i64>,
     on_changed: Option<OnChanged>,
+    note: Option<SharedString>,
 }
 
 impl EpisodeRow {
@@ -40,6 +41,7 @@ impl EpisodeRow {
             show_podcast: true,
             playlist: None,
             on_changed: None,
+            note: None,
         }
     }
 
@@ -57,6 +59,12 @@ impl EpisodeRow {
 
     pub fn playlist(mut self, playlist: Option<i64>) -> Self {
         self.playlist = playlist;
+        self
+    }
+
+    /// Text to lead the details line with, like when it was played.
+    pub fn note(mut self, note: Option<SharedString>) -> Self {
+        self.note = note;
         self
     }
 
@@ -82,7 +90,7 @@ impl RenderOnce for EpisodeRow {
         let muted = theme.muted_foreground;
         let accent = crate::theme::accent(cx);
 
-        let mut meta: Vec<SharedString> = Vec::new();
+        let mut meta: Vec<SharedString> = self.note.into_iter().collect();
         if self.show_podcast
             && let Some(name) = episode.podcast_name.clone().filter(|n| !n.is_empty())
         {

@@ -67,6 +67,9 @@
     "move_to_top": "Move to top of queue",
     "moved_to_top": "Moved to the top of the queue",
     "played": "Played",
+    "played_on": "Played {date}",
+    "played_today": "Played today",
+    "played_yesterday": "Played yesterday",
     "queued": "Added to queue",
     "remove_from_queue": "Remove from queue",
     "resume": "Resume",
@@ -76,6 +79,22 @@
     "unqueued": "Removed from queue",
     "unsave": "Remove from saved",
     "unsaved": "Removed from saved"
+  },
+  "filters": {
+    "all": "All",
+    "in_progress": "In progress",
+    "longest": "Longest",
+    "mark_all_played": "Mark all played",
+    "mark_all_played_body": "Mark {count} episodes of {name} as played?",
+    "mark_all_played_title": "Mark all as played?",
+    "marked_all_played": "Marked as played",
+    "newest": "Newest",
+    "no_matches_body": "Try other words or another filter.",
+    "no_matches_title": "No episodes match",
+    "oldest": "Oldest",
+    "search_episodes": "Search episodes",
+    "shortest": "Shortest",
+    "unplayed": "Unplayed"
   },
   "home": {
     "continue_listening": "Continue listening",

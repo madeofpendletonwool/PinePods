@@ -146,3 +146,38 @@ async fn reads_a_generated_transcript() {
     let cues = crate::transcript::from_segments(stored.segments.as_deref().unwrap());
     assert_eq!(cues[0].text, "Hi.");
 }
+
+#[tokio::test]
+async fn marks_many_episodes_played() {
+    let (server, api) = api().await;
+    Mock::given(method("POST"))
+        .and(path("/api/data/bulk_mark_episodes_completed"))
+        .and(body_json(
+            json!({"episode_ids": [1, 2, 3], "user_id": USER, "is_youtube": false}),
+        ))
+        .respond_with(ok(json!({"message": "ok", "processed_count": 3})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    api.mark_all_completed(&[1, 2, 3], false).await.unwrap();
+    // Nothing to send for nothing.
+    api.mark_all_completed(&[], false).await.unwrap();
+}
+
+#[tokio::test]
+async fn history_rows_carry_when_they_were_played() {
+    let (server, api) = api().await;
+    Mock::given(method("GET"))
+        .and(path("/api/data/user_history/7"))
+        .respond_with(ok(json!({"data": [{
+            "episodeid": 5, "episodetitle": "A", "listendate": "2026-11-28T03:25:40",
+            "completed": false, "is_youtube": false,
+        }]})))
+        .mount(&server)
+        .await;
+    let history = api.get_history().await.unwrap();
+    assert_eq!(
+        history[0].listen_date.as_deref(),
+        Some("2026-11-28T03:25:40")
+    );
+}

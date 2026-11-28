@@ -81,6 +81,9 @@ pub trait PinepodsApi: Send + Sync {
     async fn increment_played(&self) -> ApiResult<()>;
     async fn mark_completed(&self, episode: EpisodeKey) -> ApiResult<()>;
     async fn mark_uncompleted(&self, episode: EpisodeKey) -> ApiResult<()>;
+    /// Marks many episodes played at once. They must all be podcast episodes, or
+    /// all YouTube videos.
+    async fn mark_all_completed(&self, episode_ids: &[i64], is_youtube: bool) -> ApiResult<()>;
 
     /// What this user has played, newest first.
     async fn get_history(&self) -> ApiResult<Vec<Episode>>;
