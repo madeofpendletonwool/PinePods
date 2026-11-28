@@ -19,7 +19,7 @@ use crate::runtime;
 use crate::session::Session;
 use crate::ui::episode_row::{self, EpisodeRow};
 use crate::ui::shell::{self, Route};
-use crate::ui::{Loadable, cover, empty, failed, loading, page_header, segmented};
+use crate::ui::{Loadable, cover, empty, failed, page_header, segmented};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Scope {
@@ -511,7 +511,7 @@ impl SearchPage {
             return empty(Ph::MagnifyingGlass, t(cx, title), t(cx, body), cx);
         };
         match results {
-            Loadable::Loading => loading(cx),
+            Loadable::Loading => crate::ui::skeleton::episode_rows(6, cx),
             Loadable::Failed(message) => failed(message, cx),
             Loadable::Ready(results) if results.is_empty() => empty(
                 Ph::MagnifyingGlass,

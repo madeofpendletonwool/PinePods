@@ -15,7 +15,7 @@ use crate::session::Session;
 use crate::ui::episode_row::{self, EpisodeRow};
 use crate::ui::player::Player;
 use crate::ui::shell::{Route, Shell};
-use crate::ui::{Loadable, actions, cover, failed, loading};
+use crate::ui::{Loadable, actions, cover, failed};
 
 pub struct HomePage {
     overview: Loadable<HomeOverview>,
@@ -214,7 +214,7 @@ pub fn podcast_card(podcast: &Podcast, shell: WeakEntity<Shell>, cx: &App) -> An
 impl Render for HomePage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let overview = match &self.overview {
-            Loadable::Loading => return loading(cx),
+            Loadable::Loading => return crate::ui::skeleton::home(cx),
             Loadable::Failed(message) => return failed(message, cx),
             Loadable::Ready(overview) => overview,
         };

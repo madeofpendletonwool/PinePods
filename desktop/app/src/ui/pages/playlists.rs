@@ -11,7 +11,7 @@ use crate::icons::Ph;
 use crate::runtime;
 use crate::session::Session;
 use crate::ui::shell::{self, Route};
-use crate::ui::{Loadable, empty, failed, loading, page_header};
+use crate::ui::{Loadable, empty, failed, page_header};
 
 pub struct PlaylistsPage {
     playlists: Loadable<Vec<Playlist>>,
@@ -116,7 +116,7 @@ fn card(playlist: &Playlist, cx: &App) -> AnyElement {
 impl Render for PlaylistsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match &self.playlists {
-            Loadable::Loading => loading(cx),
+            Loadable::Loading => crate::ui::skeleton::cards(6, px(240.), px(148.), cx),
             Loadable::Failed(message) => failed(message, cx),
             Loadable::Ready(playlists) if playlists.is_empty() => empty(
                 Ph::Playlist,

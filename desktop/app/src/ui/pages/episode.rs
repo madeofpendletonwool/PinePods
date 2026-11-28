@@ -21,6 +21,8 @@ use crate::ui::{clock, cover, episode_row};
 pub struct EpisodePage {
     episode: Episode,
     chapters: Vec<Chapter>,
+    /// The full episode (with its show notes) is still on its way.
+    loading: bool,
     player: Entity<Player>,
     _tasks: Vec<Task<()>>,
     _observe: Subscription,
@@ -43,7 +45,13 @@ impl EpisodePage {
             api.get_podcasting2(key.episode_id).await
         });
         let load_metadata = cx.spawn(async move |this, cx| {
-            if let Ok(Ok(full)) = metadata.await {
+            let result = metadata.await;
+            this.update(cx, |page, cx| {
+                page.loading = false;
+                cx.notify();
+            })
+            .ok();
+            if let Ok(Ok(full)) = result {
                 this.update(cx, |page, cx| {
                     let artwork = std::mem::take(&mut page.episode.episode_artwork);
                     let podcast_name = page.episode.podcast_name.take();
@@ -71,6 +79,7 @@ impl EpisodePage {
         Self {
             episode,
             chapters: Vec::new(),
+            loading: true,
             player,
             _tasks: vec![load_metadata, load_extras],
             _observe,
@@ -392,6 +401,14 @@ impl Render for EpisodePage {
             .child(crate::ui::hero_backdrop(wash, &theme).child(div().max_w(px(960.)).child(hero)))
             .when(!self.chapters.is_empty(), |page| {
                 page.child(div().max_w(px(960.)).child(self.chapters(cx)))
+            })
+            .when(notes.is_empty() && self.loading, |page| {
+                page.child(
+                    v_flex()
+                        .max_w(px(760.))
+                        .child(section_title(t(cx, "episode.show_notes"), cx))
+                        .child(crate::ui::skeleton::paragraph(7)),
+                )
             })
             .when(!notes.is_empty(), |page| {
                 page.child(

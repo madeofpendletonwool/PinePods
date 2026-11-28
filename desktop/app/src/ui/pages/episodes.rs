@@ -19,7 +19,7 @@ use crate::session::Session;
 use crate::ui::actions::Change;
 use crate::ui::episode_row::{self, EpisodeRow};
 use crate::ui::player::Player;
-use crate::ui::{Loadable, empty, failed, loading, page_header};
+use crate::ui::{Loadable, empty, failed, page_header};
 
 #[derive(Debug, Clone)]
 pub enum Source {
@@ -561,7 +561,7 @@ impl Render for EpisodesPage {
         };
         let header = self.header(count, cx);
         let body = match &self.episodes {
-            Loadable::Loading => loading(cx),
+            Loadable::Loading => crate::ui::skeleton::episode_rows(9, cx),
             Loadable::Failed(message) => failed(message, cx),
             Loadable::Ready(episodes) if episodes.is_empty() => {
                 let (icon, title, body) = self.source.empty();

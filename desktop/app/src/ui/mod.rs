@@ -1,6 +1,7 @@
 //! The windows' views.
 
 pub mod actions;
+pub mod cover;
 pub mod episode_row;
 pub mod login;
 pub mod now_playing;
@@ -9,9 +10,9 @@ pub mod player;
 pub mod player_bar;
 pub mod root;
 pub mod shell;
+pub mod skeleton;
 
 use gpui_kit::component::h_flex;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::v_flex;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -28,34 +29,9 @@ pub enum Loadable<T> {
 
 /// A podcast or episode cover, square, with the default cover while it loads or when
 /// there isn't one.
-pub fn cover(id: impl Into<ElementId>, url: &str, size: Pixels, cx: &App) -> AnyElement {
+pub fn cover(id: impl Into<ElementId>, url: &str, size: Pixels, _cx: &App) -> AnyElement {
     let radius = if size > px(96.) { px(12.) } else { px(6.) };
-    let placeholder = move || {
-        img("images/default-podcast.png")
-            .size_full()
-            .object_fit(ObjectFit::Cover)
-            .into_any_element()
-    };
-    let image = if url.trim().is_empty() {
-        img("images/default-podcast.png")
-    } else {
-        img(SharedString::from(url.trim().to_string()))
-    };
-    div()
-        .size(size)
-        .flex_shrink_0()
-        .rounded(radius)
-        .overflow_hidden()
-        .bg(cx.theme().muted)
-        .child(
-            image
-                .id(id)
-                .size_full()
-                .object_fit(ObjectFit::Cover)
-                .with_loading(placeholder)
-                .with_fallback(placeholder),
-        )
-        .into_any_element()
+    cover::Cover::new(id, url, Some(size), radius).into_any_element()
 }
 
 /// `1:02:03` or `12:34`.
@@ -148,21 +124,11 @@ pub fn page_header(title: impl Into<SharedString>, cx: &App) -> Div {
     )
 }
 
-/// The middle of a page that's still loading, failed, or has nothing to show.
+/// The middle of a page that's still loading: placeholder rows, for a page without
+/// a placeholder of its own shape in `skeleton`.
+#[allow(dead_code)]
 pub fn loading(cx: &App) -> AnyElement {
-    v_flex()
-        .size_full()
-        .items_center()
-        .justify_center()
-        .gap_3()
-        .child(Spinner::new().large().color(crate::theme::accent(cx)))
-        .child(
-            div()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(t(cx, "common.loading")),
-        )
-        .into_any_element()
+    skeleton::episode_rows(8, cx)
 }
 
 pub fn failed(message: &SharedString, cx: &App) -> AnyElement {
