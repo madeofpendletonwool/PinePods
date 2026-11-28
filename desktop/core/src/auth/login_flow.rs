@@ -10,7 +10,9 @@ use std::time::Duration;
 use anyhow::Result;
 
 use super::auth_manager::{AuthManager, LoginOutcome, hash_password};
+use super::error::{LoginError, is_too_old};
 use super::models::*;
+use super::oidc::{self, Callback, OidcProvider, OidcProviders, PendingOidc};
 use super::session_storage::SessionStorage;
 use crate::api::ApiError;
 use crate::api::http::normalize_server_url;
@@ -26,7 +28,7 @@ pub enum LoginResult {
     MfaRequired(MfaSession),
     /// Logged in, but the account hasn't been through first-run setup yet.
     FirstTimeSetup(Box<AuthState>),
-    Error(String),
+    Error(LoginError),
 }
 
 /// A login waiting on its second factor.
@@ -82,12 +84,12 @@ impl LoginFlow {
     pub async fn verify_server(self, server: String) -> LoginResult {
         let server = normalize_server_url(&server);
         if let Err(e) = self.auth.verify_pinepods_instance(&server).await {
-            return LoginResult::Error(format!("Couldn't verify the server: {e:#}"));
+            return LoginResult::Error(LoginError::from_anyhow(&e));
         }
         match self.auth.check_self_service_status(&server).await {
             Ok((true, false)) => LoginResult::FirstAdminRequired,
             Ok(_) => LoginResult::ServerVerified,
-            Err(e) => LoginResult::Error(format!("Couldn't check the server's setup: {e:#}")),
+            Err(e) => LoginResult::Error(LoginError::from_anyhow(&e)),
         }
     }
 
@@ -100,10 +102,10 @@ impl LoginFlow {
                 email: admin.email,
                 fullname: admin.fullname,
             },
-            Err(e) => return LoginResult::Error(e.to_string()),
+            Err(e) => return LoginResult::Error(LoginError::Other(e.to_string())),
         };
         if let Err(e) = self.auth.create_first_admin(&server, request).await {
-            return LoginResult::Error(format!("{e:#}"));
+            return LoginResult::Error(LoginError::from_anyhow(&e));
         }
         self.sign_in(server, admin.username, admin.password).await
     }
@@ -118,7 +120,39 @@ impl LoginFlow {
                 server,
                 token: mfa_session_token,
             }),
-            Err(e) => LoginResult::Error(format!("{e:#}")),
+            Err(e) => LoginResult::Error(LoginError::from_anyhow(&e)),
+        }
+    }
+
+    /// The server's OIDC providers; none when it can't be asked.
+    pub async fn oidc_providers(self, server: String) -> OidcProviders {
+        let server = normalize_server_url(&server);
+        self.auth.oidc_providers(&server).await.unwrap_or_else(|e| {
+            tracing::debug!("no OIDC providers from {server}: {e:#}");
+            OidcProviders::default()
+        })
+    }
+
+    /// Registers an OIDC sign-in with the server. Open the returned page in the
+    /// browser and keep the [`PendingOidc`] for the link that comes back.
+    pub async fn start_oidc(
+        self,
+        server: String,
+        provider: OidcProvider,
+    ) -> Result<(String, PendingOidc), LoginError> {
+        let server = normalize_server_url(&server);
+        self.auth
+            .start_oidc(&server, &provider)
+            .await
+            .map_err(|e| LoginError::from_anyhow(&e))
+    }
+
+    /// Finishes an OIDC sign-in from the link the browser came back with.
+    pub async fn finish_oidc(self, link: String, pending: PendingOidc) -> LoginResult {
+        match oidc::read_callback(&link, &pending) {
+            Callback::SignedIn { server, api_key } => self.finish(server, api_key).await,
+            Callback::Failed(code) => LoginResult::Error(LoginError::Oidc(code)),
+            Callback::Mismatch => LoginResult::Error(LoginError::OidcMismatch),
         }
     }
 
@@ -156,7 +190,10 @@ impl LoginFlow {
             .await
         {
             Ok(api_key) => (self.finish(session.server, api_key).await, None),
-            Err(e) => (LoginResult::Error(format!("{e:#}")), Some(session)),
+            Err(e) => (
+                LoginResult::Error(LoginError::from_anyhow(&e)),
+                Some(session),
+            ),
         }
     }
 
@@ -178,7 +215,7 @@ impl LoginFlow {
             .setup_timezone_info(&auth_state.server_name, &auth_state.api_key, info)
             .await
         {
-            return LoginResult::Error(format!("Couldn't save the settings: {e:#}"));
+            return LoginResult::Error(LoginError::from_anyhow(&e));
         }
         Self::complete(auth_state)
     }
@@ -187,10 +224,17 @@ impl LoginFlow {
         let (user_details, server_details) = match self.auth.load_account(&server, &api_key).await {
             Ok(account) => account,
             Err(e) if matches!(e.downcast_ref::<ApiError>(), Some(ApiError::Unauthorized)) => {
-                return LoginResult::Error("The server didn't accept that API key".into());
+                return LoginResult::Error(LoginError::KeyRejected);
             }
-            Err(e) => return LoginResult::Error(format!("Couldn't load the account: {e:#}")),
+            Err(e) => return LoginResult::Error(LoginError::from_anyhow(&e)),
         };
+        match self.auth.server_version(&server, &api_key).await {
+            Ok(version) if is_too_old(&version) => {
+                return LoginResult::Error(LoginError::OldServer(version));
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!("couldn't read the server's version: {e:#}"),
+        }
         let auth_state = AuthState {
             server_name: server,
             api_key,
@@ -259,5 +303,200 @@ impl LoginFlow {
             }
         }
         Restored::Session(Box::new(SessionInfo { auth_state }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+
+    fn flow() -> LoginFlow {
+        LoginFlow::new().unwrap()
+    }
+
+    fn ok(body: serde_json::Value) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(body)
+    }
+
+    async fn pinepods() -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/pinepods_check"))
+            .respond_with(ok(json!({"status_code": 200, "pinepods_instance": true})))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    fn error(result: LoginResult) -> LoginError {
+        match result {
+            LoginResult::Error(e) => e,
+            other => panic!("expected an error, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn explains_an_unreachable_server() {
+        // A port that was just free, so nothing answers on it.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let result = flow()
+            .verify_server(format!("http://127.0.0.1:{port}"))
+            .await;
+        assert!(matches!(error(result), LoginError::Unreachable(_)));
+    }
+
+    #[tokio::test]
+    async fn explains_a_server_that_isnt_pinepods() {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/pinepods_check"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("<html>hi</html>"))
+            .mount(&server)
+            .await;
+        let result = flow().verify_server(server.uri()).await;
+        assert_eq!(error(result), LoginError::NotPinepods);
+    }
+
+    #[tokio::test]
+    async fn explains_login_refusals() {
+        for (status, expected) in [
+            (401, LoginError::WrongCredentials),
+            (403, LoginError::PasswordLoginDisabled),
+            (429, LoginError::TooManyAttempts),
+        ] {
+            let server = pinepods().await;
+            Mock::given(path("/api/data/get_key"))
+                .respond_with(ResponseTemplate::new(status).set_body_json(json!({"detail": "no"})))
+                .mount(&server)
+                .await;
+            let result = flow()
+                .sign_in(server.uri(), "ann".into(), "pw".into())
+                .await;
+            assert_eq!(error(result), expected, "{status}");
+        }
+    }
+
+    #[tokio::test]
+    async fn asks_for_mfa_and_explains_a_wrong_code() {
+        let server = pinepods().await;
+        Mock::given(path("/api/data/get_key"))
+            .respond_with(ok(json!({
+                "status": "mfa_required", "mfa_required": true,
+                "user_id": 2, "mfa_session_token": "t"
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/data/verify_mfa_and_get_key"))
+            .respond_with(ResponseTemplate::new(401).set_body_json(json!({"detail": "bad"})))
+            .mount(&server)
+            .await;
+        let session = match flow()
+            .sign_in(server.uri(), "ann".into(), "pw".into())
+            .await
+        {
+            LoginResult::MfaRequired(session) => session,
+            other => panic!("{other:?}"),
+        };
+        let (result, retry) = flow().verify_mfa(session, "000000".into()).await;
+        assert_eq!(error(result), LoginError::MfaRejected);
+        assert!(retry.is_some(), "the code can be typed again");
+    }
+
+    #[tokio::test]
+    async fn refuses_old_servers() {
+        let server = pinepods().await;
+        Mock::given(path("/api/data/verify_key"))
+            .respond_with(ok(json!({"status": "success"})))
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/data/get_user"))
+            .respond_with(ok(json!({"status": "success", "retrieved_id": 2})))
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/data/user_details_id/2"))
+            .respond_with(ok(json!({"UserID": 2, "Username": "ann"})))
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/data/config"))
+            .respond_with(ok(json!({})))
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/data/get_pinepods_version"))
+            .respond_with(ok(json!({"data": "0.7.9"})))
+            .mount(&server)
+            .await;
+        let result = flow().sign_in_with_key(server.uri(), "k".into()).await;
+        assert_eq!(error(result), LoginError::OldServer("0.7.9".into()));
+    }
+
+    #[tokio::test]
+    async fn starts_an_oidc_sign_in() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/auth/store_state"))
+            .respond_with(ok(json!({"status": "success"})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let provider = OidcProvider {
+            provider_id: 1,
+            provider_name: "Auth".into(),
+            client_id: "pinepods".into(),
+            authorization_url: "https://id.example.com/authorize".into(),
+            scope: "openid".into(),
+            button_color: String::new(),
+            button_text: String::new(),
+            button_text_color: String::new(),
+            icon_svg: None,
+        };
+        let (url, pending) = flow().start_oidc(server.uri(), provider).await.unwrap();
+        assert_eq!(pending.server, server.uri());
+        assert!(url.contains(&format!("state={}", pending.state)));
+
+        let sent = &server.received_requests().await.unwrap()[0];
+        let body: serde_json::Value = serde_json::from_slice(&sent.body).unwrap();
+        assert_eq!(body["origin_url"], oidc::CALLBACK_LINK);
+        assert_eq!(body["state"], pending.state.as_str());
+        assert_eq!(
+            body["redirect_uri"],
+            format!("{}/api/auth/callback", server.uri())
+        );
+        let verifier = body["code_verifier"].as_str().unwrap();
+        assert!(url.contains(&oidc::pkce_challenge(verifier)));
+    }
+
+    #[tokio::test]
+    async fn finishes_an_oidc_sign_in_only_for_its_own_link() {
+        let pending = PendingOidc {
+            server: "https://pods.example.com".into(),
+            state: "s".into(),
+        };
+        let result = flow()
+            .finish_oidc(
+                "pinepods://auth/callback?error=no_access".into(),
+                pending.clone(),
+            )
+            .await;
+        assert_eq!(error(result), LoginError::Oidc("no_access".into()));
+        let result = flow()
+            .finish_oidc(
+                "pinepods://auth/callback?api_key=k&state=other".into(),
+                pending,
+            )
+            .await;
+        assert_eq!(error(result), LoginError::OidcMismatch);
+    }
+
+    #[tokio::test]
+    async fn old_servers_have_no_providers() {
+        let server = MockServer::start().await;
+        let providers = flow().oidc_providers(server.uri()).await;
+        assert!(providers.providers.is_empty());
     }
 }

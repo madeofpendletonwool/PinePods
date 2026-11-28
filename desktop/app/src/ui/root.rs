@@ -34,6 +34,15 @@ impl RootView {
             root.show_main(window, cx);
             return root;
         }
+        // Development: the sign-in screen for this server, whatever is saved.
+        if let Ok(server) = std::env::var("PINEPODS_DEV_LOGIN") {
+            let mut root = Self {
+                screen: Screen::Starting,
+                _subscription: None,
+            };
+            root.show_login(Some(server).filter(|s| !s.is_empty()), false, window, cx);
+            return root;
+        }
         let from_env = std::env::var("PINEPODS_SERVER")
             .ok()
             .zip(std::env::var("PINEPODS_API_KEY").ok());
@@ -68,8 +77,8 @@ impl RootView {
                     crate::offline::set(true, cx);
                     root.signed_in(info.auth_state, window, cx)
                 }
-                Restored::None => root.show_login(None, window, cx),
-                Restored::Rejected { server } => root.show_login(Some(server), window, cx),
+                Restored::None => root.show_login(None, false, window, cx),
+                Restored::Rejected { server } => root.show_login(Some(server), true, window, cx),
             })
             .ok();
         })
@@ -80,8 +89,14 @@ impl RootView {
         }
     }
 
-    fn show_login(&mut self, server: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let login = cx.new(|cx| LoginView::new(server, window, cx));
+    fn show_login(
+        &mut self,
+        server: Option<String>,
+        expired: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let login = cx.new(|cx| LoginView::new(server, expired, window, cx));
         self._subscription = Some(
             cx.subscribe_in(&login, window, |root, _, event, window, cx| match event {
                 LoginEvent::SignedIn(auth) => root.signed_in((**auth).clone(), window, cx),
@@ -94,7 +109,7 @@ impl RootView {
     fn signed_in(&mut self, auth: AuthState, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(e) = session::start(auth, cx) {
             tracing::error!("couldn't start: {e:#}");
-            self.show_login(None, window, cx);
+            self.show_login(None, false, window, cx);
             return;
         }
         load_theme(cx);
@@ -105,14 +120,20 @@ impl RootView {
         let shell = cx.new(|cx| Shell::new(window, cx));
         self._subscription = Some(
             cx.subscribe_in(&shell, window, |root, _, event, window, cx| match event {
-                ShellEvent::SignedOut => {
+                ShellEvent::SignedOut { switch_server } => {
+                    let server = cx.try_global::<Session>().map(|s| s.server().to_string());
                     session::sign_out(cx);
-                    root.show_login(None, window, cx);
+                    let server = server.filter(|_| !switch_server);
+                    root.show_login(server, false, window, cx);
                 }
             }),
         );
         self.screen = Screen::Main(shell);
         cx.notify();
+        // A link opened before signing in.
+        cx.defer_in(window, |_, window, cx| {
+            crate::platform::deep_link::open_pending(window, cx)
+        });
     }
 }
 

@@ -1,4 +1,9 @@
 {
+  "account": {
+    "copy": "Kopiera",
+    "email": "E-post",
+    "password": "Lösenord"
+  },
   "collections": {
     "description": "Beskrivning",
     "done": "Klar"

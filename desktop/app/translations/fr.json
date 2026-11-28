@@ -1,4 +1,9 @@
 {
+  "account": {
+    "copy": "Copier",
+    "email": "Email",
+    "password": "Mot de passe"
+  },
   "collections": {
     "description": "Description",
     "done": "Terminé",
@@ -24,6 +29,7 @@
   "login": {
     "password": "Mot de passe",
     "server": "Serveur",
+    "sso_cancel": "Annuler",
     "username": "Nom d'utilisateur"
   },
   "menu": {

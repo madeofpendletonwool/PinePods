@@ -9,6 +9,7 @@ mod playlists;
 mod podcasts;
 mod search;
 mod settings;
+mod settings_account;
 
 pub use collections::CollectionsPage;
 pub use downloads::{DownloadsPage, settings_rows as download_settings_rows};

@@ -54,6 +54,13 @@ Two more variables help when checking a screen:
   `rename-collection` (on `collection`), `podcast-settings` (on `podcast`).
 - `PINEPODS_DEV_TAB=transcript` opens the episode page and Now Playing on the
   transcript.
+- `PINEPODS_DEV_LOGIN=<server>` opens the sign-in screen for that server, whatever
+  session is saved; `PINEPODS_DEV_LOGIN_AS=user:password` also signs in straight
+  away, to see an error or the MFA step.
+- `PINEPODS_DEV_ACCOUNT=mfa-setup` starts turning on two-factor sign-in when
+  Settings opens, to show the QR code. It only asks the server for a new secret;
+  nothing changes until a code is confirmed.
+- A `pinepods://` link on the command line is opened at start, as below.
 
 ## How it fits together
 
@@ -87,6 +94,24 @@ Two more variables help when checking a screen:
   the saved window place and last page (`desktop-window.json`) and the
   single-instance socket. App-wide commands are actions handled there, so they
   work with the window closed; shortcuts are bound in `shell::bind_keys`.
+- **Links.** `platform::deep_link` follows `pinepods://podcast/<id>`,
+  `pinepods://episode/<id>` (`?youtube=1` for a video) and
+  `pinepods://auth/callback?…`, the link the server sends the browser back with after
+  an OIDC sign-in. macOS hands links to the running app (`on_open_urls`); on Linux and
+  Windows the system starts the app with the link as its argument, and a second
+  launch passes it to the running copy through the single-instance socket. Links
+  that come before sign-in are opened once the library shows.
+- **Signing in.** `pinepods_core::auth::LoginFlow` runs each step: server check,
+  password, MFA code, OIDC. OIDC opens the provider in the system browser (providers
+  refuse embedded views); the server registers the sign-in with
+  `origin_url = pinepods://auth/callback` and sends the browser there with the new
+  key, which is checked against the `state` started here. Failures come back as a
+  `LoginError` the sign-in screen explains (wrong password, unreachable, not
+  PinePods, server older than `MIN_SERVER_VERSION`). The key goes in the keychain,
+  as for a password sign-in.
+- **Account settings.** `ui/pages/settings_account.rs` (profile, password,
+  two-factor sign-in, API keys, sign out, switch server) talks to the server through
+  `pinepods_core::auth::Account`, the endpoints the web app's account settings use.
 - **Look and motion.** `ui::skeleton` draws placeholders shaped like the content
   while a page loads, and `ui::cover::Cover` fades covers in as they arrive.
   `ui::motion` has the lift on cards and rows, the play/pause morph and the
@@ -106,6 +131,20 @@ Two more variables help when checking a screen:
 
 `gpui-kit` is pinned exactly and pins its own GPUI snapshot, so the version in
 `app/Cargo.toml` is the one dial. gpui-kit releases roughly weekly.
+
+## Packaging
+
+Packaging isn't set up yet. When it is, the app needs to own the `pinepods://`
+scheme:
+
+- macOS: `app/packaging/macos/Info.plist` declares it (`CFBundleURLTypes`); the
+  bundle's executable is `pinepods`. Links only reach a bundled app, so `cargo run`
+  gets them from the command line instead. The Tauri app claims the same scheme, so
+  with both installed macOS picks one.
+- Linux: the `.desktop` file needs `MimeType=x-scheme-handler/pinepods;` and
+  `Exec=pinepods %u`.
+- Windows: the installer registers `HKCU\Software\Classes\pinepods` with
+  `URL Protocol` and `shell\open\command` = `"…\pinepods.exe" "%1"`.
 
 ## Not yet
 

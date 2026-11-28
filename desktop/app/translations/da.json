@@ -1,4 +1,9 @@
 {
+  "account": {
+    "copy": "Kopiér",
+    "email": "Email",
+    "password": "Kodeord"
+  },
   "collections": {
     "done": "Færdig"
   },
@@ -18,6 +23,7 @@
   },
   "login": {
     "password": "Kodeord",
+    "sso_cancel": "Annuller",
     "username": "Brugernavn"
   },
   "menu": {
