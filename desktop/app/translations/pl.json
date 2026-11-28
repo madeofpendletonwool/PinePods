@@ -1,4 +1,8 @@
 {
+  "account": {
+    "email": "E-mail",
+    "password": "Hasło"
+  },
   "collections": {
     "done": "Gotowe"
   },

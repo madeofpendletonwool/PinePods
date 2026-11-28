@@ -3,13 +3,13 @@
 //! About window and keeping to one running copy.
 
 pub mod about;
+pub mod deep_link;
 mod menus;
 pub mod single_instance;
 mod tray;
 pub mod window_state;
 
 use futures::StreamExt as _;
-use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 use pinepods_core::playback::{PlaybackState, PlayerState};
@@ -96,10 +96,15 @@ struct PlaybackWatch(#[allow(dead_code)] Task<()>);
 impl Global for PlaybackWatch {}
 
 /// Sets up the menus, tray, dock menu and the handlers for every app-wide command,
-/// then opens the window. `others` brings later launches to this copy.
-pub fn init(others: UnboundedReceiver<()>, cx: &mut App) {
+/// then opens the window. `launches` brings later launches and the links the system
+/// opens to this copy.
+pub fn init(
+    launches: impl futures::Stream<Item = single_instance::Launch> + Unpin + 'static,
+    cx: &mut App,
+) {
     cx.set_global(window_state::WindowState::load());
     cx.set_global(NowPlaying::default());
+    cx.set_global(deep_link::SignInLink::default());
     // Closing the window doesn't quit: `on_window_closed` decides.
     cx.set_quit_mode(QuitMode::Explicit);
     register_actions(cx);
@@ -126,10 +131,13 @@ pub fn init(others: UnboundedReceiver<()>, cx: &mut App) {
         async {}
     })
     .detach();
-    let mut others = others;
+    let mut launches = launches;
     cx.spawn(async move |cx| {
-        while others.next().await.is_some() {
-            cx.update(show_window);
+        while let Some(launch) = launches.next().await {
+            cx.update(|cx| match launch {
+                Some(link) => deep_link::open(&link, cx),
+                None => show_window(cx),
+            });
         }
     })
     .detach();

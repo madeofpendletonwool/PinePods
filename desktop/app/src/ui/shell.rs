@@ -291,7 +291,8 @@ fn dev_now_playing(window: &mut Window, cx: &mut App) {
 }
 
 pub enum ShellEvent {
-    SignedOut,
+    /// Signed out; `switch_server` leaves the sign-in screen's server empty.
+    SignedOut { switch_server: bool },
 }
 
 impl EventEmitter<ShellEvent> for Shell {}
@@ -530,7 +531,16 @@ impl Shell {
     }
 
     pub fn sign_out(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(ShellEvent::SignedOut);
+        cx.emit(ShellEvent::SignedOut {
+            switch_server: false,
+        });
+    }
+
+    /// Signs out to sign in somewhere else.
+    pub fn switch_server(&mut self, cx: &mut Context<Self>) {
+        cx.emit(ShellEvent::SignedOut {
+            switch_server: true,
+        });
     }
 
     /// Collapsed by the setting, or by a narrow window unless opened by hand.

@@ -1,6 +1,6 @@
 //! Settings: theme and language, playback, and the account.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
@@ -22,6 +22,7 @@ const SKIP_CHOICES: &[u64] = &[5, 10, 15, 30, 45, 60];
 pub struct SettingsPage {
     custom_themes: Vec<CustomTheme>,
     shell: WeakEntity<Shell>,
+    account: Option<Entity<super::settings_account::AccountSettings>>,
     _task: Option<Task<()>>,
 }
 
@@ -41,6 +42,7 @@ impl SettingsPage {
         Self {
             custom_themes: Vec::new(),
             shell,
+            account: None,
             _task,
         }
     }
@@ -162,12 +164,16 @@ fn swatch(
 }
 
 impl Render for SettingsPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shell = self.shell.clone();
+        let account_settings = self
+            .account
+            .get_or_insert_with(|| {
+                cx.new(|cx| super::settings_account::AccountSettings::new(shell, window, cx))
+            })
+            .clone();
         let current_theme = cx.global::<crate::theme::ActiveTheme>().name.clone();
         let settings = cx.global::<Settings>().clone();
-        let session = cx.global::<Session>();
-        let account = session.display_name();
-        let server = session.server().to_string();
         let language = cx.global::<i18n::I18n>().language();
         let language_name = LANGUAGE_NAMES
             .iter()
@@ -275,7 +281,6 @@ impl Render for SettingsPage {
                 menu
             });
 
-        let shell = self.shell.clone();
         div()
             .id("settings")
             .size_full()
@@ -363,23 +368,7 @@ impl Render for SettingsPage {
                         section(t(cx, "downloads.settings_section"), cx)
                             .children(super::download_settings_rows(row, cx)),
                     )
-                    .child(
-                        section(t(cx, "settings.account"), cx).child(row(
-                            account.into(),
-                            Some(server.into()),
-                            Button::new("sign-out")
-                                .icon(Ph::SignOut)
-                                .label(t(cx, "settings.sign_out"))
-                                .small()
-                                .danger()
-                                .on_click(move |_, window, cx| {
-                                    shell
-                                        .update(cx, |shell, cx| shell.sign_out(window, cx))
-                                        .ok();
-                                }),
-                            cx,
-                        )),
-                    )
+                    .child(account_settings)
                     .child(
                         section(t(cx, "settings.about"), cx).child(row(
                             "PinePods Desktop".into(),

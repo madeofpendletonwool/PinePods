@@ -1,12 +1,14 @@
 //! The HTTP calls that happen before there's a session: server check, login, MFA,
 //! first-admin creation and first-run setup.
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::de::DeserializeOwned;
 
+use super::error::LoginError;
 use super::models::*;
+use super::oidc::{self, OidcProvider, OidcProviders, PendingOidc};
 use crate::api::ApiError;
 use crate::api::http::build_client;
 
@@ -33,35 +35,51 @@ impl AuthManager {
 
     async fn json<T: DeserializeOwned>(&self, req: RequestBuilder, what: &str) -> Result<T> {
         let resp = req.send().await.map_err(ApiError::from)?;
+        self.decode(resp, what).await
+    }
+
+    async fn decode<T: DeserializeOwned>(&self, resp: reqwest::Response, what: &str) -> Result<T> {
         let status = resp.status();
+        let body = resp.bytes().await.map_err(ApiError::from)?;
         if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
             return Err(ApiError::Unauthorized.into());
         }
         if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
-            let detail = serde_json::from_str::<serde_json::Value>(&body)
+            let detail = serde_json::from_slice::<serde_json::Value>(&body)
                 .ok()
                 .and_then(|v| v.get("detail").and_then(|d| d.as_str()).map(str::to_string))
                 .unwrap_or_else(|| status.to_string());
-            bail!("{what} failed: {detail}");
+            return Err(ApiError::Status {
+                endpoint: what.to_string(),
+                status: status.as_u16(),
+                message: detail,
+            }
+            .into());
         }
-        resp.json()
-            .await
-            .map_err(ApiError::from)
+        serde_json::from_slice(&body)
+            .map_err(|source| ApiError::Decode {
+                endpoint: what.to_string(),
+                source,
+            })
             .with_context(|| format!("{what}: unexpected response"))
     }
 
+    /// Fails with [`LoginError::Unreachable`] when nothing answers, and
+    /// [`LoginError::NotPinepods`] when something else does.
     pub async fn verify_pinepods_instance(&self, server: &str) -> Result<()> {
-        let check: PinepodsCheckResponse = self
-            .json(
+        let check = self
+            .json::<PinepodsCheckResponse>(
                 self.client.get(format!("{server}/api/pinepods_check")),
                 "server check",
             )
-            .await?;
-        if !check.pinepods_instance {
-            bail!("that server isn't a PinePods instance");
+            .await;
+        match check {
+            Ok(check) if check.pinepods_instance => Ok(()),
+            Err(e) if matches!(e.downcast_ref::<ApiError>(), Some(ApiError::Network(_))) => {
+                Err(LoginError::from_anyhow(&e).into())
+            }
+            _ => Err(LoginError::NotPinepods.into()),
         }
-        Ok(())
     }
 
     /// Returns `(self_service_enabled, first_admin_created)`.
@@ -87,13 +105,15 @@ impl AuthManager {
             .client
             .get(format!("{server}/api/data/get_key"))
             .header("Authorization", format!("Basic {credentials}"));
-        let resp: LoginResponse = match self.json(req, "login").await {
-            Ok(r) => r,
-            Err(e) if matches!(e.downcast_ref::<ApiError>(), Some(ApiError::Unauthorized)) => {
-                bail!("incorrect username or password")
-            }
-            Err(e) => return Err(e),
-        };
+        let resp = req.send().await.map_err(ApiError::from)?;
+        match resp.status() {
+            StatusCode::UNAUTHORIZED => return Err(LoginError::WrongCredentials.into()),
+            // The server refuses passwords when it only takes OIDC sign-ins.
+            StatusCode::FORBIDDEN => return Err(LoginError::PasswordLoginDisabled.into()),
+            StatusCode::TOO_MANY_REQUESTS => return Err(LoginError::TooManyAttempts.into()),
+            _ => {}
+        }
+        let resp: LoginResponse = self.decode(resp, "login").await?;
 
         if resp.status == "mfa_required" && resp.mfa_required.unwrap_or(false) {
             return match (resp.user_id, resp.mfa_session_token) {
@@ -125,9 +145,15 @@ impl AuthManager {
             .client
             .post(format!("{server}/api/data/verify_mfa_and_get_key"))
             .json(&body);
-        let resp: VerifyMfaLoginResponse = self.json(req, "MFA verification").await?;
+        let resp: VerifyMfaLoginResponse = match self.json(req, "MFA verification").await {
+            Ok(resp) => resp,
+            Err(e) if matches!(e.downcast_ref::<ApiError>(), Some(ApiError::Unauthorized)) => {
+                return Err(LoginError::MfaRejected.into());
+            }
+            Err(e) => return Err(e),
+        };
         if !resp.verified || resp.status != "success" {
-            bail!("that code wasn't accepted");
+            return Err(LoginError::MfaRejected.into());
         }
         resp.retrieved_key
             .ok_or_else(|| anyhow!("the server didn't return an API key"))
@@ -227,6 +253,68 @@ impl AuthManager {
             .json(&info);
         let _: serde_json::Value = self.json(req, "saving time settings").await?;
         Ok(())
+    }
+
+    /// The server's OIDC providers. Servers from before OIDC have none.
+    pub async fn oidc_providers(&self, server: &str) -> Result<OidcProviders> {
+        let req = self
+            .client
+            .get(format!("{server}/api/data/public_oidc_providers"));
+        match self.json(req, "OIDC providers").await {
+            Err(e)
+                if matches!(
+                    e.downcast_ref::<ApiError>(),
+                    Some(ApiError::Status { status: 404, .. })
+                ) =>
+            {
+                Ok(OidcProviders::default())
+            }
+            other => other,
+        }
+    }
+
+    /// Registers a sign-in with the server and returns the provider page to open.
+    pub async fn start_oidc(
+        &self,
+        server: &str,
+        provider: &OidcProvider,
+    ) -> Result<(String, PendingOidc)> {
+        let secrets = oidc::Secrets::new()?;
+        let redirect_uri = format!("{server}/api/auth/callback");
+        let body = oidc::StoreStateRequest {
+            state: &secrets.state,
+            client_id: &provider.client_id,
+            origin_url: oidc::CALLBACK_LINK,
+            code_verifier: &secrets.verifier,
+            redirect_uri: &redirect_uri,
+        };
+        let req = self
+            .client
+            .post(format!("{server}/api/auth/store_state"))
+            .json(&body);
+        let _: serde_json::Value = self.json(req, "starting single sign-on").await?;
+        let url =
+            oidc::authorization_url(provider, &redirect_uri, &secrets.state, &secrets.challenge);
+        let pending = PendingOidc {
+            server: server.to_string(),
+            state: secrets.state,
+        };
+        Ok((url, pending))
+    }
+
+    /// The server's release, like `0.9.2` (`dev_mode` for a development build).
+    pub async fn server_version(&self, server: &str, api_key: &str) -> Result<String> {
+        #[derive(serde::Deserialize)]
+        struct Version {
+            data: String,
+        }
+        let v: Version = self
+            .json(
+                self.authed(server, "/api/data/get_pinepods_version", api_key),
+                "server version",
+            )
+            .await?;
+        Ok(v.data)
     }
 
     fn authed(&self, server: &str, path: &str, api_key: &str) -> RequestBuilder {
