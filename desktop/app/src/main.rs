@@ -1,5 +1,6 @@
 //! PinePods for the desktop: a native client built on GPUI.
 
+mod art_colors;
 mod assets;
 mod i18n;
 mod icons;
@@ -56,8 +57,7 @@ fn main() {
             }]);
 
             let mut options = TitleBar::window_options();
-            options.window_bounds =
-                Some(WindowBounds::centered(None, size(px(1280.), px(820.)), cx));
+            options.window_bounds = Some(WindowBounds::centered(None, window_size(), cx));
             options.window_min_size = Some(size(px(900.), px(600.)));
             options.app_id = Some("com.gooseberrydevelopment.pinepods.desktop".into());
             gpui_kit::open_window(options, cx, |window, cx| {
@@ -66,4 +66,15 @@ fn main() {
             .expect("couldn't open the window");
             cx.activate(true);
         });
+}
+
+/// 1280×820, or `PINEPODS_WINDOW=900x600` for checking narrow layouts.
+fn window_size() -> Size<Pixels> {
+    std::env::var("PINEPODS_WINDOW")
+        .ok()
+        .and_then(|v| {
+            let (w, h) = v.split_once('x')?;
+            Some(size(px(w.trim().parse().ok()?), px(h.trim().parse().ok()?)))
+        })
+        .unwrap_or(size(px(1280.), px(820.)))
 }

@@ -181,9 +181,12 @@ impl Render for EpisodePage {
         let player = self.player.read(cx);
         let current = player.current_id() == Some(episode.episode_id);
         let playing = current && player.is_playing();
+        let art = episode.episode_artwork.clone();
+        let wash = crate::art_colors::wash(&art, cx);
+        let accent =
+            crate::art_colors::accent(&art, cx).unwrap_or_else(|| crate::theme::accent(cx));
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
-        let accent = crate::theme::accent(cx);
 
         let mut meta: Vec<SharedString> = Vec::new();
         if !episode.episode_pub_date.is_empty() {
@@ -386,7 +389,7 @@ impl Render for EpisodePage {
             .px_8()
             .pt_6()
             .pb_8()
-            .child(div().max_w(px(960.)).child(hero))
+            .child(crate::ui::hero_backdrop(wash, &theme).child(div().max_w(px(960.)).child(hero)))
             .when(!self.chapters.is_empty(), |page| {
                 page.child(div().max_w(px(960.)).child(self.chapters(cx)))
             })

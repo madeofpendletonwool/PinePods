@@ -23,11 +23,7 @@ fn mix(a: u32, b: u32, amount: f32) -> Hsla {
 
 /// WCAG contrast ratio between two colours.
 fn contrast(a: u32, b: u32) -> f32 {
-    let (la, lb) = (
-        pinepods_core::theme::luminance(a),
-        pinepods_core::theme::luminance(b),
-    );
-    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    crate::art_colors::contrast(a, b)
 }
 
 /// The colour for primary actions (play, sign in). The web themes' button colour is
@@ -56,8 +52,16 @@ pub struct ActiveTheme {
 
 impl gpui_kit::Global for ActiveTheme {}
 
+/// `PINEPODS_THEME=<name>` holds the app in that built-in theme, for checking screens.
+fn forced() -> Option<&'static Tokens> {
+    std::env::var("PINEPODS_THEME")
+        .ok()
+        .and_then(|name| Tokens::builtin(&name))
+}
+
 /// Applies `tokens` (named `name`) to every window.
 pub fn apply(name: &str, tokens: &Tokens, cx: &mut App) {
+    let (name, tokens) = forced().map_or((name, tokens), |t| (t.name, t));
     let dark = tokens.is_dark();
     Theme::change(
         if dark {

@@ -141,8 +141,12 @@ impl Render for NowPlaying {
         let Some(episode) = state.current_episode.clone() else {
             return div().into_any_element();
         };
+        let art = episode.episode_artwork.clone();
+        let wash = crate::art_colors::wash(&art, cx)
+            .unwrap_or_else(|| crate::theme::accent(cx).opacity(0.22));
+        let accent =
+            crate::art_colors::accent(&art, cx).unwrap_or_else(|| crate::theme::accent(cx));
         let theme = cx.theme().clone();
-        let accent = crate::theme::accent(cx);
         let settings = cx.global::<Settings>();
         let (back, forward) = (settings.skip_back_secs, settings.skip_forward_secs);
         let position = state.current_position.as_secs_f64();
@@ -360,8 +364,8 @@ impl Render for NowPlaying {
                     .size_full()
                     .bg(linear_gradient(
                         180.,
-                        linear_color_stop(accent.opacity(0.22), 0.),
-                        linear_color_stop(accent.opacity(0.0), 0.6),
+                        linear_color_stop(wash, 0.),
+                        linear_color_stop(wash.opacity(0.0), 0.75),
                     ))
                     .child(
                         v_flex()

@@ -17,6 +17,9 @@ use image::{DynamicImage, ImageFormat, imageops::FilterType};
 
 use crate::api::http::normalize_server_url;
 
+mod accent;
+pub use accent::{Rgb, pick as pick_accent};
+
 /// Covers are shrunk to fit this many pixels square: enough for a terminal of any
 /// size, and small to keep and redraw.
 const MAX_SIDE: u32 = 512;
@@ -89,6 +92,7 @@ struct Inner {
     server: String,
     dir: Option<PathBuf>,
     store: Mutex<Store>,
+    accents: Mutex<accent::Accents>,
 }
 
 impl Artwork {
@@ -111,6 +115,7 @@ impl Artwork {
                 server: normalize_server_url(server),
                 dir,
                 store: Mutex::new(Store::default()),
+                accents: Mutex::default(),
             }),
         }
     }
@@ -299,7 +304,9 @@ fn trim_dir(dir: &Path, limit: u64) {
         .filter_map(Result::ok)
         .filter_map(|e| {
             let meta = e.metadata().ok()?;
-            meta.is_file().then(|| {
+            // The accents file sits beside the covers but isn't one.
+            let cover = e.path().extension().is_none_or(|x| x != "json");
+            (meta.is_file() && cover).then(|| {
                 (
                     meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
                     meta.len(),

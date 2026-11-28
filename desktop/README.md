@@ -39,6 +39,9 @@ Two more variables help when checking a screen:
   unfinished episode muted, pauses it and opens Now Playing.
 - `PINEPODS_SEARCH=itunes:some words` searches on opening Search. Scopes: `library`,
   `podcastindex`, `itunes`, `youtube`.
+- `PINEPODS_THEME=Nordic` holds the app in a built-in theme (whatever the account
+  uses), to check a screen in light and dark themes.
+- `PINEPODS_WINDOW=900x600` opens the window at that size, to check narrow layouts.
 
 ## How it fits together
 
@@ -48,6 +51,9 @@ Two more variables help when checking a screen:
   thread; views observe it.
 - **Cover art.** `img(url)` loads through `images::ArtClient`, which answers from
   the core's art cache: the server's image proxy, shrunk covers, on disk.
+  `art_colors` asks the core for a cover's accent colour (picked like the web app's,
+  kept in `accents.json` beside the covers) and turns it into tints that stay
+  readable in the current theme.
 - **Themes.** The web app's themes (`core/src/theme`) are mapped onto gpui-kit's
   theme in `app/src/theme.rs`. The account's theme comes from the server and
   changes made here are saved back to it.

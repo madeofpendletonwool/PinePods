@@ -120,6 +120,23 @@ pub fn plain_text(html: &str) -> String {
     decoded.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The tinted panel behind an episode's or podcast's header: the cover's colour
+/// (see `art_colors::wash`) fading down, or a quiet surface without one.
+pub fn hero_backdrop(wash: Option<Hsla>, theme: &gpui_kit::component::Theme) -> Div {
+    let top = wash.unwrap_or(theme.muted.opacity(0.7));
+    div()
+        .w_full()
+        .p_6()
+        .rounded(px(16.))
+        .border_1()
+        .border_color(theme.border.opacity(0.5))
+        .bg(linear_gradient(
+            170.,
+            linear_color_stop(top, 0.),
+            linear_color_stop(top.opacity(0.15), 1.),
+        ))
+}
+
 /// A page's title row.
 pub fn page_header(title: impl Into<SharedString>, cx: &App) -> Div {
     h_flex().w_full().gap_3().pb_4().child(

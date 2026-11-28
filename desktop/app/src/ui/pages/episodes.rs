@@ -259,7 +259,11 @@ impl EpisodesPage {
 
     fn header(&self, count: Option<usize>, cx: &mut Context<Self>) -> AnyElement {
         match &self.source {
-            Source::Podcast(podcast) => podcast_header(podcast, count, cx),
+            Source::Podcast(podcast) => {
+                let wash = crate::art_colors::wash(&podcast.artworkurl, cx);
+                let accent = crate::art_colors::accent(&podcast.artworkurl, cx);
+                podcast_header(podcast, count, wash, accent, cx)
+            }
             Source::Playlist(playlist) => playlist_header(playlist, count, cx),
             source => page_header(t(cx, source.title_key()), cx)
                 .when_some(count.filter(|c| *c > 0), |row, count| {
@@ -345,14 +349,20 @@ fn playlist_header(playlist: &Playlist, count: Option<usize>, cx: &App) -> AnyEl
         .into_any_element()
 }
 
-fn podcast_header(podcast: &Podcast, count: Option<usize>, cx: &App) -> AnyElement {
+fn podcast_header(
+    podcast: &Podcast,
+    count: Option<usize>,
+    wash: Option<Hsla>,
+    accent: Option<Hsla>,
+    cx: &App,
+) -> AnyElement {
     let description = crate::ui::plain_text(&podcast.description);
     let count = count.unwrap_or(podcast.episodecount as usize);
-    h_flex()
+    let accent = accent.unwrap_or_else(|| crate::theme::accent(cx));
+    let header = h_flex()
         .w_full()
         .items_start()
         .gap_6()
-        .pb_6()
         .child(crate::ui::cover(
             ("podcast-hero", podcast.podcastid as u64),
             &podcast.artworkurl,
@@ -372,11 +382,7 @@ fn podcast_header(podcast: &Podcast, count: Option<usize>, cx: &App) -> AnyEleme
                         .child(podcast.podcastname.clone()),
                 )
                 .when(!podcast.author.is_empty(), |col| {
-                    col.child(
-                        div()
-                            .text_color(crate::theme::accent(cx))
-                            .child(podcast.author.clone()),
-                    )
+                    col.child(div().text_color(accent).child(podcast.author.clone()))
                 })
                 .child(
                     div()
@@ -395,7 +401,10 @@ fn podcast_header(podcast: &Podcast, count: Option<usize>, cx: &App) -> AnyEleme
                     )
                 })
                 .child(podcast_actions(podcast, cx)),
-        )
+        );
+    div()
+        .pb_4()
+        .child(crate::ui::hero_backdrop(wash, cx.theme()).child(header))
         .into_any_element()
 }
 
