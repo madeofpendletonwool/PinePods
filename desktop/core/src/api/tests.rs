@@ -181,3 +181,95 @@ async fn history_rows_carry_when_they_were_played() {
         Some("2026-11-28T03:25:40")
     );
 }
+
+#[tokio::test]
+async fn sets_and_clears_a_podcast_speed() {
+    let (server, api) = api().await;
+    Mock::given(method("POST"))
+        .and(path("/api/data/podcast/set_playback_speed"))
+        .and(body_json(
+            json!({"user_id": USER, "podcast_id": 3, "playback_speed": 1.5}),
+        ))
+        .respond_with(ok(json!({"detail": "ok"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/data/clear_podcast_playback_speed"))
+        .and(body_json(json!({"user_id": USER, "podcast_id": 3})))
+        .respond_with(ok(json!({"message": "ok"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    api.set_podcast_speed(3, Some(1.5)).await.unwrap();
+    api.set_podcast_speed(3, None).await.unwrap();
+}
+
+#[tokio::test]
+async fn sets_skip_times() {
+    let (server, api) = api().await;
+    Mock::given(method("POST"))
+        .and(path("/api/data/adjust_skip_times"))
+        .and(body_json(
+            json!({"user_id": USER, "podcast_id": 3, "start_skip": 30, "end_skip": 0}),
+        ))
+        .respond_with(ok(json!({"detail": "ok"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    api.set_skip_times(3, 30, -5).await.unwrap();
+}
+
+#[tokio::test]
+async fn reads_and_sets_auto_download_and_notifications() {
+    let (server, api) = api().await;
+    Mock::given(method("POST"))
+        .and(path("/api/data/get_auto_download_status"))
+        .and(body_json(json!({"user_id": USER, "podcast_id": 3})))
+        .respond_with(ok(json!({"auto_download": true})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/data/enable_auto_download"))
+        .and(body_json(
+            json!({"user_id": USER, "podcast_id": 3, "auto_download": false}),
+        ))
+        .respond_with(ok(json!({"detail": "ok"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/data/podcast/notification_status"))
+        .respond_with(ok(json!({"enabled": false})))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/data/podcast/toggle_notifications"))
+        .and(body_json(
+            json!({"user_id": USER, "podcast_id": 3, "enabled": true}),
+        ))
+        .respond_with(ok(json!({"detail": "ok"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert!(api.get_auto_download(3).await.unwrap());
+    api.set_auto_download(3, false).await.unwrap();
+    assert!(!api.get_podcast_notifications(3).await.unwrap());
+    api.set_podcast_notifications(3, true).await.unwrap();
+}
+
+#[tokio::test]
+async fn play_details_say_whether_the_speed_is_the_podcasts_own() {
+    let (server, api) = api().await;
+    Mock::given(method("POST"))
+        .and(path("/api/data/get_play_episode_details"))
+        .respond_with(ok(json!({
+            "playback_speed": 1.25, "start_skip": 10, "end_skip": 0,
+            "playback_speed_customized": true,
+        })))
+        .mount(&server)
+        .await;
+    let details = api.get_play_details(3, false).await.unwrap();
+    assert!(details.playback_speed_customized);
+    assert_eq!(details.start_skip, 10);
+}

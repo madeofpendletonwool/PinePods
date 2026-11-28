@@ -774,4 +774,73 @@ impl PinepodsApi for HttpApi {
         self.call(Method::POST, "/api/data/adjust_silence_trim", Some(&body))
             .await
     }
+
+    async fn set_podcast_speed(&self, podcast_id: i64, speed: Option<f64>) -> ApiResult<()> {
+        let mut body = serde_json::json!({ "user_id": self.user_id, "podcast_id": podcast_id });
+        let path = match speed {
+            Some(speed) => {
+                body["playback_speed"] = speed.into();
+                "/api/data/podcast/set_playback_speed"
+            }
+            None => "/api/data/clear_podcast_playback_speed",
+        };
+        self.call(Method::POST, path, Some(&body)).await
+    }
+
+    async fn set_skip_times(&self, podcast_id: i64, start: i64, end: i64) -> ApiResult<()> {
+        let body = serde_json::json!({
+            "user_id": self.user_id,
+            "podcast_id": podcast_id,
+            "start_skip": start.max(0),
+            "end_skip": end.max(0),
+        });
+        self.call(Method::POST, "/api/data/adjust_skip_times", Some(&body))
+            .await
+    }
+
+    async fn get_auto_download(&self, podcast_id: i64) -> ApiResult<bool> {
+        let body = PodcastRequest {
+            user_id: self.user_id,
+            podcast_id,
+        };
+        let r: AutoDownloadStatus = self
+            .post("/api/data/get_auto_download_status", &body)
+            .await?;
+        Ok(r.auto_download)
+    }
+
+    async fn set_auto_download(&self, podcast_id: i64, on: bool) -> ApiResult<()> {
+        let body = serde_json::json!({
+            "user_id": self.user_id,
+            "podcast_id": podcast_id,
+            "auto_download": on,
+        });
+        self.call(Method::POST, "/api/data/enable_auto_download", Some(&body))
+            .await
+    }
+
+    async fn get_podcast_notifications(&self, podcast_id: i64) -> ApiResult<bool> {
+        let body = PodcastRequest {
+            user_id: self.user_id,
+            podcast_id,
+        };
+        let r: NotificationStatus = self
+            .post("/api/data/podcast/notification_status", &body)
+            .await?;
+        Ok(r.enabled)
+    }
+
+    async fn set_podcast_notifications(&self, podcast_id: i64, on: bool) -> ApiResult<()> {
+        let body = serde_json::json!({
+            "user_id": self.user_id,
+            "podcast_id": podcast_id,
+            "enabled": on,
+        });
+        self.call(
+            Method::PUT,
+            "/api/data/podcast/toggle_notifications",
+            Some(&body),
+        )
+        .await
+    }
 }

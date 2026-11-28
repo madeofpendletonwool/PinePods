@@ -639,6 +639,17 @@ fn podcast_actions(podcast: &Podcast, cx: &App) -> impl IntoElement {
                     .on_click(move |_, _, cx| cx.open_url(&website)),
             )
         })
+        .child({
+            let podcast = podcast.clone();
+            Button::new("podcast-settings")
+                .icon(Ph::SlidersHorizontal)
+                .label(t(cx, "podcast_settings.open"))
+                .outline()
+                .small()
+                .on_click(move |_, window, cx| {
+                    crate::ui::podcast_settings::open(podcast.clone(), window, cx)
+                })
+        })
         .child(
             Button::new("unsubscribe")
                 .icon(Ph::XCircle)

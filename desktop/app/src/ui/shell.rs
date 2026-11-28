@@ -203,6 +203,9 @@ fn dev_dialog(route: &Route, window: &mut Window, cx: &mut App) {
         ("collections", Route::Episode(episode)) => {
             crate::ui::collections::pick(episode.key(), None, window, cx)
         }
+        ("podcast-settings", Route::Podcast(podcast)) => {
+            crate::ui::podcast_settings::open((**podcast).clone(), window, cx)
+        }
         ("rename-collection", Route::Collection(collection)) => crate::ui::collections::edit(
             Some((**collection).clone()),
             std::rc::Rc::new(|_, _, _| {}),

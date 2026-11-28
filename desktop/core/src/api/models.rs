@@ -406,6 +406,9 @@ pub struct PlayDetails {
     /// Seconds of outro to skip; the episode counts as finished this far from the end.
     #[serde(default, deserialize_with = "null_default")]
     pub end_skip: i64,
+    /// The podcast has its own speed, rather than the account default.
+    #[serde(default)]
+    pub playback_speed_customized: bool,
 }
 
 impl Default for PlayDetails {
@@ -414,6 +417,7 @@ impl Default for PlayDetails {
             playback_speed: 1.0,
             start_skip: 0,
             end_skip: 0,
+            playback_speed_customized: false,
         }
     }
 }
@@ -733,6 +737,24 @@ pub(crate) struct CreateCollectionRequest<'a> {
 pub(crate) struct UpdateCollectionRequest<'a> {
     pub name: &'a str,
     pub description: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct PodcastRequest {
+    pub user_id: i64,
+    pub podcast_id: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct AutoDownloadStatus {
+    #[serde(default, deserialize_with = "flexible_bool")]
+    pub auto_download: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct NotificationStatus {
+    #[serde(default, deserialize_with = "flexible_bool")]
+    pub enabled: bool,
 }
 
 #[derive(Debug, Serialize)]

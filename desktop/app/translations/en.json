@@ -154,6 +154,28 @@
     "unsubscribed": "Unsubscribed from {name}",
     "website": "Website"
   },
+  "podcast_settings": {
+    "auto_download": "Download new episodes",
+    "auto_download_body": "The server downloads each new episode when it arrives.",
+    "done": "Done",
+    "new_episodes": "New episodes",
+    "notifications": "Notify me",
+    "notifications_body": "Get a notification when a new episode comes out.",
+    "open": "Settings",
+    "playback": "Playback",
+    "seconds": "{seconds}s",
+    "skip_intro": "Skip intro",
+    "skip_intro_body": "Start episodes this far in.",
+    "skip_outro": "Skip outro",
+    "skip_outro_body": "Finish episodes this long before the end.",
+    "speed": "Speed",
+    "speed_custom": "Just for this podcast.",
+    "speed_default": "Your usual speed.",
+    "title": "{name} settings",
+    "trim_silence": "Trim silence",
+    "trim_silence_body": "Skip long quiet stretches.",
+    "use_default": "Use usual"
+  },
   "podcasts": {
     "count": "{count} podcasts",
     "count_one": "1 podcast",

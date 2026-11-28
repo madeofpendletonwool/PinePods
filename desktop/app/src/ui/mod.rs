@@ -8,6 +8,7 @@ pub mod now_playing;
 pub mod pages;
 pub mod player;
 pub mod player_bar;
+pub mod podcast_settings;
 pub mod root;
 pub mod shell;
 pub mod transcript;

@@ -160,4 +160,14 @@ pub trait PinepodsApi: Send + Sync {
     async fn get_skip_segments(&self, episode_id: i64) -> ApiResult<Vec<SkipSegment>>;
     async fn get_silence_trim(&self, podcast_id: i64) -> ApiResult<SilenceTrim>;
     async fn set_silence_trim(&self, podcast_id: i64, trim: SilenceTrim) -> ApiResult<()>;
+    /// Gives a podcast its own speed; `None` goes back to the account default.
+    async fn set_podcast_speed(&self, podcast_id: i64, speed: Option<f64>) -> ApiResult<()>;
+    /// Seconds to skip at the start and end of a podcast's episodes.
+    async fn set_skip_times(&self, podcast_id: i64, start: i64, end: i64) -> ApiResult<()>;
+    /// Whether the server downloads a podcast's new episodes itself.
+    async fn get_auto_download(&self, podcast_id: i64) -> ApiResult<bool>;
+    async fn set_auto_download(&self, podcast_id: i64, on: bool) -> ApiResult<()>;
+    /// Whether new episodes of a podcast send a notification.
+    async fn get_podcast_notifications(&self, podcast_id: i64) -> ApiResult<bool>;
+    async fn set_podcast_notifications(&self, podcast_id: i64, on: bool) -> ApiResult<()>;
 }
