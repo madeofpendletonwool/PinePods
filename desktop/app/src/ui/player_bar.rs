@@ -295,7 +295,7 @@ impl Render for PlayerBar {
                 v_flex()
                     .min_w_0()
                     .child(
-                        div()
+                        crate::ui::title_tooltip(div().id("bar-title"), &episode.episode_title)
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .truncate()

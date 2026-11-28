@@ -170,6 +170,7 @@
     "version": "Version {version}"
   },
   "time": {
+    "hours": "{hours}h",
     "hours_minutes": "{hours}h {minutes}m",
     "minutes": "{minutes}m"
   }

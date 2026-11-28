@@ -140,16 +140,19 @@ impl RenderOnce for EpisodeRow {
                         crate::ui::shell::go(route, window, cx);
                     })
                     .child(
-                        div()
-                            .text_base()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(if self.current {
-                                accent
-                            } else {
-                                theme.foreground
-                            })
-                            .truncate()
-                            .child(episode.episode_title.clone()),
+                        super::title_tooltip(
+                            div().id(("episode-title", id as u64)),
+                            &episode.episode_title,
+                        )
+                        .text_base()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if self.current {
+                            accent
+                        } else {
+                            theme.foreground
+                        })
+                        .truncate()
+                        .child(episode.episode_title.clone()),
                     )
                     .child(div().text_xs().text_color(muted).truncate().child(meta))
                     .when(!preview.is_empty() && !narrow, |col| {
