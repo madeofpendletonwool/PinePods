@@ -127,6 +127,11 @@ pub trait PinepodsApi: Send + Sync {
         &self,
         episode_id: i64,
     ) -> ApiResult<Option<StoredTranscript>>;
+    /// Whether the server's optional AI service is connected, for transcribing.
+    async fn get_ai_status(&self) -> ApiResult<AiStatus>;
+    /// Asks the server to transcribe an episode in the background. `force` replaces a
+    /// finished transcript.
+    async fn transcribe_episode(&self, episode_id: i64, force: bool) -> ApiResult<()>;
 
     // Finding and following podcasts
     async fn search_directory(

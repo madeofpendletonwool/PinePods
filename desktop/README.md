@@ -43,6 +43,8 @@ Two more variables help when checking a screen:
 - `PINEPODS_DEV_EPISODE=<id>` picks the episode `episode` and `now-playing` open.
 - `PINEPODS_DEV_DIALOG` opens a dialog over that page: `collections` (on `episode`),
   `rename-collection` (on `collection`).
+- `PINEPODS_DEV_TAB=transcript` opens the episode page and Now Playing on the
+  transcript.
 
 ## How it fits together
 

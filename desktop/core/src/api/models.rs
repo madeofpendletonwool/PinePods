@@ -284,6 +284,27 @@ pub struct StoredTranscript {
     pub segments: Option<String>,
 }
 
+impl StoredTranscript {
+    pub fn is_complete(&self) -> bool {
+        self.status == "complete"
+    }
+
+    /// Queued or being made.
+    pub fn is_in_progress(&self) -> bool {
+        matches!(self.status.as_str(), "pending" | "running")
+    }
+}
+
+/// The server's optional AI service, which transcribes episodes and finds ads.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+pub struct AiStatus {
+    /// Turned on and connected: transcription requests will be taken.
+    #[serde(default)]
+    pub available: bool,
+    #[serde(default)]
+    pub transcription_ready: bool,
+}
+
 /// A podcast from the Podcast Index or iTunes directory, not (necessarily) one you
 /// follow.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -705,6 +726,13 @@ pub(crate) struct CreateCollectionRequest<'a> {
 pub(crate) struct UpdateCollectionRequest<'a> {
     pub name: &'a str,
     pub description: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct TranscribeRequest {
+    pub episode_id: i64,
+    pub user_id: i64,
+    pub force: bool,
 }
 
 #[derive(Debug, Serialize)]

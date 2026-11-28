@@ -10,6 +10,7 @@ pub mod player;
 pub mod player_bar;
 pub mod root;
 pub mod shell;
+pub mod transcript;
 
 use gpui_kit::component::h_flex;
 use gpui_kit::component::spinner::Spinner;

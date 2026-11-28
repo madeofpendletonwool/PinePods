@@ -15,3 +15,4 @@ pub mod paths;
 pub mod playback;
 pub mod services;
 pub mod theme;
+pub mod transcript;

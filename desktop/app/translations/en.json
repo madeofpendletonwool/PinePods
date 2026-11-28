@@ -183,5 +183,12 @@
   "time": {
     "hours_minutes": "{hours}h {minutes}m",
     "minutes": "{minutes}m"
+  },
+  "transcript": {
+    "generate": "Make a transcript",
+    "generating": "A transcript is being made. Check back in a few minutes.",
+    "none": "This episode has no transcript.",
+    "started": "Transcribing. This can take a few minutes.",
+    "title": "Transcript"
   }
 }

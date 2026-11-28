@@ -599,6 +599,20 @@ impl PinepodsApi for HttpApi {
         Ok(r.transcript)
     }
 
+    async fn get_ai_status(&self) -> ApiResult<AiStatus> {
+        self.get("/api/data/ai_status", &[]).await
+    }
+
+    async fn transcribe_episode(&self, episode_id: i64, force: bool) -> ApiResult<()> {
+        let body = TranscribeRequest {
+            episode_id,
+            user_id: self.user_id,
+            force,
+        };
+        self.call(Method::POST, "/api/data/transcribe_episode", Some(&body))
+            .await
+    }
+
     async fn search_directory(
         &self,
         query: &str,
