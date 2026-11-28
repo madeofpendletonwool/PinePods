@@ -21,6 +21,8 @@ use crate::ui::{clock, cover, episode_row};
 pub struct EpisodePage {
     episode: Episode,
     chapters: Vec<Chapter>,
+    /// The full episode (with its show notes) is still on its way.
+    loading: bool,
     player: Entity<Player>,
     _tasks: Vec<Task<()>>,
     _observe: Subscription,
@@ -43,7 +45,13 @@ impl EpisodePage {
             api.get_podcasting2(key.episode_id).await
         });
         let load_metadata = cx.spawn(async move |this, cx| {
-            if let Ok(Ok(full)) = metadata.await {
+            let result = metadata.await;
+            this.update(cx, |page, cx| {
+                page.loading = false;
+                cx.notify();
+            })
+            .ok();
+            if let Ok(Ok(full)) = result {
                 this.update(cx, |page, cx| {
                     let artwork = std::mem::take(&mut page.episode.episode_artwork);
                     let podcast_name = page.episode.podcast_name.take();
@@ -71,6 +79,7 @@ impl EpisodePage {
         Self {
             episode,
             chapters: Vec::new(),
+            loading: true,
             player,
             _tasks: vec![load_metadata, load_extras],
             _observe,
@@ -166,13 +175,7 @@ impl EpisodePage {
 }
 
 fn section_title(title: SharedString, cx: &App) -> Div {
-    div()
-        .pt_8()
-        .pb_2()
-        .text_lg()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(cx.theme().foreground)
-        .child(title)
+    crate::ui::section_title(title, cx).pt_8().pb_3()
 }
 
 impl Render for EpisodePage {
@@ -181,9 +184,12 @@ impl Render for EpisodePage {
         let player = self.player.read(cx);
         let current = player.current_id() == Some(episode.episode_id);
         let playing = current && player.is_playing();
+        let art = episode.episode_artwork.clone();
+        let wash = crate::art_colors::wash(&art, cx);
+        let accent =
+            crate::art_colors::accent(&art, cx).unwrap_or_else(|| crate::theme::accent(cx));
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
-        let accent = crate::theme::accent(cx);
 
         let mut meta: Vec<SharedString> = Vec::new();
         if !episode.episode_pub_date.is_empty() {
@@ -387,9 +393,17 @@ impl Render for EpisodePage {
             .px_8()
             .pt_6()
             .pb_8()
-            .child(div().max_w(px(960.)).child(hero))
+            .child(crate::ui::hero_backdrop(wash, &theme).child(div().max_w(px(960.)).child(hero)))
             .when(!self.chapters.is_empty(), |page| {
                 page.child(div().max_w(px(960.)).child(self.chapters(cx)))
+            })
+            .when(notes.is_empty() && self.loading, |page| {
+                page.child(
+                    v_flex()
+                        .max_w(px(760.))
+                        .child(section_title(t(cx, "episode.show_notes"), cx))
+                        .child(crate::ui::skeleton::paragraph(7)),
+                )
             })
             .when(!notes.is_empty(), |page| {
                 page.child(

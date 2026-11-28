@@ -1,20 +1,22 @@
 //! The windows' views.
 
 pub mod actions;
+pub mod cover;
 pub mod episode_row;
 pub mod login;
+pub mod motion;
 pub mod now_playing;
 pub mod pages;
 pub mod player;
 pub mod player_bar;
 pub mod root;
+pub mod segmented;
 pub mod shell;
+pub mod skeleton;
 
 use gpui_kit::component::h_flex;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::v_flex;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::t;
@@ -28,34 +30,9 @@ pub enum Loadable<T> {
 
 /// A podcast or episode cover, square, with the default cover while it loads or when
 /// there isn't one.
-pub fn cover(id: impl Into<ElementId>, url: &str, size: Pixels, cx: &App) -> AnyElement {
+pub fn cover(id: impl Into<ElementId>, url: &str, size: Pixels, _cx: &App) -> AnyElement {
     let radius = if size > px(96.) { px(12.) } else { px(6.) };
-    let placeholder = move || {
-        img("images/default-podcast.png")
-            .size_full()
-            .object_fit(ObjectFit::Cover)
-            .into_any_element()
-    };
-    let image = if url.trim().is_empty() {
-        img("images/default-podcast.png")
-    } else {
-        img(SharedString::from(url.trim().to_string()))
-    };
-    div()
-        .size(size)
-        .flex_shrink_0()
-        .rounded(radius)
-        .overflow_hidden()
-        .bg(cx.theme().muted)
-        .child(
-            image
-                .id(id)
-                .size_full()
-                .object_fit(ObjectFit::Cover)
-                .with_loading(placeholder)
-                .with_fallback(placeholder),
-        )
-        .into_any_element()
+    cover::Cover::new(id, url, Some(size), radius).into_any_element()
 }
 
 /// `1:02:03` or `12:34`.
@@ -70,14 +47,20 @@ pub fn clock(seconds: u64) -> String {
 
 /// `1h 5m`, `45m`, for episode lengths.
 pub fn length(seconds: i64, cx: &App) -> Option<SharedString> {
+    let (key, h, m) = length_parts(seconds)?;
+    Some(crate::i18n::tf(cx, key, &[("hours", &h), ("minutes", &m)]))
+}
+
+/// The string for a length and its hours and minutes: `2h`, not `2h 0m`.
+fn length_parts(seconds: i64) -> Option<(&'static str, i64, i64)> {
     if seconds <= 0 {
         return None;
     }
     let (h, m) = (seconds / 3600, (seconds / 60) % 60);
-    Some(if h > 0 {
-        crate::i18n::tf(cx, "time.hours_minutes", &[("hours", &h), ("minutes", &m)])
-    } else {
-        crate::i18n::tf(cx, "time.minutes", &[("minutes", &m.max(1))])
+    Some(match (h, m) {
+        (0, m) => ("time.minutes", 0, m.max(1)),
+        (h, 0) => ("time.hours", h, 0),
+        (h, m) => ("time.hours_minutes", h, m),
     })
 }
 
@@ -120,32 +103,66 @@ pub fn plain_text(html: &str) -> String {
     decoded.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The tinted panel behind an episode's or podcast's header: the cover's colour
+/// (see `art_colors::wash`) fading down, or a quiet surface without one.
+pub fn hero_backdrop(wash: Option<Hsla>, theme: &gpui_kit::component::Theme) -> Div {
+    let top = wash.unwrap_or(theme.muted.opacity(0.7));
+    div()
+        .w_full()
+        .p_6()
+        .rounded(px(16.))
+        .border_1()
+        .border_color(theme.border.opacity(0.5))
+        .bg(linear_gradient(
+            170.,
+            linear_color_stop(top, 0.),
+            linear_color_stop(top.opacity(0.15), 1.),
+        ))
+}
+
+// Type scale, shared by every page: page titles `text_2xl` bold (Home's greeting
+// `text_3xl`), section titles `text_xl` bold, eyebrows `text_xs` semibold capitals,
+// body `text_sm`/`text_base`. Spacing steps: 4, 8, 12, 16, 24, 32px.
+
 /// A page's title row.
 pub fn page_header(title: impl Into<SharedString>, cx: &App) -> Div {
-    h_flex().w_full().gap_3().pb_4().child(
+    h_flex().w_full().gap_3().pb_5().child(
         div()
             .text_2xl()
-            .font_weight(FontWeight::SEMIBOLD)
+            .font_weight(FontWeight::BOLD)
             .text_color(cx.theme().foreground)
             .child(title.into()),
     )
 }
 
-/// The middle of a page that's still loading, failed, or has nothing to show.
+/// A section's title within a page.
+pub fn section_title(title: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_xl()
+        .font_weight(FontWeight::BOLD)
+        .text_color(cx.theme().foreground)
+        .child(title.into())
+}
+
+/// Titles longer than this are likely cut off, so they get a tooltip.
+const LONG_TITLE: usize = 40;
+
+/// Shows `text` in full on hover when it's long enough to be truncated.
+pub fn title_tooltip<E: StatefulInteractiveElement>(el: E, text: &str) -> E {
+    if text.chars().count() <= LONG_TITLE {
+        return el;
+    }
+    let text = SharedString::from(text.to_string());
+    el.tooltip(move |window, cx| {
+        gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+    })
+}
+
+/// The middle of a page that's still loading: placeholder rows, for a page without
+/// a placeholder of its own shape in `skeleton`.
+#[allow(dead_code)]
 pub fn loading(cx: &App) -> AnyElement {
-    v_flex()
-        .size_full()
-        .items_center()
-        .justify_center()
-        .gap_3()
-        .child(Spinner::new().large().color(crate::theme::accent(cx)))
-        .child(
-            div()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(t(cx, "common.loading")),
-        )
-        .into_any_element()
+    skeleton::episode_rows(8, cx)
 }
 
 pub fn failed(message: &SharedString, cx: &App) -> AnyElement {
@@ -180,23 +197,55 @@ pub fn empty(
     body: SharedString,
     cx: &App,
 ) -> AnyElement {
+    let accent = crate::theme::accent(cx);
+    let dot = |size: f32, x: f32, y: f32, alpha: f32| {
+        div()
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .size(px(size))
+            .rounded_full()
+            .bg(accent.opacity(alpha))
+    };
+    // Rings of the accent around the icon, with a few loose dots, like Phosphor's
+    // duotone set.
+    let art = div()
+        .relative()
+        .size(px(132.))
+        .child(dot(132., 0., 0., 0.07))
+        .child(dot(96., 18., 18., 0.12))
+        .child(dot(10., 6., 22., 0.35))
+        .child(dot(7., 116., 100., 0.3))
+        .child(dot(5., 112., 14., 0.25))
+        .child(
+            div()
+                .absolute()
+                .left(px(36.))
+                .top(px(36.))
+                .size(px(60.))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(cx.theme().background)
+                .shadow_md()
+                .child(
+                    gpui_kit::component::Icon::new(icon)
+                        .size(px(30.))
+                        .text_color(accent),
+                ),
+        );
     v_flex()
         .size_full()
         .items_center()
         .justify_center()
         .gap_2()
-        .child(
-            div().p_4().rounded_full().bg(cx.theme().muted).child(
-                gpui_kit::component::Icon::new(icon)
-                    .size(px(32.))
-                    .text_color(cx.theme().muted_foreground),
-            ),
-        )
+        .child(art)
         .child(
             div()
-                .pt_2()
+                .pt_3()
                 .text_lg()
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::BOLD)
                 .child(title),
         )
         .child(
@@ -210,51 +259,29 @@ pub fn empty(
         .into_any_element()
 }
 
-/// A row of choices, one selected, like tabs: on a muted track, the selected one raised.
+/// A row of choices, one selected, like tabs: on a muted track, the selection raised
+/// and sliding between them.
 pub fn segmented(
     id: impl Into<ElementId>,
     labels: Vec<SharedString>,
     selected: usize,
     on_select: impl Fn(&usize, &mut Window, &mut App) + 'static,
-    cx: &App,
+    _cx: &App,
 ) -> AnyElement {
-    let theme = cx.theme();
-    let on_select = std::rc::Rc::new(on_select);
-    h_flex()
-        .id(id.into())
-        .p_1()
-        .gap_1()
-        .rounded(theme.radius_lg)
-        .bg(theme.muted)
-        .children(labels.into_iter().enumerate().map(|(i, label)| {
-            let active = i == selected;
-            let on_select = on_select.clone();
-            div()
-                .id(i)
-                .px_3()
-                .py_1()
-                .rounded(theme.radius)
-                .text_sm()
-                .cursor_pointer()
-                .when(active, |d| {
-                    d.bg(theme.background)
-                        .shadow_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.foreground)
-                })
-                .when(!active, |d| {
-                    d.text_color(theme.muted_foreground)
-                        .hover(|d| d.text_color(theme.foreground))
-                })
-                .on_click(move |_, window, cx| on_select(&i, window, cx))
-                .child(label)
-        }))
-        .into_any_element()
+    segmented::Segmented::new(id, labels, selected, on_select).into_any_element()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{clock, date, plain_text};
+    use super::{clock, date, length_parts, plain_text};
+
+    #[test]
+    fn lengths() {
+        assert_eq!(length_parts(7200), Some(("time.hours", 2, 0)));
+        assert_eq!(length_parts(3900), Some(("time.hours_minutes", 1, 5)));
+        assert_eq!(length_parts(20), Some(("time.minutes", 0, 1)));
+        assert_eq!(length_parts(0), None);
+    }
 
     #[test]
     fn clocks() {

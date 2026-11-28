@@ -82,6 +82,13 @@ pub fn remember_page(page: Option<&str>, cx: &mut App) {
 /// Where to open the window: where it was, if that's still on a display, else
 /// centered on the main one.
 pub fn restore(cx: &App) -> WindowBounds {
+    // `PINEPODS_WINDOW=900x600` opens at that size, to check narrow layouts.
+    if let Some((w, h)) = std::env::var("PINEPODS_WINDOW").ok().and_then(|v| {
+        let (w, h) = v.split_once('x')?;
+        Some((w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?))
+    }) {
+        return WindowBounds::centered(None, size(px(w), px(h)), cx);
+    }
     let state = cx.try_global::<WindowState>().cloned().unwrap_or_default();
     let displays: Vec<Rect> = cx
         .displays()

@@ -11,7 +11,7 @@ use crate::icons::Ph;
 use crate::runtime;
 use crate::session::Session;
 use crate::ui::shell::{self, Route};
-use crate::ui::{Loadable, empty, failed, loading, page_header};
+use crate::ui::{Loadable, empty, failed, page_header};
 
 pub struct PlaylistsPage {
     playlists: Loadable<Vec<Playlist>>,
@@ -56,11 +56,11 @@ pub fn playlist_icon(playlist: &Playlist) -> Icon {
     }
 }
 
-fn card(playlist: &Playlist, cx: &App) -> AnyElement {
+pub fn card(playlist: &Playlist, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let accent = crate::theme::accent(cx);
     let target = playlist.clone();
-    v_flex()
+    let card = v_flex()
         .id(("playlist", playlist.playlist_id as u64))
         .w(px(240.))
         .h(px(148.))
@@ -109,14 +109,19 @@ fn card(playlist: &Playlist, cx: &App) -> AnyElement {
                     .line_clamp(2)
                     .child(playlist.description.clone()),
             )
-        })
-        .into_any_element()
+        });
+    crate::ui::motion::lift(
+        ("playlist-lift", playlist.playlist_id as u64),
+        theme.radius_lg,
+        card,
+    )
+    .into_any_element()
 }
 
 impl Render for PlaylistsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match &self.playlists {
-            Loadable::Loading => loading(cx),
+            Loadable::Loading => crate::ui::skeleton::cards(6, px(240.), px(148.), cx),
             Loadable::Failed(message) => failed(message, cx),
             Loadable::Ready(playlists) if playlists.is_empty() => empty(
                 Ph::Playlist,

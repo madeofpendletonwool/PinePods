@@ -99,13 +99,20 @@
     "unsaved": "Removed from saved"
   },
   "home": {
+    "completed": "completed",
     "continue_listening": "Continue listening",
     "good_afternoon": "Good afternoon, {name}",
     "good_evening": "Good evening, {name}",
     "good_morning": "Good morning, {name}",
+    "listened": "listened",
+    "playlists": "Playlists",
     "recent_episodes": "Recent episodes",
+    "see_all": "See all",
+    "this_week": "This week",
     "time_left": "{time} left",
-    "top_podcasts": "Top podcasts"
+    "top_podcasts": "Top podcasts",
+    "welcome_body": "Search for podcasts to follow, and your new episodes, progress and favourites will gather here.",
+    "welcome_title": "Welcome to PinePods"
   },
   "login": {
     "fill_everything": "Enter your server, username and password.",
@@ -180,11 +187,15 @@
     "title": "Now playing"
   },
   "player": {
+    "buffering": "Buffering…",
     "pause": "Pause",
     "play": "Play",
+    "reconnecting": "Reconnecting…",
     "seek": "Seek",
     "skip_back": "Back {seconds} seconds",
     "skip_forward": "Forward {seconds} seconds",
+    "skipped_ad": "Skipped an ad ({time})",
+    "skipped_silence": "Trimmed {time} of silence",
     "speed": "Playback speed",
     "volume": "Volume"
   },
@@ -237,6 +248,8 @@
     "media_keys": "Media keys and Now Playing",
     "media_keys_description": "Control playback from your keyboard's media keys and the system's media controls. Takes effect the next time PinePods starts.",
     "playback": "Playback",
+    "reduce_motion": "Reduce motion",
+    "reduce_motion_description": "Keep things still: no sliding, lifting or fading.",
     "seconds": "{seconds} seconds",
     "sign_out": "Sign out",
     "skip_back": "Skip back",
@@ -244,6 +257,7 @@
     "version": "Version {version}"
   },
   "time": {
+    "hours": "{hours}h",
     "hours_minutes": "{hours}h {minutes}m",
     "minutes": "{minutes}m"
   },

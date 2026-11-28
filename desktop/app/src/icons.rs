@@ -63,6 +63,7 @@ phosphor! {
     House => "house",
     Info => "info",
     List => "list",
+    LockSimple => "lock-simple",
     MagnifyingGlass => "magnifying-glass",
     MicrophoneStage => "microphone-stage",
     Minus => "minus",

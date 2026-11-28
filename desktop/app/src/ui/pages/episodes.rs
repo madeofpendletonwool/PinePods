@@ -19,7 +19,7 @@ use crate::session::Session;
 use crate::ui::actions::Change;
 use crate::ui::episode_row::{self, EpisodeRow};
 use crate::ui::player::Player;
-use crate::ui::{Loadable, empty, failed, loading, page_header};
+use crate::ui::{Loadable, empty, failed, motion, page_header};
 
 #[derive(Debug, Clone)]
 pub enum Source {
@@ -86,6 +86,8 @@ pub struct EpisodesPage {
     scroll: UniformListScrollHandle,
     /// Shown inside another page, which draws the title and padding.
     embedded: bool,
+    /// When the list arrived, so its first rows settle in once (not on scrolling).
+    arrived: Option<std::time::Instant>,
     _task: Option<Task<()>>,
     _observe: Subscription,
 }
@@ -99,6 +101,7 @@ impl EpisodesPage {
             player,
             scroll: UniformListScrollHandle::new(),
             embedded: false,
+            arrived: None,
             _task: None,
             _observe,
         };
@@ -159,7 +162,10 @@ impl EpisodesPage {
             let result = request.await;
             this.update(cx, |page, cx| {
                 page.episodes = match result {
-                    Ok(Ok(episodes)) => Loadable::Ready(episodes),
+                    Ok(Ok(episodes)) => {
+                        page.arrived = Some(std::time::Instant::now());
+                        Loadable::Ready(episodes)
+                    }
                     Ok(Err(e)) => Loadable::Failed(e.to_string().into()),
                     Err(e) => Loadable::Failed(e.to_string().into()),
                 };
@@ -266,7 +272,11 @@ impl EpisodesPage {
 
     fn header(&self, count: Option<usize>, cx: &mut Context<Self>) -> AnyElement {
         match &self.source {
-            Source::Podcast(podcast) => podcast_header(podcast, count, cx),
+            Source::Podcast(podcast) => {
+                let wash = crate::art_colors::wash(&podcast.artworkurl, cx);
+                let accent = crate::art_colors::accent(&podcast.artworkurl, cx);
+                podcast_header(podcast, count, wash, accent, cx)
+            }
             Source::Playlist(playlist) => playlist_header(playlist, count, cx),
             source => page_header(t(cx, source.title_key()), cx)
                 .when_some(count.filter(|c| *c > 0), |row, count| {
@@ -352,14 +362,20 @@ fn playlist_header(playlist: &Playlist, count: Option<usize>, cx: &App) -> AnyEl
         .into_any_element()
 }
 
-fn podcast_header(podcast: &Podcast, count: Option<usize>, cx: &App) -> AnyElement {
+fn podcast_header(
+    podcast: &Podcast,
+    count: Option<usize>,
+    wash: Option<Hsla>,
+    accent: Option<Hsla>,
+    cx: &App,
+) -> AnyElement {
     let description = crate::ui::plain_text(&podcast.description);
     let count = count.unwrap_or(podcast.episodecount as usize);
-    h_flex()
+    let accent = accent.unwrap_or_else(|| crate::theme::accent(cx));
+    let header = h_flex()
         .w_full()
         .items_start()
         .gap_6()
-        .pb_6()
         .child(crate::ui::cover(
             ("podcast-hero", podcast.podcastid as u64),
             &podcast.artworkurl,
@@ -379,11 +395,7 @@ fn podcast_header(podcast: &Podcast, count: Option<usize>, cx: &App) -> AnyEleme
                         .child(podcast.podcastname.clone()),
                 )
                 .when(!podcast.author.is_empty(), |col| {
-                    col.child(
-                        div()
-                            .text_color(crate::theme::accent(cx))
-                            .child(podcast.author.clone()),
-                    )
+                    col.child(div().text_color(accent).child(podcast.author.clone()))
                 })
                 .child(
                     div()
@@ -402,7 +414,10 @@ fn podcast_header(podcast: &Podcast, count: Option<usize>, cx: &App) -> AnyEleme
                     )
                 })
                 .child(podcast_actions(podcast, cx)),
-        )
+        );
+    div()
+        .pb_4()
+        .child(crate::ui::hero_backdrop(wash, cx.theme()).child(header))
         .into_any_element()
 }
 
@@ -559,7 +574,7 @@ impl Render for EpisodesPage {
         };
         let header = self.header(count, cx);
         let body = match &self.episodes {
-            Loadable::Loading => loading(cx),
+            Loadable::Loading => crate::ui::skeleton::episode_rows(9, cx),
             Loadable::Failed(message) => failed(message, cx),
             Loadable::Ready(episodes) if episodes.is_empty() => {
                 let (icon, title, body) = self.source.empty();
@@ -586,6 +601,9 @@ impl Render for EpisodesPage {
                         };
                         let player = page.player.read(cx);
                         let (current, playing) = (player.current_id(), player.is_playing());
+                        let fresh = page
+                            .arrived
+                            .is_some_and(|t| t.elapsed() < motion::STAGGER_WINDOW);
                         range
                             .filter_map(|i| episodes.get(i).map(|e| (i, e)))
                             .map(|(i, episode)| {
@@ -595,10 +613,16 @@ impl Render for EpisodesPage {
                                     .when(in_podcast, |row| row.hide_podcast())
                                     .playlist(playlist)
                                     .on_changed(on_changed.clone());
-                                if !in_queue {
-                                    return row.into_any_element();
+                                let row = if in_queue {
+                                    queue_row(i, episode, row, cx)
+                                } else {
+                                    row.into_any_element()
+                                };
+                                if fresh {
+                                    motion::stagger(("row-in", i), i, row)
+                                } else {
+                                    row
                                 }
-                                queue_row(i, episode, row, cx)
                             })
                             .collect()
                     }),

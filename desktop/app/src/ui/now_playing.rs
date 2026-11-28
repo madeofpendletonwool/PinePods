@@ -12,14 +12,16 @@ use gpui_kit::*;
 use pinepods_core::api::{Chapter, EpisodeKey};
 
 use crate::i18n::{t, tf};
-use crate::icons::{Fill, Ph};
+use crate::icons::Ph;
 use crate::runtime;
 use crate::session::Session;
 use crate::settings::Settings;
 use crate::ui::actions::{self, CloseNowPlaying};
+use crate::ui::cover::Cover;
+use crate::ui::motion::PlayIcon;
 use crate::ui::player::Player;
 use crate::ui::shell::{self, Route};
-use crate::ui::{clock, cover, segmented};
+use crate::ui::{clock, segmented};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -133,7 +135,10 @@ impl NowPlaying {
 }
 
 impl Render for NowPlaying {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A narrow window stacks the cover above the notes.
+        let narrow = window.viewport_size().width < crate::ui::shell::NARROW_WINDOW;
+        let art_size = if narrow { 280. } else { 360. };
         let player = self.player.read(cx);
         let state = player.state().clone();
         let playing = player.is_playing();
@@ -141,8 +146,12 @@ impl Render for NowPlaying {
         let Some(episode) = state.current_episode.clone() else {
             return div().into_any_element();
         };
+        let art = episode.episode_artwork.clone();
+        let wash = crate::art_colors::wash(&art, cx)
+            .unwrap_or_else(|| crate::theme::accent(cx).opacity(0.22));
+        let accent =
+            crate::art_colors::accent(&art, cx).unwrap_or_else(|| crate::theme::accent(cx));
         let theme = cx.theme().clone();
-        let accent = crate::theme::accent(cx);
         let settings = cx.global::<Settings>();
         let (back, forward) = (settings.skip_back_secs, settings.skip_forward_secs);
         let position = state.current_position.as_secs_f64();
@@ -169,15 +178,12 @@ impl Render for NowPlaying {
                 if loading {
                     b.child(Spinner::new().large().color(theme.primary_foreground))
                 } else {
-                    b.child(
-                        Icon::new(if playing {
-                            Fill(Ph::Pause)
-                        } else {
-                            Fill(Ph::Play)
-                        })
-                        .size(px(30.))
-                        .text_color(theme.primary_foreground),
-                    )
+                    b.child(PlayIcon::new(
+                        "np-play-icon",
+                        playing,
+                        px(30.),
+                        theme.primary_foreground,
+                    ))
                 }
             });
 
@@ -188,12 +194,32 @@ impl Render for NowPlaying {
             .flex_shrink_0()
             .items_center()
             .gap_5()
-            .child(div().rounded(px(16.)).shadow_2xl().child(cover(
-                "np-art",
-                &episode.episode_artwork,
-                px(360.),
-                cx,
-            )))
+            .child(
+                // The cover sits back a little while paused.
+                div()
+                    .size(px(art_size))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .size_full()
+                            .rounded(px(16.))
+                            .shadow_2xl()
+                            .child(Cover::new(
+                                "np-art",
+                                &episode.episode_artwork,
+                                None,
+                                px(16.),
+                            ))
+                            .with_spring(
+                                "np-art-scale",
+                                SpringAnimation::new(SpringConfig::new(170., 22., 1.))
+                                    .to(if playing { 1.0_f32 } else { 0.9 }),
+                                move |art, scale: f32| art.size(px(art_size * scale)),
+                            ),
+                    ),
+            )
             .child(
                 v_flex()
                     .w_full()
@@ -225,7 +251,9 @@ impl Render for NowPlaying {
                             .text_xl()
                             .font_weight(FontWeight::BOLD)
                             .text_center()
-                            .line_clamp(2)
+                            // Two lines; `line_clamp` misplaces centred text.
+                            .max_h(px(64.))
+                            .overflow_hidden()
                             .cursor_pointer()
                             .hover(|d| d.underline())
                             .on_click(move |_, window, cx| {
@@ -307,7 +335,13 @@ impl Render for NowPlaying {
         let right = v_flex()
             .flex_1()
             .min_w_0()
-            .h_full()
+            .map(|col| {
+                if narrow {
+                    col.w_full().h(px(480.))
+                } else {
+                    col.h_full()
+                }
+            })
             .gap_4()
             .child(if has_chapters {
                 h_flex()
@@ -360,8 +394,8 @@ impl Render for NowPlaying {
                     .size_full()
                     .bg(linear_gradient(
                         180.,
-                        linear_color_stop(accent.opacity(0.22), 0.),
-                        linear_color_stop(accent.opacity(0.0), 0.6),
+                        linear_color_stop(wash, 0.),
+                        linear_color_stop(wash.opacity(0.0), 0.75),
                     ))
                     .child(
                         v_flex()
@@ -393,10 +427,14 @@ impl Render for NowPlaying {
                             )
                             .child(
                                 h_flex()
+                                    .id("np-body")
                                     .flex_1()
                                     .min_h_0()
                                     .items_start()
                                     .gap_12()
+                                    .when(narrow, |body| {
+                                        body.flex_col().items_center().gap_8().overflow_y_scroll()
+                                    })
                                     .child(left)
                                     .child(right),
                             ),

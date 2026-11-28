@@ -1,5 +1,6 @@
 //! PinePods for the desktop: a native client built on GPUI.
 
+mod art_colors;
 mod assets;
 mod downloads;
 mod i18n;
@@ -53,6 +54,7 @@ fn main() {
         icons::init(cx);
         let settings = Settings::load();
         i18n::init(settings.language.as_deref(), cx);
+        cx.set_reduce_motion(settings.reduce_motion);
         cx.set_global(settings);
         cx.set_global(session::Art(art.clone()));
         theme::apply_named(pinepods_core::theme::DEFAULT_THEME, cx);

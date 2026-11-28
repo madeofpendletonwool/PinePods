@@ -10,7 +10,7 @@ use crate::icons::Ph;
 use crate::runtime;
 use crate::session::Session;
 use crate::ui::shell::Shell;
-use crate::ui::{Loadable, empty, failed, loading, page_header};
+use crate::ui::{Loadable, empty, failed, page_header};
 
 pub struct PodcastsPage {
     podcasts: Loadable<Vec<Podcast>>,
@@ -85,7 +85,7 @@ impl Render for PodcastsPage {
             );
 
         let body = match &self.podcasts {
-            Loadable::Loading => loading(cx),
+            Loadable::Loading => crate::ui::skeleton::podcast_grid(18, cx),
             Loadable::Failed(message) => failed(message, cx),
             Loadable::Ready(podcasts) if podcasts.is_empty() => empty(
                 Ph::MicrophoneStage,

@@ -236,6 +236,8 @@ pub struct Shell {
     overlay: Overlay,
     /// Counts page changes, to replay the page's entrance.
     shown: usize,
+    /// The sidebar was opened by hand in a narrow window.
+    open_when_narrow: bool,
     focus: FocusHandle,
 }
 
@@ -247,6 +249,9 @@ enum Overlay {
     Open(usize),
     Closing(usize),
 }
+
+/// Below this width the sidebar folds to icons by itself.
+pub const NARROW_WINDOW: Pixels = px(1080.);
 
 const OVERLAY_IN: Duration = Duration::from_millis(320);
 const OVERLAY_OUT: Duration = Duration::from_millis(200);
@@ -285,6 +290,7 @@ impl Shell {
             now_playing,
             overlay: Overlay::Hidden,
             shown: 0,
+            open_when_narrow: false,
             focus,
         }
     }
@@ -451,8 +457,18 @@ impl Shell {
         cx.emit(ShellEvent::SignedOut);
     }
 
-    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let collapsed = cx.global::<Settings>().sidebar_collapsed;
+    /// Collapsed by the setting, or by a narrow window unless opened by hand.
+    fn collapsed(&self, window: &Window, cx: &App) -> bool {
+        let narrow = window.viewport_size().width < NARROW_WINDOW;
+        if narrow {
+            !self.open_when_narrow
+        } else {
+            cx.global::<Settings>().sidebar_collapsed
+        }
+    }
+
+    fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let collapsed = self.collapsed(window, cx);
         let current = self.nav();
         let shell = cx.entity().downgrade();
         let item = |route: Route, icon: Ph, key: &str, cx: &App| {
@@ -528,8 +544,9 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let collapsed = cx.global::<Settings>().sidebar_collapsed;
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let collapsed = self.collapsed(window, cx);
+        let narrow = window.viewport_size().width < NARROW_WINDOW;
         let can_go_back = !self.back.is_empty();
         v_flex()
             .size_full()
@@ -549,12 +566,19 @@ impl Render for Shell {
                     h_flex()
                         .gap_1()
                         .child(SidebarToggleButton::new().collapsed(collapsed).on_click(
-                            |_, _, cx| {
-                                Settings::update(cx, |s| {
-                                    s.sidebar_collapsed = !s.sidebar_collapsed
-                                });
-                                cx.refresh_windows();
-                            },
+                            cx.listener(move |shell, _, _, cx| {
+                                // A narrow window's sidebar opens for now; the
+                                // setting is for wide windows.
+                                if narrow {
+                                    shell.open_when_narrow = !shell.open_when_narrow;
+                                    cx.notify();
+                                } else {
+                                    Settings::update(cx, |s| {
+                                        s.sidebar_collapsed = !s.sidebar_collapsed
+                                    });
+                                    cx.refresh_windows();
+                                }
+                            }),
                         ))
                         .child(
                             Button::new("back")
@@ -575,7 +599,7 @@ impl Render for Shell {
                     .items_stretch()
                     .flex_1()
                     .min_h_0()
-                    .child(self.sidebar(cx))
+                    .child(self.sidebar(window, cx))
                     .child(
                         div()
                             .flex_1()

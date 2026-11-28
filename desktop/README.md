@@ -44,6 +44,9 @@ Two more variables help when checking a screen:
 - `PINEPODS_DOWNLOADS_TAB=server` opens Downloads on its "On the server" tab.
 - `PINEPODS_DEV_OFFLINE=1` starts as if the server were unreachable: the offline
   banner shows and the app opens on Downloads.
+- `PINEPODS_THEME=Nordic` holds the app in a built-in theme (whatever the account
+  uses), to check a screen in light and dark themes.
+- `PINEPODS_WINDOW=900x600` opens the window at that size, to check narrow layouts.
 
 ## How it fits together
 
@@ -53,6 +56,9 @@ Two more variables help when checking a screen:
   thread; views observe it.
 - **Cover art.** `img(url)` loads through `images::ArtClient`, which answers from
   the core's art cache: the server's image proxy, shrunk covers, on disk.
+  `art_colors` asks the core for a cover's accent colour (picked like the web app's,
+  kept in `accents.json` beside the covers) and turns it into tints that stay
+  readable in the current theme.
 - **Themes.** The web app's themes (`core/src/theme`) are mapped onto gpui-kit's
   theme in `app/src/theme.rs`. The account's theme comes from the server and
   changes made here are saved back to it.
@@ -74,6 +80,15 @@ Two more variables help when checking a screen:
   the saved window place and last page (`desktop-window.json`) and the
   single-instance socket. App-wide commands are actions handled there, so they
   work with the window closed; shortcuts are bound in `shell::bind_keys`.
+- **Look and motion.** `ui::skeleton` draws placeholders shaped like the content
+  while a page loads, and `ui::cover::Cover` fades covers in as they arrive.
+  `ui::motion` has the lift on cards and rows, the play/pause morph and the
+  staggered entrance of fresh lists; everything animated goes through GPUI's
+  animations, which stand still when "Reduce motion" (Settings, Theme) is on. Below
+  1080px wide the sidebar folds to icons, rows drop their description line, the
+  player bar trades its seek bar for a thin line along its top, and Now Playing
+  stacks. Shared sizes (title and section type, spacing steps) are noted in
+  `ui/mod.rs`.
 - **Icons.** `icons::Ph` names Phosphor icons. gpui-kit's own Lucide icons inside
   components are redrawn as their Phosphor twins by an icon resolver.
 - **Translations.** `t(cx, "nav.home")`, `tf(cx, "common.episode_count", &[("count", &n)])`.
