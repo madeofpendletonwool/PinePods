@@ -141,6 +141,14 @@
     "open": "Open Now Playing",
     "title": "Now playing"
   },
+  "people": {
+    "co_host": "Co-host",
+    "guest": "Guest",
+    "host": "Host",
+    "no_episodes_body": "Episodes of theirs from podcasts you follow show up here.",
+    "no_episodes_title": "No episodes in your library",
+    "title": "People"
+  },
   "player": {
     "pause": "Pause",
     "play": "Play",

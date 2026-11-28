@@ -6,6 +6,7 @@ pub mod episode_row;
 pub mod login;
 pub mod now_playing;
 pub mod pages;
+pub mod people;
 pub mod player;
 pub mod player_bar;
 pub mod podcast_settings;

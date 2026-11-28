@@ -8,7 +8,7 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use pinepods_core::api::{Chapter, Episode};
+use pinepods_core::api::{Chapter, CreditedPerson, Episode};
 
 use crate::i18n::t;
 use crate::icons::{Fill, Ph};
@@ -23,6 +23,7 @@ use crate::ui::{clock, cover, episode_row, segmented};
 pub struct EpisodePage {
     episode: Episode,
     chapters: Vec<Chapter>,
+    people: Vec<CreditedPerson>,
     player: Entity<Player>,
     transcript: Entity<TranscriptView>,
     showing_transcript: bool,
@@ -64,6 +65,24 @@ impl EpisodePage {
                 .ok();
             }
         });
+        let people = {
+            let api = cx.global::<Session>().api();
+            runtime::spawn(async move {
+                if key.is_youtube {
+                    return Ok(Vec::new());
+                }
+                api.get_episode_people(key.episode_id).await
+            })
+        };
+        let load_people = cx.spawn(async move |this, cx| {
+            if let Ok(Ok(people)) = people.await {
+                this.update(cx, |page, cx| {
+                    page.people = people;
+                    cx.notify();
+                })
+                .ok();
+            }
+        });
         let load_extras = cx.spawn(async move |this, cx| {
             if let Ok(Ok(extras)) = extras.await {
                 this.update(cx, |page, cx| {
@@ -82,10 +101,11 @@ impl EpisodePage {
         Self {
             episode,
             chapters: Vec::new(),
+            people: Vec::new(),
             player,
             transcript,
             showing_transcript: dev_tab_is_transcript(),
-            _tasks: vec![load_metadata, load_extras],
+            _tasks: vec![load_metadata, load_extras, load_people],
             _observe,
             _observe_transcript,
         }
@@ -465,6 +485,14 @@ impl Render for EpisodePage {
             .pt_6()
             .pb_8()
             .child(div().max_w(px(960.)).child(hero))
+            .children(
+                crate::ui::people::people_row("episode-person", &self.people, 12, cx).map(|row| {
+                    v_flex()
+                        .max_w(px(960.))
+                        .child(section_title(t(cx, "people.title"), cx))
+                        .child(row)
+                }),
+            )
             .when(!self.chapters.is_empty(), |page| {
                 page.child(div().max_w(px(960.)).child(self.chapters(cx)))
             })

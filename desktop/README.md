@@ -39,7 +39,8 @@ Two more variables help when checking a screen:
   unfinished episode muted, pauses it and opens Now Playing.
 - `PINEPODS_SEARCH=itunes:some words` searches on opening Search. Scopes: `library`,
   `podcastindex`, `itunes`, `youtube`.
-- `PINEPODS_PAGE` also takes `collections`, and `collection` (the first one you made).
+- `PINEPODS_PAGE` also takes `collections`, `collection` (the first one you made) and
+  `person` (id from `PINEPODS_DEV_PERSON`, else 1).
 - `PINEPODS_DEV_EPISODE=<id>` picks the episode `episode` and `now-playing` open.
 - `PINEPODS_DEV_DIALOG` opens a dialog over that page: `collections` (on `episode`),
   `rename-collection` (on `collection`), `podcast-settings` (on `podcast`).

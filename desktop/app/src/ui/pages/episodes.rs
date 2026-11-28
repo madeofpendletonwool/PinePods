@@ -12,7 +12,7 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use pinepods_core::api::{Collection, Episode, Playlist, Podcast};
+use pinepods_core::api::{Collection, CreditedPerson, Episode, Playlist, Podcast};
 
 use crate::i18n::{t, tf, tn};
 use crate::icons::Ph;
@@ -101,9 +101,12 @@ pub struct EpisodesPage {
     search: Option<Entity<InputState>>,
     /// The episodes shown, as indexes into `episodes`, after filtering and sorting.
     shown: Vec<usize>,
+    /// Hosts and regulars, on a podcast's page.
+    people: Vec<CreditedPerson>,
     _task: Option<Task<()>>,
     _observe: Subscription,
     _search: Option<Subscription>,
+    _people: Option<Task<()>>,
 }
 
 impl EpisodesPage {
@@ -118,12 +121,36 @@ impl EpisodesPage {
             sort: Sort::Newest,
             search: None,
             shown: Vec::new(),
+            people: Vec::new(),
             _task: None,
             _observe,
             _search: None,
+            _people: None,
         };
         page.load(cx);
+        page.load_people(cx);
         page
+    }
+
+    fn load_people(&mut self, cx: &mut Context<Self>) {
+        let Source::Podcast(podcast) = &self.source else {
+            return;
+        };
+        if podcast.is_youtube {
+            return;
+        }
+        let api = cx.global::<Session>().api();
+        let id = podcast.podcastid;
+        let request = runtime::spawn(async move { api.get_podcast_people(id).await });
+        self._people = Some(cx.spawn(async move |this, cx| {
+            if let Ok(Ok(credits)) = request.await {
+                this.update(cx, |page, cx| {
+                    page.people = credits.people;
+                    cx.notify();
+                })
+                .ok();
+            }
+        }));
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
@@ -873,6 +900,10 @@ impl Render for EpisodesPage {
             .px_8()
             .pt_6()
             .child(header)
+            .children(
+                crate::ui::people::people_row("podcast-person", &self.people, 8, cx)
+                    .map(|row| div().pb_4().child(row)),
+            )
             .children(toolbar)
             .child(div().flex_1().min_h_0().child(body))
     }

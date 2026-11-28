@@ -16,6 +16,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const HISTORY_LIMIT: usize = 200;
 const PLAYLIST_LIMIT: usize = 200;
 const COLLECTION_LIMIT: usize = 500;
+/// The most a person's page asks for; the server caps it here.
+const PERSON_EPISODE_LIMIT: usize = 200;
 /// What the web app gives a collection made without picking an icon.
 const DEFAULT_COLLECTION_ICON: &str = "ph-bookmark-simple";
 /// The server runs yt-dlp for each search, so keep it to a screenful.
@@ -625,6 +627,24 @@ impl PinepodsApi for HttpApi {
             )
             .await?;
         Ok(r.transcript)
+    }
+
+    async fn get_podcast_people(&self, podcast_id: i64) -> ApiResult<PodcastCredits> {
+        self.get(&format!("/api/data/people/podcast/{podcast_id}"), &[])
+            .await
+    }
+
+    async fn get_episode_people(&self, episode_id: i64) -> ApiResult<Vec<CreditedPerson>> {
+        self.get(&format!("/api/data/people/episode/{episode_id}"), &[])
+            .await
+    }
+
+    async fn get_person(&self, person_id: i64) -> ApiResult<PersonProfile> {
+        self.get(
+            &format!("/api/data/people/{person_id}"),
+            &[("limit", PERSON_EPISODE_LIMIT.to_string())],
+        )
+        .await
     }
 
     async fn get_ai_status(&self) -> ApiResult<AiStatus> {

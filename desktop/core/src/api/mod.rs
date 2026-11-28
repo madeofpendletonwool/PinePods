@@ -143,6 +143,12 @@ pub trait PinepodsApi: Send + Sync {
     /// finished transcript.
     async fn transcribe_episode(&self, episode_id: i64, force: bool) -> ApiResult<()>;
 
+    // People
+    async fn get_podcast_people(&self, podcast_id: i64) -> ApiResult<PodcastCredits>;
+    async fn get_episode_people(&self, episode_id: i64) -> ApiResult<Vec<CreditedPerson>>;
+    /// A person and the episodes of theirs in this user's library, newest first.
+    async fn get_person(&self, person_id: i64) -> ApiResult<PersonProfile>;
+
     // Finding and following podcasts
     async fn search_directory(
         &self,

@@ -288,3 +288,41 @@ async fn makes_a_share_link() {
         format!("{}/shared_episode/abc123", server.uri())
     );
 }
+
+#[tokio::test]
+async fn reads_people_and_a_person() {
+    let (server, api) = api().await;
+    let host = json!({
+        "id": 6, "podpeople_id": null, "name": "Adam", "img": null, "href": null,
+        "role": "host", "roles": ["host"], "group": null, "scope": "podcast",
+        "episode_count": 705, "sources": ["feed"], "verified": true, "followed": false,
+    });
+    Mock::given(method("GET"))
+        .and(path("/api/data/people/podcast/5"))
+        .respond_with(ok(json!({"people": [host.clone()], "guests": []})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/data/people/episode/40"))
+        .respond_with(ok(json!([host])))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/data/people/6"))
+        .respond_with(ok(json!({
+            "person": {"id": 6, "name": "Adam", "img": null, "href": "https://x", "followed": false},
+            "podcasts": [{"podcastid": 5, "podcastname": "The Changelog", "artworkurl": null,
+                          "feedurl": "f", "roles": ["host"], "podcast_level": true, "episode_count": 3}],
+            "episodes": [{"episodeid": 40, "episodetitle": "Ep", "completed": false}],
+            "external_episodes": [], "refreshing": false,
+        })))
+        .mount(&server)
+        .await;
+    let credits = api.get_podcast_people(5).await.unwrap();
+    assert_eq!(credits.people[0].role, "host");
+    assert_eq!(credits.people[0].episode_count, 705);
+    assert_eq!(api.get_episode_people(40).await.unwrap()[0].name, "Adam");
+    let profile = api.get_person(6).await.unwrap();
+    assert_eq!(profile.podcasts[0].podcastid, Some(5));
+    assert_eq!(profile.episodes[0].episode_id, 40);
+}

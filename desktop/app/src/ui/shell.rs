@@ -21,8 +21,8 @@ use crate::ui::actions::{
 };
 use crate::ui::now_playing::NowPlaying;
 use crate::ui::pages::{
-    CollectionsPage, EpisodePage, EpisodesPage, HomePage, PlaylistsPage, PodcastsPage, SearchPage,
-    SettingsPage, Source,
+    CollectionsPage, EpisodePage, EpisodesPage, HomePage, PersonPage, PlaylistsPage, PodcastsPage,
+    SearchPage, SettingsPage, Source,
 };
 use crate::ui::player::Player;
 use crate::ui::player_bar::PlayerBar;
@@ -39,6 +39,7 @@ pub enum Route {
     Playlist(Box<Playlist>),
     Collections,
     Collection(Box<Collection>),
+    Person(i64),
     Queue,
     Saved,
     History,
@@ -53,6 +54,7 @@ impl PartialEq for Route {
             (Route::Episode(a), Route::Episode(b)) => a.key() == b.key(),
             (Route::Playlist(a), Route::Playlist(b)) => a.playlist_id == b.playlist_id,
             (Route::Collection(a), Route::Collection(b)) => a.collection_id == b.collection_id,
+            (Route::Person(a), Route::Person(b)) => a == b,
             (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
         }
     }
@@ -63,7 +65,11 @@ impl Route {
     fn in_sidebar(&self) -> bool {
         !matches!(
             self,
-            Route::Podcast(_) | Route::Episode(_) | Route::Playlist(_) | Route::Collection(_)
+            Route::Podcast(_)
+                | Route::Episode(_)
+                | Route::Playlist(_)
+                | Route::Collection(_)
+                | Route::Person(_)
         )
     }
 }
@@ -160,6 +166,12 @@ fn dev_open(window: &mut Window, cx: &mut App) {
                 api.get_playlists().await.ok()?.into_iter().next()?,
             )),
             // The first collection you made, else the default one.
+            "person" => Route::Person(
+                std::env::var("PINEPODS_DEV_PERSON")
+                    .ok()
+                    .and_then(|id| id.parse().ok())
+                    .unwrap_or(1),
+            ),
             "collection" => Route::Collection(Box::new(
                 api.get_collections()
                     .await
@@ -413,6 +425,7 @@ impl Shell {
             Route::Search => cx.new(|cx| SearchPage::new(window, cx)).into(),
             Route::Playlists => cx.new(PlaylistsPage::new).into(),
             Route::Collections => cx.new(CollectionsPage::new).into(),
+            Route::Person(id) => cx.new(|cx| PersonPage::new(*id, player, cx)).into(),
             Route::Collection(collection) => cx
                 .new(|cx| EpisodesPage::new(Source::Collection(collection.clone()), player, cx))
                 .into(),
