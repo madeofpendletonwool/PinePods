@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "完成",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "應用程式密碼",
+    "revoke": "撤銷",
+    "server_search": "搜尋服務",
+    "sync_device": "裝置名稱",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "立即同步",
+    "task_done": "完成"
   }
 }

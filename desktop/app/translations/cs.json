@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "Hotovo",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "Hesla aplikací",
+    "revoke": "Zrušit platnost",
+    "server_search": "Vyhledávací služba",
+    "sync_device": "Název zařízení",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Synchronizovat nyní",
+    "task_done": "Hotovo"
   }
 }

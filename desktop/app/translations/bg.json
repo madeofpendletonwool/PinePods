@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "Готово",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "Пароли за приложения",
+    "revoke": "Отмени",
+    "server_search": "Услуга за търсене",
+    "sync_device": "Име на устройството",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Синхронизирай сега",
+    "task_done": "Готово"
   }
 }

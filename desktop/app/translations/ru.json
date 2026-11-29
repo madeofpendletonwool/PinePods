@@ -37,5 +37,23 @@
     "done": "Готово",
     "open": "Настройки",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "Пароли приложений",
+    "email_password": "Пароль",
+    "email_username": "Имя пользователя",
+    "revoke": "Отозвать",
+    "saved": "Сохранённое",
+    "section_email": "Email",
+    "server_search": "Служба поиска",
+    "sync_device": "Имя устройства",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Синхронизировать сейчас",
+    "sync_password": "Пароль",
+    "sync_username": "Имя пользователя",
+    "task_done": "Готово",
+    "users_email": "Email",
+    "users_password": "Пароль",
+    "users_username": "Имя пользователя"
   }
 }

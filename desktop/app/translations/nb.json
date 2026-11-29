@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "Ferdig",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "App-passord",
+    "revoke": "Trekk tilbake",
+    "server_search": "Søketjeneste",
+    "sync_device": "Enhetsnavn",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Synkroniser nå",
+    "task_done": "Ferdig"
   }
 }

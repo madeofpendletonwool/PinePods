@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "Fet",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "Contrasenyes d'aplicació",
+    "revoke": "Revoca",
+    "server_search": "Servei de cerca",
+    "sync_device": "Nom del dispositiu",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Sincronitza ara",
+    "task_done": "Fet"
   }
 }

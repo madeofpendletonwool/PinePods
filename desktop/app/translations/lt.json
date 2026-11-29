@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "Atlikta",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "Programėlių slaptažodžiai",
+    "revoke": "Atšaukti slaptažodį",
+    "server_search": "Paieškos paslauga",
+    "sync_device": "Įrenginio pavadinimas",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Sinchronizuoti dabar",
+    "task_done": "Atlikta"
   }
 }

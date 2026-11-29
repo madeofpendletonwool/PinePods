@@ -63,6 +63,32 @@
     "search": "Sök",
     "youtube": "YouTube"
   },
+  "settings": {
+    "app_passwords": "Applösenord",
+    "copy": "Kopiera",
+    "email_encryption": "Kryptering",
+    "email_password": "Lösenord",
+    "email_port": "Port",
+    "email_username": "Användarnamn",
+    "group_server": "Server",
+    "notify_password": "Lösenord (frivilligt)",
+    "notify_username": "Användarnamn (frivilligt)",
+    "revoke": "Återkalla",
+    "saved": "Sparat",
+    "section_email": "E-post",
+    "section_notifications": "Notifikationer",
+    "server_search": "Söktjänst",
+    "sync_device": "Enhetsnamn",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Synkronisera nu",
+    "sync_password": "Lösenord",
+    "sync_username": "Användarnamn",
+    "task_done": "Klar",
+    "task_failed": "Misslyckad",
+    "users_email": "E-post",
+    "users_password": "Lösenord",
+    "users_username": "Användarnamn"
+  },
   "transcript": {
     "title": "Transkribering"
   }

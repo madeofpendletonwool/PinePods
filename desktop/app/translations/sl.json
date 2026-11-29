@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "Končano",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "Gesla aplikacij",
+    "revoke": "Prekliči geslo",
+    "server_search": "Iskalna storitev",
+    "sync_device": "Ime naprave",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Sinhroniziraj zdaj",
+    "task_done": "Končano"
   }
 }

@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "Valmis",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "Rakenduste paroolid",
+    "revoke": "Tühista",
+    "server_search": "Otsinguteenus",
+    "sync_device": "Seadme nimi",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Sünkrooni kohe",
+    "task_done": "Valmis"
   }
 }

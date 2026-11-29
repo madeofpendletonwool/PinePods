@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "Gata",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "Parole de aplicație",
+    "revoke": "Revocă",
+    "server_search": "Serviciu de căutare",
+    "sync_device": "Numele dispozitivului",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Sincronizează acum",
+    "task_done": "Gata"
   }
 }

@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "تم",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "كلمات مرور التطبيقات",
+    "revoke": "إلغاء الصلاحية",
+    "server_search": "خدمة البحث",
+    "sync_device": "اسم الجهاز",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "زامن الآن",
+    "task_done": "تم"
   }
 }

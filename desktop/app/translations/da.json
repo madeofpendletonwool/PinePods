@@ -48,5 +48,27 @@
     "done": "Færdig",
     "open": "Indstillinger",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "App-adgangskoder",
+    "copy": "Kopiér",
+    "email_password": "Kodeord",
+    "email_username": "Brugernavn",
+    "notify_password": "Kodeord (valgfrigt)",
+    "notify_username": "Brugernavn (valgfrit)",
+    "revoke": "Tilbagekald",
+    "saved": "Gemte",
+    "section_email": "Email",
+    "server_search": "Søgetjeneste",
+    "sync_device": "Enhedsnavn",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Synkronisér nu",
+    "sync_password": "Kodeord",
+    "sync_username": "Brugernavn",
+    "task_done": "Færdig",
+    "task_refresh": "Opdater",
+    "users_email": "Email",
+    "users_password": "Kodeord",
+    "users_username": "Brugernavn"
   }
 }

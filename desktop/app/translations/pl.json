@@ -20,5 +20,22 @@
   "podcast_settings": {
     "done": "Gotowe",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "Hasła aplikacji",
+    "email_password": "Hasło",
+    "email_username": "Użytkownik",
+    "revoke": "Unieważnij",
+    "section_email": "E-mail",
+    "server_search": "Usługa wyszukiwania",
+    "sync_device": "Nazwa urządzenia",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Synchronizuj teraz",
+    "sync_password": "Hasło",
+    "sync_username": "Użytkownik",
+    "task_done": "Gotowe",
+    "users_email": "E-mail",
+    "users_password": "Hasło",
+    "users_username": "Użytkownik"
   }
 }

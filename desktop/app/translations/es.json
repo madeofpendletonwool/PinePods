@@ -42,5 +42,23 @@
     "done": "Listo",
     "open": "Configuración",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "Contraseñas de aplicación",
+    "email_password": "Contraseña",
+    "email_username": "Nombre de Usuario",
+    "revoke": "Revocar",
+    "saved": "Guardado",
+    "section_email": "Email",
+    "server_search": "Servicio de búsqueda",
+    "sync_device": "Nombre del dispositivo",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Sincronizar ahora",
+    "sync_password": "Contraseña",
+    "sync_username": "Nombre de Usuario",
+    "task_done": "Listo",
+    "users_email": "Email",
+    "users_password": "Contraseña",
+    "users_username": "Nombre de Usuario"
   }
 }

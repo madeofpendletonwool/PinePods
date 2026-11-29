@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "Xong",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "Mật khẩu ứng dụng",
+    "revoke": "Thu hồi",
+    "server_search": "Dịch vụ tìm kiếm",
+    "sync_device": "Tên thiết bị",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Đồng bộ ngay",
+    "task_done": "Xong"
   }
 }

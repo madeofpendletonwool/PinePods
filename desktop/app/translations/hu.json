@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "Kész",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "Alkalmazásjelszavak",
+    "revoke": "Visszavonás",
+    "server_search": "Keresőszolgáltatás",
+    "sync_device": "Eszköznév",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Szinkronizálás most",
+    "task_done": "Kész"
   }
 }

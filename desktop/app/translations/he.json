@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "סיום",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "סיסמאות יישומים",
+    "revoke": "ביטול הרשאה",
+    "server_search": "שירות חיפוש",
+    "sync_device": "שם המכשיר",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "סנכרן עכשיו",
+    "task_done": "סיום"
   }
 }

@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "Klaar",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "App-wachtwoorden",
+    "revoke": "Intrekken",
+    "server_search": "Zoekdienst",
+    "sync_device": "Apparaatnaam",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Nu synchroniseren",
+    "task_done": "Klaar"
   }
 }

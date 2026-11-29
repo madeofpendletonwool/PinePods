@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "Valmis",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "Sovellussalasanat",
+    "revoke": "Peru",
+    "server_search": "Hakupalvelu",
+    "sync_device": "Laitteen nimi",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Synkronoi nyt",
+    "task_done": "Valmis"
   }
 }

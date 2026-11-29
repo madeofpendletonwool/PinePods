@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "Concluído",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "Palavras-passe de aplicação",
+    "revoke": "Revogar",
+    "server_search": "Serviço de pesquisa",
+    "sync_device": "Nome do dispositivo",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Sincronizar agora",
+    "task_done": "Concluído"
   }
 }

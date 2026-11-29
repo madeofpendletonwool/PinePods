@@ -67,7 +67,31 @@
     "youtube": "YouTube"
   },
   "settings": {
-    "appearance": "Design"
+    "app_passwords": "App-Passwörter",
+    "appearance": "Design",
+    "copy": "Kopieren",
+    "email_encryption": "Verschlüsselung",
+    "email_password": "Passwort",
+    "email_port": "Port",
+    "email_username": "Benutzername",
+    "group_server": "Server",
+    "notify_password": "Passwort (optional)",
+    "notify_username": "Benutzername (optional)",
+    "revoke": "Widerrufen",
+    "saved": "Gespeichert",
+    "section_email": "Email",
+    "section_notifications": "Benachrichtigungen",
+    "server_search": "Suchdienst",
+    "sync_device": "Gerätename",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Jetzt synchronisieren",
+    "sync_password": "Passwort",
+    "sync_username": "Benutzername",
+    "task_done": "Fertig",
+    "task_failed": "Fehlgeschlagen",
+    "users_email": "Email",
+    "users_password": "Passwort",
+    "users_username": "Benutzername"
   },
   "transcript": {
     "title": "Transkript"

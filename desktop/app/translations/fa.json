@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "انجام شد",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "گذرواژه‌های برنامه",
+    "revoke": "لغو دسترسی",
+    "server_search": "سرویس جست‌وجو",
+    "sync_device": "نام دستگاه",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "اکنون همگام‌سازی کن",
+    "task_done": "انجام شد"
   }
 }

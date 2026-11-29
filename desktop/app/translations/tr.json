@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "Tamam",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "Uygulama parolaları",
+    "revoke": "İptal et",
+    "server_search": "Arama hizmeti",
+    "sync_device": "Cihaz adı",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Şimdi eşitle",
+    "task_done": "Tamam"
   }
 }

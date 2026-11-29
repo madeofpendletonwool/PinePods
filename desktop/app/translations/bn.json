@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "হয়ে গেছে",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "অ্যাপ পাসওয়ার্ড",
+    "revoke": "বাতিল করুন",
+    "server_search": "সার্চ পরিষেবা",
+    "sync_device": "ডিভাইসের নাম",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "এখনই সিঙ্ক করুন",
+    "task_done": "হয়ে গেছে"
   }
 }

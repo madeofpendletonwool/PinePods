@@ -12,5 +12,14 @@
   "podcast_settings": {
     "done": "Eginda",
     "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "Aplikazio-pasahitzak",
+    "revoke": "Baliogabetu",
+    "server_search": "Bilaketa-zerbitzua",
+    "sync_device": "Gailuaren izena",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Sinkronizatu orain",
+    "task_done": "Eginda"
   }
 }
