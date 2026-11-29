@@ -176,6 +176,7 @@
   "menu": {
     "about": "About PinePods",
     "back": "Back",
+    "check_updates": "Check for Updates…",
     "close_window": "Close Window",
     "copy": "Copy",
     "cut": "Cut",
@@ -315,6 +316,8 @@
     "about_open": "About PinePods",
     "account": "Account",
     "appearance": "Theme",
+    "check_updates": "Check for updates",
+    "check_updates_description": "Look for a new version of PinePods when it starts.",
     "custom_themes": "Your custom themes",
     "keep_playing": "Keep playing when the window is closed",
     "keep_playing_description": "PinePods stays in the menu bar or tray. Quit it from there.",
@@ -352,5 +355,19 @@
     "show": "Show PinePods",
     "skip_back": "Skip back",
     "skip_forward": "Skip forward"
+  },
+  "update": {
+    "available": "PinePods {version} is available.",
+    "check_failed": "Couldn't check for updates: {error}",
+    "dev_build": "Updates are off in development builds.",
+    "download": "Download",
+    "downloading": "Downloading PinePods {version}… {percent}%",
+    "failed": "Couldn't install the update: {error}",
+    "install": "Install and restart",
+    "installer_opened": "The installer is open. Start PinePods again once it's done.",
+    "installing": "Installing PinePods {version}…",
+    "later": "Later",
+    "notes": "What's new",
+    "up_to_date": "PinePods is up to date."
   }
 }

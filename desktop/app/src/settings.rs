@@ -23,6 +23,8 @@ pub struct Settings {
     pub keep_playing_on_close: bool,
     /// Keep the interface still: no sliding, lifting or fading.
     pub reduce_motion: bool,
+    /// Look for a new release at startup (release builds only).
+    pub check_for_updates: bool,
 }
 
 impl Default for Settings {
@@ -37,6 +39,7 @@ impl Default for Settings {
             delete_downloads_after_playing: false,
             keep_playing_on_close: true,
             reduce_motion: false,
+            check_for_updates: true,
         }
     }
 }

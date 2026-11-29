@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Info.plist for PinePods.app, merged over the one cargo-packager writes (scripts/package.sh).
+     cargo-packager fills in the bundle id, executable, icon and version strings from
+     app/Cargo.toml, so they stay out of here: a key here wins over its value. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>PinePods</string>
+	<key>CFBundleName</key>
+	<string>PinePods</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>11.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>LSMultipleInstancesProhibited</key>
+	<true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+	<key>NSRequiresAquaSystemAppearance</key>
+	<false/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>PinePods connects to your PinePods server, which may be on your local network.</string>
+	<!-- pinepods:// links: OIDC sign-in coming back from the browser, podcasts and episodes. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.gooseberrydevelopment.pinepods.desktop</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>pinepods</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

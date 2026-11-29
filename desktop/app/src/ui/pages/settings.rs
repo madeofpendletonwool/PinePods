@@ -381,21 +381,36 @@ impl Render for SettingsPage {
                         )),
                     )
                     .child(
-                        section(t(cx, "settings.about"), cx).child(row(
-                            "PinePods Desktop".into(),
-                            Some(crate::i18n::tf(
+                        section(t(cx, "settings.about"), cx)
+                            .child(row(
+                                "PinePods Desktop".into(),
+                                Some(crate::i18n::tf(
+                                    cx,
+                                    "settings.version",
+                                    &[("version", &env!("CARGO_PKG_VERSION"))],
+                                )),
+                                Button::new("about")
+                                    .icon(Ph::Info)
+                                    .label(t(cx, "settings.about_open"))
+                                    .small()
+                                    .outline()
+                                    .on_click(|_, _, cx| crate::platform::about::open(cx)),
                                 cx,
-                                "settings.version",
-                                &[("version", &env!("CARGO_PKG_VERSION"))],
-                            )),
-                            Button::new("about")
-                                .icon(Ph::Info)
-                                .label(t(cx, "settings.about_open"))
-                                .small()
-                                .outline()
-                                .on_click(|_, _, cx| crate::platform::about::open(cx)),
-                            cx,
-                        )),
+                            ))
+                            .when(crate::platform::updates::supported(), |s| {
+                                s.child(row(
+                                    t(cx, "settings.check_updates"),
+                                    Some(t(cx, "settings.check_updates_description")),
+                                    Switch::new("check-updates")
+                                        .checked(settings.check_for_updates)
+                                        .on_click(|checked, _, cx| {
+                                            let on = *checked;
+                                            Settings::update(cx, |s| s.check_for_updates = on);
+                                            cx.refresh_windows();
+                                        }),
+                                    cx,
+                                ))
+                            }),
                     ),
             )
     }
