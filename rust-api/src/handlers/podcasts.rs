@@ -72,6 +72,9 @@ pub struct PodcastDownloadSummary {
     pub podcastname: String,
     pub artworkurl: Option<String>,
     pub episode_count: i64,
+    /// Bytes on disk for this podcast's matching downloads (0 when sizes weren't recorded).
+    #[serde(default)]
+    pub total_size: i64,
 }
 
 #[derive(Serialize, Deserialize, Debug, utoipa::ToSchema)]
@@ -142,9 +145,9 @@ pub struct FeedQueryParams {
 pub struct ListQueryParams {
     pub limit: Option<i64>,
     pub offset: Option<i64>,
-    pub sort_by: Option<String>,    // "date" | "duration" | "title"
+    pub sort_by: Option<String>,    // "date" | "duration" | "title" (downloads also: "downloaded")
     pub sort_order: Option<String>, // "asc" | "desc"
-    pub filter: Option<String>,     // "all" | "completed" | "in_progress"
+    pub filter: Option<String>,     // "all" | "completed" | "in_progress" (downloads also: "unplayed")
     pub search: Option<String>,     // free-text term, matched against title and podcast name
 }
 
@@ -1306,13 +1309,14 @@ pub async fn get_podcast_download_summary(
     Ok(Json(PodcastDownloadSummaryResponse { podcasts }))
 }
 
-// Get paginated downloaded episodes for a specific podcast
+// Get paginated downloaded episodes for one podcast, or every podcast when podcast_id is 0
 #[utoipa::path(
     get,
     path = "/podcast_downloads_paged/{user_id}/{podcast_id}",
     tag = "podcasts",
     summary = "Get podcast downloads paged",
-    params(ListQueryParams, ("user_id" = i32, Path), ("podcast_id" = i32, Path)),
+    description = "One page of the user's downloaded episodes and videos. Pass podcast_id 0 for every podcast. `search` is split on whitespace and every word must match the title or podcast name. `filter` is all, unplayed, in_progress or completed; `sort_by` is date, downloaded, duration or title.",
+    params(ListQueryParams, ("user_id" = i32, Path), ("podcast_id" = i32, Path, description = "Podcast to list, or 0 for all")),
     security(("api_key" = [])),
     responses(
         (status = 200, description = "Success", body = DownloadedEpisodesPage),
@@ -1337,7 +1341,12 @@ pub async fn get_podcast_downloads_paged(
     let offset = params.offset.unwrap_or(0).max(0);
     let search = params.search.as_deref().unwrap_or("");
     let filter = params.filter.as_deref().unwrap_or("all");
-    let (episodes, total) = state.db_pool.get_podcast_downloads_paged(user_id, podcast_id, limit, offset, search, filter).await?;
+    let sort_by = params.sort_by.as_deref().unwrap_or("date");
+    let sort_order = params.sort_order.as_deref().unwrap_or("desc");
+    let (episodes, total) = state
+        .db_pool
+        .get_podcast_downloads_paged(user_id, podcast_id, limit, offset, search, filter, sort_by, sort_order)
+        .await?;
     Ok(Json(DownloadedEpisodesPage { episodes, total }))
 }
 
@@ -1592,12 +1601,12 @@ pub struct PodcastEpisodesQuery {
     pub podcast_id: i32,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
-    pub sort_by: Option<String>,    // "date" | "duration" | "title"
+    pub sort_by: Option<String>,    // "date" | "duration" | "title" (downloads also: "downloaded")
     pub sort_order: Option<String>, // "asc" | "desc"
     /// Words (or "quoted phrases") that must each appear in the title or the description's text.
     /// Episodes with them in the title come first.
     pub search: Option<String>,
-    pub filter: Option<String>,     // "all" | "completed" | "in_progress"
+    pub filter: Option<String>,     // "all" | "completed" | "in_progress" (downloads also: "unplayed")
 }
 
 // Get episodes for a specific podcast - matches Python podcast_episodes endpoint

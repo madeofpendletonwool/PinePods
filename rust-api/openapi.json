@@ -8382,6 +8382,7 @@
           "podcasts"
         ],
         "summary": "Get podcast downloads paged",
+        "description": "One page of the user's downloaded episodes and videos. Pass podcast_id 0 for every podcast. `search` is split on whitespace and every word must match the title or podcast name. `filter` is all, unplayed, in_progress or completed; `sort_by` is date, downloaded, duration or title.",
         "operationId": "get_podcast_downloads_paged",
         "parameters": [
           {
@@ -8464,6 +8465,7 @@
           {
             "name": "podcast_id",
             "in": "path",
+            "description": "Podcast to list, or 0 for all",
             "required": true,
             "schema": {
               "type": "integer",
@@ -18814,6 +18816,11 @@
           "episode_count": {
             "type": "integer",
             "format": "int64"
+          },
+          "total_size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes on disk for this podcast's matching downloads (0 when sizes weren't recorded)."
           }
         }
       },

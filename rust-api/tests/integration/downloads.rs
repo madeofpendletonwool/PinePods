@@ -374,3 +374,83 @@ async fn the_episode_file_endpoint_sends_the_episode() {
     let disposition = resp.headers.get("content-disposition").and_then(|v| v.to_str().ok()).unwrap_or_default();
     assert!(disposition.contains("attachment"), "{disposition}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn downloads_page_across_podcasts_with_search_sort_and_filters() {
+    let app = TestApp::new().await;
+    let user = app.user("saver").await;
+    let titles = ["We now have Kerr's Law", "Rust in production", "Law and order"];
+    let mut feed = Feed::new(&format!("Paged Show {}", app.tag));
+    for (i, title) in titles.iter().enumerate() {
+        let n = i as u32 + 1;
+        let audio = app.fixtures().serve(&format!("audio/{n}.mp3"), Fixture::new("audio/mpeg", mp3_bytes()));
+        feed = feed.episode(Episode::new(n).title(title).enclosure(&audio));
+    }
+    let pod = app.subscribe(&user, &app.feed("show.xml", &feed), 3).await;
+    app.post("/api/data/download_all_podcast")
+        .key(&user)
+        .json(&json!({ "podcast_id": pod, "user_id": user.id }))
+        .send()
+        .await
+        .assert_ok();
+    let count = format!(r#"SELECT COUNT(*) FROM "DownloadedEpisodes" WHERE UserID = {}"#, user.id);
+    eventually("all three downloaded", || async { (int(&app, &count).await == Some(3)).then_some(()) }).await;
+
+    let page = |params: &'static [(&'static str, &'static str)]| {
+        let app = &app;
+        let user = &user;
+        async move {
+            let mut req = app.get(&format!("/api/data/podcast_downloads_paged/{}/0", user.id)).key(user);
+            for (k, v) in params {
+                req = req.query(k, v);
+            }
+            let body = req.send().await.ok_json();
+            let names: Vec<String> = body["episodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["episodetitle"].as_str().unwrap().to_string())
+                .collect();
+            (names, body["total"].as_i64().unwrap())
+        }
+    };
+
+    let (all, total) = page(&[]).await;
+    assert_eq!(total, 3, "podcast 0 lists every podcast");
+    assert_eq!(all[0], "Law and order", "newest first by default: {all:?}");
+
+    let (hits, _) = page(&[("search", "law kerr")]).await;
+    assert_eq!(hits, vec!["We now have Kerr's Law"], "every word must match");
+
+    let (hits, total) = page(&[("search", "law")]).await;
+    assert_eq!(total, 2, "{hits:?}");
+
+    let (sorted, _) = page(&[("sort_by", "title"), ("sort_order", "asc")]).await;
+    assert_eq!(sorted, vec!["Law and order", "Rust in production", "We now have Kerr's Law"]);
+
+    let done = app.episode_id(&user, pod, "Rust in production").await;
+    app.post("/api/data/mark_episode_completed")
+        .key(&user)
+        .json(&json!({ "episode_id": done, "user_id": user.id, "is_youtube": false }))
+        .send()
+        .await
+        .assert_ok();
+    let (unplayed, _) = page(&[("filter", "unplayed")]).await;
+    assert_eq!(unplayed.len(), 2, "{unplayed:?}");
+    assert!(!unplayed.iter().any(|t| t == "Rust in production"));
+    let (completed, _) = page(&[("filter", "completed")]).await;
+    assert_eq!(completed, vec!["Rust in production"]);
+
+    let summary = app
+        .get(&format!("/api/data/podcast_download_summary/{}", user.id))
+        .key(&user)
+        .query("search", "law")
+        .query("filter", "unplayed")
+        .send()
+        .await
+        .ok_json();
+    let podcasts = summary["podcasts"].as_array().unwrap();
+    assert_eq!(podcasts.len(), 1, "{summary}");
+    assert_eq!(podcasts[0]["episode_count"], 2, "{summary}");
+    assert!(podcasts[0]["total_size"].as_i64().is_some(), "{summary}");
+}
