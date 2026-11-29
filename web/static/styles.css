@@ -7018,7 +7018,6 @@ body.audio-player-active .sb-bottom {
         grid-template-columns: 1fr auto;
         gap: 8px;
     }
-    .player-center { display: none; } /* mobile: only left+right visible */
 }
 
 /* Left: art circle + title */
@@ -11017,7 +11016,8 @@ body.search-takeover-open .drawer-icon { display: none; }
 @media (max-width: 640px) {
     .pp-phone-only { display: inline-flex !important; }
     .pp-expand { display: none !important; }
-    .player-bar { padding: 0 12px; grid-template-columns: 1fr auto; }
+    .player-bar { padding: 0 12px; grid-template-columns: minmax(0, 1fr) auto; }
+    .player-center { display: none; }
 }
 @media (max-width: 900px) { .pp-bar-volume { display: none !important; } }
 @media (hover: none) { .pp-hover-only { display: none !important; } }
@@ -11038,6 +11038,13 @@ body.search-takeover-open .drawer-icon { display: none; }
     transform: scaleX(var(--p));
 }
 @media (max-width: 640px) { .pp-line { display: block; } }
+/* Mid widths: the three columns don't fit (the right one was pushed off-screen and the
+   transport crowded the top edge), so keep one centred row and let the top line show progress. */
+@media (min-width: 641px) and (max-width: 960px) {
+    .player-bar { grid-template-columns: minmax(0, 1fr) auto auto; }
+    .player-bar-seek { display: none !important; }
+    .pp-line { display: block; }
+}
 
 /* Play / pause: an inverted disc whose glyph pops when it changes */
 .pp-play {
@@ -13349,4 +13356,66 @@ button.ep-modal-podcast:hover { text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) {
     .rw-rise, .rw-pop { animation: none; opacity: 1; }
     .rw-stage, .us-rewind-pick, .us-rewind-play { transition: none; }
+}
+
+/* ---------- Downloads ---------- */
+.dl-header { padding: 8px 0 12px; }
+.dl-title-block { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dl-stats { margin: 0; font-size: 13px; color: var(--text-secondary-color); font-variant-numeric: tabular-nums; }
+.dl-selected-count { align-self: center; font-size: 13px; font-weight: 600; color: var(--text-color); padding: 0 4px; font-variant-numeric: tabular-nums; }
+.inbox-tool.dl-danger { color: var(--error-color); border-color: color-mix(in srgb, var(--error-color) 45%, var(--border-color)); }
+.inbox-tool.dl-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--error-color) 14%, transparent); }
+.dl-search-row .sp-input input[type="search"]::-webkit-search-cancel-button { display: none; }
+.dl-clear {
+    display: inline-flex; align-items: center; justify-content: center;
+    background: none; border: none; padding: 0; cursor: pointer;
+    color: var(--text-secondary-color); font-size: 18px;
+}
+.dl-clear:hover { color: var(--text-color); }
+.dl-view-toggle .pp-seg { display: inline-flex; align-items: center; gap: 6px; }
+.dl-view-toggle .pp-seg i { font-size: 15px; }
+.dl-spin { animation: rw-spin 1s linear infinite; }
+
+.dl-scope {
+    display: flex; align-items: center; gap: 12px;
+    margin: 0 0 12px; padding: 10px 12px;
+    border-radius: var(--radius-lg);
+    background: var(--container-background);
+}
+.dl-scope-art { width: 44px; height: 44px; border-radius: var(--radius-md); object-fit: cover; flex-shrink: 0; }
+.dl-scope-text { flex: 1; min-width: 0; }
+.dl-scope-name { font-weight: 600; color: var(--text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dl-scope-meta { font-size: 12px; color: var(--text-secondary-color); font-variant-numeric: tabular-nums; }
+
+.dl-list { transition: opacity var(--dur-fast); }
+.dl-list.is-refreshing { opacity: .55; }
+
+.dl-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 14px;
+    padding: 4px 0 120px;
+}
+.dl-tile {
+    display: flex; flex-direction: column; gap: 4px;
+    padding: 8px; margin: 0;
+    border: none; border-radius: var(--radius-lg);
+    background: transparent; color: inherit;
+    text-align: left; cursor: pointer; min-width: 0;
+    transition: background-color var(--dur-fast);
+}
+.dl-tile:hover, .dl-tile:focus-visible { background: var(--hover-color); }
+.dl-tile-art {
+    width: 100%; aspect-ratio: 1; object-fit: cover;
+    border-radius: var(--radius-md); margin-bottom: 4px;
+    box-shadow: var(--shadow-md);
+}
+.dl-tile-name {
+    font-size: 14px; font-weight: 600; color: var(--text-color); line-height: 1.3;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.dl-tile-meta { font-size: 12px; color: var(--text-secondary-color); font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+    .dl-grid { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; padding: 4px 10px 120px; }
+    .dl-header .inbox-podcast-select { max-width: 100%; flex: 1 1 100%; }
 }

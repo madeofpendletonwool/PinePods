@@ -75,6 +75,7 @@ pub fn local_downloads() -> Html {
                     podcastname: ep.podcastname.clone(),
                     artworkurl: art,
                     episode_count: 0,
+                    total_size: 0,
                 },
                 Vec::new(),
             )

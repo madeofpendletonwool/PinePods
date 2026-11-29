@@ -1,238 +1,163 @@
 use crate::components::app_drawer::App_drawer;
-use crate::components::audio::AudioPlayer;
-use crate::components::context::{AppState, EpisodeNavigationState, NotificationState, UIState};
+use crate::components::audio_player_bar::AudioPlayerBar;
+use crate::components::context::{AppState, EpisodeStatusState, NotificationState};
 use crate::components::context_menu_button::PageType;
-use crate::components::gen_components::{empty_message, FallbackImage, Search_nav, UseScrollToTop};
-use crate::components::loading::Loading;
-
 use crate::components::episode_list_view::EpisodeListView;
+use crate::components::gen_components::{empty_message, FallbackImage, Search_nav, UseScrollToTop};
+use crate::components::gen_funcs::{get_filter_preference, set_filter_preference};
+use crate::components::i18n::use_translation;
+use crate::components::loading::Loading;
 use crate::components::virtual_list::ScrollSource;
 use crate::requests::episode::Episode;
 use crate::requests::pod_req::{
     call_bulk_delete_downloaded_episodes, call_get_podcast_download_summary,
     call_get_podcast_downloads_paged, BulkEpisodeActionRequest, PodcastDownloadSummary,
 };
-
-use crate::components::i18n::use_translation;
-use std::borrow::Borrow;
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::rc::Rc;
+use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yew::{function_component, html, Html};
 use yewdux::prelude::*;
 
-const PAGE_SIZE: i64 = 50;
+const PAGE_SIZE: i64 = 100;
+/// Largest page the server hands out; used when loading everything for "select all".
+const MAX_PAGE: i64 = 200;
 
-/// Collapse the two mutually-exclusive completion chips into the backend's filter vocabulary
-/// ("all" | "completed" | "in_progress"). Kept identical to the values the paged/summary
-/// download endpoints understand.
-fn downloads_filter(show_completed: bool, show_in_progress: bool) -> &'static str {
-    if show_completed {
-        "completed"
-    } else if show_in_progress {
-        "in_progress"
-    } else {
-        "all"
+/// Sort menu value -> the server's `sort_by` / `sort_order`.
+fn sort_params(sort: &str) -> (&'static str, &'static str) {
+    match sort {
+        "oldest" => ("date", "asc"),
+        "recent_download" => ("downloaded", "desc"),
+        "longest" => ("duration", "desc"),
+        "shortest" => ("duration", "asc"),
+        "title_az" => ("title", "asc"),
+        _ => ("date", "desc"),
     }
+}
+
+fn format_size(bytes: i64) -> String {
+    let b = bytes.max(0) as f64;
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    if b >= GB {
+        format!("{:.1} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.0} MB", b / MB)
+    } else {
+        format!("{:.0} KB", b / 1024.0)
+    }
+}
+
+fn group_digits(n: i64) -> String {
+    let s = n.abs().to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if n < 0 {
+        format!("-{out}")
+    } else {
+        out
+    }
+}
+
+/// "1 episode" / "4,784 episodes".
+fn count_label(i18n: &crate::components::i18n::Translations, noun: &str, n: i64) -> String {
+    let key = if n == 1 { format!("downloads.stat_{noun}") } else { format!("downloads.stat_{noun}s") };
+    i18n.t(&key).replace("{count}", &group_digits(n))
 }
 
 #[derive(Clone, PartialEq)]
-struct PodcastEpisodeState {
-    episodes: Vec<Episode>,
-    offset: i64,
-    total: i64,
-    loading_more: bool,
+enum Mode {
+    Browse,
+    Select,
+    Confirm,
 }
 
-impl PodcastEpisodeState {
-    fn new() -> Self {
-        Self {
-            episodes: Vec::new(),
-            offset: 0,
-            total: 0,
-            loading_more: false,
-        }
-    }
+/// What the episode list is showing; a change means a fresh first page.
+#[derive(Clone, PartialEq)]
+struct Query {
+    search: String,
+    filter: String,
+    sort: String,
+    podcast: Option<i32>,
 }
 
 #[function_component(Downloads)]
 pub fn downloads() -> Html {
     let (i18n, _) = use_translation();
     let (state, dispatch) = use_store::<AppState>();
-    let expanded_state: UseStateHandle<HashMap<i32, bool>> = use_state(HashMap::new);
-    let per_podcast_state: UseStateHandle<HashMap<i32, PodcastEpisodeState>> = use_state(HashMap::new);
-    let podcast_summaries: UseStateHandle<Vec<PodcastDownloadSummary>> = use_state(Vec::new);
+    let api_key = state.auth_details.as_ref().map(|a| a.api_key.clone());
+    let server_name = state.auth_details.as_ref().map(|a| a.server_name.clone());
+    let user_id = state.user_details.as_ref().map(|u| u.UserID);
 
-    let i18n_select = i18n.t("downloads.select").to_string();
-    let i18n_cancel = i18n.t("common.cancel").to_string();
-    let i18n_delete = i18n.t("common.delete").to_string();
-    let i18n_clear_all = i18n.t("downloads.clear_all").to_string();
-    let i18n_completed = i18n.t("downloads.completed").to_string();
-    let i18n_in_progress = i18n.t("downloads.in_progress").to_string();
-    let i18n_search_downloaded_episodes =
-        i18n.t("downloads.search_downloaded_episodes").to_string();
-    let _i18n_no_downloaded_episodes_found =
-        i18n.t("downloads.no_downloaded_episodes_found").to_string();
-    let i18n_no_downloaded_episodes_description = i18n
-        .t("downloads.no_downloaded_episodes_description")
-        .to_string();
-    let i18n_no_episode_downloads_found =
-        i18n.t("downloads.no_episode_downloads_found").to_string();
-    let i18n_load_more = i18n.t("downloads.load_more").to_string();
-    let i18n_confirm_delete_title = i18n.t("downloads.confirm_delete_title").to_string();
+    let search_input = use_state(String::new);
+    let search = use_state(String::new);
+    let filter = use_state(|| get_filter_preference("downloads_filter").unwrap_or_else(|| "all".into()));
+    let sort = use_state(|| get_filter_preference("downloads").unwrap_or_else(|| "newest".into()));
+    let view = use_state(|| get_filter_preference("downloads_view").unwrap_or_else(|| "episodes".into()));
+    let podcast = use_state(|| None::<i32>);
+    let mode = use_state(|| Mode::Browse);
 
-    // Number of episodes currently selected for bulk deletion (drives the
-    // confirmation modal copy).
-    let selected_count = state.selected_episodes_for_deletion.len();
-    let i18n_confirm_delete_message = i18n
-        .t("downloads.confirm_delete_message")
-        .replace("{count}", &selected_count.to_string())
-        .replace("{plural}", if selected_count == 1 { "" } else { "s" });
+    let summaries = use_state(|| Rc::new(Vec::<PodcastDownloadSummary>::new()));
+    let summaries_ref = use_mut_ref(|| Rc::new(Vec::<PodcastDownloadSummary>::new()));
+    *summaries_ref.borrow_mut() = (*summaries).clone();
+    let episodes = use_state(|| Rc::new(Vec::<Episode>::new()));
+    let total = use_state(|| 0i64);
+    let first_load = use_state(|| true);
+    let list_loading = use_state(|| false);
+    let loading_more = use_state(|| false);
+    let selecting_all = use_state(|| false);
+    // Bumped on every new query so late responses from an older one are dropped.
+    let generation = use_mut_ref(|| 0u32);
+    // Mirrors for callbacks that must stay stable but read current values.
+    let episodes_ref = use_mut_ref(|| Rc::new(Vec::<Episode>::new()));
+    let query_ref = use_mut_ref(|| None::<Query>);
+    let total_ref = use_mut_ref(|| 0i64);
+    let fetching_more = use_mut_ref(|| false);
+    *episodes_ref.borrow_mut() = (*episodes).clone();
+    *total_ref.borrow_mut() = *total;
 
-    let episode_search_term = use_state(|| String::new());
-    // Debounced view of episode_search_term. Keystrokes update episode_search_term immediately
-    // for input responsiveness; a 300 ms timer copies it into debounced_search_term, which the
-    // backend-reload effect watches. Search/filter run on the backend so the podcast list and
-    // its (paginated) episodes filter correctly even when episodes aren't loaded yet.
-    let debounced_search_term = use_state(|| String::new());
-    let show_completed = use_state(|| false);
-    let show_in_progress = use_state(|| false);
-
-    let error = use_state(|| None);
-    let (post_state, _post_dispatch) = use_store::<AppState>();
-    let (audio_state, _audio_dispatch) = use_store::<UIState>();
-    let page_state = use_state(|| PageState::Normal);
-    let api_key = post_state
-        .auth_details
-        .as_ref()
-        .map(|ud| ud.api_key.clone());
-    let user_id = post_state.user_details.as_ref().map(|ud| ud.UserID.clone());
-    let server_name = post_state
-        .auth_details
-        .as_ref()
-        .map(|ud| ud.server_name.clone());
-    let loading = use_state(|| true);
-
-    // Debounce the raw search input: a 300 ms timer copies episode_search_term into
-    // debounced_search_term, and only the latter feeds the backend-reload effect. Otherwise
-    // every keystroke would fire its own request.
+    // Typing updates the box immediately; the query follows 300 ms later.
     {
-        let debounced_search_term = debounced_search_term.clone();
-        let term = (*episode_search_term).clone();
-        use_effect_with(term, move |t| {
-            let t = t.clone();
-            let debounced = debounced_search_term.clone();
-            let timeout = gloo_timers::callback::Timeout::new(300, move || {
-                debounced.set(t);
-            });
-            move || drop(timeout)
+        let search = search.clone();
+        use_effect_with((*search_input).clone(), move |term| {
+            let term = term.trim().to_string();
+            let t = gloo_timers::callback::Timeout::new(300, move || search.set(term));
+            move || drop(t)
         });
     }
 
-    // Load (and reload) podcast summaries whenever auth, the debounced search term, or the
-    // completion filter changes. The summary endpoint applies the same search/filter as the
-    // paged endpoint, so the podcast list narrows to relevant podcasts and the counts reflect
-    // matching episodes. Any currently-expanded podcasts are refetched (sequentially, then set
-    // once) so their loaded episodes stay consistent with the active search/filter.
-    let loading_ep = loading.clone();
+    let query = Query {
+        search: (*search).clone(),
+        filter: (*filter).clone(),
+        sort: (*sort).clone(),
+        podcast: *podcast,
+    };
+    *query_ref.borrow_mut() = Some(query.clone());
+
+    // Podcast summaries follow search + filter (they feed the stats, the picker and the grid).
     {
-        let error = error.clone();
-        let api_key = post_state
-            .auth_details
-            .as_ref()
-            .map(|ud| ud.api_key.clone());
-        let user_id = post_state.user_details.as_ref().map(|ud| ud.UserID.clone());
-        let server_name = post_state
-            .auth_details
-            .as_ref()
-            .map(|ud| ud.server_name.clone());
-        let podcast_summaries = podcast_summaries.clone();
-        let per_podcast_state = per_podcast_state.clone();
-        let expanded_state = expanded_state.clone();
-        let search_dep = (*debounced_search_term).clone();
-        let show_completed_dep = *show_completed;
-        let show_in_progress_dep = *show_in_progress;
-
+        let summaries = summaries.clone();
+        let first_load = first_load.clone();
         use_effect_with(
-            (
-                api_key.clone(),
-                user_id.clone(),
-                server_name.clone(),
-                search_dep,
-                show_completed_dep,
-                show_in_progress_dep,
-            ),
-            move |(api_key, user_id, server_name, search, show_completed, show_in_progress)| {
-                let error_clone = error.clone();
-                if let (Some(api_key), Some(user_id), Some(server_name)) =
-                    (api_key.clone(), user_id.clone(), server_name.clone())
+            (api_key.clone(), server_name.clone(), user_id, query.search.clone(), query.filter.clone()),
+            move |(api_key, server_name, user_id, search, filter)| {
+                if let (Some(api_key), Some(server_name), Some(user_id)) =
+                    (api_key.clone(), server_name.clone(), *user_id)
                 {
-                    let podcast_summaries = podcast_summaries.clone();
-                    let per_podcast_state = per_podcast_state.clone();
-                    let search = search.clone();
-                    let filter = downloads_filter(*show_completed, *show_in_progress).to_string();
-                    // Snapshot which podcasts are currently expanded so we can refetch their
-                    // first page with the new search/filter.
-                    let expanded_ids: Vec<i32> = (*expanded_state)
-                        .iter()
-                        .filter_map(|(id, open)| if *open { Some(*id) } else { None })
-                        .collect();
-                    wasm_bindgen_futures::spawn_local(async move {
-                        match call_get_podcast_download_summary(
-                            &server_name,
-                            &api_key,
-                            &user_id,
-                            &search,
-                            &filter,
-                        )
-                        .await
+                    let (search, filter) = (search.clone(), filter.clone());
+                    spawn_local(async move {
+                        if let Ok(resp) =
+                            call_get_podcast_download_summary(&server_name, &api_key, &user_id, &search, &filter).await
                         {
-                            Ok(response) => {
-                                podcast_summaries.set(response.podcasts);
-                                loading_ep.set(false);
-                            }
-                            Err(e) => {
-                                error_clone.set(Some(e.to_string()));
-                                loading_ep.set(false);
-                            }
+                            summaries.set(Rc::new(resp.podcasts));
                         }
-
-                        // Refetch expanded podcasts sequentially and commit once to avoid
-                        // concurrent set() calls clobbering each other.
-                        if !expanded_ids.is_empty() {
-                            let mut new_state: HashMap<i32, PodcastEpisodeState> = HashMap::new();
-                            for pid in expanded_ids {
-                                if let Ok(page) = call_get_podcast_downloads_paged(
-                                    &server_name,
-                                    &api_key,
-                                    &user_id,
-                                    pid,
-                                    PAGE_SIZE,
-                                    0,
-                                    &search,
-                                    &filter,
-                                )
-                                .await
-                                {
-                                    new_state.insert(
-                                        pid,
-                                        PodcastEpisodeState {
-                                            offset: page.episodes.len() as i64,
-                                            total: page.total,
-                                            episodes: page.episodes,
-                                            loading_more: false,
-                                        },
-                                    );
-                                }
-                            }
-                            per_podcast_state.set(new_state);
-                        } else {
-                            // No podcasts open — drop any stale per-podcast episodes so the next
-                            // expand refetches with the current search/filter.
-                            if !per_podcast_state.is_empty() {
-                                per_podcast_state.set(HashMap::new());
-                            }
-                        }
+                        first_load.set(false);
                     });
                 }
                 || ()
@@ -240,368 +165,607 @@ pub fn downloads() -> Html {
         );
     }
 
-    #[derive(Clone, PartialEq)]
-    enum PageState {
-        Delete,
-        Normal,
-        Confirm,
+    // First page of episodes whenever the query changes.
+    {
+        let episodes = episodes.clone();
+        let total = total.clone();
+        let list_loading = list_loading.clone();
+        let generation = generation.clone();
+        use_effect_with(
+            (api_key.clone(), server_name.clone(), user_id, query.clone()),
+            move |(api_key, server_name, user_id, query)| {
+                if let (Some(api_key), Some(server_name), Some(user_id)) =
+                    (api_key.clone(), server_name.clone(), *user_id)
+                {
+                    let gen = {
+                        let mut g = generation.borrow_mut();
+                        *g += 1;
+                        *g
+                    };
+                    let query = query.clone();
+                    list_loading.set(true);
+                    spawn_local(async move {
+                        let (sort_by, sort_order) = sort_params(&query.sort);
+                        let result = call_get_podcast_downloads_paged(
+                            &server_name, &api_key, &user_id, query.podcast.unwrap_or(0), PAGE_SIZE, 0,
+                            &query.search, &query.filter, sort_by, sort_order,
+                        )
+                        .await;
+                        if *generation.borrow() != gen {
+                            return;
+                        }
+                        match result {
+                            Ok(page) => {
+                                total.set(page.total);
+                                episodes.set(Rc::new(page.episodes));
+                            }
+                            Err(e) => {
+                                Dispatch::<NotificationState>::global().reduce_mut(|s| {
+                                    s.error_message = Some(format!("Couldn't load downloads: {e}"));
+                                });
+                            }
+                        }
+                        list_loading.set(false);
+                    });
+                }
+                || ()
+            },
+        );
     }
 
-    let delete_mode_enable = {
-        let page_state = page_state.clone();
-        Callback::from(move |_: MouseEvent| {
-            page_state.set(PageState::Delete);
-        })
-    };
-
-    let delete_mode_disable = {
-        let page_state = page_state.clone();
-        Callback::from(move |_: MouseEvent| {
-            page_state.set(PageState::Normal);
-        })
-    };
-
-    // Open the confirmation modal when the trash button is pressed. No-op when
-    // nothing is selected so we don't show an empty confirmation.
-    let open_confirm_delete = {
-        let page_state = page_state.clone();
-        let dispatch = dispatch.clone();
-        Callback::from(move |_: MouseEvent| {
-            if !dispatch.get().selected_episodes_for_deletion.is_empty() {
-                page_state.set(PageState::Confirm);
+    // Next page, fired by the list's sentinel.
+    let on_load_more = {
+        let episodes = episodes.clone();
+        let total = total.clone();
+        let loading_more = loading_more.clone();
+        let generation = generation.clone();
+        let episodes_ref = episodes_ref.clone();
+        let query_ref = query_ref.clone();
+        let total_ref = total_ref.clone();
+        let fetching_more = fetching_more.clone();
+        let creds = (api_key.clone(), server_name.clone(), user_id);
+        use_callback(creds, move |_: (), creds| {
+            let (Some(api_key), Some(server_name), Some(user_id)) = creds.clone() else { return };
+            let loaded = episodes_ref.borrow().len() as i64;
+            if *fetching_more.borrow() || loaded >= *total_ref.borrow() {
+                return;
             }
-        })
-    };
-
-    // Cancel the confirmation and return to select mode, preserving the
-    // current selection.
-    let cancel_confirm_delete = {
-        let page_state = page_state.clone();
-        Callback::from(move |_: MouseEvent| {
-            page_state.set(PageState::Delete);
-        })
-    };
-
-    let on_checkbox_change = {
-        let dispatch = dispatch.clone();
-        Callback::from(move |episode_id: i32| {
-            dispatch.reduce_mut(move |state| {
-                if state.selected_episodes_for_deletion.contains(&episode_id) {
-                    state.selected_episodes_for_deletion.remove(&episode_id);
-                } else {
-                    state.selected_episodes_for_deletion.insert(episode_id);
+            let Some(query) = query_ref.borrow().clone() else { return };
+            let gen = *generation.borrow();
+            *fetching_more.borrow_mut() = true;
+            loading_more.set(true);
+            let (episodes, total, loading_more, generation, episodes_ref, fetching_more) = (
+                episodes.clone(), total.clone(), loading_more.clone(), generation.clone(),
+                episodes_ref.clone(), fetching_more.clone(),
+            );
+            spawn_local(async move {
+                let (sort_by, sort_order) = sort_params(&query.sort);
+                let result = call_get_podcast_downloads_paged(
+                    &server_name, &api_key, &user_id, query.podcast.unwrap_or(0), PAGE_SIZE, loaded,
+                    &query.search, &query.filter, sort_by, sort_order,
+                )
+                .await;
+                if *generation.borrow() == gen {
+                    if let Ok(page) = result {
+                        let mut all = (**episodes_ref.borrow()).clone();
+                        all.extend(page.episodes);
+                        total.set(page.total);
+                        episodes.set(Rc::new(all));
+                    }
                 }
+                *fetching_more.borrow_mut() = false;
+                loading_more.set(false);
             });
         })
     };
 
-    let delete_selected_episodes = {
+    // ----- selection -----
+    let selected: Rc<HashSet<i32>> = Rc::new(state.selected_episodes_for_deletion.clone());
+    let clear_selection = {
         let dispatch = dispatch.clone();
-        let page_state = page_state.clone();
-        let server_name = server_name.clone();
-        let api_key = api_key.clone();
-        let user_id = user_id.clone();
-        let per_podcast_state = per_podcast_state.clone();
-        let podcast_summaries = podcast_summaries.clone();
-        let expanded_state = expanded_state.clone();
+        move || dispatch.reduce_mut(|s| s.selected_episodes_for_deletion.clear())
+    };
+    let on_checkbox_change = {
+        let dispatch = dispatch.clone();
+        use_callback((), move |id: i32, _| {
+            dispatch.reduce_mut(move |s| {
+                if !s.selected_episodes_for_deletion.remove(&id) {
+                    s.selected_episodes_for_deletion.insert(id);
+                }
+            });
+        })
+    };
+    let on_select_above = {
+        let dispatch = dispatch.clone();
+        let episodes_ref = episodes_ref.clone();
+        use_callback((), move |id: i32, _| {
+            let list = episodes_ref.borrow().clone();
+            let Some(at) = list.iter().position(|e| e.episodeid == id) else { return };
+            let ids: Vec<i32> = list[..=at].iter().map(|e| e.episodeid).collect();
+            dispatch.reduce_mut(move |s| s.selected_episodes_for_deletion.extend(ids));
+        })
+    };
+    let on_select_below = {
+        let dispatch = dispatch.clone();
+        let episodes_ref = episodes_ref.clone();
+        use_callback((), move |id: i32, _| {
+            let list = episodes_ref.borrow().clone();
+            let Some(at) = list.iter().position(|e| e.episodeid == id) else { return };
+            let ids: Vec<i32> = list[at..].iter().map(|e| e.episodeid).collect();
+            dispatch.reduce_mut(move |s| s.selected_episodes_for_deletion.extend(ids));
+        })
+    };
 
+    let enter_select = {
+        let mode = mode.clone();
+        let clear_selection = clear_selection.clone();
         Callback::from(move |_: MouseEvent| {
-            let _dispatch_cloned = dispatch.clone();
-            let page_state_cloned = page_state.clone();
-            let server_name_cloned = server_name.clone().unwrap();
-            let api_key_cloned = api_key.clone().unwrap();
-            let user_id_cloned = user_id.unwrap();
-            let per_podcast_state_cloned = per_podcast_state.clone();
-            let podcast_summaries_cloned = podcast_summaries.clone();
-            let expanded_state_cloned = expanded_state.clone();
+            clear_selection();
+            mode.set(Mode::Select);
+        })
+    };
+    let exit_select = {
+        let mode = mode.clone();
+        let clear_selection = clear_selection.clone();
+        Callback::from(move |_: MouseEvent| {
+            clear_selection();
+            mode.set(Mode::Browse);
+        })
+    };
 
-            dispatch.reduce_mut(move |state| {
-                let selected_episode_ids: Vec<i32> = state
-                    .selected_episodes_for_deletion
-                    .iter()
-                    .cloned()
-                    .collect();
-                let is_youtube = Dispatch::<EpisodeNavigationState>::global().get().selected_is_youtube;
+    // Select every match: load the rest of the pages first, so what's selected is on screen.
+    let select_all = {
+        let dispatch = dispatch.clone();
+        let episodes = episodes.clone();
+        let total = total.clone();
+        let selecting_all = selecting_all.clone();
+        let generation = generation.clone();
+        let episodes_ref = episodes_ref.clone();
+        let query_ref = query_ref.clone();
+        let creds = (api_key.clone(), server_name.clone(), user_id);
+        Callback::from(move |_: MouseEvent| {
+            let (Some(api_key), Some(server_name), Some(user_id)) = creds.clone() else { return };
+            let Some(query) = query_ref.borrow().clone() else { return };
+            if *selecting_all {
+                return;
+            }
+            selecting_all.set(true);
+            let gen = *generation.borrow();
+            let (dispatch, episodes, total, selecting_all, generation, episodes_ref) = (
+                dispatch.clone(), episodes.clone(), total.clone(), selecting_all.clone(),
+                generation.clone(), episodes_ref.clone(),
+            );
+            spawn_local(async move {
+                let mut all = (**episodes_ref.borrow()).clone();
+                let mut expected = *total;
+                let (sort_by, sort_order) = sort_params(&query.sort);
+                while (all.len() as i64) < expected {
+                    match call_get_podcast_downloads_paged(
+                        &server_name, &api_key, &user_id, query.podcast.unwrap_or(0), MAX_PAGE,
+                        all.len() as i64, &query.search, &query.filter, sort_by, sort_order,
+                    )
+                    .await
+                    {
+                        Ok(page) if !page.episodes.is_empty() => {
+                            expected = page.total;
+                            all.extend(page.episodes);
+                        }
+                        _ => break,
+                    }
+                    if *generation.borrow() != gen {
+                        selecting_all.set(false);
+                        return;
+                    }
+                }
+                let ids: Vec<i32> = all.iter().map(|e| e.episodeid).collect();
+                total.set(expected);
+                episodes.set(Rc::new(all));
+                dispatch.reduce_mut(move |s| s.selected_episodes_for_deletion.extend(ids));
+                selecting_all.set(false);
+            });
+        })
+    };
 
-                state.selected_episodes_for_deletion.clear();
+    // Drop removed episodes locally and fix the counts, instead of refetching.
+    let forget_episodes = {
+        let episodes = episodes.clone();
+        let total = total.clone();
+        let summaries = summaries.clone();
+        let summaries_ref = summaries_ref.clone();
+        let episodes_ref = episodes_ref.clone();
+        let total_ref = total_ref.clone();
+        move |ids: &HashSet<i32>| {
+            let current = episodes_ref.borrow().clone();
+            let mut per_podcast: std::collections::HashMap<i32, i64> = Default::default();
+            for e in current.iter().filter(|e| ids.contains(&e.episodeid)) {
+                *per_podcast.entry(e.podcastid).or_default() += 1;
+            }
+            let removed: i64 = per_podcast.values().sum();
+            let kept: Vec<Episode> = current.iter().filter(|e| !ids.contains(&e.episodeid)).cloned().collect();
+            *episodes_ref.borrow_mut() = Rc::new(kept.clone());
+            episodes.set(Rc::new(kept));
+            let new_total = (*total_ref.borrow() - removed).max(0);
+            *total_ref.borrow_mut() = new_total;
+            total.set(new_total);
+            let mut sums = (*summaries_ref.borrow()).as_ref().clone();
+            for s in sums.iter_mut() {
+                if let Some(n) = per_podcast.get(&s.podcastid) {
+                    // Sizes aren't per episode on the client; scale the podcast's total down.
+                    if s.episode_count > 0 {
+                        s.total_size -= s.total_size * n / s.episode_count;
+                    }
+                    s.episode_count -= n;
+                }
+            }
+            sums.retain(|s| s.episode_count > 0);
+            let sums = Rc::new(sums);
+            *summaries_ref.borrow_mut() = sums.clone();
+            summaries.set(sums);
+        }
+    };
 
-                if !selected_episode_ids.is_empty() {
-                    let bulk_request = BulkEpisodeActionRequest {
-                        episode_ids: selected_episode_ids.clone(),
-                        user_id: user_id_cloned,
+    let on_episode_removed = {
+        let forget_episodes = forget_episodes.clone();
+        use_callback((), move |id: i32, _| {
+            forget_episodes(&HashSet::from([id]));
+        })
+    };
+
+    let delete_selected = {
+        let dispatch = dispatch.clone();
+        let mode = mode.clone();
+        let episodes_ref = episodes_ref.clone();
+        let forget_episodes = forget_episodes.clone();
+        let creds = (api_key.clone(), server_name.clone(), user_id);
+        Callback::from(move |_: MouseEvent| {
+            let (Some(api_key), Some(server_name), Some(user_id)) = creds.clone() else { return };
+            let ids: HashSet<i32> = dispatch.get().selected_episodes_for_deletion.clone();
+            mode.set(Mode::Browse);
+            if ids.is_empty() {
+                return;
+            }
+            // One request per kind: the bulk endpoint takes a single is_youtube flag.
+            let list = episodes_ref.borrow().clone();
+            let youtube: HashSet<i32> = list
+                .iter()
+                .filter(|e| e.is_youtube && ids.contains(&e.episodeid))
+                .map(|e| e.episodeid)
+                .collect();
+            let regular: Vec<i32> = ids.iter().filter(|id| !youtube.contains(id)).copied().collect();
+            let youtube: Vec<i32> = youtube.into_iter().collect();
+            dispatch.reduce_mut(|s| s.selected_episodes_for_deletion.clear());
+            let forget_episodes = forget_episodes.clone();
+            spawn_local(async move {
+                let mut deleted: HashSet<i32> = HashSet::new();
+                let mut message = None;
+                let mut error = None;
+                for (batch, is_youtube) in [(regular, false), (youtube, true)] {
+                    if batch.is_empty() {
+                        continue;
+                    }
+                    let req = BulkEpisodeActionRequest {
+                        episode_ids: batch.clone(),
+                        user_id,
                         is_youtube: Some(is_youtube),
                         position: None,
                     };
-
-                    wasm_bindgen_futures::spawn_local(async move {
-                        match call_bulk_delete_downloaded_episodes(
-                            &server_name_cloned,
-                            &api_key_cloned,
-                            &bulk_request,
-                        )
-                        .await
-                        {
-                            Ok(success_message) => {
-                                // Remove deleted episodes from per-podcast state,
-                                // tracking how many were removed from each podcast so we
-                                // can update the summary counts / drop empty podcasts.
-                                // Selections can only come from loaded (expanded)
-                                // podcasts, so every deleted episode is represented here.
-                                let mut removed_by_podcast: HashMap<i32, i64> = HashMap::new();
-                                let mut new_state = (*per_podcast_state_cloned).clone();
-                                for (podcast_id, podcast_state) in new_state.iter_mut() {
-                                    let removed_here = podcast_state
-                                        .episodes
-                                        .iter()
-                                        .filter(|ep| selected_episode_ids.contains(&ep.episodeid))
-                                        .count() as i64;
-                                    podcast_state
-                                        .episodes
-                                        .retain(|ep| !selected_episode_ids.contains(&ep.episodeid));
-                                    podcast_state.total = (podcast_state.total - removed_here).max(0);
-                                    podcast_state.offset = podcast_state.episodes.len() as i64;
-                                    removed_by_podcast.insert(*podcast_id, removed_here);
-                                }
-                                // Drop podcasts that no longer have any downloaded episodes
-                                // so their card disappears from the list.
-                                let empty_ids: Vec<i32> = new_state
-                                    .iter()
-                                    .filter(|(_, s)| s.total <= 0)
-                                    .map(|(id, _)| *id)
-                                    .collect();
-                                for id in &empty_ids {
-                                    new_state.remove(id);
-                                }
-                                per_podcast_state_cloned.set(new_state);
-
-                                // Update the summary cards: decrement each podcast's
-                                // episode_count and drop any that reach zero.
-                                let mut new_summaries = (*podcast_summaries_cloned).clone();
-                                for summary in new_summaries.iter_mut() {
-                                    if let Some(removed) = removed_by_podcast.get(&summary.podcastid) {
-                                        summary.episode_count = (summary.episode_count - removed).max(0);
-                                    }
-                                }
-                                new_summaries.retain(|s| s.episode_count > 0);
-                                podcast_summaries_cloned.set(new_summaries);
-
-                                // Clean up expansion state for removed podcasts.
-                                if !empty_ids.is_empty() {
-                                    let mut new_expanded = (*expanded_state_cloned).clone();
-                                    for id in &empty_ids {
-                                        new_expanded.remove(id);
-                                    }
-                                    expanded_state_cloned.set(new_expanded);
-                                }
-
-                                Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                    state.info_message = Some(success_message);
-                                });
-                            }
-                            Err(e) => {
-                                Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                    state.error_message =
-                                        Some(format!("Failed to delete episodes: {}", e));
-                                });
-                            }
+                    match call_bulk_delete_downloaded_episodes(&server_name, &api_key, &req).await {
+                        Ok(msg) => {
+                            deleted.extend(batch);
+                            message = Some(msg);
+                        }
+                        Err(e) => error = Some(e.to_string()),
+                    }
+                }
+                if !deleted.is_empty() {
+                    let gone = deleted.clone();
+                    Dispatch::<EpisodeStatusState>::global().reduce_mut(move |s| {
+                        for id in &gone {
+                            s.downloaded_episodes.remove_server(*id);
                         }
                     });
+                    forget_episodes(&deleted);
                 }
-
-                page_state_cloned.set(PageState::Normal);
-            });
-        })
-    };
-
-    let is_delete_mode = **page_state.borrow() == PageState::Delete;
-
-    // Reactive removal: when a single episode is removed via its context menu ("Remove downloaded
-    // episode"), drop it from the local per-podcast state without a refetch. Mirrors the
-    // bulk-delete bookkeeping above for one id: retain across podcasts, decrement counts, and
-    // prune any podcast that hits zero downloads.
-    let on_episode_removed = {
-        let per_podcast_state = per_podcast_state.clone();
-        let podcast_summaries = podcast_summaries.clone();
-        let expanded_state = expanded_state.clone();
-        use_callback((), move |id: i32, _| {
-            let mut removed_by_podcast: HashMap<i32, i64> = HashMap::new();
-            let mut new_state = (*per_podcast_state).clone();
-            for (podcast_id, podcast_state) in new_state.iter_mut() {
-                let removed_here = podcast_state
-                    .episodes
-                    .iter()
-                    .filter(|ep| ep.episodeid == id)
-                    .count() as i64;
-                if removed_here == 0 {
-                    continue;
-                }
-                podcast_state.episodes.retain(|ep| ep.episodeid != id);
-                podcast_state.total = (podcast_state.total - removed_here).max(0);
-                podcast_state.offset = podcast_state.episodes.len() as i64;
-                removed_by_podcast.insert(*podcast_id, removed_here);
-            }
-            if removed_by_podcast.is_empty() {
-                return;
-            }
-            let empty_ids: Vec<i32> = new_state
-                .iter()
-                .filter(|(_, s)| s.total <= 0)
-                .map(|(id, _)| *id)
-                .collect();
-            for pid in &empty_ids {
-                new_state.remove(pid);
-            }
-            per_podcast_state.set(new_state);
-
-            let mut new_summaries = (*podcast_summaries).clone();
-            for summary in new_summaries.iter_mut() {
-                if let Some(removed) = removed_by_podcast.get(&summary.podcastid) {
-                    summary.episode_count = (summary.episode_count - removed).max(0);
-                }
-            }
-            new_summaries.retain(|s| s.episode_count > 0);
-            podcast_summaries.set(new_summaries);
-
-            if !empty_ids.is_empty() {
-                let mut new_expanded = (*expanded_state).clone();
-                for pid in &empty_ids {
-                    new_expanded.remove(pid);
-                }
-                expanded_state.set(new_expanded);
-            }
-        })
-    };
-
-    // Toggle expand and trigger lazy-load on first expand
-    let toggle_pod_expanded = {
-        let expanded_state = expanded_state.clone();
-        let per_podcast_state = per_podcast_state.clone();
-        let api_key = api_key.clone();
-        let user_id = user_id.clone();
-        let server_name = server_name.clone();
-        let debounced_search_term = debounced_search_term.clone();
-        let show_completed = show_completed.clone();
-        let show_in_progress = show_in_progress.clone();
-
-        Callback::from(move |podcast_id: i32| {
-            let currently_expanded = *expanded_state.get(&podcast_id).unwrap_or(&false);
-            let new_expanded = !currently_expanded;
-            let search = (*debounced_search_term).clone();
-            let filter = downloads_filter(*show_completed, *show_in_progress).to_string();
-
-            // Update expansion state
-            expanded_state.set({
-                let mut new_state = (*expanded_state).clone();
-                new_state.insert(podcast_id, new_expanded);
-                new_state
-            });
-
-            // On first expand, load the first page of episodes
-            if new_expanded && !per_podcast_state.contains_key(&podcast_id) {
-                if let (Some(api_key), Some(user_id), Some(server_name)) =
-                    (api_key.clone(), user_id.clone(), server_name.clone())
-                {
-                    let per_podcast_state = per_podcast_state.clone();
-
-                    // Mark loading
-                    {
-                        let mut new_state = (*per_podcast_state).clone();
-                        new_state.insert(podcast_id, PodcastEpisodeState {
-                            loading_more: true,
-                            ..PodcastEpisodeState::new()
-                        });
-                        per_podcast_state.set(new_state);
-                    }
-
-                    wasm_bindgen_futures::spawn_local(async move {
-                        match call_get_podcast_downloads_paged(&server_name, &api_key, &user_id, podcast_id, PAGE_SIZE, 0, &search, &filter).await {
-                            Ok(page) => {
-                                let mut new_state = (*per_podcast_state).clone();
-                                new_state.insert(podcast_id, PodcastEpisodeState {
-                                    offset: page.episodes.len() as i64,
-                                    total: page.total,
-                                    episodes: page.episodes,
-                                    loading_more: false,
-                                });
-                                per_podcast_state.set(new_state);
-                            }
-                            Err(e) => {
-                                web_sys::console::log_1(&format!("Failed to load episodes: {:?}", e).into());
-                                let mut new_state = (*per_podcast_state).clone();
-                                new_state.insert(podcast_id, PodcastEpisodeState::new());
-                                per_podcast_state.set(new_state);
-                            }
-                        }
-                    });
-                }
-            }
-        })
-    };
-
-    // Load-more callback per podcast
-    let load_more = {
-        let per_podcast_state = per_podcast_state.clone();
-        let api_key = api_key.clone();
-        let user_id = user_id.clone();
-        let server_name = server_name.clone();
-        let debounced_search_term = debounced_search_term.clone();
-        let show_completed = show_completed.clone();
-        let show_in_progress = show_in_progress.clone();
-
-        Callback::from(move |podcast_id: i32| {
-            if let (Some(api_key), Some(user_id), Some(server_name)) =
-                (api_key.clone(), user_id.clone(), server_name.clone())
-            {
-                let search = (*debounced_search_term).clone();
-                let filter = downloads_filter(*show_completed, *show_in_progress).to_string();
-                let current_offset = per_podcast_state
-                    .get(&podcast_id)
-                    .map(|s| s.offset)
-                    .unwrap_or(0);
-                let is_loading = per_podcast_state
-                    .get(&podcast_id)
-                    .map(|s| s.loading_more)
-                    .unwrap_or(false);
-
-                if is_loading {
-                    return;
-                }
-
-                let per_podcast_state = per_podcast_state.clone();
-
-                // Mark loading_more
-                {
-                    let mut new_state = (*per_podcast_state).clone();
-                    if let Some(pod_state) = new_state.get_mut(&podcast_id) {
-                        pod_state.loading_more = true;
-                    }
-                    per_podcast_state.set(new_state);
-                }
-
-                wasm_bindgen_futures::spawn_local(async move {
-                    match call_get_podcast_downloads_paged(&server_name, &api_key, &user_id, podcast_id, PAGE_SIZE, current_offset, &search, &filter).await {
-                        Ok(page) => {
-                            let mut new_state = (*per_podcast_state).clone();
-                            if let Some(pod_state) = new_state.get_mut(&podcast_id) {
-                                pod_state.episodes.extend(page.episodes);
-                                pod_state.offset = pod_state.episodes.len() as i64;
-                                pod_state.total = page.total;
-                                pod_state.loading_more = false;
-                            }
-                            per_podcast_state.set(new_state);
-                        }
-                        Err(e) => {
-                            web_sys::console::log_1(&format!("Failed to load more episodes: {:?}", e).into());
-                            let mut new_state = (*per_podcast_state).clone();
-                            if let Some(pod_state) = new_state.get_mut(&podcast_id) {
-                                pod_state.loading_more = false;
-                            }
-                            per_podcast_state.set(new_state);
-                        }
-                    }
+                Dispatch::<NotificationState>::global().reduce_mut(move |s| match error {
+                    Some(e) => s.error_message = Some(format!("Failed to delete episodes: {e}")),
+                    None => s.info_message = message,
                 });
+            });
+        })
+    };
+
+    // ----- derived view data -----
+    let all_summaries = (*summaries).clone();
+    let total_episodes: i64 = all_summaries.iter().map(|s| s.episode_count).sum();
+    let total_bytes: i64 = all_summaries.iter().map(|s| s.total_size).sum();
+    let scoped = (*podcast).and_then(|id| all_summaries.iter().find(|s| s.podcastid == id).cloned());
+    let is_select = matches!(*mode, Mode::Select | Mode::Confirm);
+    let selected_count = selected.len();
+    let has_query = !search.is_empty() || *filter != "all";
+
+    let stats = {
+        let mut parts = vec![
+            count_label(&i18n, "episode", total_episodes),
+            count_label(&i18n, "podcast", all_summaries.len() as i64),
+        ];
+        if total_bytes > 0 {
+            parts.push(format_size(total_bytes));
+        }
+        parts.join(" · ")
+    };
+
+    let set_filter = |value: &'static str| {
+        let filter = filter.clone();
+        Callback::from(move |_: MouseEvent| {
+            set_filter_preference("downloads_filter", value);
+            filter.set(value.to_string());
+        })
+    };
+    let set_view = |value: &'static str| {
+        let view = view.clone();
+        Callback::from(move |_: MouseEvent| {
+            set_filter_preference("downloads_view", value);
+            view.set(value.to_string());
+        })
+    };
+    let pick_podcast = {
+        let podcast = podcast.clone();
+        let view = view.clone();
+        Callback::from(move |id: Option<i32>| {
+            podcast.set(id);
+            if id.is_some() {
+                set_filter_preference("downloads_view", "episodes");
+                view.set("episodes".into());
             }
         })
+    };
+    let on_sort = {
+        let sort = sort.clone();
+        Callback::from(move |e: Event| {
+            if let Some(sel) = e.target_dyn_into::<web_sys::HtmlSelectElement>() {
+                set_filter_preference("downloads", &sel.value());
+                sort.set(sel.value());
+            }
+        })
+    };
+    let on_podcast_select = {
+        let pick_podcast = pick_podcast.clone();
+        Callback::from(move |e: Event| {
+            if let Some(sel) = e.target_dyn_into::<web_sys::HtmlSelectElement>() {
+                pick_podcast.emit(sel.value().parse::<i32>().ok().filter(|id| *id > 0));
+            }
+        })
+    };
+    let clear_search = {
+        let search_input = search_input.clone();
+        let search = search.clone();
+        Callback::from(move |_: MouseEvent| {
+            search_input.set(String::new());
+            search.set(String::new());
+        })
+    };
+
+    let filter_chip = |value: &'static str, icon: &str, label: String| {
+        html! {
+            <button class={classes!("inbox-chip", (*filter == value).then_some("is-active"))}
+                onclick={set_filter(value)}>
+                <i class={classes!("ph", icon.to_string())}></i>
+                <span>{ label }</span>
+            </button>
+        }
+    };
+    let sort_option = |value: &'static str, label: String| {
+        html! { <option value={value} selected={*sort == value}>{ label }</option> }
+    };
+
+    let header = html! {
+        <div class="inbox-header dl-header">
+            <div class="inbox-title-row">
+                <div class="dl-title-block">
+                    <h1 class="inbox-title">{ i18n.t("navigation.downloads") }</h1>
+                    <p class="dl-stats">{ stats }</p>
+                </div>
+                <div class="inbox-actions">
+                    if is_select {
+                        <span class="dl-selected-count">
+                            { i18n.t("downloads.selected_count").replace("{count}", &group_digits(selected_count as i64)) }
+                        </span>
+                        <button class="inbox-tool" onclick={select_all} disabled={*selecting_all || *total == 0}>
+                            <i class={classes!("ph", if *selecting_all { "ph-spinner dl-spin" } else { "ph-checks" })}></i>
+                            <span>{ i18n.t("downloads.select_all").replace("{count}", &group_digits(*total)) }</span>
+                        </button>
+                        <button class="inbox-tool dl-danger" disabled={selected_count == 0}
+                            onclick={{ let mode = mode.clone(); Callback::from(move |_: MouseEvent| mode.set(Mode::Confirm)) }}>
+                            <i class="ph ph-trash"></i>
+                            <span>{ i18n.t("common.delete") }</span>
+                        </button>
+                        <button class="inbox-tool" onclick={exit_select}>
+                            <i class="ph ph-x"></i>
+                            <span>{ i18n.t("common.cancel") }</span>
+                        </button>
+                    } else {
+                        <button class="inbox-tool" onclick={enter_select} disabled={*view != "episodes" || *total == 0}>
+                            <i class="ph ph-check-square"></i>
+                            <span>{ i18n.t("downloads.select") }</span>
+                        </button>
+                    }
+                </div>
+            </div>
+
+            <div class="pfb-bar dl-search-row">
+                <div class="sp-input">
+                    <i class="ph ph-magnifying-glass sp-search-ico"></i>
+                    <input
+                        type="search"
+                        placeholder={i18n.t("downloads.search_downloaded_episodes")}
+                        aria-label={i18n.t("downloads.search_downloaded_episodes")}
+                        value={(*search_input).clone()}
+                        oninput={{
+                            let search_input = search_input.clone();
+                            Callback::from(move |e: InputEvent| {
+                                if let Some(input) = e.target_dyn_into::<web_sys::HtmlInputElement>() {
+                                    search_input.set(input.value());
+                                }
+                            })
+                        }}
+                    />
+                    if !search_input.is_empty() {
+                        <button class="dl-clear" onclick={clear_search} aria-label={i18n.t("downloads.clear_all")}>
+                            <i class="ph ph-x-circle"></i>
+                        </button>
+                    }
+                </div>
+                if *view == "episodes" {
+                    <div class="pfb-sort">
+                        <i class="ph ph-funnel pfb-sort-icon-mobile"></i>
+                        <select class="pfb-sort-select" onchange={on_sort} aria-label={i18n.t("downloads.sort")}>
+                            { sort_option("newest", i18n.t("common.newest_first")) }
+                            { sort_option("oldest", i18n.t("common.oldest_first")) }
+                            { sort_option("recent_download", i18n.t("downloads.recently_downloaded")) }
+                            { sort_option("longest", i18n.t("common.longest_first")) }
+                            { sort_option("shortest", i18n.t("common.shortest_first")) }
+                            { sort_option("title_az", i18n.t("common.title_az")) }
+                        </select>
+                        <i class="ph ph-caret-down pfb-sort-arrow"></i>
+                    </div>
+                }
+            </div>
+
+            <div class="inbox-filters">
+                <div class="pp-segmented dl-view-toggle" role="tablist">
+                    <button role="tab" aria-selected={(*view == "episodes").to_string()}
+                        class={classes!("pp-seg", (*view == "episodes").then_some("is-active"))}
+                        onclick={set_view("episodes")}>
+                        <i class="ph ph-list-bullets"></i>{ " " }{ i18n.t("downloads.view_episodes") }
+                    </button>
+                    <button role="tab" aria-selected={(*view == "podcasts").to_string()}
+                        class={classes!("pp-seg", (*view == "podcasts").then_some("is-active"))}
+                        onclick={set_view("podcasts")}>
+                        <i class="ph ph-squares-four"></i>{ " " }{ i18n.t("downloads.view_podcasts") }
+                    </button>
+                </div>
+                { filter_chip("all", "ph-tray", i18n.t("downloads.filter_all")) }
+                { filter_chip("unplayed", "ph-circle", i18n.t("downloads.unplayed")) }
+                { filter_chip("in_progress", "ph-hourglass-medium", i18n.t("downloads.in_progress")) }
+                { filter_chip("completed", "ph-check-circle", i18n.t("downloads.completed")) }
+                if *view == "episodes" && all_summaries.len() > 1 {
+                    <select class="inbox-podcast-select" onchange={on_podcast_select} aria-label={i18n.t("downloads.all_podcasts")}>
+                        <option value="0" selected={podcast.is_none()}>{ i18n.t("downloads.all_podcasts") }</option>
+                        { for all_summaries.iter().map(|s| html! {
+                            <option value={s.podcastid.to_string()} selected={*podcast == Some(s.podcastid)}>
+                                { format!("{} ({})", s.podcastname, s.episode_count) }
+                            </option>
+                        }) }
+                    </select>
+                }
+            </div>
+        </div>
+    };
+
+    let scope_bar = match (&scoped, *view == "episodes") {
+        (Some(s), true) => {
+            let pick_podcast = pick_podcast.clone();
+            html! {
+                <div class="dl-scope">
+                    <FallbackImage size={Some(96)} src={s.artworkurl.clone().unwrap_or_default()}
+                        alt={s.podcastname.clone()} class="dl-scope-art" />
+                    <div class="dl-scope-text">
+                        <div class="dl-scope-name">{ &s.podcastname }</div>
+                        <div class="dl-scope-meta">
+                            { count_label(&i18n, "episode", s.episode_count) }
+                            if s.total_size > 0 { { format!(" · {}", format_size(s.total_size)) } }
+                        </div>
+                    </div>
+                    <button class="inbox-tool" onclick={Callback::from(move |_: MouseEvent| pick_podcast.emit(None))}>
+                        <i class="ph ph-x"></i>
+                        <span>{ i18n.t("downloads.all_podcasts") }</span>
+                    </button>
+                </div>
+            }
+        }
+        _ => html! {},
+    };
+
+    let body = if *first_load {
+        html! { <Loading/> }
+    } else if *view == "podcasts" {
+        if all_summaries.is_empty() {
+            empty_state(&i18n, has_query)
+        } else {
+            html! {
+                <div class="dl-grid">
+                    { for all_summaries.iter().map(|s| {
+                        let id = s.podcastid;
+                        let pick_podcast = pick_podcast.clone();
+                        html! {
+                            <button key={id} class="dl-tile" onclick={Callback::from(move |_: MouseEvent| pick_podcast.emit(Some(id)))}>
+                                <FallbackImage size={Some(256)} src={s.artworkurl.clone().unwrap_or_default()}
+                                    alt={s.podcastname.clone()} class="dl-tile-art" />
+                                <span class="dl-tile-name">{ &s.podcastname }</span>
+                                <span class="dl-tile-meta">
+                                    { count_label(&i18n, "episode", s.episode_count) }
+                                    if s.total_size > 0 { { format!(" · {}", format_size(s.total_size)) } }
+                                </span>
+                            </button>
+                        }
+                    }) }
+                </div>
+            }
+        }
+    } else if episodes.is_empty() {
+        if *list_loading {
+            html! { <Loading/> }
+        } else {
+            empty_state(&i18n, has_query || podcast.is_some())
+        }
+    } else {
+        html! {
+            <div class={classes!("dl-list", list_loading.then_some("is-refreshing"))}>
+                <EpisodeListView
+                    episodes={(*episodes).clone()}
+                    backend_can_load_more={(episodes.len() as i64) < *total}
+                    loading_more={*loading_more}
+                    on_load_more={on_load_more}
+                    page_type={PageType::Downloads}
+                    is_delete_mode={is_select}
+                    on_checkbox_change={on_checkbox_change}
+                    on_select_above={on_select_above}
+                    on_select_below={on_select_below}
+                    selected_episodes={selected.clone()}
+                    on_episode_removed={on_episode_removed}
+                    show_podcast={podcast.is_none()}
+                />
+            </div>
+        }
+    };
+
+    let confirm = if *mode == Mode::Confirm {
+        let cancel = {
+            let mode = mode.clone();
+            Callback::from(move |_: MouseEvent| mode.set(Mode::Select))
+        };
+        let message = i18n
+            .t("downloads.confirm_delete_message")
+            .replace("{count}", &group_digits(selected_count as i64))
+            .replace("{plural}", if selected_count == 1 { "" } else { "s" });
+        html! {
+            <div class="fixed inset-0 z-50 flex justify-center items-center bg-black bg-opacity-25" onclick={cancel.clone()}>
+                <div class="modal-container relative p-4 w-full max-w-md rounded-lg shadow"
+                    onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}>
+                    <h3 class="text-xl font-semibold p-2">{ i18n.t("downloads.confirm_delete_title") }</h3>
+                    <p class="p-2 text-sm font-medium">{ message }</p>
+                    <div class="flex justify-end gap-2 p-2">
+                        <button class="inbox-tool" onclick={cancel}>{ i18n.t("common.cancel") }</button>
+                        <button class="inbox-tool dl-danger" onclick={delete_selected}>
+                            <i class="ph ph-trash"></i>
+                            <span>{ i18n.t("common.delete") }</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        }
+    } else {
+        html! {}
     };
 
     html! {
@@ -609,244 +773,28 @@ pub fn downloads() -> Html {
         <div class="main-container">
             <Search_nav />
             <UseScrollToTop />
-                if *loading {
-                    {
-                        html! { <Loading/> }
-                    }
-                } else {
-                    {
-                        html! {
-                            <div>
-                                <div class="relative mb-6">
-                                    <div class="flex gap-2 justify-end">
-                                        {
-                                            if **page_state.borrow() == PageState::Normal {
-                                                html! {
-                                                    <button class="sp-chip"
-                                                        onclick={delete_mode_enable.clone()}>
-                                                        <i class="ph ph-lasso"></i>
-                                                        <span>{&i18n_select}</span>
-                                                    </button>
-                                                }
-                                            } else {
-                                                html! {
-                                                    <>
-                                                        <button class="sp-chip"
-                                                            onclick={delete_mode_disable.clone()}>
-                                                            <i class="ph ph-prohibit"></i>
-                                                            <span>{&i18n_cancel}</span>
-                                                        </button>
-                                                        <button class="sp-chip is-alert"
-                                                            onclick={open_confirm_delete.clone()}>
-                                                            <i class="ph ph-trash"></i>
-                                                            <span>{&i18n_delete}</span>
-                                                        </button>
-                                                    </>
-                                                }
-                                            }
-                                        }
-                                    </div>
-                                </div>
-
-                                <div class="pfb-section">
-                                    <div class="pfb-bar">
-                                        <div class="sp-input">
-                                            <i class="ph ph-download-simple sp-search-ico"></i>
-                                            <input
-                                                type="text"
-                                                placeholder={i18n_search_downloaded_episodes.clone()}
-                                                value={(*episode_search_term).clone()}
-                                                oninput={let episode_search_term = episode_search_term.clone();
-                                                    Callback::from(move |e: InputEvent| {
-                                                        if let Some(input) = e.target_dyn_into::<web_sys::HtmlInputElement>() {
-                                                            episode_search_term.set(input.value());
-                                                        }
-                                                    })
-                                                }
-                                            />
-                                        </div>
-                                    </div>
-                                    <div class="sp-chips pfb-chips">
-                                        <button
-                                            onclick={
-                                                let show_completed = show_completed.clone();
-                                                let show_in_progress = show_in_progress.clone();
-                                                let episode_search_term = episode_search_term.clone();
-                                                Callback::from(move |_| {
-                                                    show_completed.set(false);
-                                                    show_in_progress.set(false);
-                                                    episode_search_term.set(String::new());
-                                                })
-                                            }
-                                            class="sp-chip"
-                                        >
-                                            <i class="ph ph-broom"></i>
-                                            <span>{&i18n_clear_all}</span>
-                                        </button>
-                                        <button
-                                            onclick={let show_completed = show_completed.clone();
-                                                let show_in_progress = show_in_progress.clone();
-                                                Callback::from(move |_| {
-                                                    show_completed.set(!*show_completed);
-                                                    if *show_in_progress {
-                                                        show_in_progress.set(false);
-                                                    }
-                                                })
-                                            }
-                                            class={classes!("sp-chip", if *show_completed { "is-active" } else { "" })}
-                                        >
-                                            <i class="ph ph-check-circle"></i>
-                                            <span>{&i18n_completed}</span>
-                                        </button>
-                                        <button
-                                            onclick={let show_in_progress = show_in_progress.clone();
-                                                let show_completed = show_completed.clone();
-                                                Callback::from(move |_| {
-                                                    show_in_progress.set(!*show_in_progress);
-                                                    if *show_completed {
-                                                        show_completed.set(false);
-                                                    }
-                                                })
-                                            }
-                                            class={classes!("sp-chip", if *show_in_progress { "is-active" } else { "" })}
-                                        >
-                                            <i class="ph ph-hourglass-medium"></i>
-                                            <span>{&i18n_in_progress}</span>
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-                        }
-                    }
-
-                    {
-                        if **page_state.borrow() == PageState::Confirm {
-                            html! {
-                                <div class="fixed top-0 right-0 left-0 z-50 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25"
-                                    onclick={cancel_confirm_delete.clone()}>
-                                    <div class="modal-container relative p-4 w-full max-w-md max-h-full rounded-lg shadow"
-                                        onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}>
-                                        <div class="modal-container relative rounded-lg shadow">
-                                            <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t">
-                                                <h3 class="text-xl font-semibold">
-                                                    {&i18n_confirm_delete_title}
-                                                </h3>
-                                            </div>
-                                            <div class="p-4 md:p-5">
-                                                <p class="mb-4 text-sm font-medium">
-                                                    {&i18n_confirm_delete_message}
-                                                </p>
-                                                <div class="flex justify-between space-x-4">
-                                                    <button onclick={delete_selected_episodes.clone()}
-                                                        class="mt-4 download-button font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline">
-                                                        {&i18n_delete}
-                                                    </button>
-                                                    <button onclick={cancel_confirm_delete.clone()}
-                                                        class="mt-4 download-button font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline">
-                                                        {&i18n_cancel}
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            }
-                        } else {
-                            html! {}
-                        }
-                    }
-
-                    {
-                        if !podcast_summaries.is_empty() {
-                            let dispatch_cloned = dispatch.clone();
-
-                            let visible_summaries: Vec<PodcastDownloadSummary> = podcast_summaries
-                                .iter()
-                                .cloned()
-                                .collect();
-
-                            html! {
-                                <>
-                                    { for visible_summaries.into_iter().map(|summary| {
-                                        let podcast_id = summary.podcastid;
-                                        let is_expanded = *expanded_state.get(&podcast_id).unwrap_or(&false);
-
-                                        let pod_state = per_podcast_state.get(&podcast_id).cloned();
-                                        let episodes_loaded = pod_state.as_ref().map(|s| s.episodes.clone()).unwrap_or_default();
-                                        let total = pod_state.as_ref().map(|s| s.total).unwrap_or(summary.episode_count);
-                                        let offset = pod_state.as_ref().map(|s| s.offset).unwrap_or(0);
-                                        let loading_more = pod_state.as_ref().map(|s| s.loading_more).unwrap_or(false);
-
-                                        // Search/filter run on the backend (across the full
-                                        // paginated set), so the loaded episodes are already the
-                                        // filtered ones — no client-side re-filtering needed.
-                                        let filtered_episodes: Vec<Episode> = episodes_loaded;
-
-                                        let toggle_expanded_closure = {
-                                            toggle_pod_expanded.reform(move |_: MouseEvent| podcast_id)
-                                        };
-
-                                        let load_more_closure = {
-                                            load_more.reform(move |_: MouseEvent| podcast_id)
-                                        };
-
-                                        let has_more = offset < total;
-                                        let on_checkbox_change_cloned = on_checkbox_change.clone();
-
-                                        render_podcast_with_episodes(
-                                            &summary,
-                                            filtered_episodes,
-                                            total,
-                                            is_expanded,
-                                            toggle_expanded_closure,
-                                            dispatch_cloned.clone(),
-                                            is_delete_mode,
-                                            on_checkbox_change_cloned,
-                                            loading_more,
-                                            has_more,
-                                            load_more_closure,
-                                            i18n_load_more.clone(),
-                                            on_episode_removed.clone(),
-                                            PageType::Downloads,
-                                        )
-                                    }) }
-                                </>
-                            }
-                        } else {
-                            empty_message(
-                                &i18n_no_episode_downloads_found,
-                                &i18n_no_downloaded_episodes_description
-                            )
-                        }
-                    }
-                }
-        {
-            if let Some(audio_props) = &audio_state.currently_playing {
-                html! {
-                    <AudioPlayer
-                        episode={audio_props.episode.clone()}
-                        src={audio_props.src.clone()}
-                        title={audio_props.title.clone()}
-                        description={audio_props.description.clone()}
-                        release_date={audio_props.release_date.clone()}
-                        artwork_url={audio_props.artwork_url.clone()}
-                        duration={audio_props.duration.clone()}
-                        episode_id={audio_props.episode_id.clone()}
-                        duration_sec={audio_props.duration_sec.clone()}
-                        start_pos_sec={audio_props.start_pos_sec.clone()}
-                        end_pos_sec={audio_props.end_pos_sec.clone()}
-                        offline={audio_props.offline.clone()}
-                        is_youtube={audio_props.is_youtube.clone()}
-                        is_video={audio_props.is_video.clone()}
-                    />
-                }
-            } else {
-                html! {}
-            }
-        }
+            { header }
+            { scope_bar }
+            { body }
+            { confirm }
+            <AudioPlayerBar />
         </div>
         <App_drawer />
         </>
+    }
+}
+
+fn empty_state(i18n: &crate::components::i18n::Translations, filtered: bool) -> Html {
+    if filtered {
+        empty_message(
+            &i18n.t("downloads.no_matches"),
+            &i18n.t("downloads.no_matches_description"),
+        )
+    } else {
+        empty_message(
+            &i18n.t("downloads.no_episode_downloads_found"),
+            &i18n.t("downloads.no_downloaded_episodes_description"),
+        )
     }
 }
 
