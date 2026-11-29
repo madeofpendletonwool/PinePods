@@ -24,11 +24,7 @@ use windows::core::{HSTRING, Ref, Result};
 
 use super::{Control, Snapshot, Status, Update};
 
-pub fn serve(
-    controls: UnboundedSender<Control>,
-    mut updates: UnboundedReceiver<Update>,
-    _skip: Duration,
-) {
+pub fn serve(controls: UnboundedSender<Control>, mut updates: UnboundedReceiver<Update>) {
     // SAFETY: this thread is ours; WinRT only needs initialising once on it.
     if let Err(e) = unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
         tracing::debug!("RoInitialize: {e}");

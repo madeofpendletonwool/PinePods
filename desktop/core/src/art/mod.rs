@@ -135,7 +135,11 @@ impl Artwork {
         if url.is_empty() {
             return Art::Missing;
         }
-        let mut store = self.inner.store.lock().expect("art store lock");
+        let mut store = self
+            .inner
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         match store.entries.get(url) {
             Some(Entry::Ready(cover)) => {
                 let cover = cover.clone();
@@ -157,7 +161,7 @@ impl Artwork {
                     inner
                         .store
                         .lock()
-                        .expect("art store lock")
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .insert_ready(url, cover);
                     return;
                 }
@@ -169,7 +173,7 @@ impl Artwork {
             inner
                 .store
                 .lock()
-                .expect("art store lock")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .entries
                 .insert(url, entry);
         });

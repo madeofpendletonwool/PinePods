@@ -94,6 +94,12 @@ pub trait PinepodsApi: SettingsApi + Send + Sync {
     /// all YouTube videos.
     async fn mark_all_completed(&self, episode_ids: &[i64], is_youtube: bool) -> ApiResult<()>;
 
+    /// Reports positions with when each was seen; the newest observation of an
+    /// episode wins on the server, whatever order reports arrive in. `sent_at` is this
+    /// computer's clock now, so only differences from it matter. Servers from before
+    /// this endpoint answer 404.
+    async fn record_progress(&self, sent_at: i64, updates: &[ProgressUpdate]) -> ApiResult<()>;
+
     /// What this user has played, newest first.
     async fn get_history(&self) -> ApiResult<Vec<Episode>>;
 

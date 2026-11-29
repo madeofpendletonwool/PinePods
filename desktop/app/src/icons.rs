@@ -76,6 +76,7 @@ phosphor! {
     House => "house",
     Info => "info",
     Key => "key",
+    Laptop => "laptop",
     Link => "link",
     List => "list",
     LockSimple => "lock-simple",

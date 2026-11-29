@@ -5,6 +5,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 use pinepods_core::api::{ApiResult, Episode, EpisodeKey};
+use pinepods_core::outbox::{self, Outcome};
 
 use crate::i18n::t;
 use crate::runtime;
@@ -19,6 +20,34 @@ gpui_kit::actions!(
     app,
     [GoBack, Quit, FocusSearch, ToggleNowPlaying, CloseNowPlaying]
 );
+gpui_kit::actions!(focus, [FocusNext, FocusPrev, NextRow, PreviousRow]);
+
+/// Tab stops in an episode row: the title, play and the ⋯ menu.
+const ROW_STOPS: usize = 3;
+
+/// Tab and Shift-Tab walk every control; the arrows jump a whole episode row.
+pub fn bind_focus_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", FocusNext, None),
+        KeyBinding::new("shift-tab", FocusPrev, None),
+        KeyBinding::new("down", NextRow, Some("EpisodeRow")),
+        KeyBinding::new("up", PreviousRow, Some("EpisodeRow")),
+    ]);
+    cx.on_action(|_: &FocusNext, cx| with_window(cx, |w, cx| w.focus_next(cx)));
+    cx.on_action(|_: &FocusPrev, cx| with_window(cx, |w, cx| w.focus_prev(cx)));
+    cx.on_action(|_: &NextRow, cx| {
+        with_window(cx, |w, cx| (0..ROW_STOPS).for_each(|_| w.focus_next(cx)))
+    });
+    cx.on_action(|_: &PreviousRow, cx| {
+        with_window(cx, |w, cx| (0..ROW_STOPS).for_each(|_| w.focus_prev(cx)))
+    });
+}
+
+fn with_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App) + 'static) {
+    if let Some(window) = cx.active_window() {
+        window.update(cx, |_, window, cx| f(window, cx)).ok();
+    }
+}
 
 pub fn play(episode: Episode, cx: &mut App) {
     let Some(session) = cx.try_global::<Session>() else {
@@ -101,6 +130,87 @@ impl Change {
             Change::MarkUnplayed => "episode.marked_unplayed",
         }
     }
+
+    /// The outbox form of a change that can wait for the server. Downloads on the
+    /// server need it there and then.
+    fn for_outbox(self, episode: EpisodeKey) -> Option<outbox::Change> {
+        use outbox::Change as O;
+        Some(match self {
+            Change::Queue => O::Queued {
+                episode,
+                queued: true,
+            },
+            Change::Unqueue => O::Queued {
+                episode,
+                queued: false,
+            },
+            Change::QueueTop => O::QueueTop { episode },
+            Change::Save => O::Saved {
+                episode,
+                saved: true,
+            },
+            Change::Unsave => O::Saved {
+                episode,
+                saved: false,
+            },
+            Change::MarkPlayed => O::Played {
+                episode,
+                played: true,
+            },
+            Change::MarkUnplayed => O::Played {
+                episode,
+                played: false,
+            },
+            Change::Download | Change::DeleteDownload => return None,
+        })
+    }
+}
+
+/// Queues `waiting` in the outbox and sends it. Without the server it stays queued
+/// and counts as done: the change is kept and goes once the server is back.
+fn send_through_outbox(
+    change: Change,
+    waiting: outbox::Change,
+    window: &mut Window,
+    cx: &mut App,
+    after: impl FnOnce(bool, &mut Window, &mut App) + 'static,
+) {
+    let outbox = cx.global::<Session>().services.outbox.clone();
+    let id = outbox.push(waiting);
+    let offline = crate::offline::is_offline(cx);
+    let request = runtime::spawn(async move {
+        if !offline {
+            outbox.flush().await;
+        }
+        outbox.outcome(id)
+    });
+    window
+        .spawn(cx, async move |cx| {
+            let outcome = request.await.unwrap_or(Outcome::Waiting);
+            cx.update(|window, cx| match outcome {
+                Outcome::Delivered => {
+                    window.push_notification(Notification::success(t(cx, change.done_key())), cx);
+                    after(true, window, cx);
+                }
+                Outcome::Waiting => {
+                    window.push_notification(
+                        Notification::info(t(cx, "downloads.kept_for_later"))
+                            .title(t(cx, change.done_key())),
+                        cx,
+                    );
+                    after(true, window, cx);
+                }
+                Outcome::Refused(e) => {
+                    window.push_notification(
+                        Notification::error(e).title(t(cx, "common.something_went_wrong")),
+                        cx,
+                    );
+                    after(false, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
 }
 
 /// Sends `change` for `episode`, notifies in `window`, then runs `after` with whether
@@ -115,6 +225,10 @@ pub fn apply(
     let Some(session) = cx.try_global::<Session>() else {
         return;
     };
+    if let Some(waiting) = change.for_outbox(episode) {
+        send_through_outbox(change, waiting, window, cx, after);
+        return;
+    }
     let api = session.api();
     let request = runtime::spawn(async move {
         let result: ApiResult<()> = match change {

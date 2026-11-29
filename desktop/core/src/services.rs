@@ -13,6 +13,7 @@ use crate::auth::AuthState;
 use crate::downloads::{self, Downloads};
 use crate::mediakeys;
 use crate::nowplaying::{self, NowPlaying};
+use crate::outbox::{ApiSink, Outbox};
 use crate::playback::{self as playback, LocalAudio, Playback, PlaybackConfig};
 
 /// How to start the services. Clients keep their own settings and pass them in.
@@ -25,6 +26,8 @@ pub struct ServicesConfig {
     pub skip_interval: Duration,
     /// Shown to other devices in the now-playing list; `None` for `<client> · <host>`.
     pub device_name: Option<String>,
+    /// Keep changes for the server without sending them, as if it were away.
+    pub hold_changes: bool,
 }
 
 impl Default for ServicesConfig {
@@ -35,6 +38,7 @@ impl Default for ServicesConfig {
             media_keys: true,
             skip_interval: Duration::from_secs(15),
             device_name: None,
+            hold_changes: false,
         }
     }
 }
@@ -46,6 +50,8 @@ pub struct Services {
     pub artwork: Artwork,
     /// Episodes downloaded to this computer.
     pub downloads: Downloads,
+    /// Changes waiting for the server.
+    pub outbox: Outbox,
 }
 
 impl Services {
@@ -66,6 +72,12 @@ impl Services {
             &auth.server_name,
             Some(downloads_dir.join(downloads::index::ART_DIR)),
         );
+        let outbox = Outbox::open(
+            Arc::new(ApiSink::new(api.clone())),
+            Some(downloads_dir.join(crate::outbox::FILE)),
+        );
+        outbox.hold(config.hold_changes);
+        outbox.run();
         let url_api = api.clone();
         let downloads = Downloads::start(
             downloads_dir,
@@ -82,6 +94,7 @@ impl Services {
                 volume: config.volume,
             },
             Some(Arc::new(downloads.clone()) as Arc<dyn LocalAudio>),
+            outbox.clone(),
         )
         .context("couldn't start audio")?;
         if config.media_keys {
@@ -109,6 +122,7 @@ impl Services {
             remote,
             artwork,
             downloads,
+            outbox,
         })
     }
 

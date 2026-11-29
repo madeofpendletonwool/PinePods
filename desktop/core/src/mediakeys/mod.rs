@@ -19,6 +19,7 @@ mod mpris;
 mod smtc;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
@@ -35,6 +36,30 @@ const DRIFT: Duration = Duration::from_secs(2);
 /// How often to look again even when nothing changed, to notice drift and art
 /// that has finished loading.
 const RECHECK: Duration = Duration::from_secs(1);
+
+/// How far the skip keys go, in milliseconds. Settings change it while running.
+static SKIP_FORWARD_MS: AtomicU64 = AtomicU64::new(15_000);
+static SKIP_BACK_MS: AtomicU64 = AtomicU64::new(15_000);
+
+/// Changes how far the skip keys and buttons go, from now on.
+pub fn set_skip(forward: Duration, back: Duration) {
+    store_skip(forward, back);
+    #[cfg(target_os = "macos")]
+    macos::set_intervals(forward, back);
+}
+
+fn store_skip(forward: Duration, back: Duration) {
+    SKIP_FORWARD_MS.store(forward.as_millis() as u64, Ordering::Relaxed);
+    SKIP_BACK_MS.store(back.as_millis() as u64, Ordering::Relaxed);
+}
+
+fn skip_forward() -> Duration {
+    Duration::from_millis(SKIP_FORWARD_MS.load(Ordering::Relaxed))
+}
+
+fn skip_back() -> Duration {
+    Duration::from_millis(SKIP_BACK_MS.load(Ordering::Relaxed))
+}
 
 /// What the system was asked to do.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -181,10 +206,10 @@ pub fn start(playback: Playback, config: Config) {
     }
     let (controls_tx, controls_rx) = mpsc::unbounded_channel();
     let (updates_tx, updates_rx) = mpsc::unbounded_channel();
-    let skip = config.skip;
+    store_skip(config.skip, config.skip);
     let spawned = std::thread::Builder::new()
         .name("media-keys".into())
-        .spawn(move || serve(controls_tx, updates_rx, skip));
+        .spawn(move || serve(controls_tx, updates_rx));
     if let Err(e) = spawned {
         tracing::warn!("couldn't start media keys: {e}");
         return;
@@ -198,20 +223,16 @@ fn disabled_by_env() -> bool {
 
 /// Runs the platform's controls until `updates` closes, sending what they're asked
 /// to do to `controls`.
-fn serve(
-    controls: mpsc::UnboundedSender<Control>,
-    updates: mpsc::UnboundedReceiver<Update>,
-    skip: Duration,
-) {
+fn serve(controls: mpsc::UnboundedSender<Control>, updates: mpsc::UnboundedReceiver<Update>) {
     #[cfg(target_os = "macos")]
-    macos::serve(controls, updates, skip);
+    macos::serve(controls, updates, skip_forward(), skip_back());
     #[cfg(target_os = "linux")]
-    mpris::serve(controls, updates, skip);
+    mpris::serve(controls, updates);
     #[cfg(windows)]
-    smtc::serve(controls, updates, skip);
+    smtc::serve(controls, updates);
     #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
-        let _ = (controls, updates, skip);
+        let _ = (controls, updates);
         tracing::info!("media keys aren't supported on this platform");
     }
 }
@@ -243,7 +264,7 @@ async fn run(
                 }
             }
             Some(control) = controls.recv() => {
-                apply(control, &playback, &state.borrow(), config.skip);
+                apply(control, &playback, &state.borrow());
                 continue;
             }
             _ = recheck.tick() => {}
@@ -271,7 +292,7 @@ async fn run(
     }
 }
 
-fn apply(control: Control, playback: &Playback, state: &PlayerState, skip: Duration) {
+fn apply(control: Control, playback: &Playback, state: &PlayerState) {
     tracing::debug!(?control, "from the system's media controls");
     if state.current_episode.is_none() {
         return;
@@ -280,10 +301,10 @@ fn apply(control: Control, playback: &Playback, state: &PlayerState, skip: Durat
         Control::Play => playback.resume(),
         Control::Pause | Control::Stop => playback.pause(),
         Control::Toggle => playback.toggle_play_pause(),
-        Control::Next => playback.skip_forward(skip),
-        Control::Previous => playback.skip_backward(skip),
-        Control::Forward(by) => playback.skip_forward(by.unwrap_or(skip)),
-        Control::Backward(by) => playback.skip_backward(by.unwrap_or(skip)),
+        Control::Next => playback.skip_forward(skip_forward()),
+        Control::Previous => playback.skip_backward(skip_back()),
+        Control::Forward(by) => playback.skip_forward(by.unwrap_or_else(skip_forward)),
+        Control::Backward(by) => playback.skip_backward(by.unwrap_or_else(skip_back)),
         Control::SetPosition(at) => {
             let end = state.total_duration;
             playback.seek(if end.is_zero() { at } else { at.min(end) })

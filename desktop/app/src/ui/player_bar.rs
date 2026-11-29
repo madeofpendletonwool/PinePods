@@ -1,6 +1,7 @@
 //! The bar along the bottom: what's playing, the transport, the seek bar, speed and
 //! volume.
 
+use crate::ui::Labelled as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
@@ -325,7 +326,7 @@ impl Render for PlayerBar {
             .rounded_full()
             .primary()
             .large()
-            .tooltip(t(
+            .labelled(t(
                 cx,
                 if playing {
                     "player.pause"
@@ -359,7 +360,7 @@ impl Render for PlayerBar {
                         Button::new("skip-back")
                             .icon(Ph::ArrowCounterClockwise)
                             .ghost()
-                            .tooltip(crate::i18n::tf(
+                            .labelled(crate::i18n::tf(
                                 cx,
                                 "player.skip_back",
                                 &[("seconds", &back)],
@@ -371,7 +372,7 @@ impl Render for PlayerBar {
                         Button::new("skip-forward")
                             .icon(Ph::ArrowClockwise)
                             .ghost()
-                            .tooltip(crate::i18n::tf(
+                            .labelled(crate::i18n::tf(
                                 cx,
                                 "player.skip_forward",
                                 &[("seconds", &forward)],
@@ -472,7 +473,7 @@ impl Render for PlayerBar {
                     .icon(Ph::CaretUp)
                     .ghost()
                     .small()
-                    .tooltip(t(cx, "now_playing.open"))
+                    .labelled(t(cx, "now_playing.open"))
                     .on_click(|_, window, cx| {
                         window.dispatch_action(Box::new(actions::ToggleNowPlaying), cx)
                     }),

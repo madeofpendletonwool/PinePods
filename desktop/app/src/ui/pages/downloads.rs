@@ -1,6 +1,7 @@
 //! Downloads, in two tabs: episodes on this computer (which play offline) and the
 //! server's downloads.
 
+use crate::ui::Labelled as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
@@ -74,7 +75,7 @@ impl DownloadsPage {
                         .icon(Ph::ArrowsClockwise)
                         .ghost()
                         .small()
-                        .tooltip(t(cx, "common.refresh"))
+                        .labelled(t(cx, "common.refresh"))
                         .on_click(move |_, _, cx| {
                             server.update(cx, |page, cx| page.reload(cx));
                         }),
@@ -89,7 +90,7 @@ impl DownloadsPage {
         let snapshot = entity.read(cx).snapshot().clone();
         if snapshot.done.is_empty() && snapshot.active.is_empty() {
             return empty(
-                Ph::HardDrive,
+                Ph::Laptop,
                 t(cx, "downloads.empty_title"),
                 t(cx, "downloads.empty_body"),
                 cx,
@@ -105,7 +106,7 @@ impl DownloadsPage {
             .pb_3()
             .text_sm()
             .text_color(muted)
-            .child(Icon::new(Ph::HardDrive).small())
+            .child(Icon::new(Ph::Laptop).small())
             .child(tf(
                 cx,
                 "downloads.space_used",
@@ -240,7 +241,7 @@ fn active_row(active: &Active, cx: &App) -> AnyElement {
                 .icon(Ph::X)
                 .ghost()
                 .small()
-                .tooltip(t(cx, "downloads.cancel"))
+                .labelled(t(cx, "downloads.cancel"))
                 .on_click(move |_, _, cx| downloads::cancel(key, cx)),
         )
         .into_any_element()

@@ -54,6 +54,8 @@ pub fn start(auth: AuthState, cx: &mut App) -> anyhow::Result<()> {
         volume: settings.volume,
         media_keys: settings.media_keys,
         skip_interval: settings.skip_forward(),
+        // A pretend-offline start keeps changes back like a real one would.
+        hold_changes: crate::offline::forced(),
         ..ServicesConfig::default()
     };
     let services = {
@@ -63,6 +65,7 @@ pub fn start(auth: AuthState, cx: &mut App) -> anyhow::Result<()> {
     cx.global::<Art>()
         .0
         .set_artwork(Some(services.artwork.clone()));
+    cx.global::<Settings>().apply_skips();
     let downloads = services.downloads.clone();
     cx.set_global(Session {
         auth,

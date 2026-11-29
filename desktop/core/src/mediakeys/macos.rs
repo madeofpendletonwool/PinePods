@@ -70,9 +70,10 @@ pub fn run_with_main_loop<T: Send + 'static>(app: impl FnOnce() -> T + Send + 's
 pub fn serve(
     controls: UnboundedSender<Control>,
     mut updates: UnboundedReceiver<Update>,
-    skip: Duration,
+    forward: Duration,
+    back: Duration,
 ) {
-    DispatchQueue::main().exec_async(move || register(controls, skip));
+    DispatchQueue::main().exec_async(move || register(controls, forward, back));
     while let Some(update) = updates.blocking_recv() {
         if update.due() {
             DispatchQueue::main().exec_async(move || publish(&update.now));
@@ -80,7 +81,27 @@ pub fn serve(
     }
 }
 
-fn register(controls: UnboundedSender<Control>, skip: Duration) {
+/// Labels Control Center's skip buttons with new intervals.
+pub fn set_intervals(forward: Duration, back: Duration) {
+    DispatchQueue::main().exec_async(move || {
+        // SAFETY: MediaPlayer calls on the main thread.
+        unsafe {
+            let center = MPRemoteCommandCenter::sharedCommandCenter();
+            center
+                .skipForwardCommand()
+                .setPreferredIntervals(&intervals(forward));
+            center
+                .skipBackwardCommand()
+                .setPreferredIntervals(&intervals(back));
+        }
+    });
+}
+
+fn intervals(skip: Duration) -> Retained<NSArray<NSNumber>> {
+    NSArray::from_retained_slice(&[NSNumber::new_f64(skip.as_secs_f64())])
+}
+
+fn register(controls: UnboundedSender<Control>, forward_by: Duration, back_by: Duration) {
     // SAFETY (throughout): plain MediaPlayer calls on the main thread, with
     // handlers of the signature the API documents.
     unsafe {
@@ -97,10 +118,9 @@ fn register(controls: UnboundedSender<Control>, skip: Duration) {
             let controls = controls.clone();
             add_handler(&command, move |_| Some(control), controls);
         }
-        // The skip buttons Control Center shows, labelled with the skip interval.
-        let intervals = NSArray::from_retained_slice(&[NSNumber::new_f64(skip.as_secs_f64())]);
+        // The skip buttons Control Center shows, labelled with the skip intervals.
         let forward = center.skipForwardCommand();
-        forward.setPreferredIntervals(&intervals);
+        forward.setPreferredIntervals(&intervals(forward_by));
         add_handler(
             &forward,
             |event| {
@@ -111,7 +131,7 @@ fn register(controls: UnboundedSender<Control>, skip: Duration) {
             controls.clone(),
         );
         let backward = center.skipBackwardCommand();
-        backward.setPreferredIntervals(&intervals);
+        backward.setPreferredIntervals(&intervals(back_by));
         add_handler(
             &backward,
             |event| {

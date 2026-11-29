@@ -57,7 +57,17 @@ impl WindowState {
     }
 }
 
+/// A copy signed in through `PINEPODS_SERVER` (development, screenshots) leaves the
+/// saved place and page alone, as it does the saved session, so it doesn't change
+/// how the everyday copy opens.
+fn dev_run() -> bool {
+    std::env::var_os("PINEPODS_SERVER").is_some()
+}
+
 fn update(cx: &mut App, edit: impl FnOnce(&mut WindowState)) {
+    if dev_run() {
+        return;
+    }
     if !cx.has_global::<WindowState>() {
         cx.set_global(WindowState::default());
     }

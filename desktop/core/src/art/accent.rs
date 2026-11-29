@@ -72,7 +72,11 @@ impl Artwork {
         }
         let dir = self.inner.dir.clone();
         {
-            let mut accents = self.inner.accents.lock().expect("accent lock");
+            let mut accents = self
+                .inner
+                .accents
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if !accents.loaded {
                 // Reading a small JSON file; fine to do inline the first time.
                 accents.load(dir.as_deref());
@@ -93,7 +97,11 @@ impl Artwork {
         .await
         .ok()?;
         let snapshot = {
-            let mut accents = self.inner.accents.lock().expect("accent lock");
+            let mut accents = self
+                .inner
+                .accents
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             accents.remember(url, rgb);
             accents.snapshot()
         };
