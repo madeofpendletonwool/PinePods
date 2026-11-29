@@ -22,7 +22,7 @@ use crate::ui::actions::{
 use crate::ui::now_playing::NowPlaying;
 use crate::ui::pages::{
     CollectionsPage, DownloadsPage, EpisodePage, EpisodesPage, HomePage, PersonPage, PlaylistsPage,
-    PodcastsPage, SearchPage, SettingsPage, Source,
+    PodcastsPage, SearchPage, SettingsPage, Source, StatsPage,
 };
 use crate::ui::player::Player;
 use crate::ui::player_bar::PlayerBar;
@@ -45,6 +45,7 @@ pub enum Route {
     History,
     Downloads,
     Settings,
+    Stats,
 }
 
 impl PartialEq for Route {
@@ -75,6 +76,7 @@ impl Route {
             Route::History => "history",
             Route::Downloads => "downloads",
             Route::Settings => "settings",
+            Route::Stats => "stats",
             Route::Podcast(_)
             | Route::Episode(_)
             | Route::Playlist(_)
@@ -87,7 +89,7 @@ impl Route {
         let name = name.to_lowercase();
         NAV.iter()
             .map(|(route, _, _)| route())
-            .chain([Route::Settings])
+            .chain([Route::Stats, Route::Settings])
             .find(|route| route.name() == Some(name.as_str()))
     }
 
@@ -161,10 +163,12 @@ pub fn go_to_podcast(podcast_id: i64, window: &mut Window, cx: &mut App) {
 }
 
 /// The first page: the one `PINEPODS_PAGE` names (`queue`, `search`, …, for
-/// development and screenshots), else the one open last time, else Home.
+/// development and screenshots), else the one chosen in Settings, else the one open
+/// last time, else Home.
 fn start_route(cx: &App) -> Route {
     let page = std::env::var("PINEPODS_PAGE")
         .ok()
+        .or_else(|| cx.global::<Settings>().start_page.clone())
         .or_else(|| crate::platform::window_state::last_page(cx));
     page.and_then(|page| Route::from_name(&page))
         .unwrap_or(Route::Home)
@@ -447,7 +451,8 @@ impl Shell {
         match route {
             Route::Home => cx.new(|cx| HomePage::new(shell, player, cx)).into(),
             Route::Podcasts => cx.new(|cx| PodcastsPage::new(shell, window, cx)).into(),
-            Route::Settings => cx.new(|cx| SettingsPage::new(shell, cx)).into(),
+            Route::Settings => cx.new(|cx| SettingsPage::new(shell, window, cx)).into(),
+            Route::Stats => cx.new(StatsPage::new).into(),
             Route::Feed => cx
                 .new(|cx| EpisodesPage::new(Source::Feed, player, cx))
                 .into(),
@@ -575,9 +580,18 @@ impl Shell {
                         .ok();
                 })
         };
+        let hidden = cx.global::<Settings>().hidden_pages.clone();
         let menu = SidebarMenu::new().children(
             NAV.iter()
-                .map(|(route, icon, key)| item(route(), *icon, key, cx)),
+                .map(|(route, icon, key)| (route(), icon, key))
+                // The page you're on stays, so hiding it doesn't strand you.
+                .filter(|(route, _, _)| {
+                    *route == current
+                        || !route
+                            .name()
+                            .is_some_and(|name| hidden.iter().any(|h| h == name))
+                })
+                .map(|(route, icon, key)| item(route, *icon, key, cx)),
         );
         let session = cx.global::<crate::session::Session>();
         let name = session.display_name();
@@ -608,12 +622,11 @@ impl Shell {
             )
             .child(SidebarGroup::new(t(cx, "nav.library")).child(menu))
             .child(
-                SidebarGroup::new(t(cx, "nav.app")).child(SidebarMenu::new().child(item(
-                    Route::Settings,
-                    Ph::Gear,
-                    "nav.settings",
-                    cx,
-                ))),
+                SidebarGroup::new(t(cx, "nav.app")).child(
+                    SidebarMenu::new()
+                        .child(item(Route::Stats, Ph::ChartBar, "nav.stats", cx))
+                        .child(item(Route::Settings, Ph::Gear, "nav.settings", cx)),
+                ),
             )
             .footer(
                 SidebarFooter::new().child(

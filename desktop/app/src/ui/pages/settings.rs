@@ -1,66 +1,320 @@
-//! Settings: theme and language, playback, and the account.
+//! Settings: a list of sections on the left, the chosen one on the right. Admins
+//! also get the server's sections. Each section lives in its own file under
+//! `settings/`.
 
-use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+mod about;
+mod appearance;
+mod email;
+mod import_export;
+mod notifications;
+mod playback;
+mod server;
+mod sync;
+mod tasks;
+mod users;
+
+use std::future::Future;
+
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use pinepods_core::api::CustomTheme;
-use pinepods_core::theme::{BUILTIN, Tokens};
+use pinepods_core::api::{Api, ApiResult};
 
-use crate::i18n::{self, LANGUAGE_NAMES, t};
-use crate::icons::Ph;
+use crate::i18n::t;
+use crate::icons::{Fill, Ph};
 use crate::runtime;
 use crate::session::Session;
-use crate::settings::Settings;
 use crate::ui::page_header;
 use crate::ui::shell::Shell;
 
-const SKIP_CHOICES: &[u64] = &[5, 10, 15, 30, 45, 60];
-
-pub struct SettingsPage {
-    custom_themes: Vec<CustomTheme>,
-    shell: WeakEntity<Shell>,
-    account: Option<Entity<super::settings_account::AccountSettings>>,
-    _task: Option<Task<()>>,
+/// A section of the settings, in the order listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Account,
+    Appearance,
+    Playback,
+    Downloads,
+    Notifications,
+    Sync,
+    ImportExport,
+    About,
+    Users,
+    Server,
+    Email,
+    Tasks,
 }
 
-impl SettingsPage {
-    pub fn new(shell: WeakEntity<Shell>, cx: &mut Context<Self>) -> Self {
-        let api = cx.global::<Session>().api();
-        let request = runtime::spawn(async move { api.get_custom_themes().await });
-        let _task = Some(cx.spawn(async move |this, cx| {
-            if let Ok(Ok(themes)) = request.await {
-                this.update(cx, |page, cx| {
-                    page.custom_themes = themes;
-                    cx.notify();
-                })
-                .ok();
-            }
-        }));
-        Self {
-            custom_themes: Vec::new(),
-            shell,
-            account: None,
-            _task,
+const PERSONAL: &[Section] = &[
+    Section::Account,
+    Section::Appearance,
+    Section::Playback,
+    Section::Downloads,
+    Section::Notifications,
+    Section::Sync,
+    Section::ImportExport,
+    Section::About,
+];
+
+const ADMIN: &[Section] = &[
+    Section::Users,
+    Section::Server,
+    Section::Email,
+    Section::Tasks,
+];
+
+impl Section {
+    fn id(self) -> &'static str {
+        match self {
+            Section::Account => "account",
+            Section::Appearance => "appearance",
+            Section::Playback => "playback",
+            Section::Downloads => "downloads",
+            Section::Notifications => "notifications",
+            Section::Sync => "sync",
+            Section::ImportExport => "import-export",
+            Section::About => "about",
+            Section::Users => "users",
+            Section::Server => "server",
+            Section::Email => "email",
+            Section::Tasks => "tasks",
         }
+    }
+
+    fn from_id(id: &str) -> Option<Section> {
+        PERSONAL.iter().chain(ADMIN).copied().find(|s| s.id() == id)
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Section::Account => "settings.account",
+            Section::Appearance => "settings.section_appearance",
+            Section::Playback => "settings.playback",
+            Section::Downloads => "downloads.settings_section",
+            Section::Notifications => "settings.section_notifications",
+            Section::Sync => "settings.section_sync",
+            Section::ImportExport => "settings.section_import_export",
+            Section::About => "settings.about",
+            Section::Users => "settings.section_users",
+            Section::Server => "settings.section_server",
+            Section::Email => "settings.section_email",
+            Section::Tasks => "settings.section_tasks",
+        }
+    }
+
+    fn icon(self) -> Ph {
+        match self {
+            Section::Account => Ph::UserCircle,
+            Section::Appearance => Ph::Palette,
+            Section::Playback => Ph::Play,
+            Section::Downloads => Ph::DownloadSimple,
+            Section::Notifications => Ph::BellRinging,
+            Section::Sync => Ph::ArrowsClockwise,
+            Section::ImportExport => Ph::UploadSimple,
+            Section::About => Ph::Info,
+            Section::Users => Ph::Users,
+            Section::Server => Ph::HardDrive,
+            Section::Email => Ph::Envelope,
+            Section::Tasks => Ph::Database,
+        }
+    }
+
+    fn admin_only(self) -> bool {
+        ADMIN.contains(&self)
     }
 }
 
-/// Saves the theme to the account, so the web and mobile apps follow.
-fn save_theme(name: String, cx: &mut App) {
-    let api = cx.global::<Session>().api();
-    cx.background_spawn(runtime::spawn(async move {
-        if let Err(e) = api.set_theme(&name).await {
-            tracing::warn!("couldn't save the theme: {e}");
-        }
-    }))
-    .detach();
+pub struct SettingsPage {
+    section: Section,
+    view: AnyView,
+    is_admin: bool,
+    shell: WeakEntity<Shell>,
+    _task: Task<()>,
 }
 
-fn section(title: SharedString, cx: &App) -> Div {
-    v_flex().gap_3().pt_8().child(
+impl SettingsPage {
+    pub fn new(shell: WeakEntity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // `PINEPODS_DEV_SETTINGS=users` opens on a section, for screenshots.
+        let section = std::env::var("PINEPODS_DEV_SETTINGS")
+            .ok()
+            .and_then(|id| Section::from_id(&id))
+            .unwrap_or(Section::Account);
+        let _task = load(
+            cx,
+            {
+                let api = api(cx);
+                async move { api.is_admin().await }
+            },
+            |page: &mut Self, result, _| page.is_admin = result.unwrap_or(false),
+        );
+        let view = build(section, shell.clone(), window, cx);
+        Self {
+            section,
+            view,
+            is_admin: false,
+            shell,
+            _task,
+        }
+    }
+
+    fn select(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
+        if section == self.section {
+            return;
+        }
+        self.section = section;
+        self.view = build(section, self.shell.clone(), window, cx);
+        cx.notify();
+    }
+
+    fn nav_item(&self, section: Section, cx: &mut Context<Self>) -> impl IntoElement {
+        let active = section == self.section;
+        let theme = cx.theme().clone();
+        let icon: Icon = if active {
+            Fill(section.icon()).into()
+        } else {
+            section.icon().into()
+        };
+        h_flex()
+            .id(SharedString::from(format!("settings-nav-{}", section.id())))
+            .gap_3()
+            .px_3()
+            .py_2()
+            .rounded(theme.radius)
+            .cursor_pointer()
+            .text_sm()
+            .when(active, |row| {
+                row.bg(theme.muted)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.foreground)
+            })
+            .when(!active, |row| {
+                row.text_color(theme.muted_foreground)
+                    .hover(|row| row.bg(theme.list_hover).text_color(theme.foreground))
+            })
+            .on_click(cx.listener(move |page, _, window, cx| page.select(section, window, cx)))
+            .child(icon.small().text_color(if active {
+                crate::theme::accent(cx)
+            } else {
+                theme.muted_foreground
+            }))
+            .child(div().truncate().child(t(cx, section.label())))
+    }
+}
+
+fn build(section: Section, shell: WeakEntity<Shell>, window: &mut Window, cx: &mut App) -> AnyView {
+    match section {
+        Section::Account => cx
+            .new(|cx| super::settings_account::AccountSettings::new(shell, window, cx))
+            .into(),
+        Section::Appearance => cx.new(appearance::AppearanceSection::new).into(),
+        Section::Playback => cx.new(playback::PlaybackSection::new).into(),
+        Section::Downloads => cx.new(|_| DownloadsSection).into(),
+        Section::Notifications => cx
+            .new(|cx| notifications::NotificationsSection::new(window, cx))
+            .into(),
+        Section::Sync => cx.new(|cx| sync::SyncSection::new(window, cx)).into(),
+        Section::ImportExport => cx.new(import_export::ImportExportSection::new).into(),
+        Section::About => cx.new(|_| about::AboutSection).into(),
+        Section::Users => cx.new(users::UsersSection::new).into(),
+        Section::Server => cx.new(server::ServerSection::new).into(),
+        Section::Email => cx.new(|cx| email::EmailSection::new(window, cx)).into(),
+        Section::Tasks => cx.new(|cx| tasks::TasksSection::new(window, cx)).into(),
+    }
+}
+
+impl Render for SettingsPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let group_title = |key: &str, cx: &App| {
+            div()
+                .px_3()
+                .pt_4()
+                .pb_1()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(cx.theme().muted_foreground)
+                .child(t(cx, key).to_uppercase())
+        };
+        let mut nav = v_flex()
+            .id("settings-nav")
+            .w(px(220.))
+            .flex_shrink_0()
+            .h_full()
+            .overflow_y_scroll()
+            .pr_4()
+            .border_r_1()
+            .border_color(theme.border.opacity(0.6))
+            .gap_0p5()
+            .child(group_title("settings.group_personal", cx));
+        for section in PERSONAL {
+            nav = nav.child(self.nav_item(*section, cx));
+        }
+        if self.is_admin {
+            nav = nav.child(group_title("settings.group_server", cx));
+            for section in ADMIN {
+                nav = nav.child(self.nav_item(*section, cx));
+            }
+        }
+        // An admin section opened by hand for someone who isn't one shows nothing.
+        let body = if self.section.admin_only() && !self.is_admin {
+            div().into_any_element()
+        } else {
+            self.view.clone().into_any_element()
+        };
+        v_flex()
+            .size_full()
+            .px_8()
+            .pt_6()
+            .child(page_header(t(cx, "nav.settings"), cx))
+            .child(
+                h_flex().flex_1().min_h_0().items_start().child(nav).child(
+                    div()
+                        .id("settings-body")
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .overflow_y_scroll()
+                        .pl_8()
+                        .pb_10()
+                        .child(
+                            v_flex()
+                                .max_w(px(760.))
+                                .child(
+                                    div()
+                                        .text_xl()
+                                        .font_weight(FontWeight::BOLD)
+                                        .pb_1()
+                                        .child(t(cx, self.section.label())),
+                                )
+                                .child(body),
+                        ),
+                ),
+            )
+    }
+}
+
+/// The settings for downloads to this computer, shared with the Downloads page.
+struct DownloadsSection;
+
+impl Render for DownloadsSection {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .gap_3()
+            .pt_4()
+            .children(super::download_settings_rows(row, cx))
+    }
+}
+
+// Shared pieces for the sections.
+
+fn api(cx: &App) -> Api {
+    cx.global::<Session>().api()
+}
+
+/// A titled group of rows within a section.
+fn group(title: SharedString, cx: &App) -> Div {
+    v_flex().gap_3().pt_6().child(
         div()
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
@@ -100,292 +354,123 @@ fn row(
         .child(control)
 }
 
-fn swatch(
-    id: impl Into<ElementId>,
-    name: SharedString,
-    tokens: &Tokens,
-    selected: bool,
-    cx: &App,
-) -> Stateful<Div> {
-    let color = |hex: u32| -> Hsla { rgb(hex).into() };
+/// A framed block for a form. Text fields need the page's background behind them
+/// to show their edges, so this isn't the muted fill rows use.
+fn form_card(cx: &App) -> Div {
     v_flex()
-        .id(id)
-        .w(px(132.))
-        .gap_2()
-        .p_2()
+        .gap_3()
+        .p_4()
         .rounded(cx.theme().radius_lg)
-        .border_2()
-        .border_color(if selected {
-            crate::theme::accent(cx)
-        } else {
-            gpui_kit::transparent_black()
-        })
-        .cursor_pointer()
-        .hover(|s| s.bg(cx.theme().list_hover))
-        .child(
-            v_flex()
-                .h(px(64.))
-                .rounded(cx.theme().radius)
-                .overflow_hidden()
-                .border_1()
-                .border_color(cx.theme().border)
-                .bg(color(tokens.background))
-                .p_2()
-                .gap_1()
-                .child(
-                    div()
-                        .h(px(6.))
-                        .w(px(56.))
-                        .rounded_full()
-                        .bg(color(tokens.text)),
-                )
-                .child(
-                    div()
-                        .h(px(6.))
-                        .w(px(36.))
-                        .rounded_full()
-                        .bg(color(tokens.text_secondary)),
-                )
-                .child(div().flex_1())
-                .child(
-                    h_flex()
-                        .gap_1()
-                        .child(div().size(px(12.)).rounded_full().bg(color(tokens.button)))
-                        .child(
-                            div()
-                                .h(px(4.))
-                                .flex_1()
-                                .rounded_full()
-                                .bg(color(tokens.prog_bar)),
-                        ),
-                ),
-        )
-        .child(div().text_xs().truncate().child(name))
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().background)
 }
 
-impl Render for SettingsPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shell = self.shell.clone();
-        let account_settings = self
-            .account
-            .get_or_insert_with(|| {
-                cx.new(|cx| super::settings_account::AccountSettings::new(shell, window, cx))
-            })
-            .clone();
-        let current_theme = cx.global::<crate::theme::ActiveTheme>().name.clone();
-        let settings = cx.global::<Settings>().clone();
-        let language = cx.global::<i18n::I18n>().language();
-        let language_name = LANGUAGE_NAMES
-            .iter()
-            .find(|(code, _)| *code == language)
-            .map_or(language, |(_, name)| name);
+/// A muted line of text under a group, for notes and empty states.
+fn note(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .child(text.into())
+}
 
-        let themes = h_flex()
-            .flex_wrap()
-            .gap_2()
-            .children(BUILTIN.iter().map(|tokens| {
-                let name = tokens.name;
-                swatch(
-                    ElementId::Name(format!("theme-{name}").into()),
-                    name.into(),
-                    tokens,
-                    current_theme == name,
-                    cx,
-                )
-                .on_click(move |_, _, cx| {
-                    crate::theme::apply_named(name, cx);
-                    save_theme(name.to_string(), cx);
-                })
-            }));
-        let custom = h_flex()
-            .flex_wrap()
-            .gap_2()
-            .children(self.custom_themes.iter().filter_map(|custom| {
-                let tokens = Tokens::from_custom(custom)?;
-                let name = custom.name.clone();
-                let selected = current_theme.as_ref() == name;
-                Some(
-                    swatch(
-                        ElementId::Name(format!("custom-theme-{name}").into()),
-                        name.clone().into(),
-                        &tokens,
-                        selected,
-                        cx,
-                    )
-                    .on_click(move |_, _, cx| {
-                        crate::theme::apply(&name, &tokens, cx);
-                        save_theme(name.clone(), cx);
-                    }),
-                )
-            }));
+/// A labelled text field, for forms in sections and dialogs.
+fn field(label: SharedString, input: impl IntoElement, cx: &App) -> Div {
+    v_flex()
+        .gap_1()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(cx.theme().muted_foreground)
+                .child(label),
+        )
+        .child(input)
+}
 
-        let skip_menu = |id: &'static str, current: u64, forward: bool, cx: &App| {
-            Button::new(id)
-                .label(crate::i18n::tf(
-                    cx,
-                    "settings.seconds",
-                    &[("seconds", &current)],
-                ))
-                .small()
-                .outline()
-                .dropdown_menu(move |menu, _, cx| {
-                    SKIP_CHOICES.iter().fold(menu, |menu, &secs| {
-                        menu.item(
-                            PopupMenuItem::new(crate::i18n::tf(
-                                cx,
-                                "settings.seconds",
-                                &[("seconds", &secs)],
-                            ))
-                            .checked(secs == current)
-                            .on_click(move |_, _, cx| {
-                                Settings::update(cx, |s| {
-                                    if forward {
-                                        s.skip_forward_secs = secs;
-                                    } else {
-                                        s.skip_back_secs = secs;
-                                    }
-                                });
-                                cx.refresh_windows();
-                            }),
-                        )
-                    })
-                })
-        };
+fn spinner(cx: &App) -> AnyElement {
+    h_flex()
+        .h(px(120.))
+        .justify_center()
+        .child(Spinner::new().color(crate::theme::accent(cx)))
+        .into_any_element()
+}
 
-        let language_button = Button::new("language")
-            .icon(Ph::Translate)
-            .label(language_name.to_string())
-            .small()
-            .outline()
-            .dropdown_menu(move |menu, _, cx| {
-                let mut menu = menu.scrollable(true).max_h(px(420.)).item(
-                    PopupMenuItem::new(t(cx, "settings.language_system"))
-                        .checked(cx.global::<Settings>().language.is_none())
-                        .on_click(|_, _, cx| {
-                            Settings::update(cx, |s| s.language = None);
-                            let system = sys_locale::get_locale().unwrap_or_else(|| "en".into());
-                            i18n::set_language(&system, cx);
-                        }),
-                );
-                for (code, name) in LANGUAGE_NAMES.iter().filter(|(code, _)| i18n::has(code)) {
-                    let code = *code;
-                    menu = menu.item(
-                        PopupMenuItem::new(*name)
-                            .checked(code == language)
-                            .on_click(move |_, _, cx| {
-                                Settings::update(cx, |s| s.language = Some(code.to_string()));
-                                i18n::set_language(code, cx);
-                            }),
-                    );
-                }
-                menu
-            });
+fn failed(message: &SharedString, cx: &App) -> AnyElement {
+    div()
+        .pt_4()
+        .text_sm()
+        .text_color(cx.theme().danger)
+        .child(message.clone())
+        .into_any_element()
+}
 
-        div()
-            .id("settings")
-            .size_full()
-            .overflow_y_scroll()
-            .px_8()
-            .pt_6()
-            .pb_10()
-            .child(page_header(t(cx, "nav.settings"), cx))
-            .child(
-                v_flex()
-                    .max_w(px(920.))
-                    .child(
-                        section(t(cx, "settings.appearance"), cx)
-                            .child(themes)
-                            .when(!self.custom_themes.is_empty(), |s| {
-                                s.child(
-                                    div()
-                                        .pt_2()
-                                        .text_sm()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(t(cx, "settings.custom_themes")),
-                                )
-                                .child(custom)
-                            })
-                            .child(row(
-                                t(cx, "settings.reduce_motion"),
-                                Some(t(cx, "settings.reduce_motion_description")),
-                                Switch::new("reduce-motion")
-                                    .checked(settings.reduce_motion)
-                                    .on_click(|checked, _, cx| {
-                                        let on = *checked;
-                                        Settings::update(cx, |s| s.reduce_motion = on);
-                                        cx.set_reduce_motion(on);
-                                        cx.refresh_windows();
-                                    }),
-                                cx,
-                            )),
-                    )
-                    .child(section(t(cx, "settings.language"), cx).child(row(
-                        t(cx, "settings.language"),
-                        Some(t(cx, "settings.language_description")),
-                        language_button,
-                        cx,
-                    )))
-                    .child(
-                        section(t(cx, "settings.playback"), cx)
-                            .child(row(
-                                t(cx, "settings.skip_forward"),
-                                None,
-                                skip_menu("skip-forward", settings.skip_forward_secs, true, cx),
-                                cx,
-                            ))
-                            .child(row(
-                                t(cx, "settings.skip_back"),
-                                None,
-                                skip_menu("skip-back", settings.skip_back_secs, false, cx),
-                                cx,
-                            ))
-                            .child(row(
-                                t(cx, "settings.media_keys"),
-                                Some(t(cx, "settings.media_keys_description")),
-                                Switch::new("media-keys")
-                                    .checked(settings.media_keys)
-                                    .on_click(|checked, _, cx| {
-                                        let on = *checked;
-                                        Settings::update(cx, |s| s.media_keys = on);
-                                        cx.refresh_windows();
-                                    }),
-                                cx,
-                            ))
-                            .child(row(
-                                t(cx, "settings.keep_playing"),
-                                Some(t(cx, "settings.keep_playing_description")),
-                                Switch::new("keep-playing")
-                                    .checked(settings.keep_playing_on_close)
-                                    .on_click(|checked, _, cx| {
-                                        let on = *checked;
-                                        Settings::update(cx, |s| s.keep_playing_on_close = on);
-                                        cx.refresh_windows();
-                                    }),
-                                cx,
-                            )),
-                    )
-                    .child(
-                        section(t(cx, "downloads.settings_section"), cx)
-                            .children(super::download_settings_rows(row, cx)),
-                    )
-                    .child(account_settings)
-                    .child(
-                        section(t(cx, "settings.about"), cx).child(row(
-                            "PinePods Desktop".into(),
-                            Some(crate::i18n::tf(
-                                cx,
-                                "settings.version",
-                                &[("version", &env!("CARGO_PKG_VERSION"))],
-                            )),
-                            Button::new("about")
-                                .icon(Ph::Info)
-                                .label(t(cx, "settings.about_open"))
-                                .small()
-                                .outline()
-                                .on_click(|_, _, cx| crate::platform::about::open(cx)),
-                            cx,
-                        )),
-                    ),
-            )
+fn notify_error(error: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+    window.push_notification(
+        Notification::error(error.into()).title(t(cx, "common.something_went_wrong")),
+        cx,
+    );
+}
+
+fn notify_done(key: &str, window: &mut Window, cx: &mut App) {
+    window.push_notification(Notification::success(t(cx, key)), cx);
+}
+
+/// A request's outcome, with Tokio's join error folded in.
+type Outcome<T> = Result<T, SharedString>;
+
+fn outcome<T>(result: anyhow::Result<ApiResult<T>>) -> Outcome<T> {
+    match result {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(e)) => Err(e.to_string().into()),
+        Err(e) => Err(e.to_string().into()),
     }
+}
+
+/// Runs `request` on Tokio and hands the outcome to `done` on this view; for loading
+/// what a section shows.
+fn load<V: 'static, T: Send + 'static>(
+    cx: &mut Context<V>,
+    request: impl Future<Output = ApiResult<T>> + Send + 'static,
+    done: impl FnOnce(&mut V, Outcome<T>, &mut Context<V>) + 'static,
+) -> Task<()> {
+    let request = runtime::spawn(request);
+    cx.spawn(async move |this, cx| {
+        let result = outcome(request.await);
+        this.update(cx, |view, cx| {
+            done(view, result, cx);
+            cx.notify();
+        })
+        .ok();
+    })
+}
+
+/// Like [`load`], for changes: `done` gets the window, to show a notification.
+fn send<V: 'static, T: Send + 'static>(
+    window: &mut Window,
+    cx: &mut Context<V>,
+    request: impl Future<Output = ApiResult<T>> + Send + 'static,
+    done: impl FnOnce(&mut V, Outcome<T>, &mut Window, &mut Context<V>) + 'static,
+) {
+    let request = runtime::spawn(request);
+    cx.spawn_in(window, async move |this, cx| {
+        let result = outcome(request.await);
+        this.update_in(cx, |view, window, cx| {
+            done(view, result, window, cx);
+            cx.notify();
+        })
+        .ok();
+    })
+    .detach();
+}
+
+/// Unix seconds as a local date and time.
+fn when(unix: i64) -> String {
+    chrono::DateTime::from_timestamp(unix, 0)
+        .map(|d| {
+            d.with_timezone(&chrono::Local)
+                .format("%b %-d, %Y %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
 }

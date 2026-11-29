@@ -326,3 +326,76 @@ async fn reads_people_and_a_person() {
     assert_eq!(profile.podcasts[0].podcastid, Some(5));
     assert_eq!(profile.episodes[0].episode_id, 40);
 }
+
+#[tokio::test]
+async fn imports_opml_feeds_and_reads_progress() {
+    let (server, api) = api().await;
+    Mock::given(method("POST"))
+        .and(path("/api/data/import_opml"))
+        .and(body_json(
+            json!({"podcasts": ["https://a/feed"], "user_id": USER}),
+        ))
+        .respond_with(ok(json!({"success": true})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/data/import_progress/{USER}")))
+        .respond_with(ok(
+            json!({"current": 1, "total": 3, "current_podcast": "A"}),
+        ))
+        .mount(&server)
+        .await;
+    api.import_opml(&["https://a/feed".into()]).await.unwrap();
+    let progress = api.import_progress().await.unwrap();
+    assert_eq!((progress.current, progress.total), (1, 3));
+}
+
+#[tokio::test]
+async fn manages_users() {
+    let (server, api) = api().await;
+    Mock::given(method("GET"))
+        .and(path("/api/data/get_user_info"))
+        .respond_with(ok(json!([
+            {"userid": 1, "fullname": "Background Tasks", "username": "background_tasks",
+             "email": "inactive", "isadmin": 0},
+            {"userid": 2, "fullname": null, "username": "sam", "email": "s@x", "isadmin": 1},
+        ])))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/data/user/set_isadmin"))
+        .and(body_json(json!({"user_id": 2, "isadmin": false})))
+        .respond_with(ok(json!({"detail": "ok"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/data/add_user"))
+        .and(body_json(
+            json!({"fullname": "A", "username": "a", "email": "a@x", "hash_pw": "h"}),
+        ))
+        .respond_with(ok(json!({"detail": "ok"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let users = api.list_users().await.unwrap();
+    assert!(users[0].is_background());
+    assert!(users[1].isadmin);
+    assert_eq!(users[1].fullname, "");
+    api.set_user_admin(2, false).await.unwrap();
+    api.add_user("A", "a", "a@x", "h").await.unwrap();
+}
+
+#[tokio::test]
+async fn saves_queue_position() {
+    let (server, api) = api().await;
+    Mock::given(method("PUT"))
+        .and(path("/api/data/update_queue_add_position"))
+        .and(body_json(json!({"user_id": USER, "position": "top"})))
+        .respond_with(ok(json!({"user_id": USER, "position": "top"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    api.set_queue_position(QueuePosition::Top).await.unwrap();
+}

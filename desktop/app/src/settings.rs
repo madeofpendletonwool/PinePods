@@ -23,6 +23,10 @@ pub struct Settings {
     pub keep_playing_on_close: bool,
     /// Keep the interface still: no sliding, lifting or fading.
     pub reduce_motion: bool,
+    /// The page to open on (a sidebar page's name); `None` reopens the last one.
+    pub start_page: Option<String>,
+    /// Sidebar pages left out of the sidebar, by name.
+    pub hidden_pages: Vec<String>,
 }
 
 impl Default for Settings {
@@ -37,6 +41,8 @@ impl Default for Settings {
             delete_downloads_after_playing: false,
             keep_playing_on_close: true,
             reduce_motion: false,
+            start_page: None,
+            hidden_pages: Vec::new(),
         }
     }
 }

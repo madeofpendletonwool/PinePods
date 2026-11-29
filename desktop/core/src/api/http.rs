@@ -87,13 +87,13 @@ impl HttpApi {
         &self.server
     }
 
-    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+    pub(super) fn request(&self, method: Method, path: &str) -> RequestBuilder {
         self.client
             .request(method, format!("{}{}", self.server, path))
             .header("Api-Key", &self.api_key)
     }
 
-    async fn send(&self, req: RequestBuilder, endpoint: &str) -> ApiResult<Vec<u8>> {
+    pub(super) async fn send(&self, req: RequestBuilder, endpoint: &str) -> ApiResult<Vec<u8>> {
         let resp = req.send().await?;
         let status = resp.status();
         let body = resp.bytes().await?;
@@ -110,14 +110,18 @@ impl HttpApi {
         })
     }
 
-    async fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> ApiResult<T> {
+    pub(super) async fn get<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> ApiResult<T> {
         let body = self
             .send(self.request(Method::GET, path).query(query), path)
             .await?;
         decode(&body, path)
     }
 
-    async fn post<T: DeserializeOwned, B: Serialize + ?Sized>(
+    pub(super) async fn post<T: DeserializeOwned, B: Serialize + ?Sized>(
         &self,
         path: &str,
         body: &B,
@@ -129,7 +133,7 @@ impl HttpApi {
     }
 
     /// For mutations whose response body carries nothing we use.
-    async fn call<B: Serialize + ?Sized>(
+    pub(super) async fn call<B: Serialize + ?Sized>(
         &self,
         method: Method,
         path: &str,
@@ -151,7 +155,7 @@ impl HttpApi {
     }
 }
 
-fn decode<T: DeserializeOwned>(body: &[u8], endpoint: &str) -> ApiResult<T> {
+pub(super) fn decode<T: DeserializeOwned>(body: &[u8], endpoint: &str) -> ApiResult<T> {
     serde_json::from_slice(body).map_err(|source| ApiError::Decode {
         endpoint: endpoint.to_string(),
         source,

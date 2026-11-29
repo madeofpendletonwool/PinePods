@@ -10,6 +10,7 @@ mod podcasts;
 mod search;
 mod settings;
 mod settings_account;
+mod stats;
 
 pub use collections::CollectionsPage;
 pub use downloads::{DownloadsPage, settings_rows as download_settings_rows};
@@ -21,3 +22,4 @@ pub use playlists::{PlaylistsPage, named_icon};
 pub use podcasts::PodcastsPage;
 pub use search::SearchPage;
 pub use settings::SettingsPage;
+pub use stats::StatsPage;

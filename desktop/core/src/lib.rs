@@ -12,6 +12,7 @@ pub mod downloads;
 pub mod identity;
 pub mod mediakeys;
 pub mod nowplaying;
+pub mod opml;
 pub mod paths;
 pub mod playback;
 pub mod services;
