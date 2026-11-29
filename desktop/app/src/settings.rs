@@ -27,6 +27,8 @@ pub struct Settings {
     pub start_page: Option<String>,
     /// Sidebar pages left out of the sidebar, by name.
     pub hidden_pages: Vec<String>,
+    /// Look for a new release at startup (release builds only).
+    pub check_for_updates: bool,
 }
 
 impl Default for Settings {
@@ -43,6 +45,7 @@ impl Default for Settings {
             reduce_motion: false,
             start_page: None,
             hidden_pages: Vec::new(),
+            check_for_updates: true,
         }
     }
 }

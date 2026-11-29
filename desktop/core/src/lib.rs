@@ -1,6 +1,6 @@
 //! Everything a PinePods client needs below its UI: the API client, sign-in and the
 //! saved session, cover art, the audio engine and player, system media controls,
-//! and the cross-device now-playing socket.
+//! the cross-device now-playing socket and updating the desktop app.
 //!
 //! Started from Firewood (the terminal client), which runs on the same code.
 
@@ -19,3 +19,4 @@ pub mod playback;
 pub mod services;
 pub mod theme;
 pub mod transcript;
+pub mod update;

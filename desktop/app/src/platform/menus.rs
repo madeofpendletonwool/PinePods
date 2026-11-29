@@ -19,6 +19,7 @@ pub fn set_menus(cx: &mut App) {
 
     let mut app_items = vec![
         item("menu.about", &About, cx),
+        item("menu.check_updates", &CheckForUpdates, cx),
         MenuItem::separator(),
         item("menu.settings", &OpenSettings, cx),
         item("menu.sign_out", &SignOut, cx).disabled(!cx.has_global::<Session>()),

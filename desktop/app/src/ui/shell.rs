@@ -758,6 +758,7 @@ impl Render for Shell {
                             .flex()
                             .flex_col()
                             .children(crate::offline::banner(cx))
+                            .children(crate::platform::updates::banner(cx))
                             .child(div().flex_1().min_h_0().child(self.page.clone()))
                             .with_animation(
                                 ("page", self.shown),

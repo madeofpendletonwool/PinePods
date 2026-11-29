@@ -31,3 +31,50 @@ tray-icon = { version = "0.25.1", default-features = false, features = ["ksni"] 
 
 [target.'cfg(windows)'.dependencies]
 tokio = { version = "1.53.3", features = ["net", "io-util"] }
+
+# Installers, built by `scripts/package.sh` through cargo-packager.
+[package.metadata.packager]
+product-name = "PinePods"
+identifier = "com.gooseberrydevelopment.pinepods.desktop"
+publisher = "Gooseberry Development"
+homepage = "https://www.pinepods.online"
+authors = ["Collin Pendleton"]
+copyright = "Copyright © Collin Pendleton"
+category = "Music"
+description = "Podcasts from your PinePods server"
+out-dir = "../target/packages"
+binaries-dir = "../target/release"
+binaries = [{ path = "pinepods", main = true }]
+icons = [
+  "packaging/icons/32x32.png",
+  "packaging/icons/128x128.png",
+  "packaging/icons/128x128@2x.png",
+  "packaging/icons/icon.png",
+  "packaging/icons/icon.icns",
+  "packaging/icons/icon.ico",
+]
+deep-link-protocols = [{ schemes = ["pinepods"], role = "viewer" }]
+
+[package.metadata.packager.macos]
+minimum-system-version = "11.0"
+info-plist-path = "packaging/macos/Info.plist"
+
+[package.metadata.packager.deb]
+# The Tauri app's package is called `pinepods`.
+package-name = "pinepods-desktop"
+section = "sound"
+desktop-template = "packaging/pinepods.desktop"
+depends = [
+  "libasound2",
+  "libfontconfig1",
+  "libfreetype6",
+  "libwayland-client0",
+  "libx11-xcb1",
+  "libxkbcommon0",
+  "libxkbcommon-x11-0",
+  "libvulkan1",
+]
+
+[package.metadata.packager.nsis]
+installer-mode = "currentUser"
+installer-icon = "packaging/icons/icon.ico"

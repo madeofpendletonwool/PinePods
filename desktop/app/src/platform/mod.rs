@@ -7,6 +7,7 @@ pub mod deep_link;
 mod menus;
 pub mod single_instance;
 mod tray;
+pub mod updates;
 pub mod window_state;
 
 use futures::StreamExt as _;
@@ -34,6 +35,7 @@ gpui_kit::actions!(
     app,
     [
         About,
+        CheckForUpdates,
         OpenSettings,
         SignOut,
         HideApp,
@@ -108,6 +110,7 @@ pub fn init(
     // Closing the window doesn't quit: `on_window_closed` decides.
     cx.set_quit_mode(QuitMode::Explicit);
     register_actions(cx);
+    updates::init(cx);
     menus::set_menus(cx);
     cx.observe_global::<I18n>(refresh).detach();
     if tray::start(&NowPlaying::default(), cx) {
@@ -245,6 +248,7 @@ fn register_actions(cx: &mut App) {
     cx.on_action(|_: &SpeedUp, cx| step_speed(true, cx));
     cx.on_action(|_: &SpeedDown, cx| step_speed(false, cx));
     cx.on_action(|_: &About, cx| about::open(cx));
+    cx.on_action(|_: &CheckForUpdates, cx| updates::check(true, cx));
     cx.on_action(|_: &OpenSettings, cx| open(Route::Settings, cx));
     cx.on_action(|_: &FocusSearch, cx| open(Route::Search, cx));
     cx.on_action(|page: &GoToPage, cx| {

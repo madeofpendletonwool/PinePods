@@ -13,6 +13,7 @@ will replace the Tauri app in `web/src-tauri` once it covers what that app does.
 | `app/translations/` | Strings, one JSON file per language, in the web app's format. |
 | `app/assets/` | IBM Plex Sans, Phosphor icons (SVG), the logo and placeholders. Built into the binary. |
 | `scripts/seed_translations.py` | Fills desktop strings from the web app's translations where the English text matches. |
+| `scripts/package.sh` | Builds the installers for this platform (see [Packages and updates](#packages-and-updates)). |
 | `scripts/fetch_icons.sh` | Downloads Phosphor icons: those listed in `src/icons.rs` (regular and filled) and the web app's playlist icons. |
 
 ## Run it
@@ -71,6 +72,9 @@ Two more variables help when checking a screen:
   Settings opens, to show the QR code. It only asks the server for a new secret;
   nothing changes until a code is confirmed.
 - A `pinepods://` link on the command line is opened at start, as below.
+- `PINEPODS_UPDATE_MANIFEST=<url>` checks that update manifest instead of the latest
+  release's; it also turns the updater on in debug builds.
+  `PINEPODS_DEV_UPDATE_INSTALL=1` installs what it finds without a click.
 
 ## How it fits together
 
@@ -162,20 +166,34 @@ Two more variables help when checking a screen:
 `gpui-kit` is pinned exactly and pins its own GPUI snapshot, so the version in
 `app/Cargo.toml` is the one dial. gpui-kit releases roughly weekly.
 
-## Packaging
+## Packages and updates
 
-Packaging isn't set up yet. When it is, the app needs to own the `pinepods://`
-scheme:
+```sh
+cargo install cargo-packager --locked
+scripts/package.sh            # or --version 0.9.3, --target x86_64-apple-darwin
+```
 
-- macOS: `app/packaging/macos/Info.plist` declares it (`CFBundleURLTypes`); the
-  bundle's executable is `pinepods`. Links only reach a bundled app, so `cargo run`
-  gets them from the command line instead. The Tauri app claims the same scheme, so
-  with both installed macOS picks one.
-- Linux: the `.desktop` file needs `MimeType=x-scheme-handler/pinepods;` and
-  `Exec=pinepods %u`.
-- Windows: the installer registers `HKCU\Software\Classes\pinepods` with
-  `URL Protocol` and `shell\open\command` = `"…\pinepods.exe" "%1"`.
+builds a release and this platform's installers into `target/dist`: a `.dmg` and the
+updater's `.app.tar.gz` on macOS (the `.app` is in `target/packages`), the NSIS setup
+`.exe` and an `.msi` on Windows, a `.deb` and an AppImage on Linux. The package
+settings (bundle id, icons, the `pinepods://` scheme, deb dependencies) are under
+`[package.metadata.packager]` in `app/Cargo.toml`; `app/packaging/` has the icons,
+extra Info.plist keys and the Linux desktop entry. The script's header lists the
+variables that turn on signing and notarization.
+
+The updater (`core/src/update.rs`, UI in `app/src/platform/updates.rs`) reads
+`pinepods-desktop.json` from the latest GitHub release at startup, every 12 hours
+and from Check for Updates…, and offers a new version in a strip above the page.
+Packages are signed with the Tauri app's updater key (minisign) and checked against
+the public key built into the app before anything runs. On macOS the new bundle
+replaces the running one and the app restarts; on Windows the setup runs after the
+app quits; an AppImage replaces itself; a `.deb` opens in the system's installer.
+Debug builds don't check. Settings → About has the switch.
+
+CI: `.github/workflows/desktop-ci.yml` (fmt, clippy, tests on all three platforms)
+and `desktop-release.yml` (packages for every platform, uploaded to a release with
+the manifest).
 
 ## Not yet
 
-Video (YouTube episodes play as audio only), packaging and updates.
+Video (YouTube episodes play as audio only).
