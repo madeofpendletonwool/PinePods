@@ -1,6 +1,7 @@
 //! Downloads, in two tabs: episodes on this computer (which play offline) and the
 //! server's downloads.
 
+use crate::ui::Labelled as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
@@ -74,7 +75,7 @@ impl DownloadsPage {
                         .icon(Ph::ArrowsClockwise)
                         .ghost()
                         .small()
-                        .tooltip(t(cx, "common.refresh"))
+                        .labelled(t(cx, "common.refresh"))
                         .on_click(move |_, _, cx| {
                             server.update(cx, |page, cx| page.reload(cx));
                         }),
@@ -240,7 +241,7 @@ fn active_row(active: &Active, cx: &App) -> AnyElement {
                 .icon(Ph::X)
                 .ghost()
                 .small()
-                .tooltip(t(cx, "downloads.cancel"))
+                .labelled(t(cx, "downloads.cancel"))
                 .on_click(move |_, _, cx| downloads::cancel(key, cx)),
         )
         .into_any_element()

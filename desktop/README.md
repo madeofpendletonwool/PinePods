@@ -43,10 +43,14 @@ Two more variables help when checking a screen:
   at startup; `PINEPODS_DEV_PLAY_DOWNLOAD=1` plays the newest download, muted.
 - `PINEPODS_DOWNLOADS_TAB=server` opens Downloads on its "On the server" tab.
 - `PINEPODS_DEV_OFFLINE=1` starts as if the server were unreachable: the offline
-  banner shows and the app opens on Downloads.
+  banner shows, the app opens on Downloads and changes stay in the outbox.
 - `PINEPODS_THEME=Nordic` holds the app in a built-in theme (whatever the account
   uses), to check a screen in light and dark themes.
 - `PINEPODS_WINDOW=900x600` opens the window at that size, to check narrow layouts.
+- A copy signed in through `PINEPODS_SERVER` doesn't save its window place or last
+  page, so screenshots don't change how the everyday copy opens. `PINEPODS_PAGE`
+  always wins over the remembered page; `podcast`, `episode` and the like open over
+  their sidebar page (Podcasts, Feed, …).
 - `PINEPODS_PAGE` also takes `collections`, `collection` (the first one you made) and
   `person` (id from `PINEPODS_DEV_PERSON`, else 1).
 - `PINEPODS_DEV_EPISODE=<id>` picks the episode `episode` and `now-playing` open.
@@ -77,6 +81,13 @@ Two more variables help when checking a screen:
   one resumes with a range request, and unfinished ones carry on at the next start.
   The player plays the file instead of streaming and still reports progress to the
   server. `app/src/downloads.rs` mirrors it for views.
+- **Outbox.** Listening progress and played, saved and queue changes go through
+  `pinepods_core::outbox`: written to `outbox.json` in the account's downloads
+  folder first, sent in order, removed once the server has them. Progress goes to
+  `POST /api/data/progress` with when each position was seen, so the server keeps
+  the newest one from any device (older servers get the old endpoints). Repeated
+  progress for one episode folds into one entry; a change the server refuses is
+  dropped; an unreachable server is retried with backoff and after "Try again".
 - **Offline start.** When the saved session's server doesn't answer within a few
   seconds, the app opens anyway on Downloads with a banner to try again.
 - **Navigation.** `ui::shell::go(Route::…, window, cx)` opens a page from anywhere;
@@ -101,6 +112,13 @@ Two more variables help when checking a screen:
 - **Translations.** `t(cx, "nav.home")`, `tf(cx, "common.episode_count", &[("count", &n)])`.
   Blank or missing strings fall back to English. Add a string to `en.json`, run the
   seed script, and translate the rest in each language file.
+
+- **Keyboard and screen readers.** Tab and Shift-Tab walk the controls (gpui-kit
+  buttons show a focus ring and take Enter and Space); in episode lists the arrows
+  jump a row. Space plays and pauses when no text field has focus, Esc closes Now
+  Playing, dialogs and menus. GPUI reports an AccessKit tree: buttons are named by
+  their label, icon-only ones through `ui::Labelled::labelled`. The sidebar's
+  entries aren't focusable in gpui-kit 0.11; ⌘1–9 open them.
 
 ## Upgrading GPUI
 

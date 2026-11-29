@@ -121,8 +121,10 @@ impl RenderOnce for EpisodeRow {
         let open_episode = episode.clone();
         let on_changed = self.on_changed.clone();
 
+        let title = episode.episode_title.clone();
         let row = h_flex()
             .id(("episode", id as u64))
+            .key_context("EpisodeRow")
             .h(ROW_HEIGHT)
             .w_full()
             .px_3()
@@ -143,6 +145,11 @@ impl RenderOnce for EpisodeRow {
                     .min_w_0()
                     .gap_0p5()
                     .cursor_pointer()
+                    .tab_index(0)
+                    .role(Role::Link)
+                    .aria_label(title.clone())
+                    .rounded(theme.radius)
+                    .focus_visible(|s| s.bg(theme.list_hover).border_color(accent))
                     .on_click(move |_, window, cx| {
                         let route = Route::Episode(Box::new(open_episode.clone()));
                         crate::ui::shell::go(route, window, cx);
@@ -199,6 +206,7 @@ impl RenderOnce for EpisodeRow {
                     .child(play_icon)
                     .rounded_full()
                     .primary()
+                    .accessibility_label(format!("{} · {title}", t(cx, "player.play")))
                     .tooltip(t(cx, "player.play"))
                     .on_click(move |_, _, cx| {
                         if current {
@@ -213,6 +221,7 @@ impl RenderOnce for EpisodeRow {
             .child(
                 Button::new(("menu", id as u64))
                     .icon(Ph::DotsThree)
+                    .accessibility_label(t(cx, "episode.more_actions"))
                     .ghost()
                     .small()
                     .dropdown_menu(move |menu, _, cx| {

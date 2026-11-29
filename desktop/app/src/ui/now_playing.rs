@@ -1,6 +1,7 @@
 //! The full Now Playing view: big cover, transport, and the episode's chapters, notes and
 //! transcript. It slides up over the window from the player bar.
 
+use crate::ui::Labelled as _;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -316,7 +317,7 @@ impl Render for NowPlaying {
                             .ghost()
                             .large()
                             .rounded_full()
-                            .tooltip(tf(cx, "player.skip_back", &[("seconds", &back)]))
+                            .labelled(tf(cx, "player.skip_back", &[("seconds", &back)]))
                             .on_click(|_, _, cx| actions::skip_back(cx)),
                     )
                     .child(play)
@@ -326,7 +327,7 @@ impl Render for NowPlaying {
                             .ghost()
                             .large()
                             .rounded_full()
-                            .tooltip(tf(cx, "player.skip_forward", &[("seconds", &forward)]))
+                            .labelled(tf(cx, "player.skip_forward", &[("seconds", &forward)]))
                             .on_click(|_, _, cx| actions::skip_forward(cx)),
                     ),
             );
@@ -443,7 +444,7 @@ impl Render for NowPlaying {
                                         Button::new("np-close")
                                             .icon(Ph::CaretDown)
                                             .ghost()
-                                            .tooltip(t(cx, "now_playing.close"))
+                                            .labelled(t(cx, "now_playing.close"))
                                             .on_click(|_, window, cx| {
                                                 window
                                                     .dispatch_action(Box::new(CloseNowPlaying), cx)

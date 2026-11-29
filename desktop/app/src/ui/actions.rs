@@ -20,6 +20,34 @@ gpui_kit::actions!(
     app,
     [GoBack, Quit, FocusSearch, ToggleNowPlaying, CloseNowPlaying]
 );
+gpui_kit::actions!(focus, [FocusNext, FocusPrev, NextRow, PreviousRow]);
+
+/// Tab stops in an episode row: the title, play and the ⋯ menu.
+const ROW_STOPS: usize = 3;
+
+/// Tab and Shift-Tab walk every control; the arrows jump a whole episode row.
+pub fn bind_focus_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", FocusNext, None),
+        KeyBinding::new("shift-tab", FocusPrev, None),
+        KeyBinding::new("down", NextRow, Some("EpisodeRow")),
+        KeyBinding::new("up", PreviousRow, Some("EpisodeRow")),
+    ]);
+    cx.on_action(|_: &FocusNext, cx| with_window(cx, |w, cx| w.focus_next(cx)));
+    cx.on_action(|_: &FocusPrev, cx| with_window(cx, |w, cx| w.focus_prev(cx)));
+    cx.on_action(|_: &NextRow, cx| {
+        with_window(cx, |w, cx| (0..ROW_STOPS).for_each(|_| w.focus_next(cx)))
+    });
+    cx.on_action(|_: &PreviousRow, cx| {
+        with_window(cx, |w, cx| (0..ROW_STOPS).for_each(|_| w.focus_prev(cx)))
+    });
+}
+
+fn with_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App) + 'static) {
+    if let Some(window) = cx.active_window() {
+        window.update(cx, |_, window, cx| f(window, cx)).ok();
+    }
+}
 
 pub fn play(episode: Episode, cx: &mut App) {
     let Some(session) = cx.try_global::<Session>() else {

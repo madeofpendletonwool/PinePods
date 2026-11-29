@@ -1,5 +1,6 @@
 //! The signed-in window: title bar, sidebar, the current page and the player bar.
 
+use crate::ui::Labelled as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::sidebar::{
     Sidebar, SidebarCollapsible, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu,
@@ -709,7 +710,7 @@ impl Render for Shell {
                                 .ghost()
                                 .small()
                                 .disabled(!can_go_back)
-                                .tooltip(t(cx, "common.back"))
+                                .labelled(t(cx, "common.back"))
                                 .on_click(cx.listener(|shell, _, window, cx| {
                                     shell.go_back(&GoBack, window, cx)
                                 })),
@@ -766,6 +767,7 @@ macro_rules! secondary {
 /// first: a bare key in a menu would be taken from text fields.
 pub fn bind_keys(cx: &mut App) {
     use crate::platform::*;
+    actions::bind_focus_keys(cx);
     cx.bind_keys([
         KeyBinding::new(secondary!("p"), TogglePlay, None),
         KeyBinding::new(secondary!("right"), SkipForward, None),

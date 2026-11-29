@@ -26,6 +26,18 @@ use gpui_kit::*;
 
 use crate::i18n::t;
 
+/// An icon-only button's name: shown as its tooltip and read out by screen readers.
+pub trait Labelled {
+    fn labelled(self, label: impl Into<SharedString>) -> Self;
+}
+
+impl Labelled for gpui_kit::component::button::Button {
+    fn labelled(self, label: impl Into<SharedString>) -> Self {
+        let label = label.into();
+        self.accessibility_label(label.clone()).tooltip(label)
+    }
+}
+
 /// Something fetched from the server.
 pub enum Loadable<T> {
     Loading,

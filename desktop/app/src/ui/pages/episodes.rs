@@ -1,6 +1,7 @@
 //! A page that's a list of episodes: the feed, queue, saved, history, downloads, and a
 //! podcast's episodes. Long lists are virtualized.
 
+use crate::ui::Labelled as _;
 use std::rc::Rc;
 
 use gpui_kit::component::WindowExt as _;
@@ -559,7 +560,7 @@ impl EpisodesPage {
                         .icon(Ph::ArrowsClockwise)
                         .ghost()
                         .small()
-                        .tooltip(t(cx, "common.refresh"))
+                        .labelled(t(cx, "common.refresh"))
                         .on_click(cx.listener(|page, _, _, cx| page.reload(cx))),
                 )
                 .into_any_element(),
