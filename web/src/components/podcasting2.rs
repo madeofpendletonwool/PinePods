@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::components::i18n::use_translation;
+use crate::components::i18n::{use_translation, I18n};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::MouseEvent;
 use yew::prelude::*;
@@ -795,7 +795,7 @@ fn preview_text(text: &str) -> String {
     out
 }
 
-fn medium_label(i18n: &i18nrs::I18n, medium: &str) -> String {
+fn medium_label(i18n: &I18n, medium: &str) -> String {
     match medium.trim().to_ascii_lowercase().as_str() {
         "podcast" => i18n.t("podcasting2.medium_podcast").to_string(),
         "music" => i18n.t("podcasting2.medium_music").to_string(),
@@ -809,7 +809,7 @@ fn medium_label(i18n: &i18nrs::I18n, medium: &str) -> String {
     }
 }
 
-fn cadence_label(i18n: &i18nrs::I18n, cadence: &Cadence) -> String {
+fn cadence_label(i18n: &I18n, cadence: &Cadence) -> String {
     let (n, one, many) = match cadence {
         Cadence::Hourly(n) => (*n, "podcasting2.unit_hour", "podcasting2.unit_hours"),
         Cadence::Daily(n) => (*n, "podcasting2.unit_day", "podcasting2.unit_days"),
@@ -830,7 +830,7 @@ fn cadence_label(i18n: &i18nrs::I18n, cadence: &Cadence) -> String {
 
 /// Translated season/episode line. Empty when neither Podcasting 2.0 nor iTunes has a number.
 pub fn episode_numbers_text(
-    i18n: &i18nrs::I18n,
+    i18n: &I18n,
     season: Option<&Season>,
     episode: Option<&EpisodeNumber>,
     itunes_season: Option<i64>,
@@ -1179,7 +1179,7 @@ fn parse_clock(raw: &str) -> String {
     }
 }
 
-fn remote_rows(items: &[RemoteItem], i18n: &i18nrs::I18n) -> Html {
+fn remote_rows(items: &[RemoteItem], i18n: &I18n) -> Html {
     items.iter().filter(|item| !item.feed_guid.is_empty() || item.title.is_some() || item.feed_url.is_some()).map(|item| {
         let title = item.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| {
             item.medium.clone().unwrap_or_else(|| i18n.t("podcasting2.related").to_string())
