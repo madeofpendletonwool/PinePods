@@ -163,6 +163,16 @@ class AudioPlayerPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
                     result.success(null)
                 }
 
+                "isCarConnected" -> {
+                    result.success(PinepodsLibrarySessionCallback.isCarConnected)
+                }
+
+                "appReady" -> {
+                    PinepodsMediaService.dartReady = true
+                    mediaService?.onDartReady()
+                    result.success(null)
+                }
+
                 "refreshCarBrowse" -> {
                     mediaService?.notifyBrowseContentChanged()
                     result.success(null)

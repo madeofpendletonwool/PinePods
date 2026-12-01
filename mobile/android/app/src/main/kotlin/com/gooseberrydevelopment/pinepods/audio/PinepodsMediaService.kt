@@ -39,10 +39,12 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.gooseberrydevelopment.pinepods.MainActivity
 import com.gooseberrydevelopment.pinepods.R
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class PinepodsMediaService : MediaLibraryService() {
     private var mediaSession: MediaLibrarySession? = null
@@ -261,8 +263,9 @@ class PinepodsMediaService : MediaLibraryService() {
                 player?.let { logPlayer("Playback state changed - ${describePlayer(it)}") }
                 sendPlaybackStateEvent()
 
-                // Handle completion
-                if (playbackState == Player.STATE_ENDED) {
+                // Handle completion. An empty player (play pressed with nothing
+                // loaded) also ends at once; that finished nothing.
+                if (playbackState == Player.STATE_ENDED && player?.currentMediaItem != null) {
                     sendEvent(mapOf(
                         "type" to "completed"
                     ))
@@ -356,6 +359,7 @@ class PinepodsMediaService : MediaLibraryService() {
 
         // Update the callback with the real helper
         sessionCallback?.updateMediaBrowserHelper(mediaBrowserHelper!!)
+        flushDartWaiters()
 
         // Now that Flutter can supply real data, invalidate any empty results
         // Android Auto cached while the helper was null (cold start). This makes
@@ -364,6 +368,35 @@ class PinepodsMediaService : MediaLibraryService() {
 
         Log.d(TAG, "Media library session connected to Flutter - Android Auto browsing now fully functional")
         AudioPlayerPlugin.logToFlutter("INFO", TAG, "Flutter connected - MediaBrowserHelper ready, Android Auto should now have data")
+    }
+
+    private val dartWaiters = mutableListOf<CompletableDeferred<MediaBrowserHelper>>()
+
+    private fun readyHelper(): MediaBrowserHelper? = if (dartReady) mediaBrowserHelper else null
+
+    /**
+     * The browse helper once the app is ready to act on requests (signed in,
+     * services loaded), waiting while it starts up. Null if it isn't ready in
+     * time, e.g. not signed in. Main thread only.
+     */
+    suspend fun awaitDart(timeoutMs: Long = 30_000): MediaBrowserHelper? {
+        readyHelper()?.let { return it }
+        val waiter = CompletableDeferred<MediaBrowserHelper>()
+        dartWaiters.add(waiter)
+        return withTimeoutOrNull(timeoutMs) { waiter.await() }
+            .also { if (it == null) dartWaiters.remove(waiter) }
+    }
+
+    /** The app reports it can serve requests (see appReady in AudioPlayerPlugin). */
+    fun onDartReady() {
+        flushDartWaiters()
+    }
+
+    private fun flushDartWaiters() {
+        val helper = readyHelper() ?: return
+        val waiting = dartWaiters.toList()
+        dartWaiters.clear()
+        waiting.forEach { it.complete(helper) }
     }
 
     /**
@@ -895,6 +928,10 @@ class PinepodsMediaService : MediaLibraryService() {
         private const val NOTIFICATION_CHANNEL_ID = "pinepods_playback"
         private const val NOTIFICATION_ID = 1
         private const val STREAM_CACHE_BYTES = 256L * 1024 * 1024
+
+        // Set once the app has signed in and loaded its services. Per process,
+        // like the engine, so it outlives a recreated service.
+        internal var dartReady = false
         private const val PLAYBACK_PREFS = "pinepods_playback"
         private const val KEY_PAUSE_FOR_INTERRUPTIONS = "pause_for_interruptions"
 

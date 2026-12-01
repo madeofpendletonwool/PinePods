@@ -14,6 +14,7 @@ import 'package:pinepods_mobile/entities/pinepods_episode.dart';
 import 'package:pinepods_mobile/entities/home_data.dart';
 import 'package:pinepods_mobile/repository/repository.dart';
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
+import 'package:pinepods_mobile/services/carplay/carplay_service.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_audio_service.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/services/global_services.dart';
@@ -37,6 +38,10 @@ class NativeAudioPlayerService extends AudioPlayerService {
   var _sleep = Sleep(type: SleepType.none);
   var _sleepEpisodesRemaining = 0;
 
+  /// Last playing state that wasn't buffering, so a kept sleep timer starts
+  /// when playback starts rather than after every seek.
+  AudioState _settledState = AudioState.none;
+
   /// True from the moment native reports the track ended until the next
   /// episode is actually underway (or we give up and stop). While set, the
   /// transient `stopped`/`none` states that ExoPlayer/AVPlayer emit around
@@ -59,6 +64,9 @@ class NativeAudioPlayerService extends AudioPlayerService {
   Timer? _carRetryTimer;
   int _carFailures = 0;
   static const _carMaxFailureRetries = 3;
+
+  /// A playback error this close to the end counts as finishing the episode.
+  static const _nearEndError = Duration(seconds: 30);
 
   /// Serialises local episode saves so a background save can't race the next
   /// one (an unsaved episode has no id yet, so two concurrent saves add twice).
@@ -97,6 +105,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
     // Set up method call handler for Android Auto / CarPlay browsing
     platform.setMethodCallHandler(_handleMethodCall);
     _refreshCarBrowseWhenReady();
+    _signalAppReadyWhenReady();
 
     // Set up native log handler to capture Android/iOS logs
     const nativeLogChannel = MethodChannel('com.pinepods/native_logs');
@@ -212,6 +221,8 @@ class NativeAudioPlayerService extends AudioPlayerService {
           final guid = call.arguments['guid'] as String;
           await _playFromMediaIdForCar(guid);
           return null;
+        case 'resumePlayback':
+          return await _resumePlaybackForCar();
         case 'search':
           final query = call.arguments['query'] as String;
           return await _searchForCar(query);
@@ -293,6 +304,11 @@ class NativeAudioPlayerService extends AudioPlayerService {
         return;
       }
 
+      if (audioState == AudioState.playing && _settledState != AudioState.playing) {
+        unawaited(_keepSleepTimer());
+      }
+      if (audioState != AudioState.buffering) _settledState = audioState;
+
       _setPlayingState(audioState);
     }
 
@@ -347,6 +363,20 @@ class NativeAudioPlayerService extends AudioPlayerService {
     final code = event['code'] as int? ?? -1;
     final message = event['message'] as String? ?? 'Unknown error';
     log.severe('Playback error $code: $message');
+    // A stream that drops in its last seconds (common with ad-inserted feeds)
+    // would otherwise leave the episode unfinished and the queue stuck.
+    final last = _playPosition.valueOrNull;
+    if (_currentEpisode != null &&
+        last != null &&
+        last.episode == _currentEpisode &&
+        last.length > const Duration(minutes: 2) &&
+        last.length - last.position <= _nearEndError) {
+      log.info('Playback error ${(last.length - last.position).inSeconds}s from the end - '
+          'treating the episode as finished');
+      _stopLocalPositionSaver();
+      unawaited(_handleCompletedEvent());
+      return;
+    }
     _handlingCompletion = false;
     // Don't save here: a failed item reads position 0 and would wipe the
     // resume point. Just stop the periodic saver for the same reason.
@@ -418,16 +448,28 @@ class NativeAudioPlayerService extends AudioPlayerService {
           // which keeps the player visible across the media switch.
         } else {
           // Nothing left to play — allow the hide and stop.
-          _handlingCompletion = false;
-          _setPlayingState(AudioState.stopped);
+          await _unloadFinished();
         }
       } else {
-        _handlingCompletion = false;
-        _setPlayingState(AudioState.stopped);
+        await _unloadFinished();
       }
     } finally {
       _advanceInProgress = false;
     }
+  }
+
+  /// Played to the end with nothing after it. Unload the finished episode so
+  /// a later play from the car or a headset resumes the right thing instead of
+  /// replaying it, and stop the saver so it doesn't keep its end position.
+  Future<void> _unloadFinished() async {
+    _handlingCompletion = false;
+    _stopLocalPositionSaver();
+    try {
+      await platform.invokeMethod('stop');
+    } catch (e) {
+      log.warning('Could not unload the finished episode: $e');
+    }
+    _setPlayingState(AudioState.stopped);
   }
 
   void _handleMediaButtonAction(Map<dynamic, dynamic> event) {
@@ -824,6 +866,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
   void sleep(Sleep sleep) {
     log.info('sleep: ${sleep.type}');
     _sleep = sleep;
+    if (sleep.type != SleepType.none) settingsService.lastSleepTimer = sleep.encode();
     _sleepState.add(sleep);
 
     // Cancel existing timer, and undo any fade it had started.
@@ -845,6 +888,36 @@ class NativeAudioPlayerService extends AudioPlayerService {
     } else if (sleep.type == SleepType.episode || sleep.type == SleepType.episodes) {
       // Episode-based sleep: the current episode counts as the first.
       _sleepEpisodesRemaining = sleep.type == SleepType.episode ? 1 : sleep.episodeCount;
+    }
+  }
+
+  /// With "keep sleep timer on", starts the last timer picked again when
+  /// playback starts (within its time window, and never in the car).
+  Future<void> _keepSleepTimer() async {
+    try {
+      if (_sleep.type != SleepType.none || !settingsService.keepSleepTimer) return;
+      final last = Sleep.decode(settingsService.lastSleepTimer);
+      if (last == null) return;
+      final window = SleepWindow.decode(settingsService.sleepTimerWindow);
+      if (window != null && !window.contains(DateTime.now())) return;
+      if (await _carConnected()) {
+        log.info('In the car - not starting the kept sleep timer');
+        return;
+      }
+      if (_sleep.type != SleepType.none) return;
+      log.info('Starting the kept sleep timer (${last.encode()})');
+      sleep(last);
+    } catch (e) {
+      log.warning('Could not start the kept sleep timer: $e');
+    }
+  }
+
+  Future<bool> _carConnected() async {
+    if (Platform.isIOS) return CarPlayService.connected;
+    try {
+      return await platform.invokeMethod<bool>('isCarConnected') ?? false;
+    } catch (e) {
+      return false;
     }
   }
 
@@ -1105,6 +1178,52 @@ class NativeAudioPlayerService extends AudioPlayerService {
         timer.cancel();
       }
     });
+  }
+
+  /// Tells native the app can act on car and media-button requests, which it
+  /// holds until then (Android starts the app headless for those).
+  void _signalAppReadyWhenReady() {
+    if (!Platform.isAndroid) return;
+    Timer.periodic(const Duration(seconds: 1), (timer) async {
+      if (!_carDataReady) return;
+      timer.cancel();
+      try {
+        await platform.invokeMethod('appReady');
+      } catch (e) {
+        log.fine('Could not signal app ready: $e');
+      }
+    });
+  }
+
+  /// Play pressed with nothing loaded (car connecting, a headset button, the
+  /// app just reopened): continue the last episode in progress, else the next
+  /// in the queue. True once one has started.
+  Future<bool> _resumePlaybackForCar() async {
+    final car = _carApi('resume');
+    final pinepodsAudioService = GlobalServices.pinepodsAudioService;
+    if (car == null || pinepodsAudioService == null) return false;
+    try {
+      PinepodsEpisode? episode;
+      final home = await car.api.getHomeOverview(car.userId);
+      if (home.inProgressEpisodes.isNotEmpty) {
+        final last = home.inProgressEpisodes.first;
+        episode = await car.api.getEpisodeMetadata(last.episodeId, car.userId, isYoutube: last.isYoutube);
+      }
+      if (episode == null) {
+        final queue = await car.api.getQueuedEpisodes(car.userId);
+        if (queue.isNotEmpty) episode = queue.first;
+      }
+      if (episode == null) {
+        log.info('Nothing to resume');
+        return false;
+      }
+      log.info('Resuming ${episode.episodeTitle}');
+      await pinepodsAudioService.playPinepodsEpisode(pinepodsEpisode: episode, resume: true);
+      return true;
+    } catch (e) {
+      log.warning('Could not resume playback: $e');
+      return false;
+    }
   }
 
   /// A failed fetch (often the phone switching networks as the car connects)
