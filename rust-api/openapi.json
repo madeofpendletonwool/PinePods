@@ -8672,6 +8672,7 @@
           "podcasts"
         ],
         "summary": "Get podcast downloads paged",
+        "description": "One page of the user's downloaded episodes and videos. Pass podcast_id 0 for every podcast. `search` is split on whitespace and every word must match the title or podcast name. `filter` is all, unplayed, in_progress or completed; `sort_by` is date, downloaded, duration or title.",
         "operationId": "get_podcast_downloads_paged",
         "parameters": [
           {
@@ -8754,6 +8755,7 @@
           {
             "name": "podcast_id",
             "in": "path",
+            "description": "Podcast to list, or 0 for all",
             "required": true,
             "schema": {
               "type": "integer",
@@ -10319,6 +10321,61 @@
           },
           "401": {
             "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/rewind": {
+      "get": {
+        "tags": [
+          "podcasts"
+        ],
+        "summary": "Get a Rewind",
+        "operationId": "get_rewind",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "description": "`YYYY` for a year, `YYYY-MM` for a month (the user's timezone).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The Rewind",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rewind"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed period"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Another user's Rewind"
           }
         },
         "security": [
@@ -20760,6 +20817,11 @@
           "episode_count": {
             "type": "integer",
             "format": "int64"
+          },
+          "total_size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes on disk for this podcast's matching downloads (0 when sizes weren't recorded)."
           }
         }
       },
@@ -22324,6 +22386,60 @@
         "properties": {
           "backup_filename": {
             "type": "string"
+          }
+        }
+      },
+      "Rewind": {
+        "type": "object",
+        "description": "A Rewind: a month's or a year's listening told as a story.",
+        "required": [
+          "period",
+          "report",
+          "previous_seconds",
+          "new_podcasts",
+          "new_podcast_count"
+        ],
+        "properties": {
+          "period": {
+            "type": "string",
+            "description": "`YYYY` or `YYYY-MM`."
+          },
+          "report": {
+            "$ref": "#/components/schemas/ListeningReport"
+          },
+          "previous_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Listening in the period before, for comparison."
+          },
+          "history_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the period starts before the listening log: listening before this day is counted\nfrom the history, which has totals and top lists but no days or times."
+          },
+          "first_play": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportEpisode",
+                "description": "The first thing played in the period; null when part of it comes from the history."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "new_podcasts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportPodcast"
+            },
+            "description": "Podcasts first played in the period, most listened first."
+          },
+          "new_podcast_count": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

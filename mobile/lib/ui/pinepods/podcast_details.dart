@@ -2689,11 +2689,13 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
             checked: _isAutoPlayNextEnabled,
             child: Text(L.of(context)!.auto_play_next),
           ),
-          CheckedPopupMenuItem<String>(
-            value: 'autoqueue',
-            checked: _isAutoQueueEnabled,
-            child: Text(L.of(context)!.auto_queue_new_episodes),
-          ),
+          // The refresh doesn't queue YouTube videos.
+          if (!_isYoutube)
+            CheckedPopupMenuItem<String>(
+              value: 'autoqueue',
+              checked: _isAutoQueueEnabled,
+              child: Text(L.of(context)!.auto_queue_new_episodes),
+            ),
           if (_isYoutube)
             PopupMenuItem<String>(
               value: 'youtube',
