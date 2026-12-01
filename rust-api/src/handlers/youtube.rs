@@ -248,43 +248,35 @@ pub async fn subscribe_to_youtube_channel(
     }
 
     let feed_cutoff = query.feed_cutoff.unwrap_or(30);
+    let (podcast_id, existed) = subscribe_channel(&state, query.user_id, &query.channel_id, feed_cutoff).await?;
+    Ok(Json(serde_json::json!({
+        "success": true,
+        "podcast_id": podcast_id,
+        "message": if existed { "Already subscribed to this channel" } else { "Successfully subscribed to YouTube channel" }
+    })))
+}
 
-    debug!("Starting subscription for channel {}", query.channel_id);
-
-    // Check if channel already exists
-    let existing_id = state.db_pool.check_existing_channel_subscription(
-        &query.channel_id,
-        query.user_id,
-    ).await?;
-
-    if let Some(podcast_id) = existing_id {
-        debug!("Channel {} already subscribed", query.channel_id);
-        return Ok(Json(serde_json::json!({
-            "success": true,
-            "podcast_id": podcast_id,
-            "message": "Already subscribed to this channel"
-        })));
+/// Subscribe a user to a channel by its ID (`UC…`) and import its videos in the background.
+/// Returns the podcast ID and whether the user already had it.
+pub async fn subscribe_channel(
+    state: &AppState,
+    user_id: i32,
+    channel_id: &str,
+    feed_cutoff: i32,
+) -> Result<(i32, bool), AppError> {
+    if let Some(podcast_id) = state.db_pool.check_existing_channel_subscription(channel_id, user_id).await? {
+        return Ok((podcast_id, true));
     }
+    let channel_info = get_youtube_channel_info(channel_id).await?;
+    let podcast_id = state.db_pool.add_youtube_channel(&channel_info, user_id, feed_cutoff).await?;
 
-    debug!("Getting channel info");
-    let channel_info = get_youtube_channel_info(&query.channel_id).await?;
-
-    debug!("Adding channel to database");
-    let podcast_id = state.db_pool.add_youtube_channel(
-        &channel_info,
-        query.user_id,
-        feed_cutoff,
-    ).await?;
-
-    // Spawn background task to process YouTube videos
     let state_clone = state.clone();
-    let channel_id_clone = query.channel_id.clone();
+    let channel_id = channel_id.to_string();
     let channel_name = channel_info.get("name").cloned().unwrap_or_default();
     let artwork = channel_info.get("thumbnail_url").cloned().filter(|u| !u.is_empty());
-    let user_id = query.user_id;
     tokio::spawn(async move {
-        if let Err(e) = crate::handlers::refresh::import_added_channel(&state_clone, podcast_id, &channel_id_clone, feed_cutoff).await {
-            warn!("Error processing YouTube channel {}: {}", channel_id_clone, e);
+        if let Err(e) = crate::handlers::refresh::import_added_channel(&state_clone, podcast_id, &channel_id, feed_cutoff).await {
+            warn!("Error processing YouTube channel {}: {}", channel_id, e);
             // The subscription went through, so say why it has no videos yet.
             let _ = state_clone
                 .task_manager
@@ -302,12 +294,84 @@ pub async fn subscribe_to_youtube_channel(
                 .await;
         }
     });
+    Ok((podcast_id, false))
+}
 
-    Ok(Json(serde_json::json!({
-        "success": true,
-        "podcast_id": podcast_id,
-        "message": "Successfully subscribed to YouTube channel"
-    })))
+/// What a pasted YouTube channel reference points at.
+#[derive(Debug, PartialEq)]
+pub enum ChannelRef {
+    /// A channel ID (`UC…`), usable as is.
+    Id(String),
+    /// A handle, custom or legacy user URL that yt-dlp has to resolve; always a canonical
+    /// youtube.com URL built from validated parts, never the user's text.
+    Url(String),
+}
+
+/// Recognise a YouTube channel: a channel ID, `@handle`, or a youtube.com `/channel/`, `/@`,
+/// `/c/` or `/user/` URL. Anything else (video links, other sites) is `None`.
+pub fn parse_channel_ref(input: &str) -> Option<ChannelRef> {
+    let input = input.trim();
+    let safe = |s: &str| !s.is_empty() && s.len() <= 100 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    let is_id = |s: &str| s.len() == 24 && s.starts_with("UC") && safe(s);
+    if is_id(input) {
+        return Some(ChannelRef::Id(input.to_string()));
+    }
+    if let Some(handle) = input.strip_prefix('@') {
+        return safe(handle).then(|| ChannelRef::Url(format!("https://www.youtube.com/@{handle}")));
+    }
+    let rest = input
+        .strip_prefix("https://")
+        .or_else(|| input.strip_prefix("http://"))
+        .unwrap_or(input);
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = host.to_ascii_lowercase();
+    if !matches!(host.as_str(), "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com") {
+        return None;
+    }
+    let path = path.split(['?', '#']).next().unwrap_or("");
+    let mut parts = path.split('/').filter(|p| !p.is_empty());
+    let first = parts.next()?;
+    if let Some(handle) = first.strip_prefix('@') {
+        return safe(handle).then(|| ChannelRef::Url(format!("https://www.youtube.com/@{handle}")));
+    }
+    let second = parts.next()?;
+    match first {
+        "channel" if is_id(second) => Some(ChannelRef::Id(second.to_string())),
+        "c" | "user" if safe(second) => Some(ChannelRef::Url(format!("https://www.youtube.com/{first}/{second}"))),
+        _ => None,
+    }
+}
+
+/// The channel ID behind a channel reference, asking yt-dlp for handles and custom URLs.
+pub async fn resolve_channel_id(channel: ChannelRef) -> Result<String, AppError> {
+    let url = match channel {
+        ChannelRef::Id(id) => return Ok(id),
+        ChannelRef::Url(url) => url,
+    };
+    let output = run_ytdlp(&[
+        "--quiet",
+        "--no-warnings",
+        "--flat-playlist",
+        "--playlist-items", "0",
+        "--dump-single-json",
+        &url,
+    ])
+    .await?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.contains("does not exist") || stderr.contains("404") {
+            return Err(AppError::not_found("YouTube channel not found"));
+        }
+        return Err(ytdlp_failure("Couldn't read the YouTube channel", &stderr));
+    }
+    let channel: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| AppError::external_error(&format!("Unreadable yt-dlp channel data: {}", e)))?;
+    channel
+        .get("channel_id")
+        .and_then(|v| v.as_str())
+        .filter(|id| id.starts_with("UC"))
+        .map(str::to_string)
+        .ok_or_else(|| AppError::not_found("YouTube channel not found"))
 }
 
 // Run the local yt-dlp binary (#793).
@@ -1079,5 +1143,43 @@ mod tests {
         assert_eq!(videos[0].title.as_deref(), Some("One"));
         assert_eq!(videos[0].published.unwrap().to_rfc3339(), "2026-10-20T10:00:00+00:00");
         assert!(parse_channel_feed("<html>nope</html>").is_err());
+    }
+}
+
+#[cfg(test)]
+mod channel_ref_tests {
+    use super::{parse_channel_ref, ChannelRef};
+
+    const ID: &str = "UCXuqSBlHAE6Xw-yeJA0Tunw";
+
+    #[test]
+    fn recognises_channel_references() {
+        let id = || Some(ChannelRef::Id(ID.to_string()));
+        assert_eq!(parse_channel_ref(ID), id());
+        assert_eq!(parse_channel_ref(&format!("https://www.youtube.com/channel/{ID}")), id());
+        assert_eq!(parse_channel_ref(&format!("youtube.com/channel/{ID}/videos?x=1")), id());
+        let handle = || Some(ChannelRef::Url("https://www.youtube.com/@LinusTechTips".into()));
+        assert_eq!(parse_channel_ref("@LinusTechTips"), handle());
+        assert_eq!(parse_channel_ref("https://www.youtube.com/@LinusTechTips/videos"), handle());
+        assert_eq!(parse_channel_ref("https://m.youtube.com/@LinusTechTips?si=abc"), handle());
+        assert_eq!(
+            parse_channel_ref("https://youtube.com/c/Some.Name"),
+            Some(ChannelRef::Url("https://www.youtube.com/c/Some.Name".into()))
+        );
+    }
+
+    #[test]
+    fn ignores_everything_else() {
+        for input in [
+            "https://feeds.example.com/podcast.xml",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://www.youtube.com/channel/not-an-id",
+            "https://evil.example/@handle",
+            "https://www.youtube.com.evil.example/@handle",
+            "@--exec=rm",
+            "@bad handle",
+        ] {
+            assert_eq!(parse_channel_ref(input), None, "{input}");
+        }
     }
 }

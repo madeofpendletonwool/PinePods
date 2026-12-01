@@ -3,7 +3,8 @@
 //!
 //! The stub is installed once per test process (`YTDLP_PATH`). For each `watch?v=<id>` argument
 //! it prints `videos/<id>.json`, for a `/channel/<id>` argument `channels/<id>.jsonl` (or the
-//! channel page `channels/<id>.json` under `--dump-single-json`), and fails like yt-dlp for
+//! channel page `channels/<id>.json` under `--dump-single-json`), for a `/@<handle>` argument
+//! `handles/<handle>.json`, and fails like yt-dlp for
 //! anything it has no file for. Tests isolate themselves by id (channel and video
 //! ids embed the test's tag).
 
@@ -26,6 +27,9 @@ for a in "$@"; do
     *watch\?v=*)
       id="${a##*v=}"
       if [ -f "$dir/videos/$id.json" ]; then cat "$dir/videos/$id.json"; echo; else echo "ERROR: [youtube] $id: Video unavailable" >&2; status=1; fi ;;
+    */@*)
+      h="${a##*/@}"; h="${h%%/*}"
+      if [ -f "$dir/handles/$h.json" ]; then cat "$dir/handles/$h.json"; else echo "ERROR: [youtube:tab] @$h: This channel does not exist." >&2; status=1; fi ;;
     */channel/*)
       ch="${a#*/channel/}"; ch="${ch%%/*}"
       if [ $single = 1 ]; then file="$dir/channels/$ch.json"; else file="$dir/channels/$ch.jsonl"; fi
@@ -40,6 +44,7 @@ pub fn install_stub(dir: &Path) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir.join("videos")).unwrap();
     std::fs::create_dir_all(dir.join("channels")).unwrap();
+    std::fs::create_dir_all(dir.join("handles")).unwrap();
     let bin = dir.join("yt-dlp");
     std::fs::write(&bin, STUB).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -178,6 +183,12 @@ impl TestApp {
             "entries": [],
         });
         std::fs::write(dir.join("channels").join(format!("{}.json", channel.id)), page.to_string()).unwrap();
+    }
+
+    /// Let yt-dlp resolve `@handle` to this channel.
+    pub fn publish_handle(&self, channel: &Channel, handle: &str) {
+        let page = json!({ "id": channel.id, "channel_id": channel.id, "channel": channel.name });
+        std::fs::write(self.ytdlp_dir().join("handles").join(format!("{handle}.json")), page.to_string()).unwrap();
     }
 
     /// Make yt-dlp unable to read this video (members-only, removed, ...).

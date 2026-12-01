@@ -1506,6 +1506,8 @@ pub struct PodcastDownloadSummary {
     pub podcastname: String,
     pub artworkurl: Option<String>,
     pub episode_count: i64,
+    #[serde(default)]
+    pub total_size: i64,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Clone)]
@@ -1551,6 +1553,8 @@ pub async fn call_get_podcast_download_summary(
         .map_err(|_| anyhow::Error::msg("Failed to deserialize podcast download summary"))
 }
 
+/// One page of downloads; `podcast_id` 0 lists every podcast.
+#[allow(clippy::too_many_arguments)]
 pub async fn call_get_podcast_downloads_paged(
     server_name: &str,
     api_key: &Option<String>,
@@ -1560,9 +1564,11 @@ pub async fn call_get_podcast_downloads_paged(
     offset: i64,
     search: &str,
     filter: &str,
+    sort_by: &str,
+    sort_order: &str,
 ) -> Result<DownloadsPage, anyhow::Error> {
     let url = format!(
-        "{}/api/data/podcast_downloads_paged/{}/{}?limit={}&offset={}&search={}&filter={}",
+        "{}/api/data/podcast_downloads_paged/{}/{}?limit={}&offset={}&search={}&filter={}&sort_by={}&sort_order={}",
         server_name,
         user_id,
         podcast_id,
@@ -1570,15 +1576,12 @@ pub async fn call_get_podcast_downloads_paged(
         offset,
         urlencoding::encode(search),
         filter,
+        sort_by,
+        sort_order,
     );
     let api_key_ref = api_key
         .as_deref()
         .ok_or_else(|| anyhow::Error::msg("API key is missing"))?;
-    const TTL: f64 = 120_000.0;
-    if let Some(cached) = cache::get(&url, TTL) {
-        return serde_json::from_str::<DownloadsPage>(&cached)
-            .map_err(|_| anyhow::Error::msg("Failed to deserialize podcast downloads page"));
-    }
     let response = Request::get(&url)
         .header("Api-Key", api_key_ref)
         .send()
@@ -1590,7 +1593,6 @@ pub async fn call_get_podcast_downloads_paged(
         )));
     }
     let text = response.text().await?;
-    cache::set(url, text.clone());
     serde_json::from_str::<DownloadsPage>(&text)
         .map_err(|_| anyhow::Error::msg("Failed to deserialize podcast downloads page"))
 }

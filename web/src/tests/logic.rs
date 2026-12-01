@@ -354,7 +354,7 @@ mod progress {
     fn the_request_carries_both_clock_readings_as_whole_milliseconds() {
         let body: serde_json::Value = serde_json::from_str(&request_body(&[update(1, 12.5, T0 - 4000.0, 3.0)], T0 + 0.7)).unwrap();
         assert_eq!(body["sent_at"], 1_700_000_000_000i64);
-        assert_eq!(body["client"], crate::components::progress::CLIENT);
+        assert_eq!(body["client"], crate::desktop::client_name());
         assert_eq!(body["updates"][0]["at"], 1_699_999_996_000i64);
         assert_eq!(body["updates"][0]["position"], 12.5);
         assert_eq!(body["updates"][0]["listened"], 3.0);
@@ -370,5 +370,30 @@ mod progress {
         assert_eq!(resume_from(640.0, 0.0), 640.0, "length unknown");
         assert_eq!(resume_from(-3.0, 1800.0), 0.0);
         assert_eq!(resume_from(f64::NAN, 1800.0), 0.0);
+    }
+}
+
+mod desktop_feed_downloads {
+    use crate::desktop::feed_download_url;
+    use wasm_bindgen_test::*;
+
+    #[wasm_bindgen_test]
+    fn a_feed_episode_downloads_through_the_server_with_the_chosen_version() {
+        assert_eq!(
+            feed_download_url("https://pods.example", 42, "key", None),
+            "https://pods.example/api/episodes/42/download?api_key=key"
+        );
+        assert_eq!(
+            feed_download_url("https://pods.example", 42, "key", Some("alt-2")),
+            "https://pods.example/api/episodes/42/download?api_key=key&media_option_id=alt-2"
+        );
+        assert_eq!(
+            feed_download_url("https://pods.example", 42, "key", Some("a b&c")),
+            "https://pods.example/api/episodes/42/download?api_key=key&media_option_id=a%20b%26c"
+        );
+        assert_eq!(
+            feed_download_url("https://pods.example", 42, "key", Some("")),
+            "https://pods.example/api/episodes/42/download?api_key=key"
+        );
     }
 }

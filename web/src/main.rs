@@ -1,4 +1,5 @@
 mod components;
+mod desktop;
 mod pages;
 mod requests;
 
@@ -36,21 +37,14 @@ use crate::pages::youtube_layout::YouTubeLayout;
 use yew_router::history::BrowserHistory;
 use yew_router::history::History;
 
-#[cfg(feature = "server_build")]
+use pages::local_downloads::LocalDownloads;
 use pages::login::{ChangeServer, LogOut, Login};
-
-#[cfg(not(feature = "server_build"))]
-use {
-    pages::downloads_tauri::Downloads as LocalDownloads,
-    pages::login_tauri::{ChangeServer, LogOut, Login},
-};
 
 // Yew Imports
 use crate::components::context::AppState;
 use crate::components::i18n::use_translation;
 use crate::components::i18n::TranslationProvider;
 use requests::setting_reqs::call_get_server_default_language;
-use std::collections::HashMap;
 use wasm_bindgen_futures::spawn_local;
 use web_sys;
 use yew::prelude::*;
@@ -88,63 +82,14 @@ fn switch(route: Route) -> Html {
         Route::DiscoverHosts => html! { <Discover /> },
         Route::UserStats => html! { <UserStats /> },
         Route::YoutubeLayout => html! { <YouTubeLayout /> },
-        #[cfg(not(feature = "server_build"))]
         Route::LocalDownloads => html! { <LocalDownloads /> },
-        #[cfg(feature = "server_build")]
-        Route::LocalDownloads => {
-            html! { <div>{"Local downloads not available on the web version"}</div> } // i18n-ignore
-        }
     }
 }
 
 #[function_component(LanguageHandler)]
 fn language_handler() -> Html {
-    // Set up translations with all available language files
-    let translations = HashMap::from([
-        ("en", include_str!("translations/en.json")), // Keep English first for fallback
-        ("ar", include_str!("translations/ar.json")),
-        ("be", include_str!("translations/be.json")),
-        ("bg", include_str!("translations/bg.json")),
-        ("bn", include_str!("translations/bn.json")),
-        ("ca", include_str!("translations/ca.json")),
-        ("cs", include_str!("translations/cs.json")),
-        ("da", include_str!("translations/da.json")),
-        ("de", include_str!("translations/de.json")),
-        ("es", include_str!("translations/es.json")),
-        ("et", include_str!("translations/et.json")),
-        ("eu", include_str!("translations/eu.json")),
-        ("fa", include_str!("translations/fa.json")),
-        ("fi", include_str!("translations/fi.json")),
-        ("fr", include_str!("translations/fr.json")),
-        ("gu", include_str!("translations/gu.json")),
-        ("he", include_str!("translations/he.json")),
-        ("hi", include_str!("translations/hi.json")),
-        ("hr", include_str!("translations/hr.json")),
-        ("hu", include_str!("translations/hu.json")),
-        ("it", include_str!("translations/it.json")),
-        ("ja", include_str!("translations/ja.json")),
-        ("ko", include_str!("translations/ko.json")),
-        ("lt", include_str!("translations/lt.json")),
-        ("nb", include_str!("translations/nb.json")),
-        ("nl", include_str!("translations/nl.json")),
-        ("pl", include_str!("translations/pl.json")),
-        ("pt", include_str!("translations/pt.json")),
-        ("pt-BR", include_str!("translations/pt-BR.json")),
-        ("ro", include_str!("translations/ro.json")),
-        ("ru", include_str!("translations/ru.json")),
-        ("sk", include_str!("translations/sk.json")),
-        ("sl", include_str!("translations/sl.json")),
-        ("sv", include_str!("translations/sv.json")),
-        ("tr", include_str!("translations/tr.json")),
-        ("uk", include_str!("translations/uk.json")),
-        ("vi", include_str!("translations/vi.json")),
-        ("zh-Hans", include_str!("translations/zh-Hans.json")),
-        ("zh-Hant", include_str!("translations/zh-Hant.json")),
-        ("test", include_str!("translations/test.json")),
-    ]);
-
     html! {
-        <TranslationProvider translations={translations} default_language="en">
+        <TranslationProvider>
             <LanguageManager />
         </TranslationProvider>
     }
@@ -168,14 +113,10 @@ fn language_manager() -> Html {
             let (auth_details, user_details) = (**auth_sel).clone();
 
             spawn_local(async move {
-                let server_name = web_sys::window()
-                    .and_then(|w| w.location().origin().ok())
-                    .unwrap_or_else(|| "".to_string());
-
                 if let (Some(auth_details), Some(user_details)) = (auth_details, user_details) {
                     if let Some(api_key) = &auth_details.api_key {
                         match crate::requests::setting_reqs::call_get_user_language(
-                            server_name,
+                            auth_details.server_name.clone(),
                             api_key.clone(),
                             user_details.UserID,
                         )
@@ -197,7 +138,12 @@ fn language_manager() -> Html {
                             }
                         }
                     }
-                } else {
+                } else if !crate::desktop::is_desktop() {
+                    // Signed out in a browser, the page is served by the server itself. The
+                    // desktop app has no server yet and keeps the language it last used.
+                    let server_name = web_sys::window()
+                        .and_then(|w| w.location().origin().ok())
+                        .unwrap_or_default();
                     if !server_name.is_empty() {
                         match call_get_server_default_language(server_name).await {
                             Ok(server_lang) => {
@@ -216,35 +162,13 @@ fn language_manager() -> Html {
         });
     }
 
-    // Desktop only: load the set of episodes downloaded to THIS device once on startup,
-    // so local-first playback works from any list (home, feed, search, playlists) and not
-    // just the pages that already fetch local downloads (Downloads/Saved/Feed/Queue).
-    #[cfg(not(feature = "server_build"))]
-    {
-        use_effect_with((), move |_| {
-            spawn_local(async move {
-                if let Ok(mut local_episodes) =
-                    crate::pages::downloads_tauri::fetch_local_episodes().await
-                {
-                    Dispatch::<crate::components::context::EpisodeStatusState>::global()
-                        .reduce_mut(move |s| {
-                            s.downloaded_episodes.clear_local();
-                            for ep in local_episodes.drain(..) {
-                                s.downloaded_episodes.push_local(ep);
-                            }
-                        });
-                }
-            });
-            || ()
-        });
-    }
-
     html! {
         <BrowserRouter>
             <NavigationHandler>
                 <Switch<Route> render={switch} />
             </NavigationHandler>
             <RestoreOverlay />
+            <DesktopBridge />
             <CollectionPickerModal />
             <crate::components::music_assistant::PlaybackFocusTracker />
             <LabelPickerModal />
@@ -260,10 +184,37 @@ fn main_component() -> Html {
 }
 
 fn main() {
+    // A panic stops the whole app (buttons stop responding); keep a record of it.
+    // Through Yew, which otherwise installs its own hook when it first renders.
+    yew::set_custom_panic_hook(Box::new(|info| {
+        let message = format!("panic: {info}");
+        web_sys::console::error_1(&message.clone().into());
+        desktop::log_now(&message);
+    }));
     wasm_bindgen_futures::spawn_local(async {
-        crate::components::context::AppState::load_tauri_credentials().await;
+        futures::join!(
+            crate::components::context::AppState::load_tauri_credentials(),
+            crate::components::i18n::preload(),
+        );
         yew::Renderer::<Main>::new().render();
         // Follows the player for the whole visit and sends progress saved by an earlier one.
         crate::components::progress::start();
     });
+}
+
+/// Desktop app only: connect to the native side once the translations are available.
+#[function_component(DesktopBridge)]
+fn desktop_bridge() -> Html {
+    let (i18n, _) = use_translation();
+    let messages = desktop::DownloadMessages {
+        complete: i18n.t("desktop.download_complete").to_string(),
+        failed: i18n.t("desktop.download_failed").to_string(),
+    };
+    use_effect_with((), move |_| {
+        if desktop::is_desktop() {
+            spawn_local(desktop::init(messages));
+        }
+        || ()
+    });
+    html! {}
 }

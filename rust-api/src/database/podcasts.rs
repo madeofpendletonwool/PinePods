@@ -111,9 +111,8 @@ pub(crate) fn clean_categories(
         .collect()
 }
 
-// A new subscription starts with auto-queue on when its user asked for that by default (#648).
-// Runs in the subscription's transaction: when the podcast row is inserted, or when a row kept
-// for episodes played without subscribing becomes a subscription. Never for an unsubscribed row.
+// A new subscription starts with auto-queue on when its user asked for that by default. Runs in
+// the subscription's transaction: a new subscribed row, or a kept-for-episodes row being subscribed.
 dialect_fn!([apply_auto_queue_default_pg, apply_auto_queue_default_lite]
     async fn(conn: &mut q::Conn, podcast_id: i32, user_id: i32) -> AppResult<()> {
     q::query(

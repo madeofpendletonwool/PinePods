@@ -72,6 +72,9 @@ pub struct PodcastDownloadSummary {
     pub podcastname: String,
     pub artworkurl: Option<String>,
     pub episode_count: i64,
+    /// Bytes on disk for this podcast's matching downloads (0 when sizes weren't recorded).
+    #[serde(default)]
+    pub total_size: i64,
 }
 
 #[derive(Serialize, Deserialize, Debug, utoipa::ToSchema)]
@@ -142,9 +145,9 @@ pub struct FeedQueryParams {
 pub struct ListQueryParams {
     pub limit: Option<i64>,
     pub offset: Option<i64>,
-    pub sort_by: Option<String>,    // "date" | "duration" | "title"
+    pub sort_by: Option<String>,    // "date" | "duration" | "title" (downloads also: "downloaded")
     pub sort_order: Option<String>, // "asc" | "desc"
-    pub filter: Option<String>,     // "all" | "completed" | "in_progress"
+    pub filter: Option<String>,     // "all" | "completed" | "in_progress" (downloads also: "unplayed")
     pub search: Option<String>,     // free-text term, matched against title and podcast name
 }
 
@@ -1306,13 +1309,14 @@ pub async fn get_podcast_download_summary(
     Ok(Json(PodcastDownloadSummaryResponse { podcasts }))
 }
 
-// Get paginated downloaded episodes for a specific podcast
+// Get paginated downloaded episodes for one podcast, or every podcast when podcast_id is 0
 #[utoipa::path(
     get,
     path = "/podcast_downloads_paged/{user_id}/{podcast_id}",
     tag = "podcasts",
     summary = "Get podcast downloads paged",
-    params(ListQueryParams, ("user_id" = i32, Path), ("podcast_id" = i32, Path)),
+    description = "One page of the user's downloaded episodes and videos. Pass podcast_id 0 for every podcast. `search` is split on whitespace and every word must match the title or podcast name. `filter` is all, unplayed, in_progress or completed; `sort_by` is date, downloaded, duration or title.",
+    params(ListQueryParams, ("user_id" = i32, Path), ("podcast_id" = i32, Path, description = "Podcast to list, or 0 for all")),
     security(("api_key" = [])),
     responses(
         (status = 200, description = "Success", body = DownloadedEpisodesPage),
@@ -1337,7 +1341,12 @@ pub async fn get_podcast_downloads_paged(
     let offset = params.offset.unwrap_or(0).max(0);
     let search = params.search.as_deref().unwrap_or("");
     let filter = params.filter.as_deref().unwrap_or("all");
-    let (episodes, total) = state.db_pool.get_podcast_downloads_paged(user_id, podcast_id, limit, offset, search, filter).await?;
+    let sort_by = params.sort_by.as_deref().unwrap_or("date");
+    let sort_order = params.sort_order.as_deref().unwrap_or("desc");
+    let (episodes, total) = state
+        .db_pool
+        .get_podcast_downloads_paged(user_id, podcast_id, limit, offset, search, filter, sort_by, sort_order)
+        .await?;
     Ok(Json(DownloadedEpisodesPage { episodes, total }))
 }
 
@@ -1595,12 +1604,12 @@ pub struct PodcastEpisodesQuery {
     pub podcast_id: i32,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
-    pub sort_by: Option<String>,    // "date" | "duration" | "title"
+    pub sort_by: Option<String>,    // "date" | "duration" | "title" (downloads also: "downloaded")
     pub sort_order: Option<String>, // "asc" | "desc"
     /// Words (or "quoted phrases") that must each appear in the title or the description's text.
     /// Episodes with them in the title come first.
     pub search: Option<String>,
-    pub filter: Option<String>,     // "all" | "completed" | "in_progress"
+    pub filter: Option<String>,     // "all" | "completed" | "in_progress" (downloads also: "unplayed")
 }
 
 // Get episodes for a specific podcast - matches Python podcast_episodes endpoint
@@ -2750,6 +2759,49 @@ pub async fn get_listening_report(
         _ => return Err(AppError::bad_request("Give both start and end, or neither")),
     };
     Ok(Json(state.db_pool.listening_report(query.user_id, range).await?))
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct RewindQuery {
+    pub user_id: i32,
+    /// `YYYY` for a year, `YYYY-MM` for a month (the user's timezone).
+    pub period: String,
+}
+
+/// A month's or a year's listening for the Rewind story: the period's listening report, the
+/// period before's total, the first play and the podcasts first played in it.
+#[utoipa::path(
+    get,
+    path = "/rewind",
+    tag = "podcasts",
+    summary = "Get a Rewind",
+    params(RewindQuery),
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "The Rewind", body = crate::database::Rewind),
+        (status = 400, description = "A malformed period"),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Another user's Rewind"),
+    ),
+)]
+pub async fn get_rewind(
+    Query(query): Query<RewindQuery>,
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<crate::database::Rewind>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    if !state.db_pool.verify_api_key(&api_key).await? {
+        return Err(AppError::unauthorized("Your API key is either invalid or does not have correct permission"));
+    }
+    let is_web_key = state.db_pool.is_web_key(&api_key).await?;
+    let key_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    if key_id != query.user_id && !is_web_key {
+        return Err(AppError::forbidden("You can only get stats for your own account."));
+    }
+    match state.db_pool.rewind(query.user_id, &query.period).await? {
+        Some(rewind) => Ok(Json(rewind)),
+        None => Err(AppError::bad_request("The period is YYYY or YYYY-MM")),
+    }
 }
 
 // Get PinePods version - matches Python get_pinepods_version endpoint exactly

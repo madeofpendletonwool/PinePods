@@ -6,6 +6,7 @@
 use pinepods_api::handlers::refresh::{run_refresh_process, RefreshMessage};
 
 use crate::harness::*;
+use crate::harness::youtube::Channel;
 
 async fn failures(app: &TestApp, pod: i32) -> Option<i64> {
     int(app, &format!(r#"SELECT COALESCE(ConsecutiveFailures, 0) FROM "Podcasts" WHERE PodcastID = {pod}"#)).await
@@ -358,3 +359,44 @@ async fn a_members_only_newest_video_does_not_block_subscribing() {
     assert_eq!(text(&app, &column("ArtworkURL")).await, Some(format!("https://yt3.example/{}/avatar", channel.id)));
     assert_eq!(app.video_ids(pod).await, vec![channel.video_id(1)]);
 }
+
+/// A channel whose id has the real 24-character shape.
+fn real_shaped(app: &TestApp, name: &str) -> Channel {
+    let mut channel = app.youtube_channel(name).video(1, 1);
+    channel.id = format!("{:x<24}", channel.id).chars().take(24).collect();
+    channel
+}
+
+async fn add_custom(app: &TestApp, user: &TestUser, url: &str) -> Value {
+    app.post("/api/data/add_custom_podcast")
+        .key(user)
+        .json(&json!({ "feed_url": url, "user_id": user.id }))
+        .send()
+        .await
+        .ok_json()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_url_in_custom_feed_subscribes_to_the_channel() {
+    let app = TestApp::new().await;
+    let user = app.user("watcher").await;
+
+    let by_id = real_shaped(&app, "ById");
+    app.publish_channel(&by_id);
+    let body = add_custom(&app, &user, &format!("https://www.youtube.com/channel/{}/videos", by_id.id)).await;
+    assert_eq!(body["data"]["podcastname"], by_id.name, "{body}");
+
+    let handle = format!("h{}", app.tag);
+    let by_handle = real_shaped(&app, "ByHandle");
+    app.publish_channel(&by_handle);
+    app.publish_handle(&by_handle, &handle);
+    let body = add_custom(&app, &user, &format!("https://youtube.com/@{handle}?si=share")).await;
+    assert_eq!(body["data"]["podcastname"], by_handle.name, "{body}");
+    let pod = body["data"]["podcastid"].as_i64().unwrap() as i32;
+    eventually("the channel's video imported", || async { (app.video_ids(pod).await.len() == 1).then_some(()) }).await;
+
+    // Adding it again is the same subscription.
+    let again = add_custom(&app, &user, &format!("@{handle}")).await;
+    assert_eq!(again["data"]["podcastid"], pod, "{again}");
+}
+

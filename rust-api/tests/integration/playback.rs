@@ -287,3 +287,18 @@ async fn auto_play_next_skips_finished_episodes() {
         .ok_json();
     assert_eq!(next["episodeid"], ids[2], "{next}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn history_lists_an_episode_once_when_others_follow_the_same_show() {
+    let app = TestApp::new().await;
+    let (user, _pod, ep) = setup(&app).await;
+    let url = app.feed("play.xml", &Feed::with_episodes("Play Show", 2));
+    for name in ["other", "another"] {
+        let other = app.user(name).await;
+        app.subscribe(&other, &url, 2).await;
+    }
+    record(&app, &user, ep, 120.0).await;
+
+    let rows: Vec<Value> = history(&app, &user).await.into_iter().filter(|h| h["episodeid"] == ep).collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+}
