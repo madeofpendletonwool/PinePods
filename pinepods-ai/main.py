@@ -35,6 +35,7 @@ import threading
 import time
 from contextlib import contextmanager
 from typing import Optional
+from urllib.parse import urlsplit
 
 import requests
 from fastapi import FastAPI, HTTPException, Header
@@ -401,9 +402,17 @@ def _llm_chat(spec: LlmSpec, system: str, user: str) -> str:
         payload = {
             "model": spec.model or "",
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "temperature": 0.1,
-            "max_tokens": LLM_MAX_TOKENS,
         }
+        endpoint = urlsplit(url)
+        if (
+            endpoint.scheme == "https"
+            and endpoint.netloc.lower() in ("api.openai.com", "api.openai.com:443")
+            and endpoint.path == "/v1/chat/completions"
+        ):
+            # OpenAI reasoning models can reject max_tokens and non-default temperature.
+            payload["max_completion_tokens"] = LLM_MAX_TOKENS
+        else:
+            payload.update(temperature=0.1, max_tokens=LLM_MAX_TOKENS)
         data = _post_with_retry(url, headers, payload)
         return data["choices"][0]["message"]["content"]
 
