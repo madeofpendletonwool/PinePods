@@ -3835,7 +3835,7 @@ pub async fn adjust_skip_times(
     get,
     path = "/ai_status",
     tag = "settings",
-    summary = "Whether the optional AI sidecar is available",
+    summary = "Which AI features (sidecar, transcription backend) are available",
     security(("api_key" = [])),
     responses(
         (status = 200, description = "Success", body = serde_json::Value),
@@ -3848,29 +3848,32 @@ pub async fn ai_status(
 ) -> Result<Json<serde_json::Value>, AppError> {
     let api_key = extract_api_key(&headers)?;
     require_valid_api_key(&state, &api_key).await?;
-    let available = state.ai_available.is_available();
-    // Per-capability readiness: transcription needs a whisper model (always defaulted); ad removal
-    // needs a configured LLM backend (a local model, or a remote URL).
-    let (transcription_ready, ad_removal_ready) = if available {
-        match crate::services::ai_settings::get_ai_settings(&state.db_pool).await {
-            Ok(s) => {
-                let tr = !s.transcription_model.is_empty();
-                let ad = match s.llm_backend.as_str() {
-                    "remote" | "anthropic" => s.llm_url.as_deref().map(|u| !u.is_empty()).unwrap_or(false),
-                    _ => s.llm_model.as_deref().map(|m| !m.is_empty()).unwrap_or(false),
-                };
-                (tr, ad)
+    let sidecar = state.ai_available.is_available();
+    let route = crate::services::ai_settings::asr_route(&state.db_pool).await;
+    let remote_asr = route == crate::services::ai_settings::AsrRoute::Remote;
+    let settings = crate::services::ai_settings::get_ai_settings(&state.db_pool).await.ok();
+    // Transcription needs either the OpenAI-compatible backend or the sidecar with a whisper model; ad
+    // removal needs the sidecar and a configured LLM backend (a local model, or a remote URL).
+    let transcription_ready = state.ai_available.is_enabled()
+        && match route {
+            crate::services::ai_settings::AsrRoute::Remote => true,
+            crate::services::ai_settings::AsrRoute::Sidecar => {
+                sidecar && settings.as_ref().map_or(true, |s| !s.transcription_model.is_empty())
             }
-            Err(_) => (available, false),
-        }
-    } else {
-        (false, false)
-    };
+            crate::services::ai_settings::AsrRoute::Unconfigured => false,
+        };
+    let ad_removal_ready = sidecar
+        && settings.as_ref().is_some_and(|s| match s.llm_backend.as_str() {
+            "remote" | "anthropic" => s.llm_url.as_deref().is_some_and(|u| !u.is_empty()),
+            _ => s.llm_model.as_deref().is_some_and(|m| !m.is_empty()),
+        });
     let downloads_enabled = state.db_pool.download_status().await.unwrap_or(false);
     Ok(Json(serde_json::json!({
-        "available": available,
+        "available": sidecar || transcription_ready,
+        "sidecar_available": sidecar,
         "enabled": state.ai_available.is_enabled(),
         "connected": state.ai_available.is_connected(),
+        "remote_transcription": remote_asr,
         "transcription_ready": transcription_ready,
         "ad_removal_ready": ad_removal_ready,
         "downloads_enabled": downloads_enabled,
@@ -3879,7 +3882,7 @@ pub async fn ai_status(
 
 // ---- Transcription endpoints (#726) ----
 
-// Manually (re-)transcribe an episode via the AI sidecar
+// Manually (re-)transcribe an episode via the configured transcription backend
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct TranscribeEpisodeRequest {
     pub episode_id: i32,
@@ -3892,7 +3895,7 @@ pub struct TranscribeEpisodeRequest {
     post,
     path = "/transcribe_episode",
     tag = "settings",
-    summary = "Transcribe an episode (AI sidecar)",
+    summary = "Transcribe an episode (AI sidecar or OpenAI-compatible server)",
     request_body = TranscribeEpisodeRequest,
     security(("api_key" = [])),
     responses(
@@ -3915,8 +3918,8 @@ pub async fn transcribe_episode(
         return Err(AppError::forbidden("You can only process your own episodes."));
     }
     crate::handlers::require_episode_owner(&state, request.user_id, request.episode_id, false).await?;
-    if !state.ai_available.is_available() {
-        return Err(AppError::service_unavailable("AI service is not available."));
+    if !crate::services::ai_client::transcription_available(&state.ai_available, &state.db_pool).await {
+        return Err(AppError::service_unavailable("Transcription is not available."));
     }
 
     let task_id = state
@@ -3942,7 +3945,7 @@ pub struct BulkTranscribeEpisodesRequest {
     post,
     path = "/bulk_transcribe_episodes",
     tag = "settings",
-    summary = "Queue transcriptions for several episodes (AI sidecar)",
+    summary = "Queue transcriptions for several episodes",
     request_body = BulkTranscribeEpisodesRequest,
     security(("api_key" = [])),
     responses(
@@ -3973,8 +3976,8 @@ pub async fn bulk_transcribe_episodes(
         return Err(AppError::bad_request("No episodes given."));
     }
     crate::handlers::require_episodes_owner(&state, request.user_id, &episode_ids, false).await?;
-    if !state.ai_available.is_available() {
-        return Err(AppError::service_unavailable("AI service is not available."));
+    if !crate::services::ai_client::transcription_available(&state.ai_available, &state.db_pool).await {
+        return Err(AppError::service_unavailable("Transcription is not available."));
     }
 
     let count = episode_ids.len();

@@ -928,7 +928,7 @@
         "tags": [
           "settings"
         ],
-        "summary": "Whether the optional AI sidecar is available",
+        "summary": "Which AI features (sidecar, transcription backend) are available",
         "operationId": "ai_status",
         "responses": {
           "200": {
@@ -1257,7 +1257,7 @@
         "tags": [
           "settings"
         ],
-        "summary": "Queue transcriptions for several episodes (AI sidecar)",
+        "summary": "Queue transcriptions for several episodes",
         "operationId": "bulk_transcribe_episodes",
         "requestBody": {
           "content": {
@@ -10980,7 +10980,7 @@
         "tags": [
           "settings"
         ],
-        "summary": "Transcribe an episode (AI sidecar)",
+        "summary": "Transcribe an episode (AI sidecar or OpenAI-compatible server)",
         "operationId": "transcribe_episode",
         "requestBody": {
           "content": {
@@ -14820,7 +14820,7 @@
       },
       "AiSettingsUpdate": {
         "type": "object",
-        "description": "Update payload from the settings page. `llm_api_key` is only written when `Some(non-empty)`,\nso leaving the field blank preserves the stored key; `clear_api_key` removes it.",
+        "description": "Update payload from the settings page. An API key is only written when `Some(non-empty)`,\nso leaving the field blank preserves the stored key; `clear_api_key` /\n`clear_transcription_api_key` remove it. The `transcription_*` fields keep their stored value\nwhen absent, so older clients don't reset them; `Some(\"\")` clears one.",
         "required": [
           "transcription_model",
           "llm_backend"
@@ -14864,6 +14864,46 @@
               "string",
               "null"
             ]
+          },
+          "transcription_backend": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transcription_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transcription_api_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clear_transcription_api_key": {
+            "type": "boolean"
+          },
+          "transcription_remote_model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transcription_language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transcription_chunk_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
           }
         }
       },

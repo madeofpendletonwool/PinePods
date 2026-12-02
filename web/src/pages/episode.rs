@@ -21,7 +21,7 @@ use crate::requests::pod_req::{
     call_remove_downloaded_episode, call_remove_queued_episode, call_remove_saved_episode,
     call_save_episode, DownloadEpisodeRequest, EpisodeRequest, FetchPodcasting2DataRequest,
     MarkEpisodeCompletedRequest, QueuePodcastRequest, SavePodcastRequest, Transcript,
-    call_get_ai_status, call_get_episode_transcript, call_transcribe_episode, StoredTranscript,
+    call_get_episode_transcript, call_transcribe_episode, StoredTranscript,
     call_export_episode_transcript,
     call_get_episode_skip_segments, SkipSegment, AdAudio, call_get_ai_status_full, call_detect_ads, call_adjust_ad_segment_review,
     AdSegmentReviewRequest,
@@ -919,6 +919,9 @@ pub struct TranscriptTabProps {
     pub server_name: String,
     pub api_key: String,
     pub ai_available: bool,
+    /// Ad detection needs the AI container; transcription alone may run elsewhere.
+    #[prop_or_default]
+    pub ads_available: bool,
     #[prop_or_default]
     pub downloaded: bool,
     /// Play the episode from a time (seconds).
@@ -1087,7 +1090,7 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
         html! {}
     };
 
-    // Generate / regenerate action (only when the AI sidecar is connected).
+    // Generate / regenerate action (only when a transcription backend is available).
     let action = if !props.ai_available {
         html! {}
     } else if is_running {
@@ -1168,7 +1171,7 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
         })
     };
 
-    let detect_action = if props.ai_available {
+    let detect_action = if props.ads_available {
         html! {
             <button class="ep-ai-transcript-btn ep-transcript-gen" onclick={on_detect_ads}>
                 <i class="ph ph-magnifying-glass"></i>{ i18n.t("episode.detect_ads") }
@@ -1572,17 +1575,21 @@ pub fn epsiode() -> Html {
     let episode_people_rc = Rc::new(audio_state.episode_page_people.clone().unwrap_or_default());
     let ep_2_loading = use_state(|| true);
 
-    // Whether the optional AI sidecar is connected — gates the Transcript tab + generate action.
+    // Whether transcription can run (gates the Transcript tab + generate action) and whether the
+    // AI container is up for ad detection.
     let ai_available = use_state(|| false);
+    let ads_available = use_state(|| false);
     {
         let ai_available = ai_available.clone();
+        let ads_available = ads_available.clone();
         let server_name = server_name.clone();
         let api_key = api_key.clone();
         use_effect_with((), move |_| {
             if let (Some(server_name), Some(api_key)) = (server_name, api_key) {
                 wasm_bindgen_futures::spawn_local(async move {
-                    if let Ok(up) = call_get_ai_status(&server_name, &api_key).await {
-                        ai_available.set(up);
+                    if let Ok(st) = call_get_ai_status_full(&server_name, &api_key).await {
+                        ai_available.set(st.transcription_ready);
+                        ads_available.set(st.sidecar_available);
                     }
                 });
             }
@@ -2999,8 +3006,8 @@ pub fn epsiode() -> Html {
                                         let chapter_count = audio_state.episode_page_chapters.as_ref().map_or(0, |c| c.len());
                                         let has_chapters = chapter_count > 0;
                                         let has_feed_transcript = audio_state.episode_page_transcript.as_ref().map_or(false, |t| !t.is_empty());
-                                        // The Transcript tab is available if there's a built-in transcript OR the AI
-                                        // sidecar is connected (so the user can generate one).
+                                        // The Transcript tab is available if there's a built-in transcript OR a
+                                        // transcription backend is available (so the user can generate one).
                                         let has_transcript = has_feed_transcript || *ai_available;
                                         // Always offered for library episodes, so people can be added when none are listed.
                                         let has_people = *ep_in_db && !episode.is_youtube && episode_people_loaded;
@@ -3148,6 +3155,7 @@ pub fn epsiode() -> Html {
                                                         server_name={server_name.clone().unwrap_or_default()}
                                                         api_key={api_key.clone().unwrap_or_default().unwrap_or_default()}
                                                         ai_available={*ai_available}
+                                                        ads_available={*ads_available}
                                                         downloaded={*download_status}
                                                         on_seek={{
                                                             let episode = episode.clone();

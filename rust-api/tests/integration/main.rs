@@ -58,6 +58,7 @@ mod timers;
 mod translations;
 mod transcript_search;
 mod transcript_export;
+mod transcription_openai;
 mod unsubscribed_episodes;
 mod user_episode_state;
 mod youtube;

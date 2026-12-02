@@ -8950,3 +8950,45 @@ def migration_119_user_auto_queue_new_podcasts(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "120",
+    "ai_transcription_backend",
+    "AISettings: transcription through an OpenAI-compatible /audio/transcriptions endpoint instead of the sidecar",
+    requires=["056"],
+    sqlite=True,
+)
+def migration_120_ai_transcription_backend(conn, db_type: str) -> None:
+    """TranscriptionBackend is 'sidecar' (NULL reads the same) or 'openai'. The 'openai' backend posts
+    audio to TranscriptionUrl + /audio/transcriptions in TranscriptionChunkSeconds pieces, so it works
+    without the pinepods-ai container. TranscriptionApiKey is stored encrypted like LlmApiKey."""
+    columns = [
+        ("TranscriptionBackend", "VARCHAR(20)"),
+        ("TranscriptionUrl", "TEXT"),
+        ("TranscriptionApiKey", "TEXT"),
+        ("TranscriptionRemoteModel", "VARCHAR(255)"),
+        ("TranscriptionLanguage", "VARCHAR(32)"),
+        ("TranscriptionChunkSeconds", "INT"),
+    ]
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("AISettings")')
+            existing = {row[1].lower() for row in cursor.fetchall()}
+        for column, sql_type in columns:
+            if db_type == "sqlite":
+                if column.lower() in existing:
+                    continue
+                # SQLite reports a column by its declared name, and its schema is all lowercase.
+                lite_type = "INTEGER" if sql_type == "INT" else "TEXT"
+                cursor.execute(f'ALTER TABLE "AISettings" ADD COLUMN {column.lower()} {lite_type}')
+            elif not _column_exists(cursor, db_type, "AISettings", column):
+                table = '"AISettings"' if db_type == "postgresql" else "AISettings"
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type} NULL")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

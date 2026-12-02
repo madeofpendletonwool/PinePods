@@ -3962,6 +3962,12 @@ pub struct AiStatus {
     /// The AI container answers, whatever the admin switch says.
     #[serde(default)]
     pub connected: bool,
+    /// The AI container answers and AI is on: ad detection and model pulls work.
+    #[serde(default)]
+    pub sidecar_available: bool,
+    /// Transcription goes to an OpenAI-compatible server instead of the AI container.
+    #[serde(default)]
+    pub remote_transcription: bool,
 }
 
 fn default_true() -> bool {
@@ -4198,6 +4204,19 @@ pub struct AiSettings {
     pub whisper_device: String,
     #[serde(default)]
     pub whisper_compute_type: String,
+    /// "sidecar" (the AI container's whisper) or "openai" (an OpenAI-compatible server).
+    #[serde(default)]
+    pub transcription_backend: String,
+    #[serde(default)]
+    pub transcription_url: Option<String>,
+    #[serde(default)]
+    pub has_transcription_api_key: bool,
+    #[serde(default)]
+    pub transcription_remote_model: Option<String>,
+    #[serde(default)]
+    pub transcription_language: Option<String>,
+    #[serde(default)]
+    pub transcription_chunk_seconds: Option<i32>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -4236,6 +4255,14 @@ pub struct AiSettingsUpdate {
     pub clear_api_key: bool,
     pub whisper_device: Option<String>,
     pub whisper_compute_type: Option<String>,
+    pub transcription_backend: Option<String>,
+    pub transcription_url: Option<String>,
+    /// Written only when non-empty; blank keeps the stored key.
+    pub transcription_api_key: Option<String>,
+    pub clear_transcription_api_key: bool,
+    pub transcription_remote_model: Option<String>,
+    pub transcription_language: Option<String>,
+    pub transcription_chunk_seconds: Option<i32>,
 }
 
 pub async fn call_update_ai_settings(

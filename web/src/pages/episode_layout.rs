@@ -16,7 +16,7 @@ use crate::pages::podcast_layout::ClickedFeedURL;
 use crate::requests::pod_req::{
     call_add_category, call_add_podcast, call_adjust_silence_trim, call_adjust_skip_times,
     call_get_silence_trim, SilenceTrimRequest,
-    call_adjust_auto_transcribe, call_get_ai_status, call_get_auto_transcribe, AutoTranscribeRequest,
+    call_adjust_auto_transcribe, call_get_ai_status_full, call_get_auto_transcribe, AutoTranscribeRequest,
     call_get_auto_ad_detect, call_adjust_auto_ad_detect, AutoAdDetectRequest,
     call_get_auto_delete_on_complete, call_set_podcast_auto_delete_on_complete,
     call_get_ad_skip_auto_activate, call_adjust_ad_skip_auto_activate,
@@ -969,9 +969,11 @@ pub fn episode_layout() -> Html {
     // Silence-trim (#727) per-podcast settings
     let trim_silence = use_state(|| false);
     let silence_threshold = use_state(|| 2i32);
-    // Transcription (#726): per-podcast auto-transcribe + whether the AI sidecar is up
+    // Transcription (#726): per-podcast auto-transcribe + whether transcription can run; ad
+    // detection additionally needs the AI container.
     let auto_transcribe = use_state(|| false);
     let ai_available = use_state(|| false);
+    let ads_available = use_state(|| false);
     // Ad detection (#790): per-podcast auto-detect + skip immediately vs. confirm-first
     let auto_ad_detect = use_state(|| false);
     let ad_skip_auto_activate = use_state(|| true);
@@ -2604,6 +2606,7 @@ pub fn episode_layout() -> Html {
         let silence_threshold = silence_threshold.clone();
         let auto_transcribe = auto_transcribe.clone();
         let ai_available = ai_available.clone();
+        let ads_available = ads_available.clone();
         let auto_ad_detect = auto_ad_detect.clone();
         let ad_skip_auto_activate = ad_skip_auto_activate.clone();
         let api_key = api_key.clone();
@@ -2620,6 +2623,7 @@ pub fn episode_layout() -> Html {
                     let at_server_name = server_name.clone();
                     let auto_transcribe = auto_transcribe.clone();
                     let ai_available = ai_available.clone();
+                    let ads_available = ads_available.clone();
                     let auto_ad_detect = auto_ad_detect.clone();
                     let ad_skip_auto_activate = ad_skip_auto_activate.clone();
                     wasm_bindgen_futures::spawn_local(async move {
@@ -2637,8 +2641,9 @@ pub fn episode_layout() -> Html {
                     });
                     // Transcription (#726) + ad detection (#790): AI availability + per-podcast opt-ins.
                     wasm_bindgen_futures::spawn_local(async move {
-                        if let Ok(up) = call_get_ai_status(&at_server_name, &at_api_key).await {
-                            ai_available.set(up);
+                        if let Ok(st) = call_get_ai_status_full(&at_server_name, &at_api_key).await {
+                            ai_available.set(st.transcription_ready);
+                            ads_available.set(st.sidecar_available);
                         }
                         if let Ok(enabled) =
                             call_get_auto_transcribe(&at_server_name, &at_api_key, user_id, pid).await
@@ -2735,6 +2740,7 @@ pub fn episode_layout() -> Html {
 
     // Auto-transcribe (#726): toggle immediately persists (no separate save button).
     let ai_available_val = *ai_available;
+    let ads_available_val = *ads_available;
     let auto_transcribe_checked = *auto_transcribe;
     let auto_transcribe_toggle = {
         let auto_transcribe = auto_transcribe.clone();
@@ -3396,7 +3402,7 @@ pub fn episode_layout() -> Html {
                             </div>
 
                             {
-                                // Auto-transcribe control — only meaningful when the AI sidecar is up.
+                                // Auto-transcribe control — only meaningful when transcription can run.
                                 if ai_available_val {
                                     html! {
                                         <div class="mt-4">
@@ -3421,7 +3427,7 @@ pub fn episode_layout() -> Html {
 
                             {
                                 // Auto ad-detect (#790) — enabled only when auto-transcribe is on.
-                                if ai_available_val {
+                                if ai_available_val && ads_available_val {
                                     html! {
                                         <div class="mt-4">
                                             <label for="auto-ad-detect" class="block mb-2 text-sm font-medium">{ &i18n.t("episodes_layout.auto_ad_detect") }</label>
