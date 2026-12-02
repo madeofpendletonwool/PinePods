@@ -30,6 +30,17 @@ fn thumb_width(requested: u32) -> u32 {
         .unwrap_or(*THUMB_WIDTHS.last().unwrap())
 }
 
+/// Decoding is the memory-heavy step (a 3000px cover is ~36 MB once decoded), so only a few
+/// run at once; the rest wait. Peak memory stays near this times THUMB_MAX_DECODE_BYTES
+/// however many artwork tiles a page asks for.
+static THUMB_DECODES: std::sync::LazyLock<tokio::sync::Semaphore> = std::sync::LazyLock::new(|| {
+    let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    tokio::sync::Semaphore::new(cpus.clamp(1, 2))
+});
+
+/// Largest decoded image we resize. Bigger ones are sent as-is.
+const THUMB_MAX_DECODE_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Downscale `bytes` to `width` pixels wide. JPEG for opaque images, PNG when there's
 /// transparency. None when the image is already narrow enough or can't be decoded.
 fn make_thumbnail(bytes: &[u8], width: u32) -> Option<(&'static str, Vec<u8>)> {
@@ -40,7 +51,7 @@ fn make_thumbnail(bytes: &[u8], width: u32) -> Option<(&'static str, Vec<u8>)> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(12_000);
     limits.max_image_height = Some(12_000);
-    limits.max_alloc = Some(256 * 1024 * 1024);
+    limits.max_alloc = Some(THUMB_MAX_DECODE_BYTES);
     reader.limits(limits);
     let img = reader.decode().ok()?;
     if img.width() <= width {
@@ -67,6 +78,10 @@ fn make_thumbnail(bytes: &[u8], width: u32) -> Option<(&'static str, Vec<u8>)> {
 // can't blow out Redis. Cached entries are stored as two keys: bytes + content-type.
 const IMAGE_CACHE_TTL_SECS: u64 = 86_400;
 const IMAGE_CACHE_MAX_BYTES: usize = 5 * 1024 * 1024;
+/// Thumbnails are small and expensive to make, so they're kept longer than originals.
+const THUMB_CACHE_TTL_SECS: u64 = 7 * 86_400;
+/// Source images larger than this are refused rather than buffered.
+const IMAGE_MAX_SOURCE_BYTES: usize = 20 * 1024 * 1024;
 
 fn image_cache_keys(url: &str, width: Option<u32>) -> (String, String) {
     let mut hasher = DefaultHasher::new();
@@ -100,10 +115,11 @@ async fn cache_image(state: &AppState, url: &str, width: Option<u32>, content_ty
         return;
     }
     let (data_key, ct_key) = image_cache_keys(url, width);
-    let _ = state.redis_client.set_ex(&data_key, bytes.to_vec(), IMAGE_CACHE_TTL_SECS).await;
+    let ttl = if width.is_some() { THUMB_CACHE_TTL_SECS } else { IMAGE_CACHE_TTL_SECS };
+    let _ = state.redis_client.set_ex(&data_key, bytes.to_vec(), ttl).await;
     let _ = state
         .redis_client
-        .set_ex(&ct_key, content_type.to_string(), IMAGE_CACHE_TTL_SECS)
+        .set_ex(&ct_key, content_type.to_string(), ttl)
         .await;
 }
 
@@ -150,10 +166,18 @@ pub async fn proxy_image(
     }
     let (content_type, original) = original_image(&state, &query.url).await?;
     let source = original.clone();
-    let thumb = tokio::task::spawn_blocking(move || make_thumbnail(&source, width))
+    let thumb = match THUMB_DECODES.acquire().await {
+        // The permit moves into the task so it's held until the decode really ends, even if
+        // the client gives up first.
+        Ok(permit) => tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            make_thumbnail(&source, width)
+        })
         .await
-        .ok()
-        .flatten();
+            .ok()
+            .flatten(),
+        Err(_) => None,
+    };
     match thumb {
         Some((ct, bytes)) => {
             cache_image(&state, &query.url, Some(width), ct, &bytes).await;
@@ -231,7 +255,23 @@ async fn original_image(
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    let bytes = response.bytes().await.map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if response
+        .content_length()
+        .is_some_and(|len| len > IMAGE_MAX_SOURCE_BYTES as u64)
+    {
+        tracing::warn!("Image proxy refused oversized image from {}", url);
+        return Err(StatusCode::BAD_GATEWAY);
+    }
+    let mut response = response;
+    let mut buf = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| StatusCode::BAD_GATEWAY)? {
+        if buf.len() + chunk.len() > IMAGE_MAX_SOURCE_BYTES {
+            tracing::warn!("Image proxy refused oversized image from {}", url);
+            return Err(StatusCode::BAD_GATEWAY);
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    let bytes = axum::body::Bytes::from(buf);
 
     cache_image(state, url, None, &content_type, &bytes).await;
     Ok((content_type, bytes))
@@ -359,6 +399,13 @@ mod thumbnail_tests {
         let src = encoded(RgbaImage::from_pixel(800, 800, Rgba([0, 0, 0, 0])).into(), ImageFormat::Png);
         let (ct, _) = make_thumbnail(&src, 128).expect("thumbnail");
         assert_eq!(ct, "image/png");
+    }
+
+    #[test]
+    fn images_too_big_to_decode_are_left_alone() {
+        // 5000x5000 RGB is ~75 MB decoded, over the decode budget.
+        let src = encoded(RgbImage::from_pixel(5000, 5000, Rgb([9, 9, 9])).into(), ImageFormat::Png);
+        assert!(make_thumbnail(&src, 256).is_none());
     }
 
     #[test]
