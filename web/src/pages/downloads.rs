@@ -17,6 +17,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
+use crate::components::modal::ConfirmModal;
 use yew::{function_component, html, Html};
 use yewdux::prelude::*;
 
@@ -742,27 +743,22 @@ pub fn downloads() -> Html {
     let confirm = if *mode == Mode::Confirm {
         let cancel = {
             let mode = mode.clone();
-            Callback::from(move |_: MouseEvent| mode.set(Mode::Select))
+            Callback::from(move |_: ()| mode.set(Mode::Select))
         };
         let message = i18n
             .t("downloads.confirm_delete_message")
             .replace("{count}", &group_digits(selected_count as i64))
             .replace("{plural}", if selected_count == 1 { "" } else { "s" });
         html! {
-            <div class="fixed inset-0 z-50 flex justify-center items-center bg-black bg-opacity-25" onclick={cancel.clone()}>
-                <div class="modal-container relative p-4 w-full max-w-md rounded-lg shadow"
-                    onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}>
-                    <h3 class="text-xl font-semibold p-2">{ i18n.t("downloads.confirm_delete_title") }</h3>
-                    <p class="p-2 text-sm font-medium">{ message }</p>
-                    <div class="flex justify-end gap-2 p-2">
-                        <button class="inbox-tool" onclick={cancel}>{ i18n.t("common.cancel") }</button>
-                        <button class="inbox-tool dl-danger" onclick={delete_selected}>
-                            <i class="ph ph-trash"></i>
-                            <span>{ i18n.t("common.delete") }</span>
-                        </button>
-                    </div>
-                </div>
-            </div>
+            <ConfirmModal
+                title={i18n.t("downloads.confirm_delete_title")}
+                message={Some(AttrValue::from(message))}
+                confirm_label={i18n.t("common.delete")}
+                icon={Some(AttrValue::Static("ph-trash"))}
+                danger=true
+                on_confirm={delete_selected.reform(|_: ()| MouseEvent::new("click").unwrap())}
+                on_close={cancel}
+            />
         }
     } else {
         html! {}

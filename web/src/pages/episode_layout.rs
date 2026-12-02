@@ -62,6 +62,7 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::Element;
 use web_sys::{console, window, Event, HtmlInputElement, MouseEvent, UrlSearchParams};
 use yew::prelude::*;
+use crate::components::modal::{label_text, ConfirmModal, CopyField, Modal};
 use yew::Properties;
 use yew::{function_component, html, use_effect_with, use_node_ref, Callback, Html, TargetCast};
 use yew_router::history::{BrowserHistory, History};
@@ -1711,25 +1712,14 @@ pub fn episode_layout() -> Html {
 
     let on_close_modal = {
         let page_state = page_state.clone();
-        Callback::from(move |_| {
+        Callback::from(move |_: MouseEvent| {
             page_state.set(PageState::Hidden);
         })
     };
-
-    let on_background_click = {
-        let on_close_modal = on_close_modal.clone();
-        Callback::from(move |e: MouseEvent| {
-            let target = e.target().unwrap();
-            let element = target.dyn_into::<web_sys::Element>().unwrap();
-            if element.tag_name() == "DIV" {
-                on_close_modal.emit(e);
-            }
-        })
+    let close_modal_unit = {
+        let page_state = page_state.clone();
+        Callback::from(move |_: ()| page_state.set(PageState::Hidden))
     };
-
-    let stop_propagation = Callback::from(|e: MouseEvent| {
-        e.stop_propagation();
-    });
 
     let toggle_edit_podcast = {
         let page_state = page_state.clone();
@@ -3070,265 +3060,216 @@ pub fn episode_layout() -> Html {
             None => i18n_loading_rss_key.clone(),
         };
 
-        let copy_onclick = {
-            let rss_url = rss_url.clone();
-            Callback::from(move |_| {
-                if let Some(window) = web_sys::window() {
-                    let _ = window.navigator().clipboard().write_text(&rss_url);
-                }
-            })
-        };
-
         html! {
-            <div id="rss_feed_modal" tabindex="-1" aria-hidden="true" class="fixed top-0 right-0 left-0 z-50 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25" onclick={on_background_click.clone()}>
-                <div class="modal-container relative p-4 w-full max-w-md max-h-full rounded-lg shadow" onclick={stop_propagation.clone()}>
-                    <div class="modal-container relative rounded-lg shadow">
-                        <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t">
-                            <h3 class="text-xl font-semibold">
-                                {&i18n_rss_feed_url}
-                            </h3>
-                            <button onclick={on_close_modal.clone()} class="end-2.5 text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ms-auto inline-flex justify-center items-center dark:hover:bg-gray-600 dark:hover:text-white">
-                                <svg class="w-3 h-3" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 14 14">
-                                    <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m1 1 6 6m0 0 6 6M7 7l6-6M7 7l-6 6"/>
-                                </svg>
-                                <span class="sr-only">{&i18n.t("episodes_layout.close_modal")}</span>
-                            </button>
-                        </div>
-                        <div class="p-4 md:p-5">
-                            <div>
-                                <label for="rss_link" class="block mb-2 text-sm font-medium">{&i18n_rss_feed_note}</label>
-                                <label for="rss_link" class="block mb-2 text-sm font-medium">{&i18n_rss_feed_instruction}</label>
-                                <div class="relative">
-                                    <input
-                                        type="text"
-                                        id="rss_link"
-                                        class="input-black w-full px-3 py-2 border border-gray-300 rounded-md pr-20"
-                                        value={rss_url}
-                                        readonly=true
-                                    />
-                                    <button
-                                        onclick={copy_onclick}
-                                        class="absolute right-2 top-1/2 transform -translate-y-1/2 px-4 py-1 text-sm text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
-                                    >
-                                        {&i18n.t("episodes_layout.copy")}
-                                    </button>
-                                </div>
-                                <p class="mt-2 text-sm text-gray-500">{&i18n_rss_feed_warning}</p>
-                            </div>
-                        </div>
-                    </div>
+            <Modal
+                title={i18n_rss_feed_url.clone()}
+                subtitle={Some(AttrValue::from(i18n_rss_feed_note.clone()))}
+                icon={Some(AttrValue::Static("ph-rss"))}
+                on_close={close_modal_unit.clone()}
+            >
+                <p class="pm-text">{&i18n_rss_feed_instruction}</p>
+                <CopyField value={rss_url} />
+                <div class="pm-callout pm-callout--warn">
+                    <i class="ph ph-warning"></i>
+                    <span>{&i18n_rss_feed_warning}</span>
                 </div>
-            </div>
+            </Modal>
         }
     };
 
     // Define the modal components
     let clicked_feed = clicked_podcast_info.clone();
     let podcast_option_model = html! {
-        <div id="podcast_option_model" tabindex="-1" aria-hidden="true" class="fixed top-0 right-0 left-0 z-50 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25 py-8" onclick={on_background_click.clone()}>
-            <div class="modal-container relative w-full max-w-md max-h-full rounded-lg shadow mx-4 overflow-hidden flex flex-col" onclick={stop_propagation.clone()}>
-                <div class="modal-container relative rounded-lg shadow flex-1 flex flex-col overflow-hidden">
-                    <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t flex-shrink-0">
-                        <h3 class="text-xl font-semibold">
-                            {&i18n.t("episodes_layout.podcast_options")}
-                        </h3>
-                        <button onclick={on_close_modal.clone()} class="end-2.5 text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ms-auto inline-flex justify-center items-center dark:hover:bg-gray-600 dark:hover:text-white">
-                            <svg class="w-3 h-3" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 14 14">
-                                <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m1 1 6 6m0 0 6 6M7 7l6-6M7 7l-6 6"/>
-                            </svg>
-                            <span class="sr-only">{&i18n.t("episodes_layout.close_modal")}</span>
-                        </button>
+        <Modal
+            title={i18n.t("episodes_layout.podcast_options")}
+            icon={Some(AttrValue::Static("ph-sliders-horizontal"))}
+            on_close={close_modal_unit.clone()}
+            footer={html! {
+                <>
+                    <button type="button" class="pm-btn pm-btn--ghost pm-foot-start" onclick={toggle_edit_podcast}>
+                        <i class="ph ph-pencil-simple"></i>
+                        {&i18n.t("episodes_layout.modify_podcast_info")}
+                    </button>
+                    <button
+                        type="button"
+                        class="pm-btn pm-btn--ghost"
+                        disabled={*refreshing_details}
+                        onclick={{
+                            let refresh_from_feed = refresh_from_feed.clone();
+                            Callback::from(move |_: MouseEvent| refresh_from_feed.emit(false))
+                        }}
+                    >
+                        if *refreshing_details { <span class="pm-spinner"></span> } else { <i class="ph ph-arrows-clockwise"></i> }
+                        {&i18n.t("episodes_layout.refresh_from_feed")}
+                    </button>
+                </>
+            }}
+        >
+            <section class="pm-settings">
+                <label class="pm-setting">
+                    <span class="pm-setting-text">
+                        <span class="pm-setting-title">{ label_text(&i18n_favorite_podcast) }</span>
+                        
+                    </span>
+                    <span class="toggle">
+                        <input type="checkbox" checked={*favorite_status} onclick={toggle_favorite} />
+                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                    </span>
+                </label>
+                <label class="pm-setting">
+                    <span class="pm-setting-text">
+                        <span class="pm-setting-title">{ label_text(&i18n_download_future_episodes) }</span>
+                        
+                    </span>
+                    <span class="toggle">
+                        <input type="checkbox" checked={*download_status} onclick={toggle_download} />
+                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                    </span>
+                </label>
+                <label class="pm-setting">
+                    <span class="pm-setting-text">
+                        <span class="pm-setting-title">{ label_text(&i18n_auto_queue_new_episodes) }</span>
+                        
+                    </span>
+                    <span class="toggle">
+                        <input type="checkbox" checked={*auto_queue_status} onclick={toggle_auto_queue} />
+                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                    </span>
+                </label>
+                <label class="pm-setting">
+                    <span class="pm-setting-text">
+                        <span class="pm-setting-title">{ label_text(&i18n_auto_play_next_episode) }</span>
+                        
+                    </span>
+                    <span class="toggle">
+                        <input type="checkbox" checked={*auto_play_next_status} onclick={toggle_auto_play_next} />
+                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                    </span>
+                </label>
+                <label class="pm-setting">
+                    <span class="pm-setting-text">
+                        <span class="pm-setting-title">{ label_text(&i18n_get_notifications_new_episodes) }</span>
+                        
+                    </span>
+                    <span class="toggle">
+                        <input type="checkbox" checked={*notification_status} onclick={toggle_notifications} />
+                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                    </span>
+                </label>
+                <label class="pm-setting">
+                    <span class="pm-setting-text">
+                        <span class="pm-setting-title">{ label_text(&i18n.t("episodes_layout.auto_refresh")) }</span>
+                        <span class="pm-setting-desc">{ &i18n.t("episodes_layout.auto_refresh_description") }</span>
+                    </span>
+                    <span class="toggle">
+                        <input type="checkbox" id="auto_refresh" checked={*auto_refresh_status} onclick={toggle_auto_refresh} />
+                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                    </span>
+                </label>
+                <label class="pm-setting">
+                    <span class="pm-setting-text">
+                        <span class="pm-setting-title">{ label_text(&i18n.t("episodes_layout.show_in_inbox")) }</span>
+                        <span class="pm-setting-desc">{ &i18n.t("episodes_layout.show_in_inbox_description") }</span>
+                    </span>
+                    <span class="toggle">
+                        <input type="checkbox" id="show_in_inbox" checked={*inbox_status} onclick={toggle_inbox} />
+                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                    </span>
+                </label>
+                <label class="pm-setting">
+                    <span class="pm-setting-text">
+                        <span class="pm-setting-title">{ label_text(&i18n_use_podcast_covers) }</span>
+                        <span class="pm-setting-desc">{ &i18n_podcast_cover_hint }</span>
+                    </span>
+                    <span class="toggle">
+                        <input type="checkbox" checked={*use_podcast_covers} onclick={toggle_podcast_covers.clone()} />
+                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                    </span>
+                </label>
+            </section>
+
+            <section class="pm-settings">
+                <div class="pm-setting pm-setting--stack">
+                    <div class="pm-setting-text">
+                        <label class="pm-setting-title" for="playback-speed">
+                            { label_text(&i18n_default_playback_speed) }
+                            if *playback_speed_customized_render {
+                                <span class="pm-chip is-custom"><i class="ph ph-pencil-simple"></i>{&i18n_playback_speed_custom_badge}</span>
+                            } else {
+                                <span class="pm-chip"><i class="ph ph-globe"></i>{&i18n_playback_speed_global_badge}</span>
+                            }
+                        </label>
+                        <span class="pm-setting-desc">{&i18n_playback_speed_description}</span>
                     </div>
-                    <div class="p-4 md:p-5 overflow-y-auto flex-1">
-                        <form class="space-y-4" action="#">
-                            <div>
-                                <label for="download_schedule" class="block mb-2 text-sm font-medium">{&i18n_download_future_episodes}</label>
-                                <label class="inline-flex relative items-center cursor-pointer">
-                                    <input type="checkbox" checked={*download_status} class="sr-only peer" onclick={toggle_download} />
-                                    <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-600"></div>
-                                </label>
-                            </div>
-                            <div>
-                                <label for="auto_play_next" class="block mb-2 text-sm font-medium">{ &i18n_auto_play_next_episode }</label>
-                                <label class="inline-flex relative items-center cursor-pointer">
-                                    <input type="checkbox" checked={*auto_play_next_status} class="sr-only peer" onclick={toggle_auto_play_next} />
-                                    <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-600"></div>
-                                </label>
-                            </div>
-                            <div>
-                                <label for="auto_queue" class="block mb-2 text-sm font-medium">{ &i18n_auto_queue_new_episodes }</label>
-                                <label class="inline-flex relative items-center cursor-pointer">
-                                    <input type="checkbox" checked={*auto_queue_status} class="sr-only peer" onclick={toggle_auto_queue} />
-                                    <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-600"></div>
-                                </label>
-                            </div>
-                            <div>
-                                <label for="auto_refresh" class="block mb-1 text-sm font-medium">{ &i18n.t("episodes_layout.auto_refresh") }</label>
-                                <p class="mb-2 text-xs item_container-text opacity-75">{ &i18n.t("episodes_layout.auto_refresh_description") }</p>
-                                <label class="inline-flex relative items-center cursor-pointer">
-                                    <input id="auto_refresh" type="checkbox" checked={*auto_refresh_status} class="sr-only peer" onclick={toggle_auto_refresh} />
-                                    <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-600"></div>
-                                </label>
-                            </div>
-                            <div>
-                                <label for="show_in_inbox" class="block mb-1 text-sm font-medium">{ &i18n.t("episodes_layout.show_in_inbox") }</label>
-                                <p class="mb-2 text-xs item_container-text opacity-75">{ &i18n.t("episodes_layout.show_in_inbox_description") }</p>
-                                <label class="inline-flex relative items-center cursor-pointer">
-                                    <input id="show_in_inbox" type="checkbox" checked={*inbox_status} class="sr-only peer" onclick={toggle_inbox} />
-                                    <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-600"></div>
-                                </label>
-                            </div>
-                            <div>
-                                <label for="notification_settings" class="block mb-2 text-sm font-medium">{&i18n_get_notifications_new_episodes}</label>
-                                <label class="inline-flex relative items-center cursor-pointer">
-                                    <input
-                                        type="checkbox"
-                                        checked={*notification_status}
-                                        class="sr-only peer"
-                                        onclick={toggle_notifications}
-                                    />
-                                    <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-600"></div>
-                                </label>
-                            </div>
-                            <div>
-                                <label for="favorite_settings" class="block mb-2 text-sm font-medium">{ &i18n_favorite_podcast }</label>
-                                <label class="inline-flex relative items-center cursor-pointer">
-                                    <input
-                                        type="checkbox"
-                                        checked={*favorite_status}
-                                        class="sr-only peer"
-                                        onclick={toggle_favorite}
-                                    />
-                                    <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-600"></div>
-                                </label>
-                            </div>
+                    <div class="pm-inline">
+                        <input
+                            type="number"
+                            id="playback-speed"
+                            value={format!("{:.1}", *playback_speed_clone)}
+                            class="input pm-input-num"
+                            oninput={playback_speed_input_handler}
+                            min="0.5"
+                            max="2.0"
+                            step="0.1"
+                        />
+                        <span class="pm-unit">{"×"}</span>
+                        <button type="button" class="pm-btn pm-btn--sm pm-btn--primary" onclick={save_playback_speed}>{&i18n.t("episodes_layout.save")}</button>
+                        <button type="button" class="pm-btn pm-btn--sm pm-btn--ghost" onclick={clear_playback_speed}>{&i18n.t("episodes_layout.reset")}</button>
+                    </div>
+                </div>
 
-                            <div class="mt-4">
-                                <label for="playback-speed" class="block mb-2 text-sm font-medium">{&i18n_default_playback_speed}</label>
-                                <div class="flex items-center space-x-2">
-                                    <input
-                                        type="number"
-                                        id="playback-speed"
-                                        value={format!("{:.1}", *playback_speed_clone)} // Format to 1 decimal place
-                                        class="email-input border text-sm rounded-lg p-2.5 w-20"
-                                        oninput={playback_speed_input_handler}
-                                        min="0.5"
-                                        max="2.0"
-                                        step="0.1"
-                                    />
-                                    <span class="text-sm">{"x"}</span>
-                                    <button
-                                        class="save-button font-bold py-2 px-4 rounded"
-                                        onclick={save_playback_speed}
-                                    >
-                                        {&i18n.t("episodes_layout.save")}
-                                    </button>
-                                    <button
-                                        class="clear-button bg-gray-300 hover:bg-gray-400 text-gray-800 font-bold py-2 px-4 rounded"
-                                        onclick={clear_playback_speed}
-                                    >
-                                        {&i18n.t("episodes_layout.reset")}
-                                    </button>
-                                </div>
-                                <div class="mt-2">
-                                    if *playback_speed_customized_render {
-                                        <span class="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
-                                            <i class="ph ph-pencil-simple"></i>
-                                            {&i18n_playback_speed_custom_badge}
-                                        </span>
-                                    } else {
-                                        <span class="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-200">
-                                            <i class="ph ph-globe"></i>
-                                            {&i18n_playback_speed_global_badge}
-                                        </span>
-                                    }
-                                </div>
-                                <p class="text-xs text-gray-500 mt-1">{&i18n_playback_speed_description}</p>
-                            </div>
+                <div class="pm-setting pm-setting--stack">
+                    <div class="pm-setting-text">
+                        <label class="pm-setting-title" for="auto-delete-days">
+                            { label_text(&i18n_auto_delete_label) }
+                            if *auto_delete_customized_render {
+                                <span class="pm-chip is-custom"><i class="ph ph-pencil-simple"></i>{&i18n_auto_delete_custom_badge}</span>
+                            } else {
+                                <span class="pm-chip"><i class="ph ph-globe"></i>{&i18n_auto_delete_global_badge}</span>
+                            }
+                        </label>
+                        <span class="pm-setting-desc">{&i18n_auto_delete_description}</span>
+                    </div>
+                    <div class="pm-inline">
+                        <input
+                            type="number"
+                            id="auto-delete-days"
+                            value={(*auto_delete_days_input).clone()}
+                            class="input pm-input-num"
+                            oninput={auto_delete_days_input_handler}
+                            min="0"
+                            max="3650"
+                            step="1"
+                        />
+                        <span class="pm-unit">{&i18n_auto_delete_days_unit}</span>
+                        <button type="button" class="pm-btn pm-btn--sm pm-btn--primary" onclick={save_auto_delete_days}>{&i18n.t("episodes_layout.save")}</button>
+                        <button type="button" class="pm-btn pm-btn--sm pm-btn--ghost" onclick={clear_auto_delete_days}>{&i18n.t("episodes_layout.reset")}</button>
+                    </div>
+                </div>
 
-                            <div class="mt-4">
-                                <label for="auto-delete-days" class="block mb-2 text-sm font-medium">{&i18n_auto_delete_label}</label>
-                                <div class="flex items-center space-x-2">
-                                    <input
-                                        type="number"
-                                        id="auto-delete-days"
-                                        value={(*auto_delete_days_input).clone()}
-                                        class="email-input border text-sm rounded-lg p-2.5 w-20"
-                                        oninput={auto_delete_days_input_handler}
-                                        min="0"
-                                        max="3650"
-                                        step="1"
-                                    />
-                                    <span class="text-sm">{&i18n_auto_delete_days_unit}</span>
-                                    <button
-                                        class="save-button font-bold py-2 px-4 rounded"
-                                        onclick={save_auto_delete_days}
-                                    >
-                                        {&i18n.t("episodes_layout.save")}
-                                    </button>
-                                    <button
-                                        class="clear-button bg-gray-300 hover:bg-gray-400 text-gray-800 font-bold py-2 px-4 rounded"
-                                        onclick={clear_auto_delete_days}
-                                    >
-                                        {&i18n.t("episodes_layout.reset")}
-                                    </button>
-                                </div>
-                                <div class="mt-2">
-                                    if *auto_delete_customized_render {
-                                        <span class="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
-                                            <i class="ph ph-pencil-simple"></i>
-                                            {&i18n_auto_delete_custom_badge}
-                                        </span>
-                                    } else {
-                                        <span class="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-200">
-                                            <i class="ph ph-globe"></i>
-                                            {&i18n_auto_delete_global_badge}
-                                        </span>
-                                    }
-                                </div>
-                                <p class="text-xs text-gray-500 mt-1">{&i18n_auto_delete_description}</p>
-                            </div>
+                <div class="pm-setting pm-setting--stack">
+                    <div class="pm-setting-text">
+                        <label class="pm-setting-title" for="delete-on-complete">{ label_text(&i18n.t("episodes_layout.delete_on_complete_label")) }</label>
+                        <span class="pm-setting-desc">{ &i18n.t("episodes_layout.delete_on_complete_description") }</span>
+                    </div>
+                    <select id="delete-on-complete" class="select" onchange={on_delete_on_complete_change}>
+                        <option value="default" selected={delete_on_complete_value == "default"}>{ &delete_on_complete_default_label }</option>
+                        <option value="on" selected={delete_on_complete_value == "on"}>{ &i18n.t("episodes_layout.delete_on_complete_on") }</option>
+                        <option value="off" selected={delete_on_complete_value == "off"}>{ &i18n.t("episodes_layout.delete_on_complete_off") }</option>
+                    </select>
+                </div>
 
-                            <div class="mt-4">
-                                <label for="delete-on-complete" class="block mb-2 text-sm font-medium">{ &i18n.t("episodes_layout.delete_on_complete_label") }</label>
-                                <select
-                                    id="delete-on-complete"
-                                    class="email-input border text-sm rounded-lg p-2.5"
-                                    onchange={on_delete_on_complete_change}
-                                >
-                                    <option value="default" selected={delete_on_complete_value == "default"}>{ &delete_on_complete_default_label }</option>
-                                    <option value="on" selected={delete_on_complete_value == "on"}>{ &i18n.t("episodes_layout.delete_on_complete_on") }</option>
-                                    <option value="off" selected={delete_on_complete_value == "off"}>{ &i18n.t("episodes_layout.delete_on_complete_off") }</option>
-                                </select>
-                                <p class="text-xs text-gray-500 mt-1">{ &i18n.t("episodes_layout.delete_on_complete_description") }</p>
-                            </div>
-
-                            <div class="mt-4">
-                                <label class="block mb-2 text-sm font-medium">{ &i18n_use_podcast_covers }</label>
-                                <div class="flex items-center space-x-2">
-                                    <label class="relative inline-flex items-center cursor-pointer">
-                                        <input
-                                            type="checkbox"
-                                            checked={*use_podcast_covers}
-                                            class="sr-only peer"
-                                            onclick={toggle_podcast_covers.clone()}
-                                        />
-                                        <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-600"></div>
-                                    </label>
-                                </div>
-                                <p class="text-xs text-gray-500 mt-1">{ &i18n_podcast_cover_hint }</p>
-                            </div>
-
-                            <div class="mt-4">
-                                <label for="auto-skip" class="block mb-2 text-sm font-medium">{&i18n_auto_skip_intros_outros}</label>
-                                <div class="flex items-center space-x-2">
-                                    <div class="flex items-center space-x-2">
-                                        <label for="start-skip" class="block text-sm font-medium">{&i18n_start_skip_seconds}</label>
+                <div class="pm-setting pm-setting--stack">
+                    <div class="pm-setting-text">
+                        <span class="pm-setting-title">{ label_text(&i18n_auto_skip_intros_outros) }</span>
+                    </div>
+                    <div class="pm-inline">
+                        <label class="pm-unit" for="start-skip">{ label_text(&i18n_start_skip_seconds) }</label>
                                         <input
                                             type="number"
                                             id="start-skip"
                                             value={start_skip_call_button.to_string()}
-                                            class="email-input border text-sm rounded-lg p-2.5 w-16"
+                                            class="input pm-input-num"
                                             oninput={Callback::from(move |e: InputEvent| {
                                                 if let Some(input) = e.target_dyn_into::<HtmlInputElement>() {
                                                     let value = input.value().parse::<i32>().unwrap_or(0);
@@ -3336,14 +3277,12 @@ pub fn episode_layout() -> Html {
                                                 }
                                             })}
                                         />
-                                    </div>
-                                    <div class="flex items-center space-x-2">
-                                        <label for="end-skip" class="block text-sm font-medium">{&i18n_end_skip_seconds}</label>
+                        <label class="pm-unit" for="end-skip">{ label_text(&i18n_end_skip_seconds) }</label>
                                         <input
                                             type="number"
                                             id="end-skip"
                                             value={end_skip_call_button.to_string()}
-                                            class="email-input border text-sm rounded-lg p-2.5 w-16"
+                                            class="input pm-input-num"
                                             oninput={Callback::from(move |e: InputEvent| {
                                                 if let Some(input) = e.target_dyn_into::<HtmlInputElement>() {
                                                     let value = input.value().parse::<i32>().unwrap_or(0);
@@ -3351,92 +3290,56 @@ pub fn episode_layout() -> Html {
                                                 }
                                             })}
                                         />
-                                    </div>
-                                    <button
-                                        class="download-button font-bold py-2 px-4 rounded"
-                                        onclick={save_skip_times}
-                                    >
-                                        {&i18n.t("episodes_layout.confirm")}
-                                    </button>
-                                </div>
-                            </div>
+                        <button type="button" class="pm-btn pm-btn--sm pm-btn--primary" onclick={save_skip_times}>{&i18n.t("episodes_layout.confirm")}</button>
+                    </div>
+                </div>
 
-                            <div class="mt-4">
-                                <label for="trim-silence" class="block mb-2 text-sm font-medium">{ &i18n.t("episodes_layout.trim_silence") }</label>
-                                <label class="inline-flex relative items-center cursor-pointer">
-                                    <input
-                                        type="checkbox"
-                                        id="trim-silence"
-                                        checked={trim_checked}
-                                        class="sr-only peer"
-                                        onclick={trim_toggle}
-                                    />
-                                    <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-600"></div>
-                                    <span class="ms-3 text-sm">{ &i18n.t("episodes_layout.trim_silence_desc") }</span>
-                                </label>
-                                // Aggressiveness on its own line.
-                                <div class="flex items-center space-x-2 mt-3">
-                                    <label for="silence-threshold" class="block text-sm font-medium">{ &i18n.t("episodes_layout.aggressiveness") }</label>
-                                    <select
-                                        id="silence-threshold"
-                                        class="email-input border text-sm rounded-lg p-2.5"
-                                        onchange={threshold_change}
-                                    >
-                                        <option value="1" selected={threshold_val == 1}>{ &i18n.t("episodes_layout.silence_low") }</option>
-                                        <option value="2" selected={threshold_val == 2}>{ &i18n.t("episodes_layout.silence_medium") }</option>
-                                        <option value="3" selected={threshold_val == 3}>{ &i18n.t("episodes_layout.silence_high") }</option>
-                                    </select>
-                                    <button
-                                        class="download-button font-bold py-2 px-4 rounded"
-                                        onclick={save_silence_trim}
-                                    >
-                                        {&i18n.t("episodes_layout.confirm")}
-                                    </button>
-                                </div>
-                            </div>
+                <div class="pm-setting pm-setting--stack">
+                    <label class="pm-setting pm-setting--flush">
+                        <span class="pm-setting-text">
+                            <span class="pm-setting-title">{ label_text(&i18n.t("episodes_layout.trim_silence")) }</span>
+                            <span class="pm-setting-desc">{ &i18n.t("episodes_layout.trim_silence_desc") }</span>
+                        </span>
+                        <span class="toggle">
+                            <input type="checkbox" id="trim-silence" checked={trim_checked} onclick={trim_toggle} />
+                            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                        </span>
+                    </label>
+                    <div class="pm-inline">
+                        <label class="pm-unit" for="silence-threshold">{ label_text(&i18n.t("episodes_layout.aggressiveness")) }</label>
+                        <select id="silence-threshold" class="select pm-select-auto" onchange={threshold_change}>
+                            <option value="1" selected={threshold_val == 1}>{ &i18n.t("episodes_layout.silence_low") }</option>
+                            <option value="2" selected={threshold_val == 2}>{ &i18n.t("episodes_layout.silence_medium") }</option>
+                            <option value="3" selected={threshold_val == 3}>{ &i18n.t("episodes_layout.silence_high") }</option>
+                        </select>
+                        <button type="button" class="pm-btn pm-btn--sm pm-btn--primary" onclick={save_silence_trim}>{&i18n.t("episodes_layout.confirm")}</button>
+                    </div>
+                </div>
+            </section>
 
-                            {
-                                // Auto-transcribe control — only meaningful when the AI sidecar is up.
-                                if ai_available_val {
-                                    html! {
-                                        <div class="mt-4">
-                                            <label for="auto-transcribe" class="block mb-2 text-sm font-medium">{ &i18n.t("episodes_layout.auto_transcribe") }</label>
-                                            <label class="inline-flex relative items-center cursor-pointer">
-                                                <input
-                                                    type="checkbox"
-                                                    id="auto-transcribe"
-                                                    checked={auto_transcribe_checked}
-                                                    class="sr-only peer"
-                                                    onclick={auto_transcribe_toggle}
-                                                />
-                                                <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-600"></div>
-                                                <span class="ms-3 text-sm">{ &i18n.t("episodes_layout.auto_transcribe_desc") }</span>
-                                            </label>
-                                        </div>
-                                    }
-                                } else {
-                                    html! {}
-                                }
-                            }
-
-                            {
-                                // Auto ad-detect (#790) — enabled only when auto-transcribe is on.
-                                if ai_available_val {
-                                    html! {
-                                        <div class="mt-4">
-                                            <label for="auto-ad-detect" class="block mb-2 text-sm font-medium">{ &i18n.t("episodes_layout.auto_ad_detect") }</label>
-                                            <label class={ if auto_transcribe_checked { "inline-flex relative items-center cursor-pointer" } else { "inline-flex relative items-center cursor-not-allowed opacity-50" } }>
-                                                <input
-                                                    type="checkbox"
-                                                    id="auto-ad-detect"
-                                                    checked={auto_ad_detect_checked}
-                                                    disabled={!auto_transcribe_checked}
-                                                    class="sr-only peer"
-                                                    onclick={auto_ad_detect_toggle}
-                                                />
-                                                <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-600"></div>
-                                                <span class="ms-3 text-sm">{ &i18n.t("episodes_layout.auto_ad_detect_desc") }</span>
-                                            </label>
+            if ai_available_val {
+                <section class="pm-settings">
+                    <label class="pm-setting">
+                        <span class="pm-setting-text">
+                            <span class="pm-setting-title">{ label_text(&i18n.t("episodes_layout.auto_transcribe")) }</span>
+                            <span class="pm-setting-desc">{ &i18n.t("episodes_layout.auto_transcribe_desc") }</span>
+                        </span>
+                        <span class="toggle">
+                            <input type="checkbox" id="auto-transcribe" checked={auto_transcribe_checked} onclick={auto_transcribe_toggle} />
+                            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                        </span>
+                    </label>
+                    <div class="pm-setting pm-setting--stack">
+                        <label class={classes!("pm-setting", "pm-setting--flush", (!auto_transcribe_checked).then_some("is-disabled"))}>
+                            <span class="pm-setting-text">
+                                <span class="pm-setting-title">{ label_text(&i18n.t("episodes_layout.auto_ad_detect")) }</span>
+                                <span class="pm-setting-desc">{ &i18n.t("episodes_layout.auto_ad_detect_desc") }</span>
+                            </span>
+                            <span class="toggle">
+                                <input type="checkbox" id="auto-ad-detect" checked={auto_ad_detect_checked} disabled={!auto_transcribe_checked} onclick={auto_ad_detect_toggle} />
+                                <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                            </span>
+                        </label>
                                             {
                                                 if auto_ad_detect_checked && !*download_status {
                                                     html! {
@@ -3465,74 +3368,51 @@ pub fn episode_layout() -> Html {
                                                     html! {}
                                                 }
                                             }
-                                            {
-                                                // Skip-immediately vs. confirm-first — only when auto-detect is on.
-                                                if auto_transcribe_checked && auto_ad_detect_checked {
-                                                    html! {
-                                                        <label class="inline-flex relative items-center cursor-pointer mt-3">
-                                                            <input
-                                                                type="checkbox"
-                                                                id="ad-skip-auto-activate"
-                                                                checked={ad_skip_auto_activate_checked}
-                                                                class="sr-only peer"
-                                                                onclick={ad_skip_auto_activate_toggle}
-                                                            />
-                                                            <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-600"></div>
-                                                            <span class="ms-3 text-sm">{ &i18n.t("episodes_layout.ad_skip_auto_activate_desc") }</span>
-                                                        </label>
-                                                    }
-                                                } else {
-                                                    html! {}
-                                                }
-                                            }
-                                        </div>
-                                    }
-                                } else {
-                                    html! {}
-                                }
-                            }
+                        if auto_transcribe_checked && auto_ad_detect_checked {
+                            <label class="pm-setting pm-setting--flush">
+                                <span class="pm-setting-text">
+                                    <span class="pm-setting-desc">{ &i18n.t("episodes_layout.ad_skip_auto_activate_desc") }</span>
+                                </span>
+                                <span class="toggle">
+                                    <input type="checkbox" id="ad-skip-auto-activate" checked={ad_skip_auto_activate_checked} onclick={ad_skip_auto_activate_toggle} />
+                                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                                </span>
+                            </label>
+                        }
+                    </div>
+                </section>
+            }
 
-                            {
-                                if let Some(info) = &podcast_info {
-                                    if info.is_youtube.unwrap_or(false) {
-                                        html! {
-                                            <div class="mt-4">
-                                                <label for="feed-cutoff" class="block mb-2 text-sm font-medium">{&i18n_youtube_download_limit}</label>
-                                                <div class="flex items-center space-x-2">
-                                                    <input
-                                                        type="number"
-                                                        id="feed-cutoff"
-                                                        value={(*feed_cutoff_days_input).clone()}
-                                                        class="email-input border text-sm rounded-lg p-2.5 w-24"
-                                                        oninput={feed_cutoff_days_input_handler}
-                                                        min="0"
-                                                    />
-                                                    <span class="text-sm text-gray-500">{"0 = No limit"}</span>
-                                                    <button
-                                                        class="download-button font-bold py-2 px-4 rounded"
-                                                        onclick={save_feed_cutoff_days}
-                                                    >
-                                                        {&i18n.t("episodes_layout.save")}
-                                                    </button>
-                                                </div>
-                                                <p class="text-xs text-gray-500 mt-1">{&i18n_youtube_limit_description}</p>
-                                                <YouTubeVideoFilterSettings podcast_id={*podcast_id} />
-                                            </div>
-                                        }
-                                    } else {
-                                        html! {}  // Render nothing if it's not a YouTube podcast
-                                    }
-                                } else {
-                                    html! {}  // Render nothing if podcast_info is None
-                                }
-                            }
+            if podcast_info.as_ref().map(|i| i.is_youtube.unwrap_or(false)).unwrap_or(false) {
+                <section class="pm-settings">
+                    <div class="pm-setting pm-setting--stack">
+                        <div class="pm-setting-text">
+                            <label class="pm-setting-title" for="feed-cutoff">{ label_text(&i18n_youtube_download_limit) }</label>
+                            <span class="pm-setting-desc">{&i18n_youtube_limit_description}</span>
+                        </div>
+                        <div class="pm-inline">
+                            <input
+                                type="number"
+                                id="feed-cutoff"
+                                value={(*feed_cutoff_days_input).clone()}
+                                class="input pm-input-num"
+                                oninput={feed_cutoff_days_input_handler}
+                                min="0"
+                            />
+                            <span class="pm-unit">{"0 = No limit"}</span>
+                            <button type="button" class="pm-btn pm-btn--sm pm-btn--primary" onclick={save_feed_cutoff_days}>{&i18n.t("episodes_layout.save")}</button>
+                        </div>
+                        <YouTubeVideoFilterSettings podcast_id={*podcast_id} />
+                    </div>
+                </section>
+            }
 
-                            // Categories section of the modal
-                            <div>
-                                <label for="category_adjust" class="block mb-2 text-sm font-medium">
-                                    {&i18n_adjust_podcast_categories}
-                                </label>
-                                <div class="flex flex-wrap gap-2">
+            <section class="pm-settings">
+                <div class="pm-setting pm-setting--stack">
+                    <div class="pm-setting-text">
+                        <span class="pm-setting-title">{ label_text(&i18n_adjust_podcast_categories) }</span>
+                    </div>
+                    <div class="pm-chips">
                                 {
                                     if let Some(feed) = clicked_feed.as_ref() {
                                         if let Some(categories) = &feed.categories {
@@ -3575,154 +3455,71 @@ pub fn episode_layout() -> Html {
                                         html! { <p class="text-sm text-muted">{ &i18n_loading }</p> }
                                     }
                                 }
-                                </div>
-
-                                <div class="relative mt-4">
-                                    <input
-                                        type="text"
-                                        id="new_category"
-                                        class="category-input w-full px-4 py-3 pr-24 rounded-lg border"
-                                        placeholder={i18n_new_category_placeholder.clone()}
-                                        value={(*new_category).clone()}
-                                        oninput={new_category_input}
-                                    />
-                                    <button
-                                        class="category-add-btn"
-                                        onclick={onclick_add}
-                                    >
-                                        <i class="ph ph-plus text-lg" />
-                                        <span class="hidden md:inline">{&i18n.t("episodes_layout.add")}</span>
-                                    </button>
-                                </div>
-                            </div>
-
-                            // Edit podcast info / read its details from the feed again
-                            <div class="mt-4 flex flex-wrap gap-2">
-                                <button
-                                    type="button"
-                                    class="download-button font-bold py-2 px-4 rounded"
-                                    onclick={toggle_edit_podcast}
-                                >
-                                    {&i18n.t("episodes_layout.modify_podcast_info")}
-                                </button>
-                                <button
-                                    type="button"
-                                    class="download-button font-bold py-2 px-4 rounded"
-                                    disabled={*refreshing_details}
-                                    onclick={{
-                                        let refresh_from_feed = refresh_from_feed.clone();
-                                        Callback::from(move |_: MouseEvent| refresh_from_feed.emit(false))
-                                    }}
-                                >
-                                    {&i18n.t("episodes_layout.refresh_from_feed")}
-                                </button>
-                            </div>
-                        </form>
+                    </div>
+                    <div class="pm-inline pm-inline--fill">
+                        <input
+                            type="text"
+                            id="new_category"
+                            class="input"
+                            placeholder={i18n_new_category_placeholder.clone()}
+                            value={(*new_category).clone()}
+                            oninput={new_category_input}
+                        />
+                        <button type="button" class="pm-btn pm-btn--sm pm-btn--primary" onclick={onclick_add}>
+                            <i class="ph ph-plus"></i>
+                            {&i18n.t("episodes_layout.add")}
+                        </button>
                     </div>
                 </div>
-            </div>
-        </div>
+            </section>
+        </Modal>
     };
 
     // Define the modal components
     let download_all_model = html! {
-        <div id="download_all_modal" tabindex="-1" aria-hidden="true" class="fixed top-0 right-0 left-0 z-50 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25" onclick={on_background_click.clone()}>
-            <div class="modal-container relative p-4 w-full max-w-md max-h-full rounded-lg shadow" onclick={stop_propagation.clone()}>
-                <div class="modal-container relative rounded-lg shadow">
-                    <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t">
-                        <h3 class="text-xl font-semibold">
-                            {&i18n.t("episodes_layout.download_all_title")}
-                        </h3>
-                        <button onclick={on_close_modal.clone()} class="end-2.5 text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ms-auto inline-flex justify-center items-center dark:hover:bg-gray-600 dark:hover:text-white">
-                            <svg class="w-3 h-3" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 14 14">
-                                <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m1 1 6 6m0 0 6 6M7 7l6-6M7 7l-6 6"/>
-                            </svg>
-                            <span class="sr-only">{&i18n.t("episodes_layout.close_modal")}</span>
-                        </button>
-                    </div>
-                    <div class="p-4 md:p-5">
-                        <form class="space-y-4" action="#">
-                            <div>
-                                <label for="download_schedule" class="block mb-2 text-sm font-medium">{&i18n_download_all_confirmation}</label>
-                                <div class="flex justify-between space-x-4">
-                                    <button onclick={download_all_click} class="mt-4 download-button font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline">
-                                        {&i18n_yes_download_all}
-                                    </button>
-                                    <button onclick={on_close_modal.clone()} class="mt-4 download-button font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline">
-                                        {&i18n_no_take_me_back}
-                                    </button>
-                                </div>
-                            </div>
-                        </form>
-                    </div>
-                </div>
-            </div>
-        </div>
+        <ConfirmModal
+            title={i18n.t("episodes_layout.download_all_title")}
+            message={Some(AttrValue::from(i18n_download_all_confirmation.to_string()))}
+            confirm_label={i18n_yes_download_all.to_string()}
+            cancel_label={Some(AttrValue::from(i18n_no_take_me_back.to_string()))}
+            icon={Some(AttrValue::Static("ph-download-simple"))}
+            danger={false}
+            on_confirm={download_all_click.reform(|_: ()| MouseEvent::new("click").unwrap())}
+            on_close={close_modal_unit.clone()}
+        />
     };
 
     // Define the modal components
     let delete_pod_model = html! {
-        <div id="delete_pod_model" tabindex="-1" aria-hidden="true" class="fixed top-0 right-0 left-0 z-50 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25" onclick={on_background_click.clone()}>
-            <div class="modal-container relative p-4 w-full max-w-md max-h-full rounded-lg shadow" onclick={stop_propagation.clone()}>
-                <div class="modal-container relative rounded-lg shadow">
-                    <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t">
-                        <h3 class="text-xl font-semibold">
-                            {&i18n.t("episodes_layout.delete_podcast")}
-                        </h3>
-                        <button onclick={on_close_modal.clone()} class="end-2.5 text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ms-auto inline-flex justify-center items-center dark:hover:bg-gray-600 dark:hover:text-white">
-                            <svg class="w-3 h-3" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 14 14">
-                                <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m1 1 6 6m0 0 6 6M7 7l6-6M7 7l-6 6"/>
-                            </svg>
-                            <span class="sr-only">{&i18n.t("episodes_layout.close_modal")}</span>
-                        </button>
-                    </div>
-                    <div class="p-4 md:p-5">
-                        <form class="space-y-4" action="#">
-                            <div>
-                                <label for="download_schedule" class="block mb-2 text-sm font-medium">{&i18n_delete_podcast_confirmation}</label>
-                                <div class="flex justify-between space-x-4">
-                                    <button onclick={delete_all_click} class="mt-4 download-button font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline">
-                                        {&i18n_yes_delete_podcast}
-                                    </button>
-                                    <button onclick={on_close_modal.clone()} class="mt-4 download-button font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline">
-                                        {&i18n_no_take_me_back}
-                                    </button>
-                                </div>
-                            </div>
-                        </form>
-                    </div>
-                </div>
-            </div>
-        </div>
+        <ConfirmModal
+            title={i18n.t("episodes_layout.delete_podcast")}
+            message={Some(AttrValue::from(i18n_delete_podcast_confirmation.to_string()))}
+            confirm_label={i18n_yes_delete_podcast.to_string()}
+            cancel_label={Some(AttrValue::from(i18n_no_take_me_back.to_string()))}
+            icon={Some(AttrValue::Static("ph-trash"))}
+            danger={true}
+            on_confirm={delete_all_click.reform(|_: ()| MouseEvent::new("click").unwrap())}
+            on_close={close_modal_unit.clone()}
+        />
     };
 
     // Define the edit podcast modal
     let edit_podcast_modal = {
         html! {
-            <div id="edit_podcast_modal" tabindex="-1" aria-hidden="true" class="fixed top-0 right-0 left-0 z-50 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25 py-8" onclick={on_background_click.clone()}>
-                <div class="modal-container relative w-full max-w-md max-h-full rounded-lg shadow mx-4 overflow-hidden flex flex-col" onclick={stop_propagation.clone()}>
-                    <div class="modal-container relative rounded-lg shadow flex-1 flex flex-col overflow-hidden">
-                        <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t flex-shrink-0">
-                            <h3 class="text-xl font-semibold">
-                                {&i18n.t("episodes_layout.edit_podcast_info")}
-                            </h3>
-                            <button onclick={on_close_modal.clone()} class="end-2.5 text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ms-auto inline-flex justify-center items-center dark:hover:bg-gray-600 dark:hover:text-white">
-                                <svg class="w-3 h-3" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 14 14">
-                                    <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m1 1 6 6m0 0 6 6M7 7l6-6M7 7l-6 6"/>
-                                </svg>
-                                <span class="sr-only">{&i18n.t("episodes_layout.close_modal")}</span>
-                            </button>
-                        </div>
-                        <div class="p-4 md:p-5 overflow-y-auto flex-1">
-                            <form class="space-y-4" action="#">
-                                <div>
-                                    <label for="edit_feed_url" class="block mb-2 text-sm font-medium">
+            <Modal
+                title={i18n.t("episodes_layout.edit_podcast_info")}
+                icon={Some(AttrValue::Static("ph-pencil-simple"))}
+                on_close={close_modal_unit.clone()}
+            >
+                            <form class="pm-body-form" action="#">
+                                <div class="pm-field">
+                                    <label for="edit_feed_url" class="pm-label">
                                         {&i18n.t("episodes_layout.feed_url")}
                                     </label>
                                     <input
                                         type="url"
                                         id="edit_feed_url"
-                                        class="email-input border text-sm rounded-lg p-2.5 w-full"
+                                        class="input"
                                         placeholder={i18n.t("episodes_layout.feed_url_placeholder").to_string()}
                                         value={(*edit_feed_url).clone()}
                                         oninput={Callback::from({
@@ -3735,14 +3532,14 @@ pub fn episode_layout() -> Html {
                                         })}
                                     />
                                 </div>
-                                <div>
-                                    <label for="edit_username" class="block mb-2 text-sm font-medium">
+                                <div class="pm-field">
+                                    <label for="edit_username" class="pm-label">
                                         {&i18n.t("episodes_layout.username")}
                                     </label>
                                     <input
                                         type="text"
                                         id="edit_username"
-                                        class="email-input border text-sm rounded-lg p-2.5 w-full"
+                                        class="input"
                                         placeholder={i18n.t("episodes_layout.username_placeholder").to_string()}
                                         value={(*edit_username).clone()}
                                         oninput={Callback::from({
@@ -3755,14 +3552,14 @@ pub fn episode_layout() -> Html {
                                         })}
                                     />
                                 </div>
-                                <div>
-                                    <label for="edit_password" class="block mb-2 text-sm font-medium">
+                                <div class="pm-field">
+                                    <label for="edit_password" class="pm-label">
                                         {&i18n.t("episodes_layout.password")}
                                     </label>
                                     <input
                                         type="password"
                                         id="edit_password"
-                                        class="email-input border text-sm rounded-lg p-2.5 w-full"
+                                        class="input"
                                         placeholder={i18n.t("episodes_layout.password_placeholder").to_string()}
                                         value={(*edit_password).clone()}
                                         oninput={Callback::from({
@@ -3775,14 +3572,14 @@ pub fn episode_layout() -> Html {
                                         })}
                                     />
                                 </div>
-                                <div>
-                                    <label for="edit_podcast_name" class="block mb-2 text-sm font-medium">
+                                <div class="pm-field">
+                                    <label for="edit_podcast_name" class="pm-label">
                                         {&i18n.t("episodes_layout.podcast_name")}
                                     </label>
                                     <input
                                         type="text"
                                         id="edit_podcast_name"
-                                        class="email-input border text-sm rounded-lg p-2.5 w-full"
+                                        class="input"
                                         placeholder={i18n.t("episodes_layout.podcast_name_placeholder").to_string()}
                                         value={(*edit_podcast_name).clone()}
                                         oninput={Callback::from({
@@ -3795,13 +3592,13 @@ pub fn episode_layout() -> Html {
                                         })}
                                     />
                                 </div>
-                                <div>
-                                    <label for="edit_description" class="block mb-2 text-sm font-medium">
+                                <div class="pm-field">
+                                    <label for="edit_description" class="pm-label">
                                         {&i18n.t("episodes_layout.description")}
                                     </label>
                                     <textarea
                                         id="edit_description"
-                                        class="email-input border text-sm rounded-lg p-2.5 w-full"
+                                        class="input"
                                         placeholder={i18n.t("episodes_layout.description_placeholder").to_string()}
                                         value={(*edit_description).clone()}
                                         oninput={Callback::from({
@@ -3815,14 +3612,14 @@ pub fn episode_layout() -> Html {
                                         rows="3"
                                     />
                                 </div>
-                                <div>
-                                    <label for="edit_author" class="block mb-2 text-sm font-medium">
+                                <div class="pm-field">
+                                    <label for="edit_author" class="pm-label">
                                         {&i18n.t("episodes_layout.author")}
                                     </label>
                                     <input
                                         type="text"
                                         id="edit_author"
-                                        class="email-input border text-sm rounded-lg p-2.5 w-full"
+                                        class="input"
                                         placeholder={i18n.t("episodes_layout.author_placeholder").to_string()}
                                         value={(*edit_author).clone()}
                                         oninput={Callback::from({
@@ -3835,14 +3632,14 @@ pub fn episode_layout() -> Html {
                                         })}
                                     />
                                 </div>
-                                <div>
-                                    <label for="edit_artwork_url" class="block mb-2 text-sm font-medium">
+                                <div class="pm-field">
+                                    <label for="edit_artwork_url" class="pm-label">
                                         {&i18n.t("episodes_layout.artwork_url")}
                                     </label>
                                     <input
                                         type="url"
                                         id="edit_artwork_url"
-                                        class="email-input border text-sm rounded-lg p-2.5 w-full"
+                                        class="input"
                                         placeholder={i18n.t("episodes_layout.artwork_url_placeholder").to_string()}
                                         value={(*edit_artwork_url).clone()}
                                         oninput={Callback::from({
@@ -3855,14 +3652,14 @@ pub fn episode_layout() -> Html {
                                         })}
                                     />
                                 </div>
-                                <div>
-                                    <label for="edit_website_url" class="block mb-2 text-sm font-medium">
+                                <div class="pm-field">
+                                    <label for="edit_website_url" class="pm-label">
                                         {&i18n.t("episodes_layout.website_url")}
                                     </label>
                                     <input
                                         type="url"
                                         id="edit_website_url"
-                                        class="email-input border text-sm rounded-lg p-2.5 w-full"
+                                        class="input"
                                         placeholder={i18n.t("episodes_layout.website_url_placeholder").to_string()}
                                         value={(*edit_website_url).clone()}
                                         oninput={Callback::from({
@@ -3875,14 +3672,14 @@ pub fn episode_layout() -> Html {
                                         })}
                                     />
                                 </div>
-                                <div>
-                                    <label for="edit_podcast_index_id" class="block mb-2 text-sm font-medium">
+                                <div class="pm-field">
+                                    <label for="edit_podcast_index_id" class="pm-label">
                                         {&i18n.t("episodes_layout.podcast_index_id")}
                                     </label>
                                     <input
                                         type="number"
                                         id="edit_podcast_index_id"
-                                        class="email-input border text-sm rounded-lg p-2.5 w-full"
+                                        class="input"
                                         placeholder={i18n.t("episodes_layout.podcast_index_id_placeholder").to_string()}
                                         value={(*edit_podcast_index_id).clone()}
                                         oninput={Callback::from({
@@ -3897,16 +3694,16 @@ pub fn episode_layout() -> Html {
                                 </div>
 
                                 // Merge Podcasts Section
-                                <div class="mb-4 p-4 border rounded-lg">
-                                    <h4 class="text-lg font-semibold mb-3">{ &i18n_merge_podcasts }</h4>
-                                    <p class="text-sm text-gray-600 mb-3">
+                                <div class="pm-card pm-stack">
+                                    <h4 class="pm-section-head">{ &i18n_merge_podcasts }</h4>
+                                    <p class="pm-text">
                                         { &i18n_merge_description }
                                     </p>
 
                                     // Show currently merged podcasts
                                     if !(*current_merged_podcasts).is_empty() {
-                                        <div class="mb-4">
-                                            <label class="block mb-2 text-sm font-medium">
+                                        <div class="pm-field">
+                                            <label class="pm-label">
                                                 { &i18n_currently_merged_podcasts }
                                             </label>
                                             <div>
@@ -3931,7 +3728,7 @@ pub fn episode_layout() -> Html {
                                                                 <span class="merged-podcast-name">{podcast_name}</span>
                                                                 <button
                                                                     type="button"
-                                                                    class="clear-button unmerge-button"
+                                                                    class="pm-btn pm-btn--sm"
                                                                     onclick={Callback::from(move |_| {
                                                                         let api_key = api_key.clone();
                                                                         let server_name = server_name.clone();
@@ -3994,8 +3791,8 @@ pub fn episode_layout() -> Html {
                                     }
 
                                     // Podcast selector for merging
-                                    <div class="mb-3">
-                                        <label class="block mb-2 text-sm font-medium">
+                                    <div class="pm-field">
+                                        <label class="pm-label">
                                             { &i18n_select_podcasts_to_merge }
                                         </label>
                                         <PodcastMergeSelector
@@ -4015,7 +3812,7 @@ pub fn episode_layout() -> Html {
                                     if !(*selected_podcasts_to_merge).is_empty() {
                                         <button
                                             type="button"
-                                            class="save-button font-bold py-2 px-4 rounded mr-2"
+                                            class="pm-btn pm-btn--primary pm-self-end"
                                             onclick={{
                                                 let selected_podcasts_to_merge = selected_podcasts_to_merge.clone();
                                                 let clicked_podcast_info = clicked_podcast_info.clone();
@@ -4092,10 +3889,10 @@ pub fn episode_layout() -> Html {
                                     }
                                 </div>
 
-                                <div class="flex flex-wrap justify-between gap-2">
+                                <div class="pm-actions">
                                     <button
                                         type="button"
-                                        class="save-button font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline"
+                                        class="pm-btn pm-btn--primary"
                                         onclick={{
                                             let edit_feed_url = edit_feed_url.clone();
                                             let edit_username = edit_username.clone();
@@ -4257,7 +4054,7 @@ pub fn episode_layout() -> Html {
                                     </button>
                                     <button
                                         type="button"
-                                        class="download-button font-bold py-2 px-4 rounded"
+                                        class="pm-btn"
                                         title={i18n.t("episodes_layout.reset_to_feed_hint").to_string()}
                                         disabled={*refreshing_details}
                                         onclick={{
@@ -4270,16 +4067,13 @@ pub fn episode_layout() -> Html {
                                     <button
                                         type="button"
                                         onclick={on_close_modal.clone()}
-                                        class="clear-button bg-gray-300 hover:bg-gray-400 text-gray-800 font-bold py-2 px-4 rounded"
+                                        class="pm-btn pm-btn--ghost"
                                     >
                                         {&i18n.t("episodes_layout.cancel")}
                                     </button>
                                 </div>
                             </form>
-                        </div>
-                    </div>
-                </div>
-            </div>
+            </Modal>
         }
     };
 

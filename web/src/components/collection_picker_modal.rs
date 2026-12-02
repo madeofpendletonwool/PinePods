@@ -7,6 +7,7 @@ use crate::components::i18n::use_translation;
 use std::collections::HashSet;
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
+use crate::components::modal::{Modal, ModalSize};
 use yewdux::prelude::*;
 
 /// Global overlay (mounted once at the app root) that adds/removes the active episode
@@ -100,7 +101,7 @@ pub fn collection_picker_modal() -> Html {
 
     let close = {
         let modal_dispatch = modal_dispatch.clone();
-        Callback::from(move |_| {
+        Callback::from(move |_: ()| {
             modal_dispatch.reduce_mut(|s| {
                 s.open = false;
                 s.episode = None;
@@ -272,8 +273,6 @@ pub fn collection_picker_modal() -> Html {
         })
     };
 
-    let stop = Callback::from(|e: MouseEvent| e.stop_propagation());
-
     let search_term = (*search).to_lowercase();
     let filtered: Vec<Collection> = collections
         .iter()
@@ -284,99 +283,76 @@ pub fn collection_picker_modal() -> Html {
         .cloned()
         .collect();
 
+    let title = if is_bulk {
+        i18n.t("collections.add_episodes_count").replace("{count}", &bulk.len().to_string())
+    } else {
+        i18n.t("collections.add_to_collection").to_string()
+    };
     html! {
-        <div class="fixed inset-0 z-50 overflow-y-auto bg-black bg-opacity-25" onclick={close.clone()}>
-            <div class="flex min-h-full items-center justify-center p-4">
-                <div class="modal-container relative w-full max-w-md rounded-lg shadow" onclick={stop}>
-                    <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t">
-                        <h3 class="text-xl font-semibold">{
-                            if is_bulk {
-                                i18n.t("collections.add_episodes_count").replace("{count}", &bulk.len().to_string())
-                            } else {
-                                i18n.t("collections.add_to_collection").to_string()
-                            }
-                        }</h3>
-                        <button onclick={close.clone()} class="text-gray-400 bg-transparent rounded-lg text-sm w-8 h-8 inline-flex justify-center items-center">
-                            <i class="ph ph-x text-xl"></i>
-                        </button>
-                    </div>
-                    <div class="p-4 md:p-5">
-                        {
-                            if *loading {
-                                html! { <div class="flex justify-center p-4"><i class="ph ph-spinner text-2xl"></i></div> }
-                            } else {
-                                html! {
-                                    <>
-                                        <div class="sp-input mb-3">
-                                            <i class="ph ph-magnifying-glass sp-search-ico"></i>
-                                            <input
-                                                type="text"
-                                                placeholder={i18n.t("collections.search_collections")}
-                                                value={(*search).clone()}
-                                                oninput={let search = search.clone(); Callback::from(move |e: InputEvent| {
-                                                    let input: web_sys::HtmlInputElement = e.target_unchecked_into();
-                                                    search.set(input.value());
-                                                })}
-                                            />
-                                        </div>
-                                        <ul class="max-h-64 overflow-y-auto mb-2">
-                                            {
-                                                filtered.iter().map(|c| {
-                                                    let is_member = members.contains(&c.collection_id);
-                                                    let onclick = make_toggle(c.collection_id, is_member, c.name.clone());
-                                                    html! {
-                                                        <li class="dropdown-option flex items-center gap-2" {onclick}>
-                                                            if !is_bulk {
-                                                                <i class={classes!("ph", if is_member { "ph-check-square" } else { "ph-square" }, "text-xl")}></i>
-                                                            }
-                                                            <i class={classes!("ph", c.icon.clone())}></i>
-                                                            <span>{ c.name.clone() }</span>
-                                                            {
-                                                                if c.is_default {
-                                                                    html! { <span class="text-secondary text-sm">{ format!(" ({})", i18n.t("collections.default")) }</span> }
-                                                                } else { html! {} }
-                                                            }
-                                                        </li>
-                                                    }
-                                                }).collect::<Html>()
-                                            }
-                                        </ul>
-                                        {
-                                            if *show_new_input {
-                                                html! {
-                                                    <div class="flex items-center gap-2">
-                                                        <input
-                                                            type="text"
-                                                            class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
-                                                            placeholder={i18n.t("collections.collection_name")}
-                                                            value={(*new_name).clone()}
-                                                            oninput={let new_name = new_name.clone(); Callback::from(move |e: InputEvent| {
-                                                                let input: web_sys::HtmlInputElement = e.target_unchecked_into();
-                                                                new_name.set(input.value());
-                                                            })}
-                                                        />
-                                                        <button onclick={on_create_new} class="download-button">{ i18n.t("collections.create") }</button>
-                                                    </div>
-                                                }
-                                            } else {
-                                                html! {
-                                                    <button
-                                                        class="dropdown-option flex items-center gap-2 w-full"
-                                                        onclick={let show_new_input = show_new_input.clone(); Callback::from(move |_| show_new_input.set(true))}
-                                                    >
-                                                        <i class="ph ph-plus"></i>
-                                                        <span>{ i18n.t("collections.new_collection") }</span>
-                                                    </button>
-                                                }
-                                            }
-                                        }
-                                    </>
-                                }
-                            }
-                        }
-                    </div>
+        <Modal
+            title={title}
+            icon={Some(AttrValue::Static("ph-folder-simple-plus"))}
+            size={ModalSize::Sm}
+            on_close={close.clone()}
+        >
+            if *loading {
+                <div class="pm-list-empty"><span class="pm-spinner"></span></div>
+            } else {
+                <div class="sp-input">
+                    <i class="ph ph-magnifying-glass sp-search-ico"></i>
+                    <input
+                        type="text"
+                        placeholder={i18n.t("collections.search_collections")}
+                        value={(*search).clone()}
+                        oninput={let search = search.clone(); Callback::from(move |e: InputEvent| {
+                            let input: web_sys::HtmlInputElement = e.target_unchecked_into();
+                            search.set(input.value());
+                        })}
+                    />
                 </div>
-            </div>
-        </div>
+                <div class="pm-list pm-list--scroll">
+                    { for filtered.iter().map(|c| {
+                        let is_member = members.contains(&c.collection_id);
+                        let onclick = make_toggle(c.collection_id, is_member, c.name.clone());
+                        html! {
+                            <button type="button" class={classes!("pm-list-item", (is_member && !is_bulk).then_some("is-selected"))} {onclick}>
+                                if !is_bulk {
+                                    <i class={classes!("ph", if is_member { "ph-check-square" } else { "ph-square" })}></i>
+                                }
+                                <i class={classes!("ph", c.icon.clone())}></i>
+                                <span class="pm-list-text">{ c.name.clone() }</span>
+                                if c.is_default {
+                                    <span class="pm-list-meta">{ i18n.t("collections.default") }</span>
+                                }
+                            </button>
+                        }
+                    }) }
+                    if *show_new_input {
+                        <div class="pm-list-item pm-inline pm-inline--fill" style="cursor:default;">
+                            <input
+                                type="text"
+                                class="input"
+                                placeholder={i18n.t("collections.collection_name")}
+                                value={(*new_name).clone()}
+                                oninput={let new_name = new_name.clone(); Callback::from(move |e: InputEvent| {
+                                    let input: web_sys::HtmlInputElement = e.target_unchecked_into();
+                                    new_name.set(input.value());
+                                })}
+                            />
+                            <button onclick={on_create_new} class="pm-btn pm-btn--sm pm-btn--primary">{ i18n.t("collections.create") }</button>
+                        </div>
+                    } else {
+                        <button
+                            type="button"
+                            class="pm-list-item"
+                            onclick={let show_new_input = show_new_input.clone(); Callback::from(move |_| show_new_input.set(true))}
+                        >
+                            <i class="ph ph-plus"></i>
+                            <span class="pm-list-text">{ i18n.t("collections.new_collection") }</span>
+                        </button>
+                    }
+                </div>
+            }
+        </Modal>
     }
 }

@@ -7,6 +7,7 @@ use crate::requests::setting_reqs::{
 };
 use web_sys::{FormData, HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
+use crate::components::modal::Modal;
 use yewdux::prelude::*;
 use crate::components::i18n::use_translation;
 
@@ -439,81 +440,59 @@ pub fn local_podcast() -> Html {
             </div>
 
             if *show_dir_browser {
-                <div
-                    class="fixed top-0 right-0 left-0 z-50 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25"
-                    onclick={close_dir_browser.clone()}
-                >
-                    <div
-                        class="modal-container relative p-4 w-full max-w-lg max-h-full rounded-lg shadow"
-                        onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
-                    >
-                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-                            <h3 style="font-weight:600; margin:0;">{i18n.t("local_podcast.select_a_folder")}</h3>
-                            <button type="button" class="btn btn-ghost" onclick={close_dir_browser.clone()} style="padding:4px 8px;">
-                                <i class="ph ph-x"></i>
-                            </button>
-                        </div>
-
-                        <div class="settings-row-desc" style="margin-bottom:8px;">
-                            { format!("/opt/pinepods/local-media/{}", *browser_path) }
-                        </div>
-
-                        <div style="display:flex; gap:8px; margin-bottom:8px;">
+                <Modal
+                    title={i18n.t("local_podcast.select_a_folder")}
+                    subtitle={Some(AttrValue::from(format!("/opt/pinepods/local-media/{}", *browser_path)))}
+                    icon={Some(AttrValue::Static("ph-folder-open"))}
+                    on_close={{
+                        let show_dir_browser = show_dir_browser.clone();
+                        Callback::from(move |_: ()| show_dir_browser.set(false))
+                    }}
+                    footer={html! {
+                        <>
                             <button
                                 type="button"
-                                class="btn btn-secondary"
-                                style="padding:4px 10px;"
+                                class="pm-btn pm-btn--ghost pm-foot-start"
                                 onclick={go_up_dir}
                                 disabled={browser_path.is_empty()}
                             >
                                 <i class="ph ph-arrow-up"></i>
                                 {"Up"}
                             </button>
-                        </div>
-
-                        <div style="max-height:320px; overflow-y:auto; border:1px solid rgba(128,128,128,0.18); border-radius:8px;">
-                            if *browser_loading {
-                                <div style="padding:16px; text-align:center;">
-                                    <i class="ph ph-spinner animate-spin" style="font-size:20px;"></i>
-                                </div>
-                            } else if browser_entries.is_empty() {
-                                <div class="settings-row-desc" style="padding:16px; text-align:center;">
-                                    {i18n.t("local_podcast.no_subfolders")}
-                                </div>
-                            } else {
-                                { for browser_entries.iter().map(|entry| {
-                                    let nav = navigate_dir.clone();
-                                    let path = entry.path.clone();
-                                    let onclick = Callback::from(move |_: MouseEvent| nav.emit(path.clone()));
-                                    html! {
-                                        <div
-                                            onclick={onclick}
-                                            style="display:flex; justify-content:space-between; align-items:center; padding:10px 12px; cursor:pointer; border-bottom:1px solid rgba(128,128,128,0.12);"
-                                        >
-                                            <span style="display:flex; align-items:center; gap:8px; min-width:0;">
-                                                <i class="ph ph-folder" style="color:var(--text-secondary-color);"></i>
-                                                <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{&entry.name}</span>
-                                            </span>
-                                            <span class="settings-row-desc" style="white-space:nowrap; margin-left:12px;">
-                                                { format!("{} audio file{}", entry.audio_count, if entry.audio_count == 1 { "" } else { "s" }) }
-                                            </span>
-                                        </div>
-                                    }
-                                }) }
-                            }
-                        </div>
-
-                        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
-                            <button type="button" class="btn btn-ghost" onclick={close_dir_browser} style="padding:6px 12px;">
+                            <button type="button" class="pm-btn pm-btn--ghost" onclick={close_dir_browser}>
                                 {i18n.t("local_podcast.cancel")}
                             </button>
-                            <button type="button" class="btn btn-secondary" onclick={select_current_dir} style="padding:6px 12px;" disabled={browser_path.is_empty()}>
+                            <button type="button" class="pm-btn pm-btn--primary" onclick={select_current_dir} disabled={browser_path.is_empty()}>
                                 <i class="ph ph-check"></i>
                                 {i18n.t("local_podcast.select_this_folder")}
                             </button>
-                        </div>
+                        </>
+                    }}
+                >
+                    <div class="pm-list">
+                        if *browser_loading {
+                            <div class="pm-list-empty"><span class="pm-spinner"></span></div>
+                        } else if browser_entries.is_empty() {
+                            <div class="pm-list-empty">{i18n.t("local_podcast.no_subfolders")}</div>
+                        } else {
+                            { for browser_entries.iter().map(|entry| {
+                                let nav = navigate_dir.clone();
+                                let path = entry.path.clone();
+                                let onclick = Callback::from(move |_: MouseEvent| nav.emit(path.clone()));
+                                html! {
+                                    <button type="button" class="pm-list-item" {onclick}>
+                                        <i class="ph ph-folder"></i>
+                                        <span class="pm-list-text">{&entry.name}</span>
+                                        <span class="pm-list-meta">
+                                            { format!("{} audio file{}", entry.audio_count, if entry.audio_count == 1 { "" } else { "s" }) }
+                                        </span>
+                                        <i class="ph ph-caret-right pm-list-caret"></i>
+                                    </button>
+                                }
+                            }) }
+                        }
                     </div>
-                </div>
+                </Modal>
             }
         </>
     }

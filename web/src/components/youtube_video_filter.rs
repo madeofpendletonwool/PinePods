@@ -103,27 +103,27 @@ pub fn youtube_video_filter_settings(props: &YouTubeVideoFilterProps) -> Html {
                 <div>
                     <label for="yt-min-minutes" class="block mb-1 text-xs">{ i18n.t("episodes_layout.youtube_min_minutes") }</label>
                     <input type="number" id="yt-min-minutes" min="0"
-                        class="email-input border text-sm rounded-lg p-2.5 w-24"
+                        class="input pm-input-num"
                         value={(*min_input).clone()} oninput={on_input(min_input.clone())} />
                 </div>
                 <div>
                     <label for="yt-max-minutes" class="block mb-1 text-xs">{ i18n.t("episodes_layout.youtube_max_minutes") }</label>
                     <input type="number" id="yt-max-minutes" min="0"
-                        class="email-input border text-sm rounded-lg p-2.5 w-24"
+                        class="input pm-input-num"
                         value={(*max_input).clone()} oninput={on_input(max_input.clone())} />
                 </div>
                 <div class="flex-1 min-w-[10rem]">
                     <label for="yt-title-contains" class="block mb-1 text-xs">{ i18n.t("episodes_layout.youtube_title_contains") }</label>
                     <input type="text" id="yt-title-contains" maxlength="255"
-                        class="email-input border text-sm rounded-lg p-2.5 w-full"
+                        class="input"
                         placeholder={i18n.t("episodes_layout.youtube_title_placeholder")}
                         value={(*title_input).clone()} oninput={on_input(title_input.clone())} />
                 </div>
-                <button class="download-button font-bold py-2 px-4 rounded" onclick={save}>
+                <button class="pm-btn pm-btn--sm pm-btn--primary" onclick={save}>
                     { i18n.t("episodes_layout.save") }
                 </button>
             </div>
-            <p class="text-xs text-gray-500 mt-1">{ i18n.t("episodes_layout.youtube_filter_description") }</p>
+            <p class="pm-hint" style="margin-top:6px;">{ i18n.t("episodes_layout.youtube_filter_description") }</p>
         </div>
     }
 }
