@@ -1978,6 +1978,7 @@
   "no_episodes_outside_library": "No episodes found on shows outside your library.",
   "load_more": "Load more",
   "nav_home": "Home",
+  "nav_collections": "Collections",
   "nav_people": "People",
   "language": "Language",
   "language_system_default": "System default",
