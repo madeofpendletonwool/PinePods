@@ -10948,6 +10948,73 @@
         ]
       }
     },
+    "/api/data/stream_transcript/{episode_id}": {
+      "get": {
+        "tags": [
+          "podcasts"
+        ],
+        "summary": "Generated transcript as SRT, authorised by an RSS or API key",
+        "operationId": "stream_transcript",
+        "parameters": [
+          {
+            "name": "api_key",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "episode_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The transcript",
+            "content": {
+              "application/x-subrip": {}
+            }
+          },
+          "401": {
+            "description": "Invalid or missing key"
+          },
+          "404": {
+            "description": "No finished transcript for this episode"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/toggle_rss_feeds": {
       "post": {
         "tags": [

@@ -335,6 +335,7 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::podcasts::youtube_episodes))
         .routes(routes!(handlers::podcasts::remove_youtube_channel))
         .routes(routes!(handlers::podcasts::stream_episode))
+        .routes(routes!(handlers::podcasts::stream_transcript))
         .routes(routes!(handlers::podcasts::get_rss_key))
         .routes(routes!(handlers::podcasts::mark_episode_uncompleted))
         .routes(routes!(handlers::settings::set_theme))

@@ -11,6 +11,9 @@ pub(super) struct RssEpisode {
     duration: Option<i32>,
     author: Option<String>,
     artwork_url: Option<String>,
+    /// None for YouTube videos, whose ids are not episode ids.
+    episode_id: Option<i32>,
+    transcript_url: Option<String>,
 }
 
 impl DatabasePool {
@@ -413,7 +416,18 @@ impl DatabasePool {
         };
 
         // Get episodes
-        let episodes = self.get_rss_episodes(user_id, limit, source_type, &effective_podcast_ids, podcast_filter, domain, &user_rss_key).await?;
+        let mut episodes = self
+            .get_rss_episodes(
+                user_id,
+                limit,
+                source_type,
+                &effective_podcast_ids,
+                podcast_filter,
+                domain,
+                &user_rss_key,
+            )
+            .await?;
+        self.add_transcript_urls(&mut episodes, domain, &user_rss_key, user_id).await?;
 
         Self::write_rss_document(
             &format!("Pinepods - {}", podcast_name),
@@ -446,6 +460,7 @@ impl DatabasePool {
         let mut rss_elem = BytesStart::new("rss");
         rss_elem.push_attribute(("version", "2.0"));
         rss_elem.push_attribute(("xmlns:itunes", "http://www.itunes.com/dtds/podcast-1.0.dtd"));
+        rss_elem.push_attribute(("xmlns:podcast", "https://podcastindex.org/namespace/1.0"));
         writer.write_event(Event::Start(rss_elem))?;
 
         // Channel
@@ -566,6 +581,13 @@ impl DatabasePool {
             enclosure.push_attribute(("type", "audio/mpeg"));
             writer.write_event(Event::Empty(enclosure))?;
 
+            if let Some(ref transcript_url) = episode.transcript_url {
+                let mut transcript = BytesStart::new("podcast:transcript");
+                transcript.push_attribute(("url", transcript_url.as_str()));
+                transcript.push_attribute(("type", "application/srt"));
+                writer.write_event(Event::Empty(transcript))?;
+            }
+
             writer.write_event(Event::End(BytesEnd::new("item")))?;
         }
 
@@ -628,7 +650,56 @@ impl DatabasePool {
             duration: Some(episodeduration),
             author,
             artwork_url: episodeartwork.filter(|s| !s.is_empty()),
+            episode_id: (!is_youtube && episodeid > 0).then_some(episodeid),
+            transcript_url: None,
         }
+    }
+
+    /// Point each episode with a finished generated transcript at its SRT, authorised by the feed's key.
+    pub(super) async fn add_transcript_urls(
+        &self,
+        episodes: &mut [RssEpisode],
+        domain: &str,
+        rss_key: &str,
+        user_id: i32,
+    ) -> AppResult<()> {
+        let ids: Vec<i32> = episodes.iter().filter_map(|e| e.episode_id).collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let source = crate::services::transcription::SOURCE_GENERATED;
+        let transcribed: std::collections::HashSet<i32> = dialect_match!(self, {
+            pg(pool) => q::query_scalar::<i32>(r#"
+                SELECT DISTINCT episodeid FROM "EpisodeTranscripts"
+                WHERE source = $1 AND status = 'complete' AND episodeid = ANY($2)
+            "#)
+                .bind(source)
+                .bind(&ids)
+                .fetch_all(pool)
+                .await?
+                .into_iter()
+                .collect(),
+            mysql(pool) => {
+                let sql = format!(
+                    "SELECT DISTINCT EpisodeID FROM EpisodeTranscripts \
+                     WHERE Source = ? AND Status = 'complete' AND EpisodeID IN ({})",
+                    vec!["?"; ids.len()].join(","),
+                );
+                let mut query = sqlx::query_scalar::<_, i32>(sqlx::AssertSqlSafe(sql.as_str())).bind(source);
+                for &id in &ids {
+                    query = query.bind(id);
+                }
+                query.fetch_all(pool).await?.into_iter().collect()
+            },
+        });
+        for episode in episodes.iter_mut() {
+            if let Some(id) = episode.episode_id.filter(|id| transcribed.contains(id)) {
+                episode.transcript_url = Some(format!(
+                    "{}/api/data/stream_transcript/{}?api_key={}&user_id={}", domain, id, rss_key, user_id
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Map a JSON collection-episode row (playlist / history shape) into an RssEpisode.
@@ -705,7 +776,7 @@ impl DatabasePool {
         let default_image = format!("{}/static/assets/favicon.png", domain);
 
         // Resolve the feed title/description and the episode list per source.
-        let (feed_name, feed_description, episodes): (String, String, Vec<RssEpisode>) = match source {
+        let (feed_name, feed_description, mut episodes): (String, String, Vec<RssEpisode>) = match source {
             FeedSource::Subscriptions => {
                 // Handled by generate_podcast_rss; guard just in case.
                 return Err(AppError::internal("Subscriptions feed must use generate_podcast_rss"));
@@ -788,6 +859,7 @@ impl DatabasePool {
                 (name, desc, items)
             }
         };
+        self.add_transcript_urls(&mut episodes, domain, &user_rss_key, user_id).await?;
 
         Self::write_rss_document(
             &format!("Pinepods - {}", feed_name),
@@ -916,7 +988,8 @@ impl DatabasePool {
                         pp.podcastname,
                         pp.author,
                         pp.artworkurl,
-                        pp.description as podcastdescription
+                        pp.description as podcastdescription,
+                        0 AS isyoutube
                     FROM "Episodes" e
                     JOIN "Podcasts" pp ON e.feedid = pp.feedid
                     LEFT JOIN "DownloadedEpisodes" de ON e.episodeid = de.episodeid
@@ -946,7 +1019,8 @@ impl DatabasePool {
                             pv.podcastname,
                             pv.author,
                             pv.artworkurl,
-                            pv.description as podcastdescription
+                            pv.description as podcastdescription,
+                            1 AS isyoutube
                         FROM "YouTubeVideos" y
                         JOIN "Podcasts" pv on y.podcastid = pv.podcastid
                         WHERE pv.userid = $3
@@ -1001,6 +1075,9 @@ impl DatabasePool {
                         duration,
                         author,
                         artwork_url,
+                        episode_id: (row.try_get::<i32, _>("isyoutube")? == 0)
+                            .then(|| row.try_get("episodeid")).transpose()?,
+                        transcript_url: None,
                     });
                 }
                 
@@ -1023,7 +1100,8 @@ impl DatabasePool {
                         pp.PodcastName COLLATE utf8mb4_unicode_ci as PodcastName,
                         pp.Author COLLATE utf8mb4_unicode_ci as Author,
                         pp.ArtworkURL COLLATE utf8mb4_unicode_ci as ArtworkURL,
-                        pp.Description COLLATE utf8mb4_unicode_ci as PodcastDescription
+                        pp.Description COLLATE utf8mb4_unicode_ci as PodcastDescription,
+                        0 AS IsYouTube
                     FROM Episodes e
                     JOIN Podcasts pp ON e.FeedID = pp.FeedID
                     LEFT JOIN DownloadedEpisodes de ON e.EpisodeID = de.EpisodeID
@@ -1052,7 +1130,8 @@ impl DatabasePool {
                             pv.PodcastName COLLATE utf8mb4_unicode_ci as PodcastName,
                             pv.Author COLLATE utf8mb4_unicode_ci as Author,
                             pv.ArtworkURL COLLATE utf8mb4_unicode_ci as ArtworkURL,
-                            pv.Description COLLATE utf8mb4_unicode_ci as PodcastDescription
+                            pv.Description COLLATE utf8mb4_unicode_ci as PodcastDescription,
+                            1 AS IsYouTube
                         FROM YouTubeVideos y
                         JOIN Podcasts pv on y.PodcastID = pv.PodcastID
                         WHERE pv.UserID = ?
@@ -1119,6 +1198,9 @@ impl DatabasePool {
                         duration,
                         author,
                         artwork_url,
+                        episode_id: (row.try_get::<i64, _>("IsYouTube")? == 0)
+                            .then(|| row.try_get("EpisodeID")).transpose()?,
+                        transcript_url: None,
                     });
                 }
                 

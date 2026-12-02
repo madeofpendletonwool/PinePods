@@ -42,6 +42,7 @@ mod progress;
 mod queue;
 mod refresh;
 mod refresh_schedule;
+mod rss_transcripts;
 mod scheduling;
 mod server_backup;
 mod schema_baseline;
