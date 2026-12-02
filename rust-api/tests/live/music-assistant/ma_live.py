@@ -608,6 +608,32 @@ def t_errors():
     check("set_speed is accepted and ignored", status == 200, f"{status} {out}")
 
 
+def t_provider():
+    """Cast a native episode and confirm progress crosses the provider in both directions."""
+    instances = [p for p in ma("providers") if p["domain"] == "pinepods"]
+    if not instances:
+        step = ma("config/providers/setup", provider_domain="pinepods")
+        step = ma("config/flows/submit", flow_id=step["flow_id"],
+                  values={"server_url": PP, "api_key": S["pp_key"]})
+        assert step.get("result"), "PinePods provider setup failed"
+        instance = step["result"]["instance_id"]
+    else:
+        instance = instances[0]["instance_id"]
+    episode = ep(1)
+    uri = f"{instance}://podcast_episode/{episode}"
+    reset(episode)
+    set_position(episode, 120)
+    command_ok("play_episode", episode_id=episode)
+    wait_for("native episode", lambda: (queue().get("current_item") or {}).get("media_item", {}).get("uri") == uri)
+    elapsed = wait_for("native resume", lambda: ma_elapsed()[0] if ma_elapsed()[0] >= 119 else None)
+    check("bridge selected native podcast at PinePods resume", elapsed < 140)
+    command_ok("seek", position_sec=180)
+    wait_for("native seek", lambda: ma_elapsed()[0] >= 179)
+    command_ok("pause")
+    wait_for("provider progress in PinePods", lambda: (saved_position(episode)[0] or 0) >= 179)
+    check("provider saved the new position", True)
+
+
 TESTS = {
     "stall_probe": t_stall_probe,
     "empty_queue": t_empty_queue,
@@ -636,6 +662,8 @@ def main():
         return 0
     if names == ["all"]:
         names = list(TESTS)
+    if "provider" in names:
+        TESTS["provider"] = t_provider
     for name in names:
         print(f"=== {name}: {(TESTS[name].__doc__ or name).strip()}", flush=True)
         try:

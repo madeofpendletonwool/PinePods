@@ -606,6 +606,8 @@ fn first_title(v: &Value) -> Option<String> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamRef {
+    /// Native podcast episodes report progress through the provider.
+    pub provider_progress: bool,
     pub episode_id: i32,
     pub user_id: Option<i32>,
     pub is_youtube: bool,
@@ -635,6 +637,7 @@ pub fn parse_stream_url(raw: &str) -> Option<StreamRef> {
         }
     }
     Some(StreamRef {
+        provider_progress: false,
         episode_id,
         user_id,
         is_youtube,
@@ -1395,8 +1398,9 @@ pub fn stale_empty_queue(media_cleared: bool, loading_for: Option<Duration>) -> 
 
 /// Whether a queue event's item is the media PinePods sent.
 pub fn item_is_sent_media(item_strings: Option<&[String]>, media_url: &str) -> bool {
-    !media_url.is_empty()
-        && item_strings.is_some_and(|strings| strings.iter().any(|s| s.contains(media_url)))
+    !media_url.is_empty() && item_strings.is_some_and(|strings| strings.iter().any(|s| {
+        if is_native_uri(media_url) { s == media_url } else { s.contains(media_url) }
+    }))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1493,18 +1497,30 @@ pub fn history_stream(
         remembered.filter(|row| row.user_id == bridge_user && !row.media_url.is_empty()),
         item_strings,
     ) {
-        if !strings.iter().any(|s| s.contains(row.media_url.as_str())) {
+        if !item_is_sent_media(Some(strings), &row.media_url) {
             return HistoryEpisode::OtherItem;
         }
+    }
+    // MA can start a provider episode independently. Its stream details may
+    // contain a PinePods download URL. The provider owns those plays, including
+    // progress and queue selection, even while the bridge is connected.
+    if item_strings.is_some_and(|fields| fields.iter().any(|field| is_native_uri(field)))
+        && !remembered.is_some_and(|row| row.user_id == bridge_user && is_native_uri(&row.media_url))
+    {
+        return HistoryEpisode::OtherItem;
     }
     if let Some(parsed) = parsed {
         if parsed.user_id.is_some_and(|id| id != bridge_user) {
             return HistoryEpisode::Foreign;
         }
-        return HistoryEpisode::Write(parsed.clone());
+        let mut stream = parsed.clone();
+        stream.provider_progress = remembered.is_some_and(|row| row.user_id == bridge_user
+            && row.episode_id == parsed.episode_id && is_native_uri(&row.media_url));
+        return HistoryEpisode::Write(stream);
     }
     if let Some(remembered) = remembered.filter(|row| row.user_id == bridge_user) {
         return HistoryEpisode::Write(StreamRef {
+            provider_progress: is_native_uri(&remembered.media_url),
             episode_id: remembered.episode_id,
             user_id: Some(remembered.user_id),
             is_youtube: remembered.is_youtube,
@@ -3004,11 +3020,7 @@ impl MusicAssistantHub {
         players
     }
 
-    async fn send_commands(
-        &self,
-        user_id: i32,
-        commands: Vec<MaCommand>,
-    ) -> AppResult<ActionOutcome> {
+    async fn request(&self, user_id: i32, cmd: MaCommand) -> AppResult<Value> {
         let tx = {
             let sessions = self.inner.sessions.read().await;
             sessions
@@ -3016,23 +3028,27 @@ impl MusicAssistantHub {
                 .map(|s| s.outbound.clone())
                 .ok_or_else(|| AppError::service_unavailable("Music Assistant is not connected"))?
         };
+        let (reply, response) = oneshot::channel();
+        tx.send(Outbound { command: cmd.command, args: cmd.args, reply: Some(reply) })
+            .map_err(|_| AppError::service_unavailable("Music Assistant is not connected"))?;
+        tokio::time::timeout(COMMAND_TIMEOUT, response).await
+            .map_err(|_| AppError::service_unavailable("Music Assistant did not respond"))?
+            .map_err(|_| AppError::service_unavailable("Music Assistant connection lost"))?
+            .map_err(AppError::bad_request)
+    }
+
+    async fn send_commands(
+        &self,
+        user_id: i32,
+        commands: Vec<MaCommand>,
+    ) -> AppResult<ActionOutcome> {
         let mut warnings = Vec::new();
         for (i, cmd) in commands.into_iter().enumerate() {
-            let (reply_tx, reply_rx) = oneshot::channel();
             let name = cmd.command.clone();
-            tx.send(Outbound {
-                command: cmd.command,
-                args: cmd.args,
-                reply: Some(reply_tx),
-            })
-            .map_err(|_| AppError::service_unavailable("Music Assistant is not connected"))?;
-            let result = tokio::time::timeout(COMMAND_TIMEOUT, reply_rx)
-                .await
-                .map_err(|_| AppError::service_unavailable("Music Assistant did not respond"))?
-                .map_err(|_| AppError::service_unavailable("Music Assistant connection lost"))?;
+            let result = self.request(user_id, cmd).await;
             match result {
                 Ok(_) => {}
-                Err(e) if i == 0 => return Err(AppError::bad_request(e)),
+                Err(e) if i == 0 => return Err(e),
                 Err(e) => warnings.push(format!("{name}: {e}")),
             }
         }
@@ -3415,6 +3431,21 @@ async fn release_resume(hub: &MusicAssistantHub, user_id: i32, queue_id: &str, a
     }
 }
 
+fn is_native_uri(media: &str) -> bool {
+    media.split_once("://podcast_episode/").is_some_and(|(instance, id)|
+        instance.starts_with("pinepods") && !instance.contains('/') && id.parse::<i32>().is_ok())
+}
+
+/// Match the provider to both the PinePods origin and the owner of this bridge.
+fn native_episode_uri(providers: &Value, base: &str, user_id: i32, episode_id: i32) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let account = hex::encode(Sha256::digest(format!("{}/{user_id}", base.trim_end_matches('/'))));
+    let instance = providers.as_array()?.iter().find(|p|
+        p["domain"] == "pinepods" && p["available"] == true && p["pinepods_account"] == account
+    )?["instance_id"].as_str()?;
+    Some(format!("{instance}://podcast_episode/{episode_id}"))
+}
+
 /// How to load the episode, and the arm that holds history back until the episode is at its
 /// resume point. The arm is `None` when the offset is under a second or the user has no
 /// session.
@@ -3452,72 +3483,86 @@ async fn prepare_play_episode(
         .ok_or_else(|| {
             AppError::bad_request("Set an external base URL so Music Assistant can reach PinePods")
         })?;
-    let rss_key = state
-        .db_pool
-        .get_or_create_podcast_rss_key(user_id, podcast_id)
-        .await?;
-    let downloaded = if is_youtube {
-        state
-            .db_pool
-            .get_youtube_video_location(episode_id, user_id)
-            .await
-            .ok()
-            .flatten()
-    } else {
-        state
-            .db_pool
-            .get_download_location(episode_id, user_id)
-            .await
-            .ok()
-            .flatten()
-    };
     let prefer = args
         .get("media_option_id")
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty());
-    // A saved file is served by PinePods. Otherwise plan a remote enclosure.
-    // Swallowing a planner error used to fall through to the stream URL, which
-    // 404s until the episode is downloaded.
-    let plan = if is_youtube || downloaded.is_some() {
-        None
+    // Explicit enclosure choices and YouTube use the bridge's URL path.
+    let native_uri = if !is_youtube && prefer.is_none() {
+        let providers = state.music_assistant.request(user_id, MaCommand {
+            command: "providers".into(), args: json!({"provider_type": "music"}),
+        }).await.ok();
+        providers.as_ref().and_then(|list| native_episode_uri(list, base, user_id, episode_id))
     } else {
-        match crate::services::alternate_media::plan_for_episode(
-            &state.db_pool,
-            episode_id,
-            user_id,
-            prefer,
-            crate::services::alternate_media::Audience::MusicAssistant,
-        )
-        .await
-        {
-            Ok(plan) => Some(plan),
-            Err(e) => {
-                tracing::warn!(
-                    "music assistant media plan failed for episode {episode_id} user {user_id}: {e}"
-                );
-                return Err(e);
-            }
-        }
+        None
     };
-    let served_by_pinepods = downloaded.is_some()
-        || plan.as_ref().is_some_and(|plan| {
-            plan.options.iter().any(|opt| {
-                opt.id == "primary"
-                    && opt
-                        .sources
-                        .iter()
-                        .any(|src| src.uri.trim().to_ascii_lowercase().starts_with("local://"))
-            })
-        });
-    let direct = plan.and_then(|plan| plan.playback.into_iter().next().map(|step| step.uri));
-    // Feed username/password is not applied to a direct URL; download the episode
-    // first when the host requires those credentials.
-    let media = match ma_playback(served_by_pinepods, direct) {
-        Ok(MaPlayback::Direct(uri)) => uri,
-        Ok(MaPlayback::Stream) => build_stream_url(base, episode_id, &rss_key, user_id, is_youtube),
-        Err(msg) => {
-            tracing::warn!("music assistant episode {episode_id} user {user_id}: {msg}");
-            return Err(AppError::bad_request(msg));
+    let native = native_uri.is_some();
+    let media = if let Some(uri) = native_uri {
+        uri
+    } else {
+        let rss_key = state
+            .db_pool
+            .get_or_create_podcast_rss_key(user_id, podcast_id)
+            .await?;
+        let downloaded = if is_youtube {
+            state
+                .db_pool
+                .get_youtube_video_location(episode_id, user_id)
+                .await
+                .ok()
+                .flatten()
+        } else {
+            state
+                .db_pool
+                .get_download_location(episode_id, user_id)
+                .await
+                .ok()
+                .flatten()
+        };
+        // A saved file is served by PinePods. Otherwise plan a remote enclosure.
+        // Swallowing a planner error used to fall through to the stream URL, which
+        // 404s until the episode is downloaded.
+        let plan = if is_youtube || downloaded.is_some() {
+            None
+        } else {
+            match crate::services::alternate_media::plan_for_episode(
+                &state.db_pool,
+                episode_id,
+                user_id,
+                prefer,
+                crate::services::alternate_media::Audience::MusicAssistant,
+            )
+            .await
+            {
+                Ok(plan) => Some(plan),
+                Err(e) => {
+                    tracing::warn!(
+                        "music assistant media plan failed for episode {episode_id} user {user_id}: {e}"
+                    );
+                    return Err(e);
+                }
+            }
+        };
+        let served_by_pinepods = downloaded.is_some()
+            || plan.as_ref().is_some_and(|plan| {
+                plan.options.iter().any(|opt| {
+                    opt.id == "primary"
+                        && opt
+                            .sources
+                            .iter()
+                            .any(|src| src.uri.trim().to_ascii_lowercase().starts_with("local://"))
+                })
+            });
+        let direct = plan.and_then(|plan| plan.playback.into_iter().next().map(|step| step.uri));
+        // Feed username/password is not applied to a direct URL; download the episode
+        // first when the host requires those credentials.
+        match ma_playback(served_by_pinepods, direct) {
+            Ok(MaPlayback::Direct(uri)) => uri,
+            Ok(MaPlayback::Stream) => build_stream_url(base, episode_id, &rss_key, user_id, is_youtube),
+            Err(msg) => {
+                tracing::warn!("music assistant episode {episode_id} user {user_id}: {msg}");
+                return Err(AppError::bad_request(msg));
+            }
         }
     };
     let explicit = args.get("position_sec").and_then(json_f64);
@@ -3561,9 +3606,10 @@ async fn prepare_play_episode(
         live.begin_load(queue_id).await;
         arm = live.arm_resume(queue_id, position).await;
     }
-    let load = match staged_start_commands(queue_id, &media, Some(&display), position) {
+    let display = (!native).then_some(&display);
+    let load = match staged_start_commands(queue_id, &media, display, position) {
         Some(staged) if arm.is_some() => EpisodeLoad::AtOffset(staged),
-        _ => EpisodeLoad::FromStart(play_media_commands(queue_id, &media, Some(&display))),
+        _ => EpisodeLoad::FromStart(play_media_commands(queue_id, &media, display)),
     };
     Ok((load, arm))
 }
@@ -4196,6 +4242,9 @@ async fn write_track_progress(
     stream: &StreamRef,
     resume_pending: bool,
 ) {
+    if stream.provider_progress {
+        return;
+    }
     let sample = ProgressSample {
         episode_id: stream.episode_id,
         position_sec: track.position,
@@ -4267,7 +4316,7 @@ async fn tick_tracks(
         };
         // A paused speaker has nothing to stop; the timer just ends.
         if track.playing {
-            if let Some(stream) = track.stream.clone() {
+            if let Some(stream) = track.stream.as_ref().filter(|s| !s.provider_progress) {
                 let position =
                     projected_position(track.position, track.updated_at, true, track.speed, now);
                 write_listen_progress(
@@ -4439,7 +4488,7 @@ async fn publish_track_snapshot(
         if episode == 0 && !cleared && retained.contains_key(&player.player_id) {
             continue;
         }
-        let mut snap = snapshot_for(user_id, player, chosen);
+        let mut snap = snapshot_for(user_id, player, &players, chosen);
         snap.sleep_timer = live.sleep_timer(&key).await;
         if state
             .redis_client
@@ -4575,7 +4624,7 @@ async fn sync_virtuals(
         if !has_episode && retained.contains_key(&player.player_id) {
             continue;
         }
-        let mut snap = snapshot_for(user_id, player, track);
+        let mut snap = snapshot_for(user_id, player, players, track);
         if let Some(live) = &live {
             snap.sleep_timer = live.sleep_timer(&queue_key).await;
         }
@@ -4619,7 +4668,7 @@ async fn clear_virtuals(state: &AppState, user_id: i32, virtuals: &mut HashMap<S
     notify_devices_changed(state, user_id, "").await;
 }
 
-fn snapshot_for(user_id: i32, player: &MaPlayer, track: Option<&QueueTrack>) -> NowPlayingSnapshot {
+fn snapshot_for(user_id: i32, player: &MaPlayer, players: &[MaPlayer], track: Option<&QueueTrack>) -> NowPlayingSnapshot {
     let (episode_id, is_youtube, title, artwork, position, duration, playing, speed) = match track {
         Some(t) => {
             let (episode_id, is_youtube) = t
@@ -4654,6 +4703,9 @@ fn snapshot_for(user_id: i32, player: &MaPlayer, track: Option<&QueueTrack>) -> 
             1.0,
         ),
     };
+    let accepts_episode = player.available && player.synced_to.is_none()
+        && !players.iter().any(|leader| leader.player_id != player.player_id && leader.kind != MaPlayerKind::Group
+            && leader.group_members.contains(&player.player_id));
     NowPlayingSnapshot {
         device_id: device_id_for(user_id, &player.player_id),
         device_name: player.name.clone(),
@@ -4667,7 +4719,9 @@ fn snapshot_for(user_id: i32, player: &MaPlayer, track: Option<&QueueTrack>) -> 
         playing,
         speed,
         updated_at: track.map(|t| t.updated_at).unwrap_or(0),
-        capabilities: MA_CAPABILITIES.iter().map(|s| (*s).to_string()).collect(),
+        capabilities: MA_CAPABILITIES.iter()
+            .filter(|action| **action != "play_episode" || accepts_episode)
+            .map(|s| (*s).to_string()).collect(),
         volume_level: player.volume_level,
         volume_muted: Some(player.volume_muted),
         ma_player_id: Some(player.player_id.clone()),
@@ -4852,6 +4906,18 @@ mod tests {
         let missing = translate_action("kitchen", "q1", "set_speed", &json!({})).unwrap();
         assert!(missing.is_empty());
         assert!(translate_action("kitchen", "q1", "nope", &json!({})).is_err());
+    }
+
+    #[test]
+    fn native_episode_targets_only_the_matching_account_and_item() {
+        let providers = json!([{"domain":"pinepods", "instance_id":"pinepods--abc",
+            "available":true, "pinepods_account":"87744e1b012866257241d2a99f9b8abcb907173db0b09504c31acdc3979cb707"}]);
+        let uri = native_episode_uri(&providers, "https://pods.example", 3, 1).unwrap();
+        assert_eq!(uri, "pinepods--abc://podcast_episode/1");
+        assert!(native_episode_uri(&providers, "https://pods.example", 4, 1).is_none());
+        assert!(native_episode_uri(&providers, "https://another.example", 3, 1).is_none());
+        assert!(!item_is_sent_media(Some(&[format!("{uri}0")]), &uri));
+        assert!(!is_native_uri("https://example.org/pinepods://podcast_episode/1"));
     }
 
     #[test]
@@ -5632,6 +5698,7 @@ mod tests {
         );
 
         let foreign = StreamRef {
+            provider_progress: false,
             episode_id: 99,
             user_id: Some(8),
             is_youtube: false,
@@ -5646,6 +5713,7 @@ mod tests {
         );
 
         let other = StreamRef {
+            provider_progress: false,
             episode_id: 44,
             user_id: Some(3),
             is_youtube: true,
@@ -5711,6 +5779,7 @@ mod tests {
             media_url: String::new(),
         };
         let same = StreamRef {
+            provider_progress: false,
             episode_id: 15,
             user_id: Some(3),
             is_youtube: false,

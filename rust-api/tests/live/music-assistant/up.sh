@@ -47,7 +47,13 @@ infra() {
   docker run -d --name pp-live-pg --network $NET --tmpfs /var/lib/postgresql/data \
     -e POSTGRES_USER=pinepods -e POSTGRES_PASSWORD=testpass -e POSTGRES_DB=pinepods_database postgres:17-alpine >/dev/null
   docker run -d --name pp-live-valkey --network $NET valkey/valkey:8-alpine >/dev/null
-  docker run -d --name pp-live-ma --network $NET -v pp-live-ma-data:/data $MA_IMAGE >/dev/null
+  local -a provider_mount=() provider_args=()
+  if [[ -n ${PROVIDER_SRC:-} ]]; then
+    [[ -f "$PROVIDER_SRC/pinepods/manifest.json" ]] || return 1
+    provider_mount=(-v "$PROVIDER_SRC/pinepods:/providers/pinepods:ro" -e PYTHONDEVMODE=1)
+    provider_args=(--dev-providers-dir /providers)
+  fi
+  docker run -d --name pp-live-ma --network $NET -v pp-live-ma-data:/data     "${provider_mount[@]}" "$MA_IMAGE" "${provider_args[@]}" >/dev/null
   # Speakers: squeezelite playing into a PulseAudio null sink, which runs in real time.
   for n in 1 2; do
     docker run -d --name pp-live-player$n --network $NET debian:bookworm-slim bash -c '
