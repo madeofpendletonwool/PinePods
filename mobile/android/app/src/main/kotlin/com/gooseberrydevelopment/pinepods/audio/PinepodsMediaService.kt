@@ -39,6 +39,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.gooseberrydevelopment.pinepods.MainActivity
 import com.gooseberrydevelopment.pinepods.R
+import com.gooseberrydevelopment.pinepods.widget.PlayerWidget
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -262,6 +263,7 @@ class PinepodsMediaService : MediaLibraryService() {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 player?.let { logPlayer("Playback state changed - ${describePlayer(it)}") }
                 sendPlaybackStateEvent()
+                refreshWidget()
 
                 // Handle completion. An empty player (play pressed with nothing
                 // loaded) also ends at once; that finished nothing.
@@ -275,6 +277,7 @@ class PinepodsMediaService : MediaLibraryService() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 logPlayer("Is playing changed: $isPlaying")
                 sendPlaybackStateEvent()
+                refreshWidget()
 
                 // Start/stop position updates and foreground service
                 if (isPlaying) {
@@ -289,6 +292,7 @@ class PinepodsMediaService : MediaLibraryService() {
             // headphones unplugged, a media controller) are otherwise invisible.
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 logPlayer("playWhenReady=$playWhenReady (reason ${playWhenReadyReason(reason)})")
+                refreshWidget()
             }
 
             override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
@@ -308,6 +312,7 @@ class PinepodsMediaService : MediaLibraryService() {
 
             override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
                 Log.d(TAG, "Media metadata changed: ${mediaMetadata.title}")
+                refreshWidget()
             }
         })
 
@@ -470,6 +475,7 @@ class PinepodsMediaService : MediaLibraryService() {
         AudioPlayerPlugin.logToFlutter("INFO", TAG, "PinepodsMediaService onDestroy - service shutting down")
 
         stopPositionUpdates()
+        PlayerWidget.update(this, PlayerWidget.State(null, null, null, isPlaying = false))
         mediaSession?.run {
             player.release()
             release()
@@ -492,6 +498,19 @@ class PinepodsMediaService : MediaLibraryService() {
 
     private fun sendEvent(event: Map<String, Any>) {
         eventStreamHandler?.sendEvent(event)
+    }
+
+    /** Shows what's playing on the home-screen widget. */
+    private fun refreshWidget() {
+        val p = player ?: return
+        val meta = p.currentMediaItem?.mediaMetadata
+        val active = p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_BUFFERING
+        PlayerWidget.update(this, PlayerWidget.State(
+            title = meta?.title?.toString(),
+            subtitle = meta?.artist?.toString(),
+            artworkUri = meta?.artworkUri?.toString(),
+            isPlaying = p.playWhenReady && active,
+        ))
     }
 
     private fun sendPlaybackStateEvent() {
