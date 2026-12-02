@@ -275,3 +275,54 @@ async fn providers_that_report_unverified_still_sign_in_their_own_accounts() {
     let again = oidc_login(&app, &client).await;
     assert!(again.contains("api_key="), "{again}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn store_state_accepts_only_known_providers_and_plain_origins() {
+    let app = TestApp::new().await;
+    let client_id = add_provider(&app, "oidc-origin@example.test").await;
+    let injected = "pinepods://auth/callback?x=';alert(1)//";
+    for (client, origin) in [
+        (client_id.as_str(), injected),
+        (client_id.as_str(), "pinepods://auth/callback/extra"),
+        (client_id.as_str(), "javascript:alert(1)"),
+        ("no-such-provider", "pinepods://auth/callback"),
+    ] {
+        app.post("/api/auth/store_state")
+            .json(&json!({ "state": "s", "client_id": client, "origin_url": origin }))
+            .send()
+            .await
+            .assert_status(400);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_app_link_page_runs_only_its_own_script() {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    let app = TestApp::new().await;
+    let client_id = add_provider(&app, "oidc-mobile@example.test").await;
+    let state = format!("state-{}", app.fixtures().namespace);
+    app.post("/api/auth/store_state")
+        .json(&json!({ "state": state, "client_id": client_id, "origin_url": "pinepods://auth/callback" }))
+        .send()
+        .await
+        .assert_ok();
+
+    let resp = app
+        .get("/api/auth/callback")
+        .header("host", "pods.example.test")
+        .query("code", "fixture-code")
+        .query("state", &state)
+        .send()
+        .await;
+    let body = resp.text();
+    assert!(body.contains(r#"data-href="pinepods://auth/callback?api_key="#), "{body}");
+
+    let script = body.split("<script>").nth(1).and_then(|rest| rest.split("</script>").next()).expect("one script");
+    assert_eq!(body.matches("<script").count(), 1, "{body}");
+    assert!(!script.contains("api_key"), "the link is data, not script: {script}");
+    let hash = base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(script.as_bytes()));
+    let csp = resp.headers.get("content-security-policy").and_then(|v| v.to_str().ok()).unwrap_or_default();
+    assert!(csp.contains(&format!("script-src 'sha256-{hash}'")), "{csp}");
+    assert!(csp.contains("default-src 'none'"), "{csp}");
+}
