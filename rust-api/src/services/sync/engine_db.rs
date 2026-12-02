@@ -140,7 +140,11 @@ where
     let (started, position, total): (Option<i32>, Option<i32>, Option<i32>) = (r.try_get("started")?, r.try_get("position")?, r.try_get("total")?);
     let fingerprint = action_fingerprint(&purl, &eurl, &action, ts, started, position, total);
     let guid = r.try_get::<Option<String>, _>("guid")?.filter(|g| !g.is_empty());
-    let action = ActionKind::parse(&action).map(|kind| EpisodeAction {
+    // A Pinepods feed's actions (or stream link's, whatever podcast a client filed it under) only
+    // mean something to this server and carry a key; the row still counts as sent.
+    let ours = super::pinepods_feed::is_feed_url(&purl) || super::pinepods_feed::is_stream_url(&eurl);
+    let kind = ActionKind::parse(&action).filter(|_| !ours);
+    let action = kind.map(|kind| EpisodeAction {
         podcast_url: purl,
         episode_url: eurl,
         guid,

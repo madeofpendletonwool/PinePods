@@ -118,3 +118,27 @@ impl BackupEnv {
         data_dir().join("backups")
     }
 }
+
+/// SERVER_URL set (or unset) for one test, which holds the process environment until dropped.
+/// Other tests may still read it meanwhile; only users with RSS feeds on behave differently.
+pub struct ServerUrlEnv {
+    _guard: tokio::sync::MutexGuard<'static, ()>,
+}
+
+impl ServerUrlEnv {
+    pub async fn set(url: Option<&str>) -> ServerUrlEnv {
+        let guard = PROCESS_ENV.lock().await;
+        // SAFETY (edition 2021 API): see BackupEnv.
+        match url {
+            Some(url) => std::env::set_var("SERVER_URL", url),
+            None => std::env::remove_var("SERVER_URL"),
+        }
+        ServerUrlEnv { _guard: guard }
+    }
+}
+
+impl Drop for ServerUrlEnv {
+    fn drop(&mut self) {
+        std::env::remove_var("SERVER_URL");
+    }
+}

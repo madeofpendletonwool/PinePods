@@ -42,7 +42,8 @@ pub struct EpisodeForEvent {
     pub episode_url: String,
     pub guid: Option<String>,
     pub duration: Option<i32>,
-    pub shareable: bool,
+    /// Other devices may hear about it: a shareable feed, or one shared as a Pinepods feed.
+    pub shared: bool,
 }
 
 /// An episode-level log event.
@@ -239,9 +240,19 @@ pub async fn mysql_log_subscription(conn: &mut MySqlConnection, user_id: i32, fe
 dialect_fn!([pg_episode_for_event, lite_episode_for_event]
     pub async fn(conn: &mut q::Conn, user_id: i32, episode_id: i32) -> AppResult<Option<EpisodeForEvent>> {
     let row = q::query(
-        r#"SELECT p.feedurl, p.username, p.password, COALESCE(p.isyoutubechannel, FALSE) AS yt,
-                  e.episodeurl, e.episodeguid, e.episodeduration
+        r#"SELECT p.podcastid, p.feedurl, p.username, p.password, COALESCE(p.isyoutubechannel, FALSE) AS yt,
+                  e.episodeurl, e.episodeguid, e.episodeduration,
+                  COALESCE(u.enablerssfeeds, FALSE) AS rss,
+                  EXISTS (SELECT 1 FROM "DownloadedEpisodes" de WHERE de.episodeid = e.episodeid) AS downloaded,
+                  (SELECT k.rsskey FROM "RssKeys" k
+                   WHERE k.userid = p.userid
+                     AND EXISTS (SELECT 1 FROM "RssKeyMap" m
+                                 WHERE m.rsskeyid = k.rsskeyid AND m.podcastid = p.podcastid)
+                     AND NOT EXISTS (SELECT 1 FROM "RssKeyMap" m
+                                     WHERE m.rsskeyid = k.rsskeyid AND m.podcastid <> p.podcastid)
+                   ORDER BY k.rsskeyid LIMIT 1) AS rsskey
            FROM "Episodes" e JOIN "Podcasts" p ON p.feedid = e.feedid
+           LEFT JOIN "Users" u ON u.userid = p.userid
            WHERE e.episodeid = $1 AND p.userid = $2"#,
     )
     .bind(episode_id)
@@ -252,21 +263,40 @@ dialect_fn!([pg_episode_for_event, lite_episode_for_event]
     let feed_url: String = row.try_get::<Option<String>, _>("feedurl")?.unwrap_or_default();
     let username: Option<String> = row.try_get("username")?;
     let password: Option<String> = row.try_get("password")?;
-    let yt: bool = row.try_get("yt")?;
-    Ok(Some(EpisodeForEvent {
-        shareable: super::super::shareable_feed(&feed_url, username.as_deref(), password.as_deref(), yt),
+    Ok(Some(episode_for_event(
+        user_id,
+        episode_id,
+        row.try_get("podcastid")?,
+        super::super::shareable_feed(&feed_url, username.as_deref(), password.as_deref(), row.try_get("yt")?),
+        row.try_get::<bool, _>("yt")?,
         feed_url,
-        episode_url: row.try_get::<Option<String>, _>("episodeurl")?.unwrap_or_default(),
-        guid: row.try_get::<Option<String>, _>("episodeguid")?.filter(|g| !g.is_empty()),
-        duration: row.try_get("episodeduration")?,
-    }))
+        row.try_get::<Option<String>, _>("episodeurl")?.unwrap_or_default(),
+        row.try_get::<Option<String>, _>("episodeguid")?,
+        row.try_get("episodeduration")?,
+        (row.try_get("rss")?, row.try_get("downloaded")?, row.try_get::<Option<String>, _>("rsskey")?),
+    )))
 });
 
-pub async fn mysql_episode_for_event(conn: &mut MySqlConnection, user_id: i32, episode_id: i32) -> AppResult<Option<EpisodeForEvent>> {
+pub async fn mysql_episode_for_event(
+    conn: &mut MySqlConnection,
+    user_id: i32,
+    episode_id: i32,
+) -> AppResult<Option<EpisodeForEvent>> {
     let row = sqlx::query(
-        "SELECT p.FeedURL, p.Username, p.Password, p.IsYouTubeChannel AS yt,
-                e.EpisodeURL, e.EpisodeGUID, e.EpisodeDuration
+        "SELECT p.PodcastID, p.FeedURL, p.Username, p.Password, p.IsYouTubeChannel AS yt,
+                e.EpisodeURL, e.EpisodeGUID, e.EpisodeDuration,
+                CAST(COALESCE(u.EnableRSSFeeds, 0) AS SIGNED) AS rss,
+                CAST(EXISTS (SELECT 1 FROM DownloadedEpisodes de WHERE de.EpisodeID = e.EpisodeID) AS SIGNED)
+                    AS downloaded,
+                (SELECT k.RssKey FROM RssKeys k
+                 WHERE k.UserID = p.UserID
+                   AND EXISTS (SELECT 1 FROM RssKeyMap m
+                               WHERE m.RssKeyID = k.RssKeyID AND m.PodcastID = p.PodcastID)
+                   AND NOT EXISTS (SELECT 1 FROM RssKeyMap m
+                                   WHERE m.RssKeyID = k.RssKeyID AND m.PodcastID <> p.PodcastID)
+                 ORDER BY k.RssKeyID LIMIT 1) AS rsskey
          FROM Episodes e JOIN Podcasts p ON p.FeedID = e.FeedID
+         LEFT JOIN Users u ON u.UserID = p.UserID
          WHERE e.EpisodeID = ? AND p.UserID = ?",
     )
     .bind(episode_id)
@@ -278,13 +308,57 @@ pub async fn mysql_episode_for_event(conn: &mut MySqlConnection, user_id: i32, e
     let username: Option<String> = row.try_get("Username")?;
     let password: Option<String> = row.try_get("Password")?;
     let yt: bool = row.try_get::<Option<bool>, _>("yt")?.unwrap_or(false);
-    Ok(Some(EpisodeForEvent {
-        shareable: super::shareable_feed(&feed_url, username.as_deref(), password.as_deref(), yt),
+    Ok(Some(episode_for_event(
+        user_id,
+        episode_id,
+        row.try_get("PodcastID")?,
+        super::shareable_feed(&feed_url, username.as_deref(), password.as_deref(), yt),
+        yt,
         feed_url,
-        episode_url: row.try_get::<Option<String>, _>("EpisodeURL")?.unwrap_or_default(),
-        guid: row.try_get::<Option<String>, _>("EpisodeGUID")?.filter(|g| !g.is_empty()),
-        duration: row.try_get("EpisodeDuration")?,
-    }))
+        row.try_get::<Option<String>, _>("EpisodeURL")?.unwrap_or_default(),
+        row.try_get::<Option<String>, _>("EpisodeGUID")?,
+        row.try_get("EpisodeDuration")?,
+        (
+            row.try_get::<i64, _>("rss")? != 0,
+            row.try_get::<i64, _>("downloaded")? != 0,
+            row.try_get::<Option<String>, _>("rsskey")?,
+        ),
+    )))
+}
+
+/// An episode of a shareable feed is logged as it is; one of another podcast (YouTube aside)
+/// under the Pinepods feed it's shared as, by the enclosure URL that feed gives it, which the
+/// feed also uses as GUID. `pinepods` is (RSS feeds on, downloaded, podcast RSS key).
+#[allow(clippy::too_many_arguments)]
+fn episode_for_event(
+    user_id: i32,
+    episode_id: i32,
+    podcast_id: i32,
+    shareable: bool,
+    yt: bool,
+    feed_url: String,
+    episode_url: String,
+    guid: Option<String>,
+    duration: Option<i32>,
+    (rss, downloaded, key): (bool, bool, Option<String>),
+) -> EpisodeForEvent {
+    let guid = guid.filter(|g| !g.is_empty());
+    if !shareable && !yt {
+        let urls = super::pinepods_feed::event_urls(
+            user_id,
+            podcast_id,
+            episode_id,
+            key.as_deref(),
+            rss,
+            downloaded,
+            &episode_url,
+        );
+        if let Some((feed, episode)) = urls {
+            let guid = Some(episode.clone());
+            return EpisodeForEvent { feed_url: feed, guid, episode_url: episode, duration, shared: true };
+        }
+    }
+    EpisodeForEvent { feed_url, episode_url, guid, duration, shared: shareable }
 }
 
 /// `(position, total)` for a play event, or None when there's nothing worth sending.

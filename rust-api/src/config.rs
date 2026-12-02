@@ -25,6 +25,15 @@ pub fn env_value(name: &str) -> Option<String> {
     env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
+/// The server's public address from SERVER_URL, without a trailing slash. SERVER_URL holds the
+/// HOSTNAME the user set (Docker replaces HOSTNAME itself with the container id); unset, startup
+/// copies that container id in, so only an http(s) URL counts.
+pub fn server_url() -> Option<String> {
+    env_value("SERVER_URL")
+        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+        .map(|u| u.trim_end_matches('/').to_string())
+}
+
 /// VALKEY_<suffix>, else REDIS_<suffix>.
 fn valkey_env(suffix: &str) -> Option<String> {
     env_value(&format!("VALKEY_{suffix}")).or_else(|| env_value(&format!("REDIS_{suffix}")))

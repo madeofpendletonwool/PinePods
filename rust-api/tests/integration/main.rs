@@ -32,6 +32,7 @@ mod now_playing;
 mod oidc;
 mod opml;
 mod people;
+mod pinepods_feeds;
 mod playback;
 mod podcast_details;
 mod podcast_refresh;
