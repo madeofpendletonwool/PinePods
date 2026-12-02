@@ -1229,11 +1229,8 @@ impl DatabasePool {
             .header("Accept-Language", "en-US,en;q=0.9")
             .header("Referer", feed_url);
         
-        // Use same auth for chapters if it's from the same domain
-        if chapters_url.starts_with(feed_url) {
-            if let Some((user, pass)) = crate::services::http::feed_credentials(username, password) {
-                request = request.basic_auth(user, Some(pass));
-            }
+        if let Some((user, pass)) = crate::services::http::feed_credentials_for(chapters_url, feed_url, username, password) {
+            request = request.basic_auth(user, Some(pass));
         }
         
         let response = request.send().await?;

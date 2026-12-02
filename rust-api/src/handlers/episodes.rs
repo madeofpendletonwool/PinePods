@@ -458,7 +458,7 @@ pub async fn download_episode_file(
             .get(&episode_url)
             .header("User-Agent", user_agent)
             .header("Accept", "*/*");
-        if let Some((username, password)) = crate::services::http::feed_credentials(feed_username.as_deref(), feed_password.as_deref()) {
+        if let Some((username, password)) = crate::services::http::feed_credentials_for(&episode_url, feed_url.as_deref().unwrap_or_default(), feed_username.as_deref(), feed_password.as_deref()) {
             request = request.basic_auth(username, Some(password));
         }
         request
