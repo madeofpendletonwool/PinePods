@@ -26,4 +26,16 @@ object PinepodsEngine {
         FlutterEngineCache.getInstance().put(ID, engine)
         return engine
     }
+
+    /** Starts the engine without UI if it isn't running yet. */
+    fun startIfNeeded(context: Context) {
+        if (isRunning) return
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            try {
+                obtain(context)
+            } catch (e: Exception) {
+                android.util.Log.e("PinepodsEngine", "Could not start Flutter engine", e)
+            }
+        }
+    }
 }

@@ -118,6 +118,19 @@ abstract class SettingsService {
   bool get pauseForInterruptions;
   set pauseForInterruptions(bool value);
 
+  /// Start the last sleep timer again whenever playback starts. Off by default.
+  bool get keepSleepTimer;
+  set keepSleepTimer(bool value);
+
+  /// Limits [keepSleepTimer] to a time of day, as "fromMinutes-toMinutes"
+  /// (minutes after midnight; may wrap past midnight). Empty means any time.
+  String get sleepTimerWindow;
+  set sleepTimerWindow(String value);
+
+  /// The last sleep timer picked (see Sleep.encode); empty if none.
+  String get lastSleepTimer;
+  set lastSleepTimer(String value);
+
   /// UI language code (e.g. en, pt-BR, zh-Hans); empty follows the device.
   String get language;
   set language(String value);

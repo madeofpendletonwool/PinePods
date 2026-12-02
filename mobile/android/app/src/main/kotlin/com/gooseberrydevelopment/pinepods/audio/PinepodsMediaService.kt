@@ -39,10 +39,13 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.gooseberrydevelopment.pinepods.MainActivity
 import com.gooseberrydevelopment.pinepods.R
+import com.gooseberrydevelopment.pinepods.widget.PlayerWidget
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class PinepodsMediaService : MediaLibraryService() {
     private var mediaSession: MediaLibrarySession? = null
@@ -260,9 +263,11 @@ class PinepodsMediaService : MediaLibraryService() {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 player?.let { logPlayer("Playback state changed - ${describePlayer(it)}") }
                 sendPlaybackStateEvent()
+                refreshWidget()
 
-                // Handle completion
-                if (playbackState == Player.STATE_ENDED) {
+                // Handle completion. An empty player (play pressed with nothing
+                // loaded) also ends at once; that finished nothing.
+                if (playbackState == Player.STATE_ENDED && player?.currentMediaItem != null) {
                     sendEvent(mapOf(
                         "type" to "completed"
                     ))
@@ -272,6 +277,7 @@ class PinepodsMediaService : MediaLibraryService() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 logPlayer("Is playing changed: $isPlaying")
                 sendPlaybackStateEvent()
+                refreshWidget()
 
                 // Start/stop position updates and foreground service
                 if (isPlaying) {
@@ -286,6 +292,7 @@ class PinepodsMediaService : MediaLibraryService() {
             // headphones unplugged, a media controller) are otherwise invisible.
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 logPlayer("playWhenReady=$playWhenReady (reason ${playWhenReadyReason(reason)})")
+                refreshWidget()
             }
 
             override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
@@ -305,6 +312,7 @@ class PinepodsMediaService : MediaLibraryService() {
 
             override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
                 Log.d(TAG, "Media metadata changed: ${mediaMetadata.title}")
+                refreshWidget()
             }
         })
 
@@ -356,6 +364,7 @@ class PinepodsMediaService : MediaLibraryService() {
 
         // Update the callback with the real helper
         sessionCallback?.updateMediaBrowserHelper(mediaBrowserHelper!!)
+        flushDartWaiters()
 
         // Now that Flutter can supply real data, invalidate any empty results
         // Android Auto cached while the helper was null (cold start). This makes
@@ -364,6 +373,35 @@ class PinepodsMediaService : MediaLibraryService() {
 
         Log.d(TAG, "Media library session connected to Flutter - Android Auto browsing now fully functional")
         AudioPlayerPlugin.logToFlutter("INFO", TAG, "Flutter connected - MediaBrowserHelper ready, Android Auto should now have data")
+    }
+
+    private val dartWaiters = mutableListOf<CompletableDeferred<MediaBrowserHelper>>()
+
+    private fun readyHelper(): MediaBrowserHelper? = if (dartReady) mediaBrowserHelper else null
+
+    /**
+     * The browse helper once the app is ready to act on requests (signed in,
+     * services loaded), waiting while it starts up. Null if it isn't ready in
+     * time, e.g. not signed in. Main thread only.
+     */
+    suspend fun awaitDart(timeoutMs: Long = 30_000): MediaBrowserHelper? {
+        readyHelper()?.let { return it }
+        val waiter = CompletableDeferred<MediaBrowserHelper>()
+        dartWaiters.add(waiter)
+        return withTimeoutOrNull(timeoutMs) { waiter.await() }
+            .also { if (it == null) dartWaiters.remove(waiter) }
+    }
+
+    /** The app reports it can serve requests (see appReady in AudioPlayerPlugin). */
+    fun onDartReady() {
+        flushDartWaiters()
+    }
+
+    private fun flushDartWaiters() {
+        val helper = readyHelper() ?: return
+        val waiting = dartWaiters.toList()
+        dartWaiters.clear()
+        waiting.forEach { it.complete(helper) }
     }
 
     /**
@@ -437,6 +475,7 @@ class PinepodsMediaService : MediaLibraryService() {
         AudioPlayerPlugin.logToFlutter("INFO", TAG, "PinepodsMediaService onDestroy - service shutting down")
 
         stopPositionUpdates()
+        PlayerWidget.update(this, PlayerWidget.State(null, null, null, isPlaying = false))
         mediaSession?.run {
             player.release()
             release()
@@ -459,6 +498,19 @@ class PinepodsMediaService : MediaLibraryService() {
 
     private fun sendEvent(event: Map<String, Any>) {
         eventStreamHandler?.sendEvent(event)
+    }
+
+    /** Shows what's playing on the home-screen widget. */
+    private fun refreshWidget() {
+        val p = player ?: return
+        val meta = p.currentMediaItem?.mediaMetadata
+        val active = p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_BUFFERING
+        PlayerWidget.update(this, PlayerWidget.State(
+            title = meta?.title?.toString(),
+            subtitle = meta?.artist?.toString(),
+            artworkUri = meta?.artworkUri?.toString(),
+            isPlaying = p.playWhenReady && active,
+        ))
     }
 
     private fun sendPlaybackStateEvent() {
@@ -895,6 +947,10 @@ class PinepodsMediaService : MediaLibraryService() {
         private const val NOTIFICATION_CHANNEL_ID = "pinepods_playback"
         private const val NOTIFICATION_ID = 1
         private const val STREAM_CACHE_BYTES = 256L * 1024 * 1024
+
+        // Set once the app has signed in and loaded its services. Per process,
+        // like the engine, so it outlives a recreated service.
+        internal var dartReady = false
         private const val PLAYBACK_PREFS = "pinepods_playback"
         private const val KEY_PAUSE_FOR_INTERRUPTIONS = "pause_for_interruptions"
 

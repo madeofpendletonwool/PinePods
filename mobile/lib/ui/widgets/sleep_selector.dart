@@ -183,6 +183,7 @@ class _SleepSliderState extends State<SleepSlider> {
                         '${L.of(context)!.semantic_current_value_label} ${s.episodeCount} episodes',
                     style: Theme.of(context).textTheme.bodyLarge,
                   ),
+                const KeepSleepTimerTile(),
                 Padding(
                   padding: const EdgeInsets.all(16.0),
                   child: ListView(
@@ -361,6 +362,77 @@ class SleepSelectorEntry extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// "Keep sleep timer on" (off unless turned on) and the time of day it
+/// applies in.
+class KeepSleepTimerTile extends StatelessWidget {
+  const KeepSleepTimerTile({super.key});
+
+  static String _time(BuildContext context, int minutes) =>
+      TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60).format(context);
+
+  Future<void> _pickWindow(BuildContext context, SettingsBloc settingsBloc, SleepWindow? current) async {
+    final l = L.of(context)!;
+    final from = await showTimePicker(
+      context: context,
+      helpText: l.sleep_keep_on_window_start,
+      initialTime: TimeOfDay(hour: (current?.from ?? 22 * 60) ~/ 60, minute: (current?.from ?? 0) % 60),
+    );
+    if (from == null || !context.mounted) return;
+    final to = await showTimePicker(
+      context: context,
+      helpText: l.sleep_keep_on_window_end,
+      initialTime: TimeOfDay(hour: (current?.to ?? 6 * 60) ~/ 60, minute: (current?.to ?? 0) % 60),
+    );
+    if (to == null) return;
+    final window = SleepWindow(from.hour * 60 + from.minute, to.hour * 60 + to.minute);
+    settingsBloc.setSleepTimerWindow(window.from == window.to ? '' : window.encode());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settingsBloc = Provider.of<SettingsBloc>(context, listen: false);
+    final l = L.of(context)!;
+
+    return StreamBuilder<AppSettings>(
+      stream: settingsBloc.settings,
+      initialData: settingsBloc.currentSettings,
+      builder: (context, snapshot) {
+        final settings = snapshot.data!;
+        final window = SleepWindow.decode(settings.sleepTimerWindow);
+
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SwitchListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16.0),
+              title: Text(l.sleep_keep_on_label),
+              subtitle: Text(l.sleep_keep_on_hint),
+              value: settings.keepSleepTimer,
+              onChanged: settingsBloc.setKeepSleepTimer,
+            ),
+            if (settings.keepSleepTimer)
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16.0),
+                title: Text(l.sleep_keep_on_window_label),
+                subtitle: Text(window == null
+                    ? l.sleep_keep_on_any_time
+                    : '${_time(context, window.from)} – ${_time(context, window.to)}'),
+                onTap: () => _pickWindow(context, settingsBloc, window),
+                trailing: window == null
+                    ? null
+                    : IconButton(
+                        icon: const Icon(PhosphorIconsRegular.x),
+                        tooltip: l.sleep_keep_on_window_clear,
+                        onPressed: () => settingsBloc.setSleepTimerWindow(''),
+                      ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
