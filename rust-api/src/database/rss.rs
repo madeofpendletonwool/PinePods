@@ -437,6 +437,9 @@ impl DatabasePool {
         use quick_xml::Writer;
         use std::io::Cursor;
 
+        let title = &*xml_text(title);
+        let description = &*xml_text(description);
+        let author = &*xml_text(author);
         let mut writer = Writer::new(Cursor::new(Vec::new()));
 
         // XML declaration
@@ -505,7 +508,7 @@ impl DatabasePool {
 
             // Title (using CDATA for safety)
             writer.write_event(Event::Start(BytesStart::new("title")))?;
-            writer.write_event(Event::CData(BytesCData::new(&episode.title)))?;
+            writer.write_event(Event::CData(BytesCData::new(xml_text(&episode.title))))?;
             writer.write_event(Event::End(BytesEnd::new("title")))?;
 
             // Link (URL will be properly escaped)
@@ -515,7 +518,7 @@ impl DatabasePool {
 
             // Description (using CDATA for safety)
             writer.write_event(Event::Start(BytesStart::new("description")))?;
-            writer.write_event(Event::CData(BytesCData::new(&episode.description)))?;
+            writer.write_event(Event::CData(BytesCData::new(xml_text(&episode.description))))?;
             writer.write_event(Event::End(BytesEnd::new("description")))?;
 
             // GUID
@@ -531,7 +534,7 @@ impl DatabasePool {
             // Author (if present)
             if let Some(ref author) = episode.author {
                 writer.write_event(Event::Start(BytesStart::new("itunes:author")))?;
-                writer.write_event(Event::Text(BytesText::new(author)))?;
+                writer.write_event(Event::Text(BytesText::new(&xml_text(author))))?;
                 writer.write_event(Event::End(BytesEnd::new("itunes:author")))?;
             }
 
@@ -1125,5 +1128,42 @@ impl DatabasePool {
                 Ok(episodes)
             },
         })
+    }
+}
+
+/// Drop the characters XML 1.0 forbids: controls other than tab, newline and carriage return, and
+/// U+FFFE/U+FFFF. Escaping can't express them, and one is enough to make a whole feed unparseable.
+/// Tags read from local files carry them: iTunes' `iTunNORM` comment ends in a NUL.
+fn xml_text(s: &str) -> std::borrow::Cow<'_, str> {
+    let allowed = |c: char| matches!(c, '\t' | '\n' | '\r') || (c >= ' ' && c != '\u{FFFE}' && c != '\u{FFFF}');
+    if s.chars().all(allowed) {
+        std::borrow::Cow::Borrowed(s)
+    } else {
+        std::borrow::Cow::Owned(s.chars().filter(|&c| allowed(c)).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn feed_drops_characters_xml_forbids() {
+        let episode = RssEpisode {
+            title: "Diocletian\u{1}".to_string(),
+            description: " 000004BC 00000000\u{0}".to_string(),
+            url: "https://example.com/e.mp3".to_string(),
+            pub_date: "Mon, 01 Jan 2024 00:00:00 +0000".to_string(),
+            duration: None,
+            author: Some("Lars\u{FFFF} Brownworth".to_string()),
+            artwork_url: None,
+        };
+        let image = "https://example.com/i.png";
+        let xml = DatabasePool::write_rss_document("Feed\u{0}", "line\none\ttab", "nick", image, &[episode]).unwrap();
+        assert!(!xml.chars().any(|c| matches!(c, '\u{0}' | '\u{1}' | '\u{FFFF}')), "{xml}");
+        assert!(xml.contains("<![CDATA[Diocletian]]>"));
+        assert!(xml.contains("<![CDATA[ 000004BC 00000000]]>"));
+        assert!(xml.contains("Lars Brownworth"));
+        assert!(xml.contains("line\none\ttab"));
     }
 }

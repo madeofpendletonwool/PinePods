@@ -171,10 +171,12 @@ pub fn scan_local_directory(dir: &Path, known: &HashSet<String>) -> Result<Vec<L
                             .to_string()
                     });
 
+                // iTunes keeps gapless and volume data (iTunNORM, iTunSMPB, ...) in comment
+                // frames named after it; those are hex, not a description.
                 let description = tag
                     .comments()
-                    .next()
-                    .map(|c| c.text.clone())
+                    .find(|c| !c.description.starts_with("iTun"))
+                    .map(|c| c.text.trim_end_matches('\0').to_string())
                     .unwrap_or_default();
 
                 let pub_date = tag
