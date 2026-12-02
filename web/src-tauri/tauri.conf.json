@@ -11,7 +11,7 @@
   "app": {
     "withGlobalTauri": true,
     "security": {
-      "csp": null
+      "csp": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'"
     },
     "windows": [
       {

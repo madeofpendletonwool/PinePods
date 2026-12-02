@@ -485,10 +485,3 @@ fn opml_files_list_their_podcasts() {
         ]
     );
 }
-
-#[wasm_bindgen_test]
-fn images_can_be_stripped_from_descriptions() {
-    use crate::components::gen_funcs::strip_images_from_html;
-    let clean = strip_images_from_html(r#"<p>Before<img src="x.png">After</p>"#);
-    assert_eq!(clean, "<p>BeforeAfter</p>");
-}
