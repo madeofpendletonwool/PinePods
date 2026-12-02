@@ -78,12 +78,25 @@ impl DownloadSettings {
 
 /// Embed ID3v2.4 tags into a downloaded mp3: title/artist/album/date/genre/cover
 /// (as before) plus the feed URL (#533), episode description, episode URL and GUID.
+///
+/// Downloads are saved as `.mp3` whatever the enclosure type, so the file is sniffed
+/// first: an ID3v2 tag prepended to an MP4/M4A, Ogg, FLAC, WAV, ADTS or Matroska
+/// file hides its header and players reject it, so those are left untagged.
 pub async fn add_podcast_metadata(
     file_path: &Path,
     meta: &EpisodeMetadata,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use chrono::Datelike; // for year()/month()/day()
     use id3::TagLike;
+
+    if let Some(container) = non_mpeg_container(&read_audio_head(file_path)?) {
+        tracing::info!(
+            "Skipping ID3 tagging of {}: file is {}, not MP3",
+            file_path.display(),
+            container
+        );
+        return Ok(());
+    }
 
     let mut tag = id3::Tag::new();
     tag.set_title(&meta.title);
@@ -162,6 +175,46 @@ pub async fn add_podcast_metadata(
 
     tag.write_to_path(file_path, id3::Version::Id3v24)?;
     Ok(())
+}
+
+/// First bytes of the audio payload, past any ID3v2 tag already on the file.
+fn read_audio_head(file_path: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut file = std::fs::File::open(file_path)?;
+    let mut head = [0u8; 10];
+    let n = file.read(&mut head)?;
+    if n == 10 && head.starts_with(b"ID3") {
+        let size = head[6..10].iter().fold(0u64, |acc, b| (acc << 7) | u64::from(b & 0x7F));
+        let footer = if head[5] & 0x10 != 0 { 10 } else { 0 };
+        file.seek(SeekFrom::Start(10 + size + footer))?;
+    } else {
+        file.seek(SeekFrom::Start(0))?;
+    }
+    let mut audio = Vec::with_capacity(12);
+    file.take(12).read_to_end(&mut audio)?;
+    Ok(audio)
+}
+
+/// Names the container if `head` is a known non-MPEG-audio format that ID3v2 must
+/// not be prepended to. Unknown data returns `None` and is tagged as before.
+fn non_mpeg_container(head: &[u8]) -> Option<&'static str> {
+    if head.len() >= 8 && &head[4..8] == b"ftyp" {
+        Some("MP4/M4A")
+    } else if head.starts_with(b"OggS") {
+        Some("Ogg")
+    } else if head.starts_with(b"fLaC") {
+        Some("FLAC")
+    } else if head.starts_with(b"RIFF") {
+        Some("WAV")
+    } else if head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
+        Some("Matroska/WebM")
+    } else if head.len() >= 2 && head[0] == 0xFF && head[1] & 0xF6 == 0xF0 {
+        // ADTS AAC: frame sync with layer bits 00 (MPEG audio uses 01-11).
+        Some("ADTS AAC")
+    } else {
+        None
+    }
 }
 
 /// Fetch artwork bytes (5MB cap). Shared by tagging and sidecar writers.
@@ -500,6 +553,67 @@ mod tests {
         assert!(text.starts_with(";FFMETADATA1\n"));
         assert!(text.contains("album=My Podcast \\#1"));
         assert!(text.contains("artist=Host\\; Name"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn non_mpeg_container_detects_formats() {
+        assert_eq!(non_mpeg_container(b"\0\0\0\x20ftypM4A "), Some("MP4/M4A"));
+        assert_eq!(non_mpeg_container(b"OggS\0\x02"), Some("Ogg"));
+        assert_eq!(non_mpeg_container(b"fLaC\0\0"), Some("FLAC"));
+        assert_eq!(non_mpeg_container(b"RIFF\0\0\0\0WAVE"), Some("WAV"));
+        assert_eq!(non_mpeg_container(&[0x1A, 0x45, 0xDF, 0xA3]), Some("Matroska/WebM"));
+        assert_eq!(non_mpeg_container(&[0xFF, 0xF1, 0x50, 0x80]), Some("ADTS AAC"));
+        // MPEG-1 Layer III and MPEG-2 Layer III frame headers.
+        assert_eq!(non_mpeg_container(&[0xFF, 0xFB, 0x90, 0x64]), None);
+        assert_eq!(non_mpeg_container(&[0xFF, 0xF3, 0x90, 0x64]), None);
+        assert_eq!(non_mpeg_container(b""), None);
+    }
+
+    #[test]
+    fn read_audio_head_skips_existing_id3_tag() {
+        let dir = std::env::temp_dir().join(format!("pp_head_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ep.mp3");
+        // ID3v2.4 header declaring a 5-byte (syncsafe) tag body, then an MP4 ftyp box.
+        let mut data = b"ID3\x04\0\0\0\0\0\x05".to_vec();
+        data.extend_from_slice(&[0; 5]);
+        data.extend_from_slice(b"\0\0\0\x20ftypM4A ");
+        std::fs::write(&path, &data).unwrap();
+        assert_eq!(non_mpeg_container(&read_audio_head(&path).unwrap()), Some("MP4/M4A"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn add_podcast_metadata_leaves_m4a_untouched() {
+        let dir = std::env::temp_dir().join(format!("pp_m4a_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ep.mp3");
+        let data = b"\0\0\0\x20ftypM4A \0\0\0\0M4A mp42isom\0\0\0\x08free".to_vec();
+        std::fs::write(&path, &data).unwrap();
+        let mut meta = sample();
+        meta.episode_artwork = None;
+        meta.podcast_artwork = None;
+        add_podcast_metadata(&path, &meta).await.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), data);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn add_podcast_metadata_still_tags_mp3() {
+        let dir = std::env::temp_dir().join(format!("pp_mp3_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ep.mp3");
+        let mut data = vec![0xFF, 0xFB, 0x90, 0x64];
+        data.resize(417, 0);
+        std::fs::write(&path, &data).unwrap();
+        let mut meta = sample();
+        meta.episode_artwork = None;
+        meta.podcast_artwork = None;
+        add_podcast_metadata(&path, &meta).await.unwrap();
+        assert!(std::fs::read(&path).unwrap().starts_with(b"ID3"));
+        use id3::TagLike;
+        assert_eq!(id3::Tag::read_from_path(&path).unwrap().album(), Some("My Podcast #1"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
