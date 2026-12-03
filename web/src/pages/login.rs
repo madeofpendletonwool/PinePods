@@ -125,6 +125,9 @@ pub fn login() -> Html {
     let self_service_enabled = use_state(|| false); // State to store self-service status
     let effect_self_service = self_service_enabled.clone();
     let first_admin_created = use_state(|| true);
+    // Set when the status check fails: the API is unreachable, so neither sign-in nor
+    // first-admin setup can work, and the page says so instead of looking normal.
+    let api_unreachable = use_state(|| false);
     let oidc_providers = use_state(|| Vec::new());
     let disable_standard_login = use_state(|| false);
 
@@ -133,9 +136,11 @@ pub fn login() -> Html {
         || ()
     });
     let first_admin_create_effect = first_admin_created.clone();
+    let api_unreachable_effect = api_unreachable.clone();
     use_effect_with((), move |_| {
         let self_service_enabled = effect_self_service.clone();
         let first_admin_created = first_admin_create_effect.clone();
+        let api_unreachable = api_unreachable_effect.clone();
 
         wasm_bindgen_futures::spawn_local(async move {
             let window = web_sys::window().expect("no global `window` exists");
@@ -156,6 +161,7 @@ pub fn login() -> Html {
                     first_admin_created.set(admin_created);
                 }
                 Err(e) => {
+                    api_unreachable.set(true);
                     web_sys::console::log_1(
                         &format!("{}: {:?}", i18n_error_checking_status, e).into(),
                     );
@@ -1893,6 +1899,15 @@ pub fn login() -> Html {
                 title={i18n.t("login.welcome_back")}
                 subtitle={Some(AttrValue::from(i18n.t("login.sign_in_subtitle")))}
             />
+            if *api_unreachable {
+                <div class="lp-alert" role="alert">
+                    <i class="ph ph-warning-circle" aria-hidden="true"></i>
+                    <div>
+                        <strong>{ i18n.t("login.api_unreachable_title") }</strong>
+                        <p>{ i18n.t("login.api_unreachable_body") }</p>
+                    </div>
+                </div>
+            }
             if !*disable_standard_login {
                 <form onsubmit={on_form_submit}>
                     <LoginField

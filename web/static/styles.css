@@ -12523,6 +12523,22 @@ button.ep-modal-podcast:hover { text-decoration: underline; }
     cursor: pointer;
 }
 .lp-root .lp-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.lp-alert {
+    display: flex;
+    gap: 10px;
+    margin: 0 0 16px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--error-color) 45%, transparent);
+    background: color-mix(in srgb, var(--error-color) 12%, transparent);
+    color: var(--text-color);
+    font-size: 13.5px;
+    line-height: 1.45;
+}
+.lp-alert > i { color: var(--error-color); font-size: 20px; flex-shrink: 0; }
+.lp-alert strong { display: block; margin-bottom: 2px; }
+.lp-alert p { margin: 0; color: var(--text-secondary-color); }
+
 .lp-note { margin: 0; text-align: center; font-size: 14px; color: var(--text-secondary-color); }
 .lp-note .lp-link { font-size: 14px; margin-left: 4px; }
 

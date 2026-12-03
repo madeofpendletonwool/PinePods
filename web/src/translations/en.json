@@ -855,6 +855,8 @@
     "error_checking_first_login_status": "Error checking first login status",
     "error_checking_mfa_status": "Error Checking MFA Status",
     "error_checking_status": "Error checking status",
+    "api_unreachable_title": "Can't reach the server API",
+    "api_unreachable_body": "The page loaded, but the PinePods API isn't responding, so signing in and first-time setup won't work. Check the container logs: the API may have failed to start (often because Valkey/Redis is unreachable), or a reverse proxy may be blocking /api.",
     "error_creating_account": "Error creating account",
     "error_fetching_languages": "Error fetching available languages",
     "error_fetching_oidc_providers": "Error fetching OIDC providers",
