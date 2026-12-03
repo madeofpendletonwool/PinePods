@@ -534,13 +534,12 @@ def migration_004_default_users(conn, db_type: str):
                 """, ('Background Tasks', 'background_tasks', 'inactive', hashed_password, False))
         
         # Create admin user from environment variables if provided
-        admin_fullname = os.environ.get("FULLNAME")
-        admin_username = os.environ.get("USERNAME")
-        admin_email = os.environ.get("EMAIL")
-        admin_pw = os.environ.get("PASSWORD")
-        
+        from database_functions.sqlite_baseline import env_admin
+        admin = env_admin()
+
         admin_created = False
-        if all([admin_fullname, admin_username, admin_email, admin_pw]):
+        if admin:
+            admin_fullname, admin_username, admin_email, admin_pw = admin
             hashed_pw = hash_password(admin_pw)
             if hashed_pw:
                 if db_type == 'postgresql':
