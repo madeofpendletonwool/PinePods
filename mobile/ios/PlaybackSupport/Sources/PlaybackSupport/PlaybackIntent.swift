@@ -37,6 +37,19 @@ struct PlaybackIntent {
     }
     mutating func pause() { requested = false }
 
+    // An output sink disappeared (AirPods docked, CarPlay unplugged): pause and
+    // clear any dangling interruption so the next play resumes cleanly.
+    mutating func routeBecameUnavailable() {
+        requested = false
+        interrupted = false
+    }
+
+    /// Invariant: once the initial start-seek has completed (`isLoaded`),
+    /// `PlaybackIntent` must never report `canPlay == true` while `AVPlayer` is `.paused`.
+    func isConsistent(playerPaused: Bool) -> Bool {
+        !(playerPaused && isLoaded && canPlay)
+    }
+
     mutating func stop() {
         requested = false
         loadStartedAt = nil

@@ -158,4 +158,25 @@ final class PlaybackIntentTests: XCTestCase {
             XCTAssertEqual(intent.rate, 2)
         }
     }
+
+    func testPlaybackStateInvariantAndRouteDisconnectConvergence() {
+        var intent = PlaybackIntent()
+        let generation = intent.beginEpisode()
+
+        // While initial start-seek is still in flight (!isLoaded), AVPlayer
+        // being paused is expected and consistent.
+        XCTAssertTrue(intent.isConsistent(playerPaused: true))
+
+        // Once loaded, canPlay == true while AVPlayer is paused is a split-brain violation.
+        intent.completeLoad(generation: generation)
+        XCTAssertFalse(intent.isConsistent(playerPaused: true))
+        XCTAssertTrue(intent.isConsistent(playerPaused: false))
+
+        // Route disconnect clears both play intent and any dangling interruption,
+        // restoring consistency with a paused AVPlayer.
+        intent.interruptionBegan()
+        intent.routeBecameUnavailable()
+        XCTAssertTrue(intent.isConsistent(playerPaused: true))
+        XCTAssertFalse(intent.interruptionEnded(shouldResume: true))
+    }
 }
