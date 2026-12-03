@@ -200,6 +200,7 @@ pub fn search_bar() -> Html {
     let podcast_value = use_state(|| "".to_string());
     let search_index = use_state(|| "podcast_index".to_string());
     let is_submitting = use_state(|| false);
+    let search_on = crate::components::context::use_server_features().search;
 
     // Mobile takeover state
     let is_mobile = use_state(|| false);
@@ -542,49 +543,51 @@ pub fn search_bar() -> Html {
                                 <span class="topbar-queue-badge">{ queue_count }</span>
                             }
                         </button>
-                        <div style="position: relative;">
-                            <button type="button" class="src-source"
-                                    onclick={toggle_src_dropdown.clone()}>
-                                <span>{ search_index_display }</span>
-                                <i class="ph ph-caret-down"></i>
-                            </button>
-                            if *src_dropdown_open {
-                                <div class="src-dropdown">
-                                    <button type="button"
-                                        class={classes!("src-dropdown-item", (*search_index == "podcast_index").then_some("is-active"))}
-                                        onclick={select_podcast_index.clone()}>
-                                        { &i18n_podcast_index }
-                                    </button>
-                                    <button type="button"
-                                        class={classes!("src-dropdown-item", (*search_index == "itunes").then_some("is-active"))}
-                                        onclick={select_itunes.clone()}>
-                                        {"iTunes"}
-                                    </button>
-                                    <button type="button"
-                                        class={classes!("src-dropdown-item", (*search_index == "youtube").then_some("is-active"))}
-                                        onclick={select_youtube.clone()}>
-                                        {"YouTube"}
-                                    </button>
-                                </div>
-                            }
-                        </div>
-                        <div class="src-input">
-                            <input
-                                type="search"
-                                placeholder="Search New Shows\u{2026}"
-                                value={(*podcast_value).clone()}
-                                oninput={on_input_change.clone()}
-                            />
-                            if !podcast_value.is_empty() {
-                                <button type="button" class="src-input-clear"
-                                        onclick={on_clear_input.clone()}>
-                                    <i class="ph ph-x"></i>
+                        if search_on {
+                            <div style="position: relative;">
+                                <button type="button" class="src-source"
+                                        onclick={toggle_src_dropdown.clone()}>
+                                    <span>{ search_index_display }</span>
+                                    <i class="ph ph-caret-down"></i>
                                 </button>
-                            }
-                        </div>
-                        <button type="submit" class="iconbtn" title="Search">
-                            <i class="ph ph-magnifying-glass"></i>
-                        </button>
+                                if *src_dropdown_open {
+                                    <div class="src-dropdown">
+                                        <button type="button"
+                                            class={classes!("src-dropdown-item", (*search_index == "podcast_index").then_some("is-active"))}
+                                            onclick={select_podcast_index.clone()}>
+                                            { &i18n_podcast_index }
+                                        </button>
+                                        <button type="button"
+                                            class={classes!("src-dropdown-item", (*search_index == "itunes").then_some("is-active"))}
+                                            onclick={select_itunes.clone()}>
+                                            {"iTunes"}
+                                        </button>
+                                        <button type="button"
+                                            class={classes!("src-dropdown-item", (*search_index == "youtube").then_some("is-active"))}
+                                            onclick={select_youtube.clone()}>
+                                            {"YouTube"}
+                                        </button>
+                                    </div>
+                                }
+                            </div>
+                            <div class="src-input">
+                                <input
+                                    type="search"
+                                    placeholder="Search New Shows\u{2026}"
+                                    value={(*podcast_value).clone()}
+                                    oninput={on_input_change.clone()}
+                                />
+                                if !podcast_value.is_empty() {
+                                    <button type="button" class="src-input-clear"
+                                            onclick={on_clear_input.clone()}>
+                                        <i class="ph ph-x"></i>
+                                    </button>
+                                }
+                            </div>
+                            <button type="submit" class="iconbtn" title="Search">
+                                <i class="ph ph-magnifying-glass"></i>
+                            </button>
+                        }
                         <RemoteDevices />
                         <NotificationCenter />
                     </form>
@@ -602,11 +605,13 @@ pub fn search_bar() -> Html {
                             }
                         </button>
                         <RemoteDevices />
-                        <button type="button" class="iconbtn search-trigger"
-                                onclick={on_expand.clone()}
-                                title="Search" aria-label="Open search">
-                            <i class="ph ph-magnifying-glass"></i>
-                        </button>
+                        if search_on {
+                            <button type="button" class="iconbtn search-trigger"
+                                    onclick={on_expand.clone()}
+                                    title="Search" aria-label="Open search">
+                                <i class="ph ph-magnifying-glass"></i>
+                            </button>
+                        }
                     </div>
                 } else {
                     // ── Mobile expanded (takeover) ──────────────────────────

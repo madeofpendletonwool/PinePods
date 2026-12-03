@@ -3181,6 +3181,7 @@ pub fn epsiode() -> Html {
                                             <AddPeopleSheet
                                                 podcast_id={episode.podcastid}
                                                 episode_id={Some(episode.episodeid)}
+                                                current={episode_people_rc.clone()}
                                                 on_close={Callback::from(move |_: ()| show_add_people.set(false))}
                                                 on_added={Callback::from(move |people: Vec<CreditedPerson>| {
                                                     dispatch.reduce_mut(|state| state.episode_page_people = Some(people));

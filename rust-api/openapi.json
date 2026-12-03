@@ -7508,6 +7508,95 @@
         ]
       }
     },
+    "/api/data/people/podcast/{podcast_id}/contribution_target": {
+      "get": {
+        "tags": [
+          "people"
+        ],
+        "summary": "Where added people go",
+        "operationId": "contribution_target",
+        "parameters": [
+          {
+            "name": "podcast_id",
+            "in": "path",
+            "description": "Your podcast id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContributionTarget"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "Not one of your podcasts"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/people/remove_local": {
+      "post": {
+        "tags": [
+          "people"
+        ],
+        "summary": "Remove a person added on this server",
+        "operationId": "remove_local_person",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveLocalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Everyone on the podcast or episode afterwards",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CreditedPerson"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "Not one of your podcasts"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/people/search": {
       "get": {
         "tags": [
@@ -15617,7 +15706,9 @@
           "proxy_port",
           "proxy_protocol",
           "reverse_proxy",
-          "people_url"
+          "people_url",
+          "search_enabled",
+          "people_enabled"
         ],
         "properties": {
           "api_url": {
@@ -15640,6 +15731,14 @@
           },
           "people_url": {
             "type": "string"
+          },
+          "search_enabled": {
+            "type": "boolean",
+            "description": "False with `SEARCH_ENABLED=false`: hide search and Discover; podcasts are added by feed URL."
+          },
+          "people_enabled": {
+            "type": "boolean",
+            "description": "False with `PEOPLE_ENABLED=false`: PodPeopleDB is off; people added stay on this server."
           }
         }
       },
@@ -15702,6 +15801,18 @@
             "items": {
               "$ref": "#/components/schemas/ContributePerson"
             }
+          }
+        }
+      },
+      "ContributionTarget": {
+        "type": "object",
+        "required": [
+          "shared"
+        ],
+        "properties": {
+          "shared": {
+            "type": "boolean",
+            "description": "True: people added go to PodPeopleDB. False: they stay on this server."
           }
         }
       },
@@ -16179,7 +16290,7 @@
             "items": {
               "type": "string"
             },
-            "description": "\"feed\" and/or \"podpeople\"."
+            "description": "\"feed\", \"podpeople\" and/or \"local\"."
           },
           "verified": {
             "type": "boolean",
@@ -19334,7 +19445,7 @@
           },
           "relay_url": {
             "type": "string",
-            "description": "Where announcements are read from (`PINEPODS_PODPING_URL`, else the search service)."
+            "description": "Where announcements are read from (`PINEPODS_PODPING_URL`, else the search service).\nEmpty when search is turned off and there's no relay of its own."
           },
           "relay": {
             "type": [
@@ -19952,6 +20063,31 @@
           },
           "category": {
             "type": "string"
+          }
+        }
+      },
+      "RemoveLocalRequest": {
+        "type": "object",
+        "required": [
+          "podcast_id",
+          "person_id"
+        ],
+        "properties": {
+          "podcast_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "episode_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Remove the person from this episode instead of the whole show."
+          },
+          "person_id": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -20701,10 +20837,15 @@
       "SearchServiceStatus": {
         "type": "object",
         "required": [
+          "enabled",
           "url",
           "reachable"
         ],
         "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "False with `SEARCH_ENABLED=false`: the service is never called."
+          },
           "url": {
             "type": "string",
             "description": "The search service's address (`SEARCH_API_URL` without its path)."

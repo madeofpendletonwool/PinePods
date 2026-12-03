@@ -2,7 +2,9 @@
 //
 // Bottom sheet for adding people to a podcast or episode. Contributions go
 // through the PinePods server to PodPeopleDB, where they're live right away
-// (marked unverified) for everyone.
+// (marked unverified) for everyone, or stay on the server for private feeds
+// and when PodPeopleDB is turned off. People kept on the server can be
+// removed here.
 
 import 'dart:async';
 
@@ -18,13 +20,20 @@ Future<List<CreditedPerson>?> showAddPeopleSheet(
   BuildContext context, {
   required int podcastId,
   int? episodeId,
+  List<CreditedPerson> current = const [],
+  ValueChanged<List<CreditedPerson>>? onRemoved,
 }) {
   return showModalBottomSheet<List<CreditedPerson>>(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
     useSafeArea: true,
-    builder: (context) => _AddPeopleSheet(podcastId: podcastId, episodeId: episodeId),
+    builder: (context) => _AddPeopleSheet(
+      podcastId: podcastId,
+      episodeId: episodeId,
+      current: current,
+      onRemoved: onRemoved,
+    ),
   );
 }
 
@@ -41,8 +50,15 @@ class _Pending {
 class _AddPeopleSheet extends StatefulWidget {
   final int podcastId;
   final int? episodeId;
+  final List<CreditedPerson> current;
+  final ValueChanged<List<CreditedPerson>>? onRemoved;
 
-  const _AddPeopleSheet({required this.podcastId, this.episodeId});
+  const _AddPeopleSheet({
+    required this.podcastId,
+    this.episodeId,
+    this.current = const [],
+    this.onRemoved,
+  });
 
   @override
   State<_AddPeopleSheet> createState() => _AddPeopleSheetState();
@@ -61,6 +77,43 @@ class _AddPeopleSheetState extends State<_AddPeopleSheet> {
 
   bool _submitting = false;
   String? _error;
+
+  /// False: people added here stay on this server. Null until known.
+  bool? _shared;
+  late List<CreditedPerson> _current = widget.current;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final service = signedInService(context);
+      if (service == null) return;
+      final shared = await service.getContributionTarget(widget.podcastId);
+      if (mounted) setState(() => _shared = shared);
+    });
+  }
+
+  List<CreditedPerson> get _addedHere {
+    final scope = widget.episodeId != null ? 'episode' : 'podcast';
+    return _current.where((p) => p.scope == scope && p.sources.contains('local')).toList();
+  }
+
+  Future<void> _removeLocal(CreditedPerson person) async {
+    final service = signedInService(context);
+    if (service == null) return;
+    try {
+      final people = await service.removeLocalPerson(
+        podcastId: widget.podcastId,
+        episodeId: widget.episodeId,
+        personId: person.id,
+      );
+      if (!mounted) return;
+      setState(() => _current = people);
+      widget.onRemoved?.call(people);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
 
   @override
   void dispose() {
@@ -200,9 +253,26 @@ class _AddPeopleSheetState extends State<_AddPeopleSheet> {
             ),
             const SizedBox(height: 4),
             Text(
-              L.of(context)!.podpeople_added_unverified,
+              _shared == false ? L.of(context)!.people_kept_on_server : L.of(context)!.podpeople_added_unverified,
               style: muted,
             ),
+            if (_addedHere.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(L.of(context)!.people_added_on_server, style: muted),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final p in _addedHere)
+                    InputChip(
+                      avatar: const Icon(PhosphorIconsRegular.user, size: 18),
+                      label: Text(p.name),
+                      onDeleted: _submitting ? null : () => _removeLocal(p),
+                    ),
+                ],
+              ),
+            ],
             const SizedBox(height: 16),
             SegmentedButton<String>(
               segments: [

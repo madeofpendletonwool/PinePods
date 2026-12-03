@@ -116,7 +116,7 @@ async fn from_index(http: &reqwest::Client, api: &Endpoints, name: &str) -> Vec<
         #[serde(default)]
         items: Vec<Item>,
     }
-    if api.search.is_empty() {
+    if !api.search_enabled || api.search.is_empty() {
         return Vec::new();
     }
     let req = http.get(&api.search).query(&[("query", name), ("index", "person"), ("search_type", "person")]);
@@ -151,6 +151,9 @@ fn url_hash(url: &str) -> String {
 
 /// Fetch and store a person's external episodes now.
 pub async fn refresh(db: &DatabasePool, api: &Endpoints, person_id: i32) -> AppResult<usize> {
+    if !api.people_enabled && !api.search_enabled {
+        return Ok(0);
+    }
     let Some((name, podpeople_id)) = fetch_optional!(
         db,
         r#"SELECT name AS name, podpeopleid AS podpeopleid FROM "Persons" WHERE personid = $1"#,
@@ -165,7 +168,7 @@ pub async fn refresh(db: &DatabasePool, api: &Endpoints, person_id: i32) -> AppR
         .build()?;
     let (community, index) = tokio::join!(
         async {
-            match podpeople_id {
+            match podpeople_id.filter(|_| api.people_enabled) {
                 Some(id) => from_podpeople(&http, api, id).await,
                 None => Vec::new(),
             }
