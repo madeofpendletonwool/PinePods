@@ -37,6 +37,7 @@ use wasm_bindgen_futures::{spawn_local, JsFuture};
 use web_sys::UrlSearchParams;
 use web_sys::{window, Headers, Request, RequestInit, Response};
 use yew::prelude::*;
+use crate::components::modal::{CopyField, Modal, ModalSize};
 use yew::{function_component, html, Html};
 use yew_router::history::BrowserHistory;
 use yew_router::hooks::use_location;
@@ -793,31 +794,17 @@ pub fn transcript_modal(props: &TranscriptModalProps) -> Html {
     );
 
     html! {
-        <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
-             onclick={props.onclose.reform(|_| ())}>
-
-            <div class="item_container-text bg-custom-light dark:bg-custom-dark w-full max-w-3xl max-h-[80vh] rounded-lg shadow-lg p-6 m-4 relative overflow-hidden"
-                 onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}>
-
-                // Close button
-                <button
-                    class="absolute right-4 top-4 p-2 rounded-full"
-                    onclick={props.onclose.reform(|_| ())}
-                >
-                    <i class="ph ph-x text-2xl ml-2"></i>
-                </button>
-
-                <h2 class="text-2xl font-bold mb-4 pr-12 item_container-text">{&i18n_episode_transcript}</h2>
-
-                <div class="overflow-y-auto max-h-[calc(80vh-8rem)]">
+        <Modal
+            title={i18n_episode_transcript.clone()}
+            icon={Some(AttrValue::Static("ph-text-align-left"))}
+            size={ModalSize::Lg}
+            on_close={props.onclose.clone()}
+        >
                     if *loading {
-                        <div class="flex justify-center items-center h-64">
-                            <div class="animate-spin rounded-full h-16 w-16 border-4 border-current border-t-transparent">
-                            </div>
-                        </div>
+                        <div class="pm-list-empty"><span class="pm-status-ring"></span></div>
                     } else if let Some(err) = &*error {
-                        <div class="text-red-500 dark:text-red-400 p-4">
-                            {err}
+                        <div class="pm-callout pm-callout--danger"><i class="ph ph-warning-circle"></i>
+                            <span>{err}</span>
                         </div>
                     } else if let Some(content) = &*transcript_content {
                         <div class="space-y-4 item_container-text prose dark:prose-invert max-w-none">
@@ -841,9 +828,7 @@ pub fn transcript_modal(props: &TranscriptModalProps) -> Html {
                             }
                         </div>
                     }
-                </div>
-            </div>
-        </div>
+        </Modal>
     }
 }
 
@@ -1513,8 +1498,6 @@ pub fn epsiode() -> Html {
 
     // Capture i18n strings before they get moved
     let i18n_copy_shared_link = i18n.t("episode.copy_shared_link").to_string();
-    let i18n_close_modal = i18n.t("common.close_modal").to_string();
-    let i18n_copy = i18n.t("common.copy").to_string();
     let i18n_transcript = i18n.t("episode.transcript").to_string();
     let i18n_view_transcript = i18n.t("episode.view_transcript").to_string();
     let i18n_in_this_episode = i18n.t("episode.in_this_episode").to_string();
@@ -2016,21 +1999,6 @@ pub fn epsiode() -> Html {
         })
     };
 
-    let on_background_click = {
-        let on_close_modal = on_close_modal.clone();
-        Callback::from(move |e: MouseEvent| {
-            let target = e.target().unwrap();
-            let element = target.dyn_into::<web_sys::Element>().unwrap();
-            if element.tag_name() == "DIV" {
-                on_close_modal.emit(e);
-            }
-        })
-    };
-
-    let stop_propagation = Callback::from(|e: MouseEvent| {
-        e.stop_propagation();
-    });
-
     let shared_url_copy = shared_url.clone();
     let create_share_link = {
         let api_key = api_key.clone();
@@ -2120,82 +2088,21 @@ pub fn epsiode() -> Html {
 
     // Define the modal for showing the shareable link
     let share_url_modal = {
-        let shared_url_copy = {
-            let shared_url = shared_url.clone();
-            Callback::from(move |_| {
-                if let Some(url) = shared_url.as_ref() {
-                    if let Some(window) = web_sys::window() {
-                        let _ = window.navigator().clipboard().write_text(url);
-                    }
-                }
-            })
-        };
-
-        let current_url_copy = {
-            let current_url = get_current_url();
-            Callback::from(move |_| {
-                if let Some(window) = web_sys::window() {
-                    let _ = window.navigator().clipboard().write_text(&current_url);
-                }
-            })
-        };
-
         html! {
-            <div id="share_url_modal" tabindex="-1" aria-hidden="true" class="fixed top-0 right-0 left-0 z-50 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25" onclick={on_background_click.clone()}>
-                <div class="modal-container relative p-4 w-full max-w-md max-h-full rounded-lg shadow" onclick={stop_propagation.clone()}>
-                    <div class="modal-container relative rounded-lg shadow">
-                        <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t">
-                            <h3 class="text-xl font-semibold">
-                                {&i18n_copy_shared_link}
-                            </h3>
-                            <button onclick={on_close_modal.clone()} class="end-2.5 text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ms-auto inline-flex justify-center items-center dark:hover:bg-gray-600 dark:hover:text-white">
-                                <svg class="w-3 h-3" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 14 14">
-                                    <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m1 1 6 6m0 0 6 6M7 7l6-6M7 7l-6 6"/>
-                                </svg>
-                                <span class="sr-only">{&i18n_close_modal}</span>
-                            </button>
-                        </div>
-                        <div class="p-4 md:p-5">
-                            <div>
-                                <label for="share_link" class="block mb-2 text-sm font-medium">{&i18n_share_link_description}</label>
-                                <div class="relative">
-                                    <input
-                                        type="text"
-                                        id="share_link"
-                                        class="input-black w-full px-3 py-2 border border-gray-300 rounded-md pr-20"
-                                        value={shared_url.as_ref().map(|url| url.clone()).unwrap_or_else(|| "".to_string())}
-                                        readonly=true
-                                    />
-                                    <button
-                                        onclick={shared_url_copy}
-                                        class="absolute right-2 top-1/2 transform -translate-y-1/2 px-4 py-1 text-sm text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
-                                    >
-                                        {&i18n_copy}
-                                    </button>
-                                </div>
-                            </div>
-                            <div class="mt-4">
-                                <label for="current_link" class="block mb-2 text-sm font-medium">{&i18n_current_page_link_description}</label>
-                                <div class="relative">
-                                    <input
-                                        type="text"
-                                        id="current_link"
-                                        class="input-black w-full px-3 py-2 border border-gray-300 rounded-md pr-20"
-                                        value={get_current_url()}
-                                        readonly=true
-                                    />
-                                    <button
-                                        onclick={current_url_copy}
-                                        class="absolute right-2 top-1/2 transform -translate-y-1/2 px-4 py-1 text-sm text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
-                                    >
-                                        {&i18n_copy}
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
+            <Modal
+                title={i18n_copy_shared_link.clone()}
+                icon={Some(AttrValue::Static("ph-share-network"))}
+                on_close={on_close_modal.reform(|_: ()| MouseEvent::new("click").unwrap())}
+            >
+                <div class="pm-field">
+                    <p class="pm-text">{&i18n_share_link_description}</p>
+                    <CopyField value={shared_url.as_ref().map(|url| url.clone()).unwrap_or_default()} />
                 </div>
-            </div>
+                <div class="pm-field">
+                    <p class="pm-text">{&i18n_current_page_link_description}</p>
+                    <CopyField value={get_current_url()} />
+                </div>
+            </Modal>
         }
     };
 
@@ -3181,6 +3088,7 @@ pub fn epsiode() -> Html {
                                             <AddPeopleSheet
                                                 podcast_id={episode.podcastid}
                                                 episode_id={Some(episode.episodeid)}
+                                                current={episode_people_rc.clone()}
                                                 on_close={Callback::from(move |_: ()| show_add_people.set(false))}
                                                 on_added={Callback::from(move |people: Vec<CreditedPerson>| {
                                                     dispatch.reduce_mut(|state| state.episode_page_people = Some(people));

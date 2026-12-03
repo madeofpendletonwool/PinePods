@@ -14,6 +14,7 @@ use yew::prelude::*;
 use yewdux::prelude::*;
 
 use crate::components::chapter_list::ChapterList;
+use crate::components::modal::{Modal, ModalSize};
 use crate::components::gen_components::EpisodeModal;
 use crate::components::people::{PeopleLayout, PeopleStrip};
 use crate::components::context::{
@@ -478,22 +479,17 @@ pub fn ma_now_playing_bar() -> Html {
         .map(|(server, api_key, _)| {
             let close = {
                 let transcript_open = transcript_open.clone();
-                Callback::from(move |_: MouseEvent| transcript_open.set(false))
+                Callback::from(move |_: ()| transcript_open.set(false))
             };
             let seek_id = device.device_id.clone();
             let can_seek = device.supports("seek");
             html! {
-                <div class="chapter-select-modal fixed top-0 right-0 left-0 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25"
-                    onclick={close.clone()}>
-                    <div class="modal-container relative p-4 w-full max-w-2xl max-h-full rounded-lg shadow"
-                        onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}>
-                        <div class="flex items-center justify-between p-4 border-b rounded-t">
-                            <h3 class="text-xl font-semibold">{ i18n.t("episode.transcript") }</h3>
-                            <button type="button" class="player-btn" title={i18n.t("common.close_modal").to_string()} onclick={close}>
-                                <i class="ph ph-x"></i>
-                            </button>
-                        </div>
-                        <div class="p-4 max-h-[70vh] overflow-y-auto">
+                <Modal
+                    title={AttrValue::from(i18n.t("episode.transcript").to_string())}
+                    icon={Some(AttrValue::Static("ph-text-align-left"))}
+                    size={ModalSize::Lg}
+                    on_close={close}
+                >
                             <TranscriptInline
                                 transcripts={(*episode_transcripts).clone()}
                                 server_name={server}
@@ -502,9 +498,7 @@ pub fn ma_now_playing_bar() -> Html {
                                     send_command(&seek_id, "seek", json!({ "position_sec": integer_position(t) }));
                                 }))}
                             />
-                        </div>
-                    </div>
-                </div>
+                </Modal>
             }
         });
     let open_transcript = {
@@ -593,7 +587,7 @@ pub fn ma_now_playing_bar() -> Html {
     let sleep_menu = (*sleep_open).then(|| {
         let close = {
             let sleep_open = sleep_open.clone();
-            Callback::from(move |_: MouseEvent| sleep_open.set(false))
+            Callback::from(move |_: ()| sleep_open.set(false))
         };
         let current = match device.sleep_timer {
             None => Some(SleepChoice::Off),
@@ -602,17 +596,13 @@ pub fn ma_now_playing_bar() -> Html {
             Some(SleepTimer::Minutes { .. }) => None,
         };
         html! {
-            <div class="chapter-select-modal fixed top-0 right-0 left-0 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25"
-                onclick={close.clone()}>
-                <div class="modal-container relative p-4 w-full max-w-sm max-h-full rounded-lg shadow"
-                    onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}>
-                    <div class="flex items-center justify-between p-4 border-b rounded-t">
-                        <h3 class="text-xl font-semibold">{ i18n.t("music_assistant.sleep_timer") }</h3>
-                        <button type="button" class="player-btn" title={i18n.t("common.close_modal").to_string()} onclick={close}>
-                            <i class="ph ph-x"></i>
-                        </button>
-                    </div>
-                    <div class="p-2">
+            <Modal
+                title={AttrValue::from(i18n.t("music_assistant.sleep_timer").to_string())}
+                icon={Some(AttrValue::Static("ph-moon"))}
+                size={ModalSize::Sm}
+                on_close={close}
+            >
+                    <div class="pm-list">
                         { for SLEEP_CHOICES.iter().map(|choice| {
                             let label = match *choice {
                                 SleepChoice::Off => i18n.t("music_assistant.sleep_off").to_string(),
@@ -631,15 +621,14 @@ pub fn ma_now_playing_bar() -> Html {
                             };
                             html! {
                                 <button type="button"
-                                    class={classes!("ma-sleep-choice", (current == Some(*choice)).then_some("is-current"))}
+                                    class={classes!("pm-list-item", (current == Some(*choice)).then_some("is-selected"))}
                                     onclick={pick}>
                                     { label }
                                 </button>
                             }
                         }) }
                     </div>
-                </div>
-            </div>
+            </Modal>
         }
     });
     let open_chapters = {

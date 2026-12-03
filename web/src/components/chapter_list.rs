@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use crate::components::i18n::use_translation;
+use crate::components::modal::Modal;
 use yew::prelude::*;
 
 use crate::components::gen_funcs::format_time_rm_hour;
@@ -54,31 +55,17 @@ pub(crate) struct ChapterListProps {
 #[function_component(ChapterList)]
 pub(crate) fn chapter_list(props: &ChapterListProps) -> Html {
     let (i18n, _) = use_translation();
-    let close = props.on_close.reform(|_: MouseEvent| ());
-    let stop_propagation = Callback::from(|e: MouseEvent| e.stop_propagation());
     let bounds = chapter_bounds(&props.chapters, props.duration);
 
     html! {
-        <div id="chapter-select-modal" tabindex="-1" aria-hidden="true"
-            class="chapter-select-modal fixed top-0 right-0 left-0 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25"
-            onclick={close.clone()}>
-            <div class="modal-container relative p-4 w-full max-w-md max-h-full rounded-lg shadow"
-                onclick={stop_propagation}>
-                <div class="modal-container relative rounded-lg shadow">
-                    <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t">
-                        <h3 class="text-xl font-semibold">{ i18n.t("audio.chapters") }</h3>
-                        <button onclick={close}
-                            class="end-2.5 text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ms-auto inline-flex justify-center items-center">
-                            <svg class="w-3 h-3" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 14 14">
-                                <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m1 1 6 6m0 0 6 6M7 7l6-6M7 7l-6 6"/>
-                            </svg>
-                            <span class="sr-only">{ i18n.t("common.close_modal") }</span>
-                        </button>
-                    </div>
-
-                    <div class="p-4 md:p-5 max-h-[70vh] overflow-y-auto">
+        <Modal
+            title={AttrValue::from(i18n.t("audio.chapters").to_string())}
+            icon={Some(AttrValue::Static("ph-list-numbers"))}
+            on_close={props.on_close.clone()}
+        >
+            <div class="pm-chapters">
                         if props.chapters.is_empty() {
-                            <div class="text-center p-4">{ i18n.t("audio.no_chapters_available") }</div>
+                            <div class="pm-list-empty">{ i18n.t("audio.no_chapters_available") }</div>
                         }
                         { for props.chapters.iter().zip(bounds).map(|(chapter, (start, end))| {
                             let is_current = props.position >= start && props.position < end;
@@ -117,10 +104,8 @@ pub(crate) fn chapter_list(props: &ChapterListProps) -> Html {
                                 </div>
                             }
                         }) }
-                    </div>
-                </div>
             </div>
-        </div>
+        </Modal>
     }
 }
 

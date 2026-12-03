@@ -142,7 +142,10 @@
     "pause": "Pause",
     "minutes_ago": "{count}m ago",
     "hours_ago": "{count}h ago",
-    "days_ago": "{count}d ago"
+    "days_ago": "{count}d ago",
+    "search_off_title": "Discover is turned off",
+    "search_off_message": "This server doesn't use the search service, so there are no charts or search. You can still add podcasts by their feed URL.",
+    "add_by_feed_url": "Add by feed URL"
   },
   "audio": {
     "chapters": "Chapters",
@@ -263,7 +266,9 @@
     "update": "Update",
     "username": "Username",
     "yes": "Yes",
-    "close": "Close"
+    "close": "Close",
+    "show": "Show",
+    "hide": "Hide"
   },
   "context_menu_button": {
     "download_episode": "Download Episode",
@@ -850,6 +855,8 @@
     "error_checking_first_login_status": "Error checking first login status",
     "error_checking_mfa_status": "Error Checking MFA Status",
     "error_checking_status": "Error checking status",
+    "api_unreachable_title": "Can't reach the server API",
+    "api_unreachable_body": "The page loaded, but the PinePods API isn't responding, so signing in and first-time setup won't work. Check the container logs: the API may have failed to start (often because Valkey/Redis is unreachable), or a reverse proxy may be blocking /api.",
     "error_creating_account": "Error creating account",
     "error_fetching_languages": "Error fetching available languages",
     "error_fetching_oidc_providers": "Error fetching OIDC providers",
@@ -929,7 +936,12 @@
     "scan_qr_or_enter_code": "Either scan the QR code with your authenticator app or enter the code manually. Then enter the code from your authenticator app to verify.",
     "setup_mfa": "Setup MFA",
     "verify": "Verify",
-    "verify_code": "Verify Code:"
+    "verify_code": "Verify Code:",
+    "setup_subtitle": "Protect your account with an authenticator app.",
+    "step_scan": "Scan this QR code with your authenticator app",
+    "step_manual": "Can't scan it? Enter this key instead",
+    "step_enter": "Enter the 6-digit code it shows",
+    "code_wrong": "That code didn't match. Wait for the next one and try again."
   },
   "navigation": {
     "downloads": "Downloads",
@@ -1079,7 +1091,8 @@
     "last_error": "Last error:",
     "never": "never",
     "search_unavailable": "Search isn't available: Pinepods can't reach the search service. An admin can check it under Settings → Admin → Podcast update services.",
-    "search_failed": "Search failed"
+    "search_failed": "Search failed",
+    "search_off": "Turned off (SEARCH_ENABLED=false). This server never calls the search service."
   },
   "notification_center": {
     "active_tasks": "Active Tasks",
@@ -1277,7 +1290,9 @@
     "person_not_found_message": "This person isn't known to this server or PodPeopleDB.",
     "latest_episodes": "Latest episodes",
     "followed_empty_title": "You're not following anyone yet",
-    "followed_empty_message": "Follow hosts and guests from a podcast or episode page, and their new episodes on any show will show up here."
+    "followed_empty_message": "Follow hosts and guests from a podcast or episode page, and their new episodes on any show will show up here.",
+    "local_note": "Kept on this server only: this feed is private or PodPeopleDB is turned off, so nothing is sent anywhere.",
+    "added_here": "Added on this server"
   },
   "people_subs": {
     "avatar_alt": "Avatar for",
@@ -1484,7 +1499,8 @@
     "searching": "Searching...",
     "loading_podcasts": "Loading Podcasts...",
     "no_matches_found": "No Matches Found",
-    "try_manual_search": "Try a manual search below."
+    "try_manual_search": "Try a manual search below.",
+    "search_off": "Search is turned off on this server, so only matching by Podcast Index id works."
   },
   "podcast_layout": {
     "add": "Add podcast",

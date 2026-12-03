@@ -18,6 +18,7 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
+use crate::components::modal::{ConfirmModal, Modal};
 use yew::{function_component, html, Html};
 use yew_router::history::BrowserHistory;
 use yewdux::prelude::*;
@@ -532,21 +533,6 @@ pub fn podcasts() -> Html {
         })
     };
 
-    let on_background_click = {
-        let on_close_modal = on_close_modal.clone();
-        Callback::from(move |e: MouseEvent| {
-            let target = e.target().unwrap();
-            let element = target.dyn_into::<web_sys::Element>().unwrap();
-            if element.tag_name() == "DIV" {
-                on_close_modal.emit(e);
-            }
-        })
-    };
-
-    let stop_propagation = Callback::from(|e: MouseEvent| {
-        e.stop_propagation();
-    });
-
     let on_remove_click = {
         let dispatch_remove = dispatch.clone();
         let podcast_to_delete = podcast_to_delete.clone();
@@ -635,38 +621,16 @@ pub fn podcasts() -> Html {
 
     // Define the modal components
     let delete_pod_model = html! {
-        <div id="delete_pod_model" tabindex="-1" aria-hidden="true" class="fixed top-0 right-0 left-0 z-50 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25" onclick={on_background_click.clone()}>
-            <div class="modal-container relative p-4 w-full max-w-md max-h-full rounded-lg shadow" onclick={stop_propagation.clone()}>
-                <div class="modal-container relative rounded-lg shadow">
-                    <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t">
-                        <h3 class="text-xl font-semibold">
-                            {&i18n_delete_podcast}
-                        </h3>
-                        <button onclick={on_close_modal.clone()} class="end-2.5 text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ms-auto inline-flex justify-center items-center dark:hover:bg-gray-600 dark:hover:text-white">
-                            <svg class="w-3 h-3" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 14 14">
-                                <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m1 1 6 6m0 0 6 6M7 7l6-6M7 7l-6 6"/>
-                            </svg>
-                            <span class="sr-only">{&i18n.t("podcasts.close_modal")}</span>
-                        </button>
-                    </div>
-                    <div class="p-4 md:p-5">
-                        <form class="space-y-4" action="#">
-                            <div>
-                                <label for="download_schedule" class="block mb-2 text-sm font-medium">{&i18n.t("podcasts.delete_confirmation_text")}</label>
-                                <div class="flex justify-between space-x-4">
-                                    <button onclick={on_remove_click} class="mt-4 download-button font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline">
-                                        {&i18n_yes_delete_podcast}
-                                    </button>
-                                    <button onclick={on_close_modal.clone()} class="mt-4 download-button font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline">
-                                        {&i18n_no_take_me_back}
-                                    </button>
-                                </div>
-                            </div>
-                        </form>
-                    </div>
-                </div>
-            </div>
-        </div>
+        <ConfirmModal
+            title={i18n_delete_podcast.clone()}
+            message={Some(AttrValue::from(i18n.t("podcasts.delete_confirmation_text")))}
+            confirm_label={i18n_yes_delete_podcast.clone()}
+            cancel_label={Some(AttrValue::from(i18n_no_take_me_back.clone()))}
+            icon={Some(AttrValue::Static("ph-trash"))}
+            danger=true
+            on_confirm={on_remove_click.reform(|_: ()| MouseEvent::new("click").unwrap())}
+            on_close={on_close_modal.reform(|_: ()| MouseEvent::new("click").unwrap())}
+        />
     };
 
     let toggle_delete = {
@@ -898,70 +862,35 @@ pub fn podcasts() -> Html {
 
     // Define the modal components
     let custom_pod_modal = html! {
-        <div id="custom_pod_model" tabindex="-1" aria-hidden="true" class="fixed top-0 right-0 left-0 z-50 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25" onclick={on_background_click.clone()}>
-            <div class="modal-container relative p-4 w-full max-w-md max-h-full rounded-lg shadow" onclick={stop_propagation.clone()}>
-                <div class="modal-container relative rounded-lg shadow">
-                    <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t">
-                        <h3 class="text-xl font-semibold">
-                            {&i18n_add_custom_podcast}
-                        </h3>
-                        <button onclick={on_close_modal.clone()} class="end-2.5 text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ms-auto inline-flex justify-center items-center dark:hover:bg-gray-600 dark:hover:text-white">
-                            <svg class="w-3 h-3" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 14 14">
-                                <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m1 1 6 6m0 0 6 6M7 7l6-6M7 7l-6 6"/>
-                            </svg>
-                            <span class="sr-only">{&i18n.t("podcasts.close_modal")}</span>
-                        </button>
-                    </div>
-                    <div class="p-4 md:p-5">
-                        <form class="space-y-4" action="#">
-                            // Podcast Feed Section
-                            <div>
-                                <label for="feed_url" class="block mb-2 text-sm font-medium">{&i18n.t("podcasts.custom_podcast_instructions")}</label>
-                                <div class="justify-between space-x-4">
-                                    <div>
-                                        <input id="feed_url" oninput={update_feed.clone()} class="search-bar-input border text-sm rounded-lg block w-full p-2.5" placeholder={i18n_feed_url_placeholder.clone()} />
-                                    </div>
-                                </div>
-                                <div class="flex justify-between space-x-4">
-                                    <div>
-                                        <input id="username" oninput={update_pod_user.clone()} class="search-bar-input border text-sm rounded-lg block w-full p-2.5 mt-2" placeholder={i18n.t("podcasts.username_optional")} />
-                                    </div>
-                                    <div>
-                                        <input id="password" type="password" oninput={update_pod_pass.clone()} class="search-bar-input border text-sm rounded-lg block w-full p-2.5 mt-2" placeholder={i18n.t("podcasts.password_optional")} />
-                                    </div>
-                                </div>
-                                <div>
-                                    <button onclick={add_custom_feed} class="mt-2 settings-button font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline" disabled={*is_loading}>
-                                    {&i18n_add_feed}
-                                    if *is_loading {
-                                        <span class="ml-2 spinner-border animate-spin inline-block w-4 h-4 border-2 rounded-full"></span>
-                                    }
-                                    </button>
-                                </div>
-                            </div>
-
-                            <hr class="my-4 border-t"/>
-
-                            // YouTube Channel Section
-                            <div>
-                                <label for="youtube_url" class="block mb-2 text-sm font-medium">{&i18n.t("podcasts.youtube_channel_instructions")}</label>
-                                <div>
-                                    <input id="youtube_url" oninput={update_youtube_url.clone()} class="search-bar-input border text-sm rounded-lg block w-full p-2.5" placeholder={i18n.t("podcasts.youtube_channel_url_placeholder")} />
-                                </div>
-                                <div>
-                                    <button onclick={add_youtube_channel} class="mt-2 settings-button font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline" disabled={*is_loading}>
-                                    {&i18n.t("podcasts.add_channel")}
-                                    if *is_loading {
-                                        <span class="ml-2 spinner-border animate-spin inline-block w-4 h-4 border-2 rounded-full"></span>
-                                    }
-                                    </button>
-                                </div>
-                            </div>
-                        </form>
-                    </div>
+        <Modal
+            title={i18n_add_custom_podcast.clone()}
+            icon={Some(AttrValue::Static("ph-plus-circle"))}
+            on_close={on_close_modal.reform(|_: ()| MouseEvent::new("click").unwrap())}
+            dismissible={!*is_loading}
+        >
+            <section class="pm-card pm-stack">
+                <p class="pm-section-head"><i class="ph ph-rss"></i>{"RSS"}</p>
+                <p class="pm-text">{&i18n.t("podcasts.custom_podcast_instructions")}</p>
+                <input id="feed_url" oninput={update_feed.clone()} class="input" placeholder={i18n_feed_url_placeholder.clone()} />
+                <div class="pm-form-grid">
+                    <input id="username" oninput={update_pod_user.clone()} class="input" autocomplete="off" placeholder={i18n.t("podcasts.username_optional")} />
+                    <input id="password" type="password" oninput={update_pod_pass.clone()} class="input" autocomplete="new-password" placeholder={i18n.t("podcasts.password_optional")} />
                 </div>
-            </div>
-        </div>
+                <button onclick={add_custom_feed} class="pm-btn pm-btn--primary pm-self-end" disabled={*is_loading}>
+                    if *is_loading { <span class="pm-spinner"></span> } else { <i class="ph ph-plus"></i> }
+                    {&i18n_add_feed}
+                </button>
+            </section>
+            <section class="pm-card pm-stack">
+                <p class="pm-section-head"><i class="ph ph-youtube-logo"></i>{"YouTube"}</p>
+                <p class="pm-text">{&i18n.t("podcasts.youtube_channel_instructions")}</p>
+                <input id="youtube_url" oninput={update_youtube_url.clone()} class="input" placeholder={i18n.t("podcasts.youtube_channel_url_placeholder")} />
+                <button onclick={add_youtube_channel} class="pm-btn pm-btn--primary pm-self-end" disabled={*is_loading}>
+                    if *is_loading { <span class="pm-spinner"></span> } else { <i class="ph ph-plus"></i> }
+                    {&i18n.t("podcasts.add_channel")}
+                </button>
+            </section>
+        </Modal>
     };
 
     let toggle_custom_modal = {

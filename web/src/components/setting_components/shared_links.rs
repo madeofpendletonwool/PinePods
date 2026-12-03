@@ -4,8 +4,8 @@ use crate::requests::setting_reqs::{
     call_delete_shared_link, call_extend_shared_link, call_get_user_shared_links, SharedLink,
 };
 use crate::components::i18n::use_translation;
-use wasm_bindgen::JsCast;
 use yew::prelude::*;
+use crate::components::modal::{ConfirmModal, Modal, ModalSize};
 use yewdux::prelude::*;
 
 #[function_component(SharedLinks)]
@@ -68,21 +68,8 @@ pub fn shared_links() -> Html {
 
     let close_modal = {
         let modal_state = modal_state.clone();
-        Callback::from(move |_| modal_state.set(ModalState::Hidden))
+        Callback::from(move |_: ()| modal_state.set(ModalState::Hidden))
     };
-
-    let on_background_click = {
-        let close_modal = close_modal.clone();
-        Callback::from(move |e: MouseEvent| {
-            let target = e.target().unwrap();
-            let element = target.dyn_into::<web_sys::Element>().unwrap();
-            if element.tag_name() == "DIV" {
-                close_modal.emit(e);
-            }
-        })
-    };
-
-    let stop_propagation = Callback::from(|e: MouseEvent| e.stop_propagation());
 
     // Delete confirm handler
     let confirm_delete = {
@@ -184,66 +171,46 @@ pub fn shared_links() -> Html {
     };
 
     let delete_modal = html! {
-        <div tabindex="-1" aria-hidden="true" class="fixed top-0 right-0 left-0 z-50 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25" onclick={on_background_click.clone()}>
-            <div class="modal-container relative p-4 w-full max-w-md max-h-full rounded-lg shadow" onclick={stop_propagation.clone()}>
-                <div class="relative rounded-lg shadow">
-                    <div class="flex flex-col items-start justify-between p-4 md:p-5 border-b rounded-t">
-                        <button onclick={close_modal.clone()} class="self-end text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ms-auto inline-flex justify-center items-center dark:hover:bg-gray-600 dark:hover:text-white">
-                            <svg class="w-3 h-3" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 14 14">
-                                <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m1 1 6 6m0 0 6 6M7 7l6-6M7 7l-6 6"/>
-                            </svg>
-                        </button>
-                        <h3 class="text-xl font-semibold item_container-text">{i18n.t("shared_links.delete_link")}</h3>
-                        <p class="text-m font-semibold">{i18n.t("shared_links.delete_link_confirm")}</p>
-                        <div class="flex justify-between space-x-4">
-                            <button onclick={confirm_delete} class="mt-4 download-button font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline">
-                                {i18n.t("shared_links.delete")}
-                            </button>
-                            <button onclick={close_modal.clone()} class="mt-4 download-button font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline">
-                                {i18n.t("shared_links.cancel")}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
+        <ConfirmModal
+            title={i18n.t("shared_links.delete_link")}
+            message={Some(AttrValue::from(i18n.t("shared_links.delete_link_confirm")))}
+            confirm_label={i18n.t("shared_links.delete")}
+            cancel_label={Some(AttrValue::from(i18n.t("shared_links.cancel")))}
+            icon={Some(AttrValue::Static("ph-link-break"))}
+            danger=true
+            on_confirm={confirm_delete}
+            on_close={close_modal.clone()}
+        />
     };
 
     let extend_modal = html! {
-        <div tabindex="-1" aria-hidden="true" class="fixed top-0 right-0 left-0 z-50 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25" onclick={on_background_click.clone()}>
-            <div class="modal-container relative p-4 w-full max-w-md max-h-full rounded-lg shadow" onclick={stop_propagation.clone()}>
-                <div class="relative rounded-lg shadow">
-                    <div class="flex flex-col items-start justify-between p-4 md:p-5 border-b rounded-t">
-                        <button onclick={close_modal.clone()} class="self-end text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ms-auto inline-flex justify-center items-center dark:hover:bg-gray-600 dark:hover:text-white">
-                            <svg class="w-3 h-3" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 14 14">
-                                <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m1 1 6 6m0 0 6 6M7 7l6-6M7 7l-6 6"/>
-                            </svg>
-                        </button>
-                        <h3 class="text-xl font-semibold item_container-text">{i18n.t("shared_links.extend_link")}</h3>
-                        <p class="text-m font-semibold">{i18n.t("shared_links.extend_link_description")}</p>
-                        <div class="mt-4 w-full">
-                            <label class="block mb-2 text-sm font-medium">{i18n.t("shared_links.days_to_extend")}</label>
-                            <input
-                                type="number"
-                                min="1"
-                                max="365"
-                                value={extend_days.to_string()}
-                                oninput={on_days_change}
-                                class="form-input w-full"
-                            />
-                        </div>
-                        <div class="flex justify-between space-x-4">
-                            <button onclick={confirm_extend} class="mt-4 settings-button font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline">
-                                {i18n.t("shared_links.extend")}
-                            </button>
-                            <button onclick={close_modal.clone()} class="mt-4 download-button font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline">
-                                {i18n.t("shared_links.cancel")}
-                            </button>
-                        </div>
-                    </div>
-                </div>
+        <Modal
+            title={i18n.t("shared_links.extend_link")}
+            subtitle={Some(AttrValue::from(i18n.t("shared_links.extend_link_description")))}
+            icon={Some(AttrValue::Static("ph-calendar-plus"))}
+            size={ModalSize::Sm}
+            on_close={close_modal.clone()}
+            footer={html! {
+                <>
+                    <button type="button" class="pm-btn pm-btn--ghost" onclick={{
+                        let close_modal = close_modal.clone();
+                        Callback::from(move |_: MouseEvent| close_modal.emit(()))
+                    }}>{i18n.t("shared_links.cancel")}</button>
+                    <button type="button" class="pm-btn pm-btn--primary" onclick={{
+                        let confirm_extend = confirm_extend.clone();
+                        Callback::from(move |_: MouseEvent| confirm_extend.emit(()))
+                    }}>
+                        <i class="ph ph-check"></i>
+                        {i18n.t("shared_links.extend")}
+                    </button>
+                </>
+            }}
+        >
+            <div class="pm-field">
+                <label class="pm-label" for="extend-days">{i18n.t("shared_links.days_to_extend")}</label>
+                <input id="extend-days" type="number" min="1" max="365" value={extend_days.to_string()} oninput={on_days_change} class="input" />
             </div>
-        </div>
+        </Modal>
     };
 
     html! {

@@ -337,6 +337,8 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::people::lookup_person))
         .routes(routes!(handlers::people::followed_people))
         .routes(routes!(handlers::people::contribute_people))
+        .routes(routes!(handlers::people::contribution_target))
+        .routes(routes!(handlers::people::remove_local_person))
         .routes(routes!(handlers::people::person_profile))
         .routes(routes!(handlers::people::follow_person, handlers::people::unfollow_person))
         .routes(routes!(handlers::podcasts::update_feed_cutoff_days))

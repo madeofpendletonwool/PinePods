@@ -259,6 +259,45 @@ pub async fn call_contribute_people(
     Ok(response.json::<Vec<CreditedPerson>>().await?)
 }
 
+/// Whether people added to this podcast go to PodPeopleDB (`true`) or stay on this server
+/// (PodPeopleDB turned off, or a private feed). Older servers: shared.
+pub async fn call_contribution_target(server_name: &str, api_key: &str, podcast_id: i32) -> Result<bool, Error> {
+    #[derive(Deserialize)]
+    struct Target {
+        shared: bool,
+    }
+    let url = people_url(server_name, &format!("podcast/{}/contribution_target", podcast_id));
+    let response = Request::get(&url).header("Api-Key", api_key).send().await?;
+    if response.status() == 404 || response.status() == 405 {
+        return Ok(true);
+    }
+    if !response.ok() {
+        return Err(error_from(response, "Couldn't check where people go").await);
+    }
+    Ok(response.json::<Target>().await?.shared)
+}
+
+/// Remove a person added on this server only. Returns everyone on the podcast or episode after.
+pub async fn call_remove_local_person(
+    server_name: &str,
+    api_key: &str,
+    podcast_id: i32,
+    episode_id: Option<i32>,
+    person_id: i32,
+) -> Result<Vec<CreditedPerson>, Error> {
+    let body = serde_json::json!({ "podcast_id": podcast_id, "episode_id": episode_id, "person_id": person_id });
+    let response = Request::post(&people_url(server_name, "remove_local"))
+        .header("Api-Key", api_key)
+        .header("Content-Type", "application/json")
+        .body(body.to_string())?
+        .send()
+        .await?;
+    if !response.ok() {
+        return Err(error_from(response, "Couldn't remove that person").await);
+    }
+    Ok(response.json::<Vec<CreditedPerson>>().await?)
+}
+
 // --- Discovery (PodPeopleDB, proxied through the PinePods backend) ---
 
 #[derive(Deserialize, Clone, PartialEq, Debug, Default)]

@@ -8,6 +8,7 @@ pub mod download_metadata;
 pub mod music_assistant;
 pub mod episode_aliases;
 pub mod feed_health;
+pub mod feed_privacy;
 pub mod feed_metadata;
 pub mod feed_transcripts;
 pub mod feeds;

@@ -2,6 +2,7 @@ use crate::components::context::{AppState, NotificationState, UIState, UserPrefe
 use crate::components::gen_components::{AdminSetupData, FirstAdminModal};
 use crate::components::gen_funcs::format_error_message;
 use crate::components::login_shell::{CardHead, LoginField, LoginShell, PlayButton};
+use crate::components::modal::{Modal, OtpInput};
 use crate::components::gen_funcs::{encode_password, validate_user_input, ValidationError};
 use crate::components::notification_center::ToastNotification;
 use crate::components::setting_components::theme_options::initialize_default_theme;
@@ -124,6 +125,9 @@ pub fn login() -> Html {
     let self_service_enabled = use_state(|| false); // State to store self-service status
     let effect_self_service = self_service_enabled.clone();
     let first_admin_created = use_state(|| true);
+    // Set when the status check fails: the API is unreachable, so neither sign-in nor
+    // first-admin setup can work, and the page says so instead of looking normal.
+    let api_unreachable = use_state(|| false);
     let oidc_providers = use_state(|| Vec::new());
     let disable_standard_login = use_state(|| false);
 
@@ -132,9 +136,11 @@ pub fn login() -> Html {
         || ()
     });
     let first_admin_create_effect = first_admin_created.clone();
+    let api_unreachable_effect = api_unreachable.clone();
     use_effect_with((), move |_| {
         let self_service_enabled = effect_self_service.clone();
         let first_admin_created = first_admin_create_effect.clone();
+        let api_unreachable = api_unreachable_effect.clone();
 
         wasm_bindgen_futures::spawn_local(async move {
             let window = web_sys::window().expect("no global `window` exists");
@@ -155,6 +161,7 @@ pub fn login() -> Html {
                     first_admin_created.set(admin_created);
                 }
                 Err(e) => {
+                    api_unreachable.set(true);
                     web_sys::console::log_1(
                         &format!("{}: {:?}", i18n_error_checking_status, e).into(),
                     );
@@ -318,6 +325,7 @@ pub fn login() -> Html {
                                                                             state.auth_details = Some(wasm_auth_details.clone());
                                                                             state.server_details = server_details.server_details;
                                                                         });
+                                                                            login_requests::refresh_server_details(server_name.clone(), api_key.clone());
                                                                             Dispatch::<UserPreferencesState>::global().reduce_mut(move |state| {
                                                                                 state.gravatar_url = Some(gravatar_url);
                                                                             });
@@ -1432,123 +1440,66 @@ pub fn login() -> Html {
     }
 
     let time_zone_setup_modal = html! {
-            <div class="modal-overlay">
-                <div class="item_container-text modal-content">
-                    // Header
-                    <div class="modal-header">
-                        <i class="ph ph-clock text-xl"></i>
-                        <h3 class="text-lg">{&i18n_initial_setup}</h3>
+        <Modal
+            title={i18n_initial_setup.clone()}
+            subtitle={Some(AttrValue::from(i18n.t("login.first_time_welcome")))}
+            icon={Some(AttrValue::Static("ph-hand-waving"))}
+            on_close={Callback::noop()}
+            dismissible=false
+            footer={html! {
+                <button type="submit" form="initial-setup-form" onclick={on_time_zone_submit} class="pm-btn pm-btn--primary">
+                    <i class="ph ph-check"></i>
+                    <span>{&i18n_save_preferences}</span>
+                </button>
+            }}
+        >
+            <form id="initial-setup-form" class="pm-body-form">
+                <div class="pm-grid">
+                    <div class="pm-field">
+                        <label class="pm-label" for="language"><i class="ph ph-translate"></i>{" "}{&i18n_language}</label>
+                        <select id="language" name="language" class="select" oninput={on_language_change.clone()} value={(*user_language).clone()}>
+                            { for available_languages.iter().map(|lang| {
+                                let selected = lang.code == *user_language;
+                                html! {
+                                    <option value={lang.code.clone()} selected={selected}>{&lang.name}</option>
+                                }
+                            })}
+                        </select>
                     </div>
-
-                    // Content
-                    <div class="modal-body">
-                        <form>
-                            <div class="modal-welcome">
-                                <i class="ph ph-hand-waving text-xl"></i>
-                                <p>
-    {&i18n.t("login.first_time_welcome")}
-                                </p>
-                            </div>
-
-                            <div class="modal-form-group">
-                                <label class="modal-label">
-                                    <i class="ph ph-translate"></i>
-                                    <span>{&i18n_language}</span>
-                                </label>
-                                <select
-                                    id="language"
-                                    name="language"
-                                    class="modal-select"
-                                    oninput={on_language_change.clone()}
-                                    value={(*user_language).clone()}
-                                >
-                                    { for available_languages.iter().map(|lang| {
-                                        let selected = lang.code == *user_language;
-                                        html! {
-                                            <option value={lang.code.clone()} selected={selected}>{&lang.name}</option>
-                                        }
-                                    })}
-                                </select>
-                            </div>
-
-                            <div class="modal-form-group">
-                                <label class="modal-label">
-                                    <i class="ph ph-clock-clockwise"></i>
-                                    <span>{&i18n_hour_format}</span>
-                                </label>
-                                <select
-                                    id="hour_format"
-                                    name="hour_format"
-                                    class="modal-select"
-                                    oninput={on_time_pref_change}
-                                    value={(*time_pref).to_string()}
-                                >
-                                    <option value="12" selected={*time_pref == 12}>{"12 Hour"}</option>
-                                    <option value="24" selected={*time_pref == 24}>{"24 Hour"}</option>
-                                </select>
-                            </div>
-
-                            <div class="modal-form-group">
-                                <label class="modal-label">
-                                    <i class="ph ph-globe"></i>
-                                    <span>{&i18n_time_zone}</span>
-                                </label>
-                                <select
-                                    id="time_zone"
-                                    name="time_zone"
-                                    class="modal-select"
-                                    oninput={on_tz_change}
-                                    value={(*time_zone).clone()}
-                                >
-                                    { for TZ_VARIANTS.iter().map(|tz| render_time_zone_option(*tz)) }
-                                </select>
-                            </div>
-
-                            <div class="modal-form-group">
-                                <label class="modal-label">
-                                    <i class="ph ph-calendar"></i>
-                                    <span>{&i18n_date_format}</span>
-                                </label>
-                                <select
-                                    id="date_format"
-                                    name="date_format"
-                                    class="modal-select"
-                                    oninput={on_df_change}
-                                    value={(*date_format).clone()}
-                                >
-                                    <option value="MDY" selected={*date_format == "MDY"}>{"MM-DD-YYYY"}</option>
-                                    <option value="DMY" selected={*date_format == "DMY"}>{"DD-MM-YYYY"}</option>
-                                    <option value="YMD" selected={*date_format == "YMD"}>{"YYYY-MM-DD"}</option>
-                                    <option value="JUL" selected={*date_format == "JUL"}>{ &i18n_date_format_julian }</option>
-                                    <option value="ISO" selected={*date_format == "ISO"}>{ &i18n_date_format_iso8601 }</option>
-                                    <option value="USA" selected={*date_format == "USA"}>{"MM/DD/YYYY"}</option>
-                                    <option value="EUR" selected={*date_format == "EUR"}>{"DD.MM.YYYY"}</option>
-                                    <option value="JIS" selected={*date_format == "JIS"}>{"YYYY-MM-DD"}</option>
-                                </select>
-                            </div>
-
-                            <button
-                                type="submit"
-                                onclick={on_time_zone_submit}
-                                class="modal-button"
-                            >
-                                <i class="ph ph-check"></i>
-                                <span>{&i18n_save_preferences}</span>
-                            </button>
-                        </form>
+                    <div class="pm-field">
+                        <label class="pm-label" for="hour_format"><i class="ph ph-clock-clockwise"></i>{" "}{&i18n_hour_format}</label>
+                        <select id="hour_format" name="hour_format" class="select" oninput={on_time_pref_change} value={(*time_pref).to_string()}>
+                            <option value="12" selected={*time_pref == 12}>{"12 Hour"}</option>
+                            <option value="24" selected={*time_pref == 24}>{"24 Hour"}</option>
+                        </select>
                     </div>
                 </div>
-            </div>
-        };
+                <div class="pm-field">
+                    <label class="pm-label" for="time_zone"><i class="ph ph-globe"></i>{" "}{&i18n_time_zone}</label>
+                    <select id="time_zone" name="time_zone" class="select" oninput={on_tz_change} value={(*time_zone).clone()}>
+                        { for TZ_VARIANTS.iter().map(|tz| render_time_zone_option(*tz)) }
+                    </select>
+                </div>
+                <div class="pm-field">
+                    <label class="pm-label" for="date_format"><i class="ph ph-calendar"></i>{" "}{&i18n_date_format}</label>
+                    <select id="date_format" name="date_format" class="select" oninput={on_df_change} value={(*date_format).clone()}>
+                        <option value="MDY" selected={*date_format == "MDY"}>{"MM-DD-YYYY"}</option>
+                        <option value="DMY" selected={*date_format == "DMY"}>{"DD-MM-YYYY"}</option>
+                        <option value="YMD" selected={*date_format == "YMD"}>{"YYYY-MM-DD"}</option>
+                        <option value="JUL" selected={*date_format == "JUL"}>{ &i18n_date_format_julian }</option>
+                        <option value="ISO" selected={*date_format == "ISO"}>{ &i18n_date_format_iso8601 }</option>
+                        <option value="USA" selected={*date_format == "USA"}>{"MM/DD/YYYY"}</option>
+                        <option value="EUR" selected={*date_format == "EUR"}>{"DD.MM.YYYY"}</option>
+                        <option value="JIS" selected={*date_format == "JIS"}>{"YYYY-MM-DD"}</option>
+                    </select>
+                </div>
+            </form>
+        </Modal>
+    };
 
     let on_mfa_change = {
         let mfa_code = mfa_code.clone();
-        Callback::from(move |e: InputEvent| {
-            mfa_code.set(
-                e.target_unchecked_into::<web_sys::HtmlInputElement>()
-                    .value(),
-            );
-        })
+        Callback::from(move |value: String| mfa_code.set(value))
     };
 
     let on_mfa_submit = {
@@ -1754,6 +1705,38 @@ pub fn login() -> Html {
         })
     };
 
+    // A full code submits itself; the button only covers keyboard users.
+    let on_mfa_click = {
+        let mfa_code = mfa_code.clone();
+        let on_mfa_submit = on_mfa_submit.clone();
+        Callback::from(move |e: MouseEvent| {
+            e.prevent_default();
+            if mfa_code.len() == 6 {
+                on_mfa_submit.emit(e);
+            }
+        })
+    };
+    {
+        let on_mfa_submit = on_mfa_submit.clone();
+        let in_mfa = *page_state == PageState::MFAPrompt;
+        use_effect_with(((*mfa_code).clone(), in_mfa), move |(code, in_mfa)| {
+            if *in_mfa && code.len() == 6 {
+                if let Ok(click) = MouseEvent::new("click") {
+                    on_mfa_submit.emit(click);
+                }
+            }
+        });
+    }
+    {
+        // Leaving the prompt clears the code, so the next prompt starts empty.
+        let mfa_code = mfa_code.clone();
+        use_effect_with(*page_state == PageState::MFAPrompt, move |in_mfa| {
+            if !*in_mfa && !mfa_code.is_empty() {
+                mfa_code.set(String::new());
+            }
+        });
+    }
+
     let mfa_code_modal = html! {
         <div class="lp-panel" key="mfa">
             <CardHead
@@ -1762,16 +1745,17 @@ pub fn login() -> Html {
                 on_back={Some(on_close_modal.clone())}
             />
             <form action="#">
-                <LoginField
-                    id="mfa_code"
-                    label={i18n.t("auth.enter_mfa_code")}
-                    icon="ph-shield-check"
-                    inputmode={Some(AttrValue::Static("numeric"))}
-                    autocomplete={Some(AttrValue::Static("one-time-code"))}
-                    autofocus=true
-                    oninput={on_mfa_change}
-                />
-                <PlayButton label={i18n.t("login.verify")} icon="ph-shield-check" onclick={Some(on_mfa_submit)} />
+                <div class="lp-otp">
+                    <OtpInput
+                        id={Some(AttrValue::Static("mfa_code"))}
+                        label={Some(AttrValue::from(i18n.t("auth.enter_mfa_code")))}
+                        value={AttrValue::from((*mfa_code).clone())}
+                        on_change={on_mfa_change}
+                        autofocus=true
+                        disabled={mfa_code.len() == 6}
+                    />
+                </div>
+                <PlayButton label={i18n.t("login.verify")} icon="ph-shield-check" busy={mfa_code.len() == 6} onclick={Some(on_mfa_click)} />
             </form>
         </div>
     };
@@ -1915,6 +1899,15 @@ pub fn login() -> Html {
                 title={i18n.t("login.welcome_back")}
                 subtitle={Some(AttrValue::from(i18n.t("login.sign_in_subtitle")))}
             />
+            if *api_unreachable {
+                <div class="lp-alert" role="alert">
+                    <i class="ph ph-warning-circle" aria-hidden="true"></i>
+                    <div>
+                        <strong>{ i18n.t("login.api_unreachable_title") }</strong>
+                        <p>{ i18n.t("login.api_unreachable_body") }</p>
+                    </div>
+                </div>
+            }
             if !*disable_standard_login {
                 <form onsubmit={on_form_submit}>
                     <LoginField
@@ -2587,123 +2580,66 @@ pub fn login() -> Html {
     }
 
     let time_zone_setup_modal = html! {
-            <div class="modal-overlay">
-                <div class="item_container-text modal-content">
-                    // Header
-                    <div class="item_container-text modal-header">
-                        <i class="ph ph-clock text-xl"></i>
-                        <h3 class="text-lg">{&i18n_initial_setup}</h3>
+        <Modal
+            title={i18n_initial_setup.clone()}
+            subtitle={Some(AttrValue::from(i18n.t("login.first_time_welcome")))}
+            icon={Some(AttrValue::Static("ph-hand-waving"))}
+            on_close={Callback::noop()}
+            dismissible=false
+            footer={html! {
+                <button type="submit" form="initial-setup-form" onclick={on_time_zone_submit} class="pm-btn pm-btn--primary">
+                    <i class="ph ph-check"></i>
+                    <span>{&i18n_save_preferences}</span>
+                </button>
+            }}
+        >
+            <form id="initial-setup-form" class="pm-body-form">
+                <div class="pm-grid">
+                    <div class="pm-field">
+                        <label class="pm-label" for="language"><i class="ph ph-translate"></i>{" "}{&i18n_language}</label>
+                        <select id="language" name="language" class="select" oninput={on_language_change.clone()} value={(*user_language).clone()}>
+                            { for available_languages.iter().map(|lang| {
+                                let selected = lang.code == *user_language;
+                                html! {
+                                    <option value={lang.code.clone()} selected={selected}>{&lang.name}</option>
+                                }
+                            })}
+                        </select>
                     </div>
-
-                    // Content
-                    <div class="modal-body">
-                        <form>
-                            <div class="modal-welcome">
-                                <i class="ph ph-hand-waving text-xl"></i>
-                                <p>
-    {&i18n.t("login.first_time_welcome")}
-                                </p>
-                            </div>
-
-                            <div class="modal-form-group">
-                                <label class="modal-label">
-                                    <i class="ph ph-translate"></i>
-                                    <span>{&i18n_language}</span>
-                                </label>
-                                <select
-                                    id="language"
-                                    name="language"
-                                    class="modal-select"
-                                    oninput={on_language_change.clone()}
-                                    value={(*user_language).clone()}
-                                >
-                                    { for available_languages.iter().map(|lang| {
-                                        let selected = lang.code == *user_language;
-                                        html! {
-                                            <option value={lang.code.clone()} selected={selected}>{&lang.name}</option>
-                                        }
-                                    })}
-                                </select>
-                            </div>
-
-                            <div class="modal-form-group">
-                                <label class="modal-label">
-                                    <i class="ph ph-clock-clockwise"></i>
-                                    <span>{&i18n_hour_format}</span>
-                                </label>
-                                <select
-                                    id="hour_format"
-                                    name="hour_format"
-                                    class="modal-select"
-                                    oninput={on_time_pref_change}
-                                    value={(*time_pref).to_string()}
-                                >
-                                    <option value="12" selected={*time_pref == 12}>{"12 Hour"}</option>
-                                    <option value="24" selected={*time_pref == 24}>{"24 Hour"}</option>
-                                </select>
-                            </div>
-
-                            <div class="modal-form-group">
-                                <label class="modal-label">
-                                    <i class="ph ph-globe"></i>
-                                    <span>{&i18n_time_zone}</span>
-                                </label>
-                                <select
-                                    id="time_zone"
-                                    name="time_zone"
-                                    class="modal-select"
-                                    oninput={on_tz_change}
-                                    value={(*time_zone).clone()}
-                                >
-                                    { for TZ_VARIANTS.iter().map(|tz| render_time_zone_option(*tz)) }
-                                </select>
-                            </div>
-
-                            <div class="modal-form-group">
-                                <label class="modal-label">
-                                    <i class="ph ph-calendar"></i>
-                                    <span>{&i18n_date_format}</span>
-                                </label>
-                                <select
-                                    id="date_format"
-                                    name="date_format"
-                                    class="modal-select"
-                                    oninput={on_df_change}
-                                    value={(*date_format).clone()}
-                                >
-                                    <option value="MDY" selected={*date_format == "MDY"}>{"MM-DD-YYYY"}</option>
-                                    <option value="DMY" selected={*date_format == "DMY"}>{"DD-MM-YYYY"}</option>
-                                    <option value="YMD" selected={*date_format == "YMD"}>{"YYYY-MM-DD"}</option>
-                                    <option value="JUL" selected={*date_format == "JUL"}>{ &i18n_date_format_julian }</option>
-                                    <option value="ISO" selected={*date_format == "ISO"}>{ &i18n_date_format_iso8601 }</option>
-                                    <option value="USA" selected={*date_format == "USA"}>{"MM/DD/YYYY"}</option>
-                                    <option value="EUR" selected={*date_format == "EUR"}>{"DD.MM.YYYY"}</option>
-                                    <option value="JIS" selected={*date_format == "JIS"}>{"YYYY-MM-DD"}</option>
-                                </select>
-                            </div>
-
-                            <button
-                                type="submit"
-                                onclick={on_time_zone_submit}
-                                class="modal-button"
-                            >
-                                <i class="ph ph-check"></i>
-                                <span>{&i18n_save_preferences}</span>
-                            </button>
-                        </form>
+                    <div class="pm-field">
+                        <label class="pm-label" for="hour_format"><i class="ph ph-clock-clockwise"></i>{" "}{&i18n_hour_format}</label>
+                        <select id="hour_format" name="hour_format" class="select" oninput={on_time_pref_change} value={(*time_pref).to_string()}>
+                            <option value="12" selected={*time_pref == 12}>{"12 Hour"}</option>
+                            <option value="24" selected={*time_pref == 24}>{"24 Hour"}</option>
+                        </select>
                     </div>
                 </div>
-            </div>
-        };
+                <div class="pm-field">
+                    <label class="pm-label" for="time_zone"><i class="ph ph-globe"></i>{" "}{&i18n_time_zone}</label>
+                    <select id="time_zone" name="time_zone" class="select" oninput={on_tz_change} value={(*time_zone).clone()}>
+                        { for TZ_VARIANTS.iter().map(|tz| render_time_zone_option(*tz)) }
+                    </select>
+                </div>
+                <div class="pm-field">
+                    <label class="pm-label" for="date_format"><i class="ph ph-calendar"></i>{" "}{&i18n_date_format}</label>
+                    <select id="date_format" name="date_format" class="select" oninput={on_df_change} value={(*date_format).clone()}>
+                        <option value="MDY" selected={*date_format == "MDY"}>{"MM-DD-YYYY"}</option>
+                        <option value="DMY" selected={*date_format == "DMY"}>{"DD-MM-YYYY"}</option>
+                        <option value="YMD" selected={*date_format == "YMD"}>{"YYYY-MM-DD"}</option>
+                        <option value="JUL" selected={*date_format == "JUL"}>{ &i18n_date_format_julian }</option>
+                        <option value="ISO" selected={*date_format == "ISO"}>{ &i18n_date_format_iso8601 }</option>
+                        <option value="USA" selected={*date_format == "USA"}>{"MM/DD/YYYY"}</option>
+                        <option value="EUR" selected={*date_format == "EUR"}>{"DD.MM.YYYY"}</option>
+                        <option value="JIS" selected={*date_format == "JIS"}>{"YYYY-MM-DD"}</option>
+                    </select>
+                </div>
+            </form>
+        </Modal>
+    };
 
     let on_mfa_change = {
         let mfa_code = mfa_code.clone();
-        Callback::from(move |e: InputEvent| {
-            mfa_code.set(
-                e.target_unchecked_into::<web_sys::HtmlInputElement>()
-                    .value(),
-            );
-        })
+        Callback::from(move |value: String| mfa_code.set(value))
     };
     let post_state = _app_dispatch.clone();
     let on_mfa_submit = {
@@ -2869,6 +2805,38 @@ pub fn login() -> Html {
         })
     };
 
+    // A full code submits itself; the button only covers keyboard users.
+    let on_mfa_click = {
+        let mfa_code = mfa_code.clone();
+        let on_mfa_submit = on_mfa_submit.clone();
+        Callback::from(move |e: MouseEvent| {
+            e.prevent_default();
+            if mfa_code.len() == 6 {
+                on_mfa_submit.emit(e);
+            }
+        })
+    };
+    {
+        let on_mfa_submit = on_mfa_submit.clone();
+        let in_mfa = *page_state == PageState::MFAPrompt;
+        use_effect_with(((*mfa_code).clone(), in_mfa), move |(code, in_mfa)| {
+            if *in_mfa && code.len() == 6 {
+                if let Ok(click) = MouseEvent::new("click") {
+                    on_mfa_submit.emit(click);
+                }
+            }
+        });
+    }
+    {
+        // Leaving the prompt clears the code, so the next prompt starts empty.
+        let mfa_code = mfa_code.clone();
+        use_effect_with(*page_state == PageState::MFAPrompt, move |in_mfa| {
+            if !*in_mfa && !mfa_code.is_empty() {
+                mfa_code.set(String::new());
+            }
+        });
+    }
+
     let mfa_code_modal = html! {
         <div class="lp-panel" key="mfa">
             <CardHead
@@ -2877,16 +2845,17 @@ pub fn login() -> Html {
                 on_back={Some(on_close_modal.clone())}
             />
             <form action="#">
-                <LoginField
-                    id="mfa_code"
-                    label={i18n.t("auth.enter_mfa_code")}
-                    icon="ph-shield-check"
-                    inputmode={Some(AttrValue::Static("numeric"))}
-                    autocomplete={Some(AttrValue::Static("one-time-code"))}
-                    autofocus=true
-                    oninput={on_mfa_change}
-                />
-                <PlayButton label={i18n.t("login.verify")} icon="ph-shield-check" onclick={Some(on_mfa_submit)} />
+                <div class="lp-otp">
+                    <OtpInput
+                        id={Some(AttrValue::Static("mfa_code"))}
+                        label={Some(AttrValue::from(i18n.t("auth.enter_mfa_code")))}
+                        value={AttrValue::from((*mfa_code).clone())}
+                        on_change={on_mfa_change}
+                        autofocus=true
+                        disabled={mfa_code.len() == 6}
+                    />
+                </div>
+                <PlayButton label={i18n.t("login.verify")} icon="ph-shield-check" busy={mfa_code.len() == 6} onclick={Some(on_mfa_click)} />
             </form>
         </div>
     };

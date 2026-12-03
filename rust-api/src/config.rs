@@ -25,6 +25,32 @@ pub fn env_value(name: &str) -> Option<String> {
     env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
+/// A switch that is on unless set to false, 0, no or off.
+pub fn env_switch(name: &str) -> bool {
+    !matches!(env_value(name).map(|v| v.to_ascii_lowercase()).as_deref(), Some("false" | "0" | "no" | "off"))
+}
+
+/// `SEARCH_ENABLED=false` keeps the server from ever calling the search service: no Podcast
+/// Index/iTunes/YouTube search, no Discover, and no Podping through it. Podcasts can still be
+/// added by feed URL.
+pub fn search_enabled() -> bool {
+    env_switch("SEARCH_ENABLED")
+}
+
+/// `PEOPLE_ENABLED=false` keeps the server from ever calling PodPeopleDB. Hosts and guests
+/// from the feeds themselves, and people added by hand, still show.
+pub fn people_enabled() -> bool {
+    env_switch("PEOPLE_ENABLED")
+}
+
+pub fn search_api_url() -> String {
+    env_value("SEARCH_API_URL").unwrap_or_else(|| DEFAULT_SEARCH_API_URL.to_string())
+}
+
+pub fn people_api_url() -> String {
+    env_value("PEOPLE_API_URL").unwrap_or_else(|| DEFAULT_PEOPLE_API_URL.to_string())
+}
+
 /// VALKEY_<suffix>, else REDIS_<suffix>.
 fn valkey_env(suffix: &str) -> Option<String> {
     env_value(&format!("VALKEY_{suffix}")).or_else(|| env_value(&format!("REDIS_{suffix}")))
@@ -36,6 +62,8 @@ pub const YOUTUBE_FEED_URL: &str = "https://www.youtube.com/feeds/videos.xml?cha
 pub struct ApiConfig {
     pub search_api_url: String,
     pub people_api_url: String,
+    pub search_enabled: bool,
+    pub people_enabled: bool,
     /// A YouTube channel's RSS feed, with `{channel_id}` in place of the channel.
     pub youtube_feed_url: String,
 }
@@ -291,8 +319,10 @@ impl Config {
         };
 
         let api = ApiConfig {
-            search_api_url: env_value("SEARCH_API_URL").unwrap_or_else(|| DEFAULT_SEARCH_API_URL.to_string()),
-            people_api_url: env_value("PEOPLE_API_URL").unwrap_or_else(|| DEFAULT_PEOPLE_API_URL.to_string()),
+            search_api_url: search_api_url(),
+            people_api_url: people_api_url(),
+            search_enabled: search_enabled(),
+            people_enabled: people_enabled(),
             youtube_feed_url: YOUTUBE_FEED_URL.to_string(),
         };
 

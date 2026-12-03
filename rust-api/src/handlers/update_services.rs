@@ -15,6 +15,8 @@ use crate::{
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct SearchServiceStatus {
+    /// False with `SEARCH_ENABLED=false`: the service is never called.
+    pub enabled: bool,
     /// The search service's address (`SEARCH_API_URL` without its path).
     pub url: String,
     pub reachable: bool,
@@ -26,6 +28,7 @@ pub struct SearchServiceStatus {
 pub struct PodpingInfo {
     pub enabled: bool,
     /// Where announcements are read from (`PINEPODS_PODPING_URL`, else the search service).
+    /// Empty when search is turned off and there's no relay of its own.
     pub relay_url: String,
     /// The relay's own status (`following`: it keeps up with Hive), when it answered.
     #[schema(value_type = Option<Object>)]
@@ -59,17 +62,31 @@ async fn get_json(url: &str) -> Result<(serde_json::Value, u64), String> {
 
 async fn status(state: &AppState) -> AppResult<UpdateServices> {
     let base = podping::search_service_base();
+    let search_enabled = state.config.api.search_enabled;
     let relay_url = podping::relay_url();
-    let (stats_url, relay_status_url) = (format!("{base}/api/stats"), format!("{relay_url}/api/podping/status"));
-    let (search, relay) = tokio::join!(get_json(&stats_url), get_json(&relay_status_url));
+    let search_check = async {
+        if search_enabled {
+            Some(get_json(&format!("{base}/api/stats")).await)
+        } else {
+            None
+        }
+    };
+    let relay_check = async {
+        match &relay_url {
+            Some(url) => get_json(&format!("{url}/api/podping/status")).await,
+            None => Err("Search is turned off and PINEPODS_PODPING_URL isn't set".to_string()),
+        }
+    };
+    let (search, relay) = tokio::join!(search_check, relay_check);
     Ok(UpdateServices {
         search: match search {
-            Ok((_, ms)) => SearchServiceStatus { url: base, reachable: true, latency_ms: Some(ms), error: None },
-            Err(e) => SearchServiceStatus { url: base, reachable: false, latency_ms: None, error: Some(e) },
+            None => SearchServiceStatus { enabled: false, url: base, reachable: false, latency_ms: None, error: None },
+            Some(Ok((_, ms))) => SearchServiceStatus { enabled: true, url: base, reachable: true, latency_ms: Some(ms), error: None },
+            Some(Err(e)) => SearchServiceStatus { enabled: true, url: base, reachable: false, latency_ms: None, error: Some(e) },
         },
         podping: PodpingInfo {
             enabled: state.db_pool.podping_enabled().await?,
-            relay_url,
+            relay_url: relay_url.unwrap_or_default(),
             relay: relay.as_ref().ok().map(|(v, _)| v.clone()),
             relay_error: relay.err(),
             client: podping::client_status(),

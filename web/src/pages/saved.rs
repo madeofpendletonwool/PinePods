@@ -21,6 +21,7 @@ use crate::components::i18n::use_translation;
 use std::rc::Rc;
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
+use crate::components::modal::Modal;
 use yew::{function_component, html, Html};
 use yewdux::prelude::*;
 
@@ -626,27 +627,41 @@ pub fn saved() -> Html {
                       on_close: Callback<MouseEvent>,
                       on_delete: Option<Callback<MouseEvent>>,
                       saving: bool| -> Html {
-        let stop = Callback::from(|e: MouseEvent| e.stop_propagation());
+        let close_unit = on_close.reform(|_: ()| MouseEvent::new("click").unwrap());
         html! {
-            <div
-                class="fixed inset-0 z-50 overflow-y-auto bg-black bg-opacity-25"
-                onclick={on_close.clone()}
-            >
-                <div class="flex min-h-full items-center justify-center p-4">
-                    <div class="modal-container relative w-full max-w-md rounded-lg shadow" onclick={stop}>
-                        <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t">
-                            <h3 class="text-xl font-semibold">{ title.to_string() }</h3>
-                            <button onclick={on_close.clone()} class="text-gray-400 bg-transparent rounded-lg text-sm w-8 h-8 inline-flex justify-center items-center">
-                                <i class="ph ph-x text-xl"></i>
+            <Modal
+                title={AttrValue::from(title.to_string())}
+                icon={Some(AttrValue::Static(if is_edit { "ph-pencil-simple" } else { "ph-folder-plus" }))}
+                on_close={close_unit}
+                footer={html! {
+                    <>
+                        if let Some(on_delete) = on_delete.clone() {
+                            <button type="button" onclick={on_delete} class="pm-btn pm-btn--ghost pm-foot-start" style="color:var(--error-color);">
+                                <i class="ph ph-trash"></i>
+                                { i18n.t("collections.delete_collection") }
                             </button>
-                        </div>
-                        <div class="p-4 md:p-5">
-                            <div class="space-y-4">
-                                <div>
-                                    <label class="block mb-2 text-sm font-medium">{ i18n.t("collections.collection_name") }</label>
+                        }
+                        <button type="button" onclick={on_close.clone()} class="pm-btn pm-btn--ghost">{ i18n.t("common.cancel") }</button>
+                        <button type="button" onclick={on_submit} disabled={saving} class="pm-btn pm-btn--primary">
+                            if saving { <span class="pm-spinner"></span> } else { <i class="ph ph-check"></i> }
+                            {
+                                if saving {
+                                    i18n.t("collections.saving")
+                                } else if is_edit {
+                                    i18n.t("collections.save")
+                                } else {
+                                    i18n.t("collections.create")
+                                }
+                            }
+                        </button>
+                    </>
+                }}
+            >
+                                <div class="pm-field">
+                                    <label class="pm-label">{ i18n.t("collections.collection_name") }</label>
                                     <input
                                         type="text"
-                                        class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                                        class="input"
                                         value={(*form_name).clone()}
                                         placeholder={i18n.t("collections.collection_name")}
                                         oninput={let form_name = form_name.clone(); Callback::from(move |e: InputEvent| {
@@ -656,17 +671,17 @@ pub fn saved() -> Html {
                                         })}
                                     />
                                 </div>
-                                <div>
-                                    <label class="block mb-2 text-sm font-medium">{ i18n.t("collections.icon") }</label>
+                                <div class="pm-field">
+                                    <label class="pm-label">{ i18n.t("collections.icon") }</label>
                                     <IconSelector
                                         selected_icon={(*form_icon).clone()}
                                         on_select={let form_icon = form_icon.clone(); Callback::from(move |icon: String| form_icon.set(icon))}
                                     />
                                 </div>
-                                <div>
-                                    <label class="block mb-2 text-sm font-medium">{ i18n.t("collections.description") }</label>
+                                <div class="pm-field">
+                                    <label class="pm-label">{ i18n.t("collections.description") }</label>
                                     <textarea
-                                        class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                                        class="input"
                                         value={(*form_desc).clone()}
                                         oninput={let form_desc = form_desc.clone(); Callback::from(move |e: InputEvent| {
                                             let input: web_sys::HtmlInputElement = e.target_unchecked_into();
@@ -674,12 +689,12 @@ pub fn saved() -> Html {
                                         })}
                                     />
                                 </div>
-                                <div>
-                                    <label class="block mb-1 text-sm font-medium">{ i18n.t("collections.auto_add_categories") }</label>
-                                    <p class="text-xs opacity-70 mb-2">{ i18n.t("collections.auto_add_help") }</p>
+                                <div class="pm-field">
+                                    <label class="pm-label">{ i18n.t("collections.auto_add_categories") }</label>
+                                    <p class="pm-hint">{ i18n.t("collections.auto_add_help") }</p>
                                     {
                                         if available_categories.is_empty() {
-                                            html! { <p class="text-xs opacity-70">{ i18n.t("collections.no_categories") }</p> }
+                                            html! { <p class="pm-hint">{ i18n.t("collections.no_categories") }</p> }
                                         } else {
                                             html! {
                                                 <div class="sp-chips" style="justify-content: flex-start; margin: 0;">
@@ -718,7 +733,7 @@ pub fn saved() -> Html {
                                     {
                                         if !form_categories.is_empty() {
                                             html! {
-                                                <label class="flex items-center gap-2 mt-3 text-sm cursor-pointer">
+                                                <label class="pm-check" style="margin-top:6px;">
                                                     <input
                                                         type="checkbox"
                                                         checked={*form_backfill}
@@ -735,35 +750,7 @@ pub fn saved() -> Html {
                                         }
                                     }
                                 </div>
-                                <div class="flex items-center justify-between gap-2 pt-2">
-                                    {
-                                        if let Some(on_delete) = on_delete.clone() {
-                                            html! {
-                                                <button onclick={on_delete} class="text-sm font-medium text-red-500 hover:underline">
-                                                    { i18n.t("collections.delete_collection") }
-                                                </button>
-                                            }
-                                        } else {
-                                            html! { <span></span> }
-                                        }
-                                    }
-                                    <button onclick={on_submit} disabled={saving} class="download-button">
-                                        {
-                                            if saving {
-                                                i18n.t("collections.saving")
-                                            } else if is_edit {
-                                                i18n.t("collections.save")
-                                            } else {
-                                                i18n.t("collections.create")
-                                            }
-                                        }
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
+            </Modal>
         }
     };
 

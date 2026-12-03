@@ -15,6 +15,7 @@ use yew::platform::spawn_local;
 use yew::prelude::*;
 use yewdux::prelude::*;
 use crate::components::i18n::use_translation;
+use crate::components::modal::Modal;
 // use crate::gen_components::_ErrorMessageProps::error_message;
 
 #[function_component(UserSettings)]
@@ -134,25 +135,14 @@ pub fn user_settings() -> Html {
 
     let on_close_modal = {
         let page_state = page_state.clone();
-        Callback::from(move |_: MouseEvent| {
+        Callback::from(move |_: ()| {
             page_state.set(PageState::Hidden);
         })
     };
-
-    let on_background_click = {
+    let close_click = {
         let on_close_modal = on_close_modal.clone();
-        Callback::from(move |e: MouseEvent| {
-            let target = e.target().unwrap();
-            let element = target.dyn_into::<web_sys::Element>().unwrap();
-            if element.tag_name() == "DIV" {
-                on_close_modal.emit(e);
-            }
-        })
+        Callback::from(move |_: MouseEvent| on_close_modal.emit(()))
     };
-
-    let stop_propagation = Callback::from(|e: MouseEvent| {
-        e.stop_propagation();
-    });
 
     // Define the callback functions
     let on_create_new_user = {
@@ -314,63 +304,48 @@ pub fn user_settings() -> Html {
 
     // Define the modal components
     let create_user_modal = html! {
-        <div id="create-user-modal" tabindex="-1" aria-hidden="true" class="fixed top-0 right-0 left-0 z-50 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25" onclick={on_background_click.clone()}>
-            <div class="modal-container relative w-full max-w-md rounded-lg shadow" onclick={stop_propagation.clone()}>
-                <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t">
-                    <h3 style="font-size:16px;font-weight:600;color:var(--text-color);">
-                        {i18n.t("settings.create_new_user")}
-                    </h3>
-                    <button onclick={on_close_modal.clone()} class="iconbtn">
-                        <i class="ph ph-x" style="font-size:18px;"></i>
+        <Modal
+            title={i18n.t("settings.create_new_user")}
+            icon={Some(AttrValue::Static("ph-user-plus"))}
+            on_close={on_close_modal.clone()}
+            footer={html! {
+                <>
+                    <button type="button" onclick={close_click.clone()} class="pm-btn pm-btn--ghost">{i18n.t("common.cancel")}</button>
+                    <button type="submit" form="create-user-form" onclick={on_create_submit} class="pm-btn pm-btn--primary">
+                        <i class="ph ph-user-plus"></i>
+                        {i18n.t("settings.submit")}
                     </button>
+                </>
+            }}
+        >
+            <form id="create-user-form" class="pm-body-form" action="#">
+                <div class={classes!("pm-field", matches!(*username_error, username_error_notice::Shown).then_some("has-error"))}>
+                    <label for="username" class="pm-label">{i18n.t("settings.username")}</label>
+                    <input oninput={on_username_change.clone()} placeholder="pinepods_user1" type="text" id="username" name="username" class="input" autocomplete="off" required=true />
+                    if matches!(*username_error, username_error_notice::Shown) {
+                        <p class="pm-error"><i class="ph ph-warning-circle"></i>{i18n.t("settings.username_min_length")}</p>
+                    }
                 </div>
-                <div class="p-4 md:p-5">
-                    <form class="space-y-4" action="#">
-                        <div>
-                            <label for="username" style="display:block;font-size:13px;font-weight:500;color:var(--text-color);margin-bottom:6px;">{i18n.t("settings.username")}</label>
-                            <input oninput={on_username_change.clone()} placeholder="pinepods_user1" type="text" id="username" name="username" class="input" required=true />
-                            {
-                                match *username_error {
-                                    username_error_notice::Hidden => html! {},
-                                    username_error_notice::Shown => html! {<p style="color:var(--error-color,#f87171);font-size:11px;">{i18n.t("settings.username_min_length")}</p>},
-                                }
-                            }
-                        </div>
-                        <div>
-                            <label for="fullname" style="display:block;font-size:13px;font-weight:500;color:var(--text-color);margin-bottom:6px;">{i18n.t("settings.full_name")}</label>
-                            <input oninput={on_fullname_change.clone()} placeholder="Pinepods User" type="text" id="fullname" name="fullname" class="input" required=true />
-                        </div>
-                        <div>
-                            <label for="email" style="display:block;font-size:13px;font-weight:500;color:var(--text-color);margin-bottom:6px;">{i18n.t("settings.email")}</label>
-                            <input oninput={on_email_change.clone()} placeholder="user@pinepods.online" type="email" id="email" name="email" class="input" required=true />
-                            {
-                                match *email_error {
-                                    email_error_notice::Hidden => html! {},
-                                    email_error_notice::Shown => html! {<p style="color:var(--error-color,#f87171);font-size:11px;">{i18n.t("settings.invalid_email_address")}</p>},
-                                }
-                            }
-                        </div>
-                        <div>
-                            <label for="password" style="display:block;font-size:13px;font-weight:500;color:var(--text-color);margin-bottom:6px;">{i18n.t("settings.password")}</label>
-                            <input oninput={on_password_change.clone()} placeholder="my_S3creT_P@$$" type="password" id="password" name="password" class="input" required=true />
-                            {
-                                match *password_error {
-                                    password_error_notice::Hidden => html! {},
-                                    password_error_notice::Shown => html! {<p style="color:var(--error-color,#f87171);font-size:11px;">{i18n.t("settings.password_min_length")}</p>},
-                                }
-                            }
-                        </div>
-                        <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;">
-                            <button type="button" onclick={on_close_modal.clone()} class="btn btn-secondary">{i18n.t("common.cancel")}</button>
-                            <button type="submit" onclick={on_create_submit} class="btn btn-primary">
-                                <i class="ph ph-user-plus"></i>
-                                {i18n.t("settings.submit")}
-                            </button>
-                        </div>
-                    </form>
+                <div class="pm-field">
+                    <label for="fullname" class="pm-label">{i18n.t("settings.full_name")}</label>
+                    <input oninput={on_fullname_change.clone()} placeholder="Pinepods User" type="text" id="fullname" name="fullname" class="input" autocomplete="off" required=true />
                 </div>
-            </div>
-        </div>
+                <div class={classes!("pm-field", matches!(*email_error, email_error_notice::Shown).then_some("has-error"))}>
+                    <label for="email" class="pm-label">{i18n.t("settings.email")}</label>
+                    <input oninput={on_email_change.clone()} placeholder="user@pinepods.online" type="email" id="email" name="email" class="input" autocomplete="off" required=true />
+                    if matches!(*email_error, email_error_notice::Shown) {
+                        <p class="pm-error"><i class="ph ph-warning-circle"></i>{i18n.t("settings.invalid_email_address")}</p>
+                    }
+                </div>
+                <div class={classes!("pm-field", matches!(*password_error, password_error_notice::Shown).then_some("has-error"))}>
+                    <label for="password" class="pm-label">{i18n.t("settings.password")}</label>
+                    <input oninput={on_password_change.clone()} placeholder="my_S3creT_P@$$" type="password" id="password" name="password" class="input" autocomplete="new-password" required=true />
+                    if matches!(*password_error, password_error_notice::Shown) {
+                        <p class="pm-error"><i class="ph ph-warning-circle"></i>{i18n.t("settings.password_min_length")}</p>
+                    }
+                </div>
+            </form>
+        </Modal>
     };
 
     let _user_dispatch = ui_user.clone();
@@ -930,97 +905,58 @@ pub fn user_settings() -> Html {
 
     // Define the modal components
     let edit_user_modal = html! {
-        <div id="edit-user-modal" tabindex="-1" aria-hidden="true" class="fixed top-0 right-0 left-0 z-50 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25" onclick={on_background_click.clone()}>
-            <div class="modal-container relative w-full max-w-md rounded-lg shadow z-50" onclick={stop_propagation.clone()}>
-                <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t">
-                    <h3 style="font-size:16px;font-weight:600;color:var(--text-color);">
-                        {i18n.t("settings.edit_existing_user")}
-                    </h3>
-                    <button onclick={on_close_modal.clone()} class="iconbtn">
-                        <i class="ph ph-x" style="font-size:18px;"></i>
+        <Modal
+            title={i18n.t("settings.edit_existing_user")}
+            subtitle={Some(AttrValue::from(i18n.t("settings.change_user_fields_instructions")))}
+            icon={Some(AttrValue::Static("ph-user-gear"))}
+            on_close={on_close_modal.clone()}
+            footer={html! {
+                <>
+                    <button type="button" onclick={on_delete_click} class="pm-btn pm-btn--ghost pm-foot-start" style="color:var(--error-color);">
+                        <i class="ph ph-trash"></i>
+                        {i18n.t("settings.delete_user")}
                     </button>
+                    <button type="button" onclick={close_click.clone()} class="pm-btn pm-btn--ghost">{i18n.t("common.cancel")}</button>
+                    <button type="submit" form="edit-user-form" onclick={on_edit_submit} class="pm-btn pm-btn--primary">
+                        <i class="ph ph-floppy-disk"></i>
+                        {i18n.t("settings.submit")}
+                    </button>
+                </>
+            }}
+        >
+            <form id="edit-user-form" class="pm-body-form" action="#">
+                <div class={classes!("pm-field", matches!(*username_error, username_error_notice::Shown).then_some("has-error"))}>
+                    <label for="username" class="pm-label">{i18n.t("settings.username")}</label>
+                    <input oninput={on_username_change.clone()} value={new_username.to_string()} placeholder="pinepods_user1" type="text" id="username" name="username" class="input" autocomplete="off" required=true />
+                    if matches!(*username_error, username_error_notice::Shown) {
+                        <p class="pm-error"><i class="ph ph-warning-circle"></i>{i18n.t("settings.username_min_length")}</p>
+                    }
                 </div>
-                <p style="font-size:12px;color:var(--text-secondary-color);padding:10px 16px 0;">
-                    {i18n.t("settings.change_user_fields_instructions")}
-                </p>
-                <div class="p-4 md:p-5">
-                    <form class="space-y-4" action="#">
-                        <div>
-                            <label for="username" style="display:block;font-size:13px;font-weight:500;color:var(--text-color);margin-bottom:6px;">{i18n.t("settings.username")}</label>
-                            <input oninput={on_username_change.clone()} value={new_username.to_string()} placeholder="pinepods_user1" type="text" id="username" name="username" class="input" required=true />
-                            {
-                                match *username_error {
-                                    username_error_notice::Hidden => html! {},
-                                    username_error_notice::Shown => html! {<p style="color:var(--error-color,#f87171);font-size:11px;">{i18n.t("settings.username_min_length")}</p>},
-                                }
-                            }
-                        </div>
-                        <div>
-                            <label for="fullname" style="display:block;font-size:13px;font-weight:500;color:var(--text-color);margin-bottom:6px;">{i18n.t("settings.full_name")}</label>
-                            <input oninput={on_fullname_change} value={fullname.to_string()} placeholder="Pinepods User" type="text" id="fullname" name="fullname" class="input" required=true />
-                        </div>
-                        <div>
-                            <label for="email" style="display:block;font-size:13px;font-weight:500;color:var(--text-color);margin-bottom:6px;">{i18n.t("settings.email")}</label>
-                            <input oninput={on_email_change} value={email.to_string()} placeholder="user@pinepods.online" type="email" id="email" name="email" class="input" required=true />
-                            {
-                                match *email_error {
-                                    email_error_notice::Hidden => html! {},
-                                    email_error_notice::Shown => html! {<p style="color:var(--error-color,#f87171);font-size:11px;">{i18n.t("settings.invalid_email_address")}</p>},
-                                }
-                            }
-                        </div>
-                        <div>
-                            <label for="password" style="display:block;font-size:13px;font-weight:500;color:var(--text-color);margin-bottom:6px;">{i18n.t("settings.password")}</label>
-                            <input
-                                oninput={on_password_change.clone()}
-                                value={new_password.to_string()}
-                                placeholder="my_S3creT_P@$$"
-                                type="password"
-                                id="password"
-                                name="password"
-                                class="input"
-                                required=true
-                            />
-                            {
-                                match *password_error {
-                                    password_error_notice::Hidden => html! {},
-                                    password_error_notice::Shown => html! {<p style="color:var(--error-color,#f87171);font-size:11px;">{i18n.t("settings.password_min_length")}</p>},
-                                }
-                            }
-                        </div>
-                        <div style="display:flex;align-items:center;gap:8px;">
-                            <label class="toggle" style="gap:8px;flex:1;">
-                                <input
-                                    onchange={on_admin_change}
-                                    checked={*admin_status}
-                                    type="checkbox"
-                                    id="admin"
-                                    name="admin"
-                                />
-                                <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                                <span style="font-size:13px;color:var(--text-color);">{i18n.t("settings.admin_user_question")}</span>
-                            </label>
-                            <button
-                                type="button"
-                                onclick={on_delete_click}
-                                class="btn btn-danger"
-                                style="padding:6px 10px;font-size:12px;"
-                            >
-                                <i class="ph ph-trash"></i>
-                                {i18n.t("settings.delete_user")}
-                            </button>
-                        </div>
-                        <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;">
-                            <button type="button" onclick={on_close_modal.clone()} class="btn btn-secondary">{i18n.t("common.cancel")}</button>
-                            <button type="submit" onclick={on_edit_submit} class="btn btn-primary">
-                                <i class="ph ph-floppy-disk"></i>
-                                {i18n.t("settings.submit")}
-                            </button>
-                        </div>
-                    </form>
+                <div class="pm-field">
+                    <label for="fullname" class="pm-label">{i18n.t("settings.full_name")}</label>
+                    <input oninput={on_fullname_change} value={fullname.to_string()} placeholder="Pinepods User" type="text" id="fullname" name="fullname" class="input" autocomplete="off" required=true />
                 </div>
-            </div>
-        </div>
+                <div class={classes!("pm-field", matches!(*email_error, email_error_notice::Shown).then_some("has-error"))}>
+                    <label for="email" class="pm-label">{i18n.t("settings.email")}</label>
+                    <input oninput={on_email_change} value={email.to_string()} placeholder="user@pinepods.online" type="email" id="email" name="email" class="input" autocomplete="off" required=true />
+                    if matches!(*email_error, email_error_notice::Shown) {
+                        <p class="pm-error"><i class="ph ph-warning-circle"></i>{i18n.t("settings.invalid_email_address")}</p>
+                    }
+                </div>
+                <div class={classes!("pm-field", matches!(*password_error, password_error_notice::Shown).then_some("has-error"))}>
+                    <label for="password" class="pm-label">{i18n.t("settings.password")}</label>
+                    <input oninput={on_password_change.clone()} value={new_password.to_string()} placeholder="my_S3creT_P@$$" type="password" id="password" name="password" class="input" autocomplete="new-password" required=true />
+                    if matches!(*password_error, password_error_notice::Shown) {
+                        <p class="pm-error"><i class="ph ph-warning-circle"></i>{i18n.t("settings.password_min_length")}</p>
+                    }
+                </div>
+                <label class="toggle pm-card" style="display:flex;justify-content:space-between;">
+                    <span style="font-size:14px;color:var(--text-color);">{i18n.t("settings.admin_user_question")}</span>
+                    <input onchange={on_admin_change} checked={*admin_status} type="checkbox" id="admin" name="admin" />
+                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                </label>
+            </form>
+        </Modal>
     };
 
     html! {
