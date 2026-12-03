@@ -370,6 +370,10 @@ class PinepodsAudioPlayer: NSObject {
     }
 
     @objc private func handleInterruption(notification: Notification) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.handleInterruption(notification: notification) }
+            return
+        }
         guard let userInfo = notification.userInfo,
               let typeValue = userInfo[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: typeValue) else {
@@ -381,7 +385,8 @@ class PinepodsAudioPlayer: NSObject {
             NSLog("[PinepodsAudioPlayer] Audio interruption began (phone call, Siri, etc.)")
             playbackIntent.interruptionBegan()
             player?.pause()
-            updateNowPlayingPlaybackInfo()
+            if player?.currentItem != nil { sendPlaybackStateEvent() } else { updateNowPlayingPlaybackInfo() }
+            assert(playbackIntent.isConsistent(playerPaused: player?.timeControlStatus == .paused))
 
         case .ended:
             let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
@@ -396,6 +401,10 @@ class PinepodsAudioPlayer: NSObject {
     }
 
     @objc private func handleRouteChange(notification: Notification) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.handleRouteChange(notification: notification) }
+            return
+        }
         guard let userInfo = notification.userInfo,
               let reasonValue = userInfo[AVAudioSessionRouteChangeReasonKey] as? UInt,
               let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue) else {
@@ -406,6 +415,7 @@ class PinepodsAudioPlayer: NSObject {
         case .oldDeviceUnavailable:
             // Headphones disconnected - pause playback
             NSLog("[PinepodsAudioPlayer] Audio route changed - old device unavailable (headphones disconnected)")
+            playbackIntent.routeBecameUnavailable()
             pause()
         default:
             break
@@ -583,10 +593,21 @@ class PinepodsAudioPlayer: NSObject {
 
     private func resumeRequestedPlayback() {
         guard playbackIntent.canResumeLoadedEpisode else { return }
-        activateAudioSession()
+        guard activateAudioSession() else {
+            pause()
+            return
+        }
         player?.play()
         // AVPlayer.play() resets rate to 1.0, including lock-screen resume.
         if playbackIntent.rate != 1 { player?.rate = playbackIntent.rate }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            let playerPaused = self.player?.timeControlStatus == .paused && (self.player?.rate ?? 0) == 0
+            if !self.playbackIntent.isConsistent(playerPaused: playerPaused) {
+                NSLog("[PinepodsAudioPlayer] State invariant violated (AVPlayer paused while canPlay=true); converging to paused")
+                self.pause()
+            }
+        }
         // Slight delay to allow rate to update before refreshing Now Playing
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
             self?.updateNowPlayingPlaybackInfo()
@@ -596,10 +617,18 @@ class PinepodsAudioPlayer: NSObject {
     func pause() {
         playbackIntent.pause()
         NSLog("[PinepodsAudioPlayer] pause")
+        let currentMs = getCurrentPosition()
+        if currentMs > 0 { lastKnownPositionMs = currentMs }
         player?.pause()
-        // Update Now Playing immediately with rate 0 to indicate paused state
-        let currentPosition = Double(getCurrentPosition()) / 1000.0
-        nowPlayingManager?.updatePlaybackInfo(elapsedTime: currentPosition, playbackRate: 0.0)
+        // Always emit state to Flutter: CoreMedia often pauses AVPlayer before
+        // route-change/pause runs, making player.pause() a KVO no-op.
+        if player?.currentItem != nil {
+            sendPlaybackStateEvent()
+        } else {
+            let elapsedSeconds = Double(currentMs > 0 ? currentMs : lastKnownPositionMs) / 1000.0
+            nowPlayingManager?.updatePlaybackInfo(elapsedTime: elapsedSeconds, playbackRate: 0.0)
+        }
+        assert(playbackIntent.isConsistent(playerPaused: player?.timeControlStatus == .paused))
     }
 
     func stop() {
