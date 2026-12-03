@@ -170,6 +170,7 @@ fn language_manager() -> Html {
             <RestoreOverlay />
             <DesktopBridge />
             <CollectionPickerModal />
+            <crate::components::music_assistant::PlaybackFocusTracker />
             <LabelPickerModal />
         </BrowserRouter>
     }
