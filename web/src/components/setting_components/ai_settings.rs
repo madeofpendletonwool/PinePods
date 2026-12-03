@@ -9,7 +9,8 @@
 use crate::components::context::{AppState, NotificationState};
 use crate::requests::pod_req::{
     call_ai_pull_model, call_get_ai_models, call_get_ai_settings, call_get_ai_status_full,
-    call_set_ai_enabled, call_update_ai_settings, AiModels, AiPullModelRequest, AiSettingsUpdate, AiStatus,
+    call_set_ai_auto_defaults, call_set_ai_enabled, call_update_ai_settings, AiModels, AiPullModelRequest,
+    AiSettingsUpdate, AiStatus,
 };
 use crate::components::i18n::use_translation;
 use web_sys::{HtmlInputElement, HtmlSelectElement};
@@ -283,6 +284,52 @@ pub fn ai_settings() -> Html {
         </div>
     };
 
+    // Server-wide auto switches, OR'd with each podcast's own opt-ins.
+    let auto_row = |label: String, desc: String, on: bool, transcribe: bool| -> Html {
+        let onclick = {
+            let (server_name, api_key) = (server_name.clone(), api_key.clone());
+            let (toggling, refresh) = (toggling.clone(), refresh.clone());
+            let err_msg = i18n.t("ai_settings.save_error").to_string();
+            Callback::from(move |_: MouseEvent| {
+                let Some(server_name) = server_name.clone() else { return };
+                let api_key = api_key.clone();
+                let (toggling, refresh, err_msg) = (toggling.clone(), refresh.clone(), err_msg.clone());
+                let (all_transcribe, all_ads) = if transcribe { (Some(!on), None) } else { (None, Some(!on)) };
+                toggling.set(true);
+                wasm_bindgen_futures::spawn_local(async move {
+                    if let Err(e) = call_set_ai_auto_defaults(&server_name, &api_key, all_transcribe, all_ads).await {
+                        Dispatch::<NotificationState>::global()
+                            .reduce_mut(|s| s.error_message = Some(format!("{}: {}", err_msg, e)));
+                    }
+                    toggling.set(false);
+                    refresh.set(*refresh + 1);
+                });
+            })
+        };
+        html! {
+            <div class="settings-row">
+                <div>
+                    <div class="settings-row-label">{ label }</div>
+                    <div class="settings-row-desc">{ desc }</div>
+                </div>
+                <div class="settings-row-control">
+                    <label class="toggle">
+                        <input type="checkbox" checked={on} disabled={*toggling || !*checked} {onclick} />
+                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                    </label>
+                </div>
+            </div>
+        }
+    };
+    let auto_rows = html! {
+        <>
+            { auto_row(i18n.t("ai_settings.auto_transcribe_all"), i18n.t("ai_settings.auto_transcribe_all_desc"),
+                ai_status.auto_transcribe_all, true) }
+            { auto_row(i18n.t("ai_settings.auto_detect_ads_all"), i18n.t("ai_settings.auto_detect_ads_all_desc"),
+                ai_status.auto_detect_ads_all, false) }
+        </>
+    };
+
     // Turned off: admins get only the switch back on; nothing else AI is shown.
     if !ai_status.enabled {
         return if *is_admin { enabled_row } else { html! {} };
@@ -456,7 +503,7 @@ pub fn ai_settings() -> Html {
 
     html! {
         <>
-            if *is_admin { { enabled_row } }
+            if *is_admin { { enabled_row } { auto_rows } }
             // ---- Service status ----
             <div class="settings-row">
                 <div>
@@ -487,10 +534,15 @@ pub fn ai_settings() -> Html {
                             </div>
                             {
                                 // Ad removal has no default model — tell the admin how to enable it.
-                                if ai_status.connected && !ai_status.ad_removal_ready {
+                                if !ai_status.ad_removal_ready {
+                                    let hint = if ai_status.connected {
+                                        i18n.t("ai_settings.ad_removal_hint")
+                                    } else {
+                                        i18n.t("ai_settings.ad_removal_hint_remote")
+                                    };
                                     html! {
                                         <div class="settings-row">
-                                            <div><div class="settings-row-desc">{ i18n.t("ai_settings.ad_removal_hint") }</div></div>
+                                            <div><div class="settings-row-desc">{ hint }</div></div>
                                         </div>
                                     }
                                 } else { html! {} }
@@ -502,7 +554,12 @@ pub fn ai_settings() -> Html {
                                 <div class="settings-row-control">
                                     <select class="select" style="width:280px;max-width:60vw;"
                                         onchange={set_from_select(llm_backend.clone())} value={backend.clone()}>
-                                        <option value="local" selected={backend == "local"}>{ i18n.t("ai_settings.backend_local") }</option>
+                                        // The bundled model runs in the AI container.
+                                        if ai_status.connected || backend == "local" {
+                                            <option value="local" selected={backend == "local"}>
+                                                { i18n.t("ai_settings.backend_local") }
+                                            </option>
+                                        }
                                         <option value="remote" selected={backend == "remote"}>{ i18n.t("ai_settings.backend_remote") }</option>
                                         <option value="anthropic" selected={backend == "anthropic"}>{ i18n.t("ai_settings.backend_anthropic") }</option>
                                     </select>
@@ -568,38 +625,40 @@ pub fn ai_settings() -> Html {
                                 </div>
                             </div>
 
-                            // ---- Pull a model ----
-                            <div class="settings-section-subhead">{ i18n.t("ai_settings.pull_model") }</div>
-                            <div class="settings-row">
-                                <div>
-                                    <div class="settings-row-label">{ i18n.t("ai_settings.pull_model") }</div>
-                                </div>
-                                <div class="settings-row-control" style="flex-wrap:wrap;">
-                                    <select class="select" style="width:200px;" onchange={set_from_select(pull_kind.clone())} value={(*pull_kind).clone()}>
-                                        <option value="gguf" selected={*pull_kind == "gguf"}>{ "GGUF (Hugging Face)" }</option>
-                                        <option value="whisper" selected={*pull_kind == "whisper"}>{ "Whisper" }</option>
-                                        <option value="ollama" selected={*pull_kind == "ollama"}>{ "Ollama" }</option>
-                                    </select>
-                                    {
-                                        if *pull_kind == "gguf" {
-                                            html! {
-                                                <>
-                                                    <input type="text" class="input" style="width:200px;" placeholder={i18n.t("ai_settings.hf_repo").to_string()} value={(*pull_repo).clone()} oninput={set_from_input(pull_repo.clone())} />
-                                                    <input type="text" class="input" style="width:200px;" placeholder={i18n.t("ai_settings.hf_filename").to_string()} value={(*pull_filename).clone()} oninput={set_from_input(pull_filename.clone())} />
-                                                </>
-                                            }
-                                        } else {
-                                            html! {
-                                                <input type="text" class="input" style="width:200px;" placeholder={i18n.t("ai_settings.model_name").to_string()} value={(*pull_model).clone()} oninput={set_from_input(pull_model.clone())} />
+                            // ---- Pull a model (into the AI container) ----
+                            if ai_status.connected {
+                                <div class="settings-section-subhead">{ i18n.t("ai_settings.pull_model") }</div>
+                                <div class="settings-row">
+                                    <div>
+                                        <div class="settings-row-label">{ i18n.t("ai_settings.pull_model") }</div>
+                                    </div>
+                                    <div class="settings-row-control" style="flex-wrap:wrap;">
+                                        <select class="select" style="width:200px;" onchange={set_from_select(pull_kind.clone())} value={(*pull_kind).clone()}>
+                                            <option value="gguf" selected={*pull_kind == "gguf"}>{ "GGUF (Hugging Face)" }</option>
+                                            <option value="whisper" selected={*pull_kind == "whisper"}>{ "Whisper" }</option>
+                                            <option value="ollama" selected={*pull_kind == "ollama"}>{ "Ollama" }</option>
+                                        </select>
+                                        {
+                                            if *pull_kind == "gguf" {
+                                                html! {
+                                                    <>
+                                                        <input type="text" class="input" style="width:200px;" placeholder={i18n.t("ai_settings.hf_repo").to_string()} value={(*pull_repo).clone()} oninput={set_from_input(pull_repo.clone())} />
+                                                        <input type="text" class="input" style="width:200px;" placeholder={i18n.t("ai_settings.hf_filename").to_string()} value={(*pull_filename).clone()} oninput={set_from_input(pull_filename.clone())} />
+                                                    </>
+                                                }
+                                            } else {
+                                                html! {
+                                                    <input type="text" class="input" style="width:200px;" placeholder={i18n.t("ai_settings.model_name").to_string()} value={(*pull_model).clone()} oninput={set_from_input(pull_model.clone())} />
+                                                }
                                             }
                                         }
-                                    }
-                                    <button class="btn btn-primary" onclick={on_pull}>
-                                        <i class="ph ph-download-simple"></i>
-                                        <span>{ i18n.t("ai_settings.pull") }</span>
-                                    </button>
+                                        <button class="btn btn-primary" onclick={on_pull}>
+                                            <i class="ph ph-download-simple"></i>
+                                            <span>{ i18n.t("ai_settings.pull") }</span>
+                                        </button>
+                                    </div>
                                 </div>
-                            </div>
+                            }
                         </>
                     }
                 } else { html! {} }

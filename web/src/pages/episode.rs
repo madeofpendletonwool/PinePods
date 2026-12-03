@@ -1110,6 +1110,7 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
         }
     };
 
+    let detect_choice = use_state(|| false);
     // Nothing to show at all (no transcript and can't generate) — render empty.
     if sources.is_empty() && !props.ai_available {
         return html! {};
@@ -1118,7 +1119,6 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
     // Ad detection (#790): manual trigger + per-user confirm/deny of detected ads. Ads that are
     // inserted dynamically differ between copies of an episode, so detecting on a fresh stream
     // can give times that don't fit what the user later plays; the server copy is the reliable one.
-    let detect_choice = use_state(|| false);
     let start_detect = {
         let server_name = props.server_name.clone();
         let api_key = props.api_key.clone();
@@ -1388,6 +1388,8 @@ pub struct MobileTranscriptActionsProps {
     pub server_name: String,
     pub api_key: String,
     pub ai_available: bool,
+    #[prop_or_default]
+    pub ads_available: bool,
     /// Opens the transcript modal with the given source(s).
     pub on_view: Callback<Vec<Transcript>>,
     #[prop_or_default]
@@ -1453,6 +1455,25 @@ pub fn mobile_transcript_actions(props: &MobileTranscriptActionsProps) -> Html {
         Callback::from(move |_: MouseEvent| on_view.emit(vec![ai_transcript_entry(episode_id)]))
     };
 
+    let on_detect_ads = {
+        let server_name = props.server_name.clone();
+        let api_key = props.api_key.clone();
+        let started = i18n.t("episode.ad_detection_started").to_string();
+        let err = i18n.t("episode.ad_detection_error").to_string();
+        Callback::from(move |_: MouseEvent| {
+            let Some(user_id) = user_id else { return };
+            let (server_name, api_key) = (server_name.clone(), api_key.clone());
+            let (started, err) = (started.clone(), err.clone());
+            wasm_bindgen_futures::spawn_local(async move {
+                let res = call_detect_ads(&server_name, &Some(api_key), episode_id, user_id, true, false).await;
+                Dispatch::<NotificationState>::global().reduce_mut(|s| match res {
+                    Ok(_) => s.info_message = Some(started),
+                    Err(e) => s.error_message = Some(format!("{}: {}", err, e)),
+                });
+            });
+        })
+    };
+
     html! {
         <>
             { if ai_complete {
@@ -1483,6 +1504,13 @@ pub fn mobile_transcript_actions(props: &MobileTranscriptActionsProps) -> Html {
                 html! {
                     <button class="ep-mobile-transcript-btn" onclick={on_transcribe} disabled={*submitting}>
                         <i class={format!("ph {}", icon)}></i>{ label }
+                    </button>
+                }
+            } else { html! {} } }
+            { if props.ads_available {
+                html! {
+                    <button class="ep-mobile-transcript-btn" onclick={on_detect_ads}>
+                        <i class="ph ph-magnifying-glass"></i>{ i18n.t("episode.detect_ads") }
                     </button>
                 }
             } else { html! {} } }
@@ -1589,7 +1617,7 @@ pub fn epsiode() -> Html {
                 wasm_bindgen_futures::spawn_local(async move {
                     if let Ok(st) = call_get_ai_status_full(&server_name, &api_key).await {
                         ai_available.set(st.transcription_ready);
-                        ads_available.set(st.sidecar_available);
+                        ads_available.set(st.ad_detection_available);
                     }
                 });
             }
@@ -2854,6 +2882,7 @@ pub fn epsiode() -> Html {
                                                         server_name={server_name.clone().unwrap_or_default()}
                                                         api_key={api_key.clone().unwrap_or_default().unwrap_or_default()}
                                                         ai_available={*ai_available}
+                                                        ads_available={*ads_available}
                                                         on_view={on_view.clone()}
                                                         episode_title={episode.episodetitle.clone()}
                                                     />

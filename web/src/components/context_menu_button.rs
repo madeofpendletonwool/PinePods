@@ -8,12 +8,12 @@ use crate::components::remote_devices::device_label;
 use crate::requests::notify::toast_info;
 use crate::requests::now_playing::{play_on_device, NowPlayingState};
 use crate::requests::pod_req::{
-    call_add_episode_to_collection, call_download_episode, call_get_collection_add_ui,
-    call_get_collections, call_get_episode_collections, call_get_queued_episodes,
+    call_add_episode_to_collection, call_detect_ads, call_download_episode, call_get_ai_status_full,
+    call_get_collection_add_ui, call_get_collections, call_get_episode_collections, call_get_queued_episodes,
     call_mark_episode_completed, call_mark_episode_uncompleted, call_queue_episode,
     call_remove_downloaded_episode, call_remove_episode_from_collection,
-    call_remove_queued_episode, call_remove_saved_episode, call_save_episode, Collection,
-    CollectionEpisodeRequest, DownloadEpisodeRequest, MarkEpisodeCompletedRequest,
+    call_remove_queued_episode, call_remove_saved_episode, call_save_episode, call_transcribe_episode,
+    Collection, CollectionEpisodeRequest, DownloadEpisodeRequest, MarkEpisodeCompletedRequest,
     QueuePodcastRequest, QueuedEpisodesResponse, SavePodcastRequest,
 };
 use std::collections::HashSet;
@@ -206,6 +206,25 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
                 spawn_local(async move {
                     if let Ok(mode) = call_get_collection_add_ui(&server, &api_key, uid).await {
                         add_ui_mode.set(mode);
+                    }
+                });
+            }
+            || ()
+        });
+    }
+
+    // Whether AI transcription / ad detection can run, fetched when a menu opens.
+    let ai_caps = use_state(|| (false, false));
+    {
+        let ai_caps = ai_caps.clone();
+        let server = cm_server.clone();
+        let api_key = cm_api_key.clone();
+        let youtube = props.episode.is_youtube;
+        use_effect_with(dropdown_open, move |open| {
+            if *open && !youtube && !server.is_empty() && !api_key.is_empty() {
+                spawn_local(async move {
+                    if let Ok(st) = call_get_ai_status_full(&server, &Some(api_key)).await {
+                        ai_caps.set((st.transcription_ready, st.ad_detection_available));
                     }
                 });
             }
@@ -1192,6 +1211,43 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
         }
     };
 
+    let ai_items = {
+        let ai_item = |label: String, started: String, err: String, ads: bool| {
+            let (server, api_key) = (cm_server.clone(), cm_api_key.clone());
+            let (uid, ep_id) = (cm_user_id, props.episode.episodeid);
+            html! {
+                <li class="dropdown-option" onclick={wrap_action(Callback::from(move |_: MouseEvent| {
+                    let (server, api_key) = (server.clone(), Some(api_key.clone()));
+                    let (started, err) = (started.clone(), err.clone());
+                    spawn_local(async move {
+                        let res = if ads {
+                            call_detect_ads(&server, &api_key, ep_id, uid, true, false).await
+                        } else {
+                            call_transcribe_episode(&server, &api_key, ep_id, uid, false).await
+                        };
+                        Dispatch::<NotificationState>::global().reduce_mut(|s| match res {
+                            Ok(_) => s.info_message = Some(started),
+                            Err(e) => s.error_message = Some(format!("{}: {}", err, e)),
+                        });
+                    });
+                }))}>{ label }</li>
+            }
+        };
+        let (transcribe, ads) = *ai_caps;
+        let t = |key: &str| i18n.t(key).to_string();
+        html! {
+            <>
+                { if transcribe { ai_item(
+                    t("episode.transcribe_episode"), t("episode.transcription_started"),
+                    t("episode.transcription_start_error"), false,
+                ) } else { html! {} } }
+                { if ads { ai_item(
+                    t("episode.detect_ads"), t("episode.ad_detection_started"), t("episode.ad_detection_error"), true,
+                ) } else { html! {} } }
+            </>
+        }
+    };
+
     // Signed out (desktop offline listening) only this computer's downloads can be managed;
     // everything else needs the server.
     let signed_in = user_id.is_some() && server_name.is_some();
@@ -1208,6 +1264,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
                 </li>
                 { add_to_collection_section.clone() }
                 { labels_item.clone() }
+                { ai_items.clone() }
                 {
                     download_button.clone()
                 }
@@ -1226,6 +1283,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
                     { &i18n_remove_from_queue }
                 </li>
                 { labels_item.clone() }
+                { ai_items.clone() }
                 {
                     download_button.clone()
                 }
@@ -1241,6 +1299,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
                 </li>
                 { add_to_collection_section.clone() }
                 { labels_item.clone() }
+                { ai_items.clone() }
                 {
                     download_button.clone()
                 }
@@ -1264,6 +1323,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
                 </li>
                 { add_to_collection_section.clone() }
                 { labels_item.clone() }
+                { ai_items.clone() }
                 {
                     download_button.clone()
                 }
@@ -1279,6 +1339,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
                 </li>
                 { add_to_collection_section.clone() }
                 { labels_item.clone() }
+                { ai_items.clone() }
                 {
                     download_button.clone()
                 }

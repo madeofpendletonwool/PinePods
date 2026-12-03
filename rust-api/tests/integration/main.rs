@@ -5,6 +5,7 @@ mod harness;
 mod support;
 
 mod accounts;
+mod ad_detection_llm;
 mod ad_downloads;
 mod admin_only;
 mod ai;

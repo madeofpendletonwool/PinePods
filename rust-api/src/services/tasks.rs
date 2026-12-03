@@ -795,7 +795,7 @@ impl TaskSpawner {
     }
 
     /// Detect ads for a single episode as a tracked background task, reporting live progress
-    /// (streamed from the AI sidecar's detection windows). Transcribes first if needed (#790).
+    /// (one step per detection window). Transcribes first if needed (#790).
     pub async fn spawn_detect_ads(&self, episode_id: i32, user_id: i32, force: bool) -> AppResult<String> {
         use std::sync::atomic::{AtomicU32, Ordering};
         use std::time::Duration;

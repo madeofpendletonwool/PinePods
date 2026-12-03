@@ -432,37 +432,6 @@ async fn nothing_runs_for_podcasts_that_did_not_opt_in() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_llm_api_key_reaches_the_sidecar_but_never_the_browser() {
-    let s = show().await;
-    let admin = s.app.admin().await.clone();
-    let model = format!("remote-{}", s.app.tag);
-    s.app.post("/api/data/ai_settings")
-        .key(&admin)
-        .json(&json!({
-            "transcription_model": "base",
-            "llm_backend": "remote",
-            "llm_model": model,
-            "llm_url": "https://llm.example.invalid/v1",
-            "llm_api_key": "very-secret-llm-key",
-        }))
-        .send()
-        .await
-        .assert_ok();
-
-    let shown = s.app.get("/api/data/ai_settings").key(&admin).send().await;
-    shown.assert_ok();
-    assert!(!shown.text().contains("very-secret-llm-key"), "{}", shown.text());
-    assert_eq!(shown.json()["settings"]["has_api_key"], true);
-
-    start_detection(&s.app, &s.user, s.episode).await;
-    wait_for_ads(&s.app, &s.user, s.episode).await;
-    let asked = s.app.env.ai.requests("/detect_ads");
-    let request = asked.iter().find(|r| r.body["llm"]["model"] == model.as_str()).expect("asked the LLM");
-    assert_eq!(request.body["llm"]["api_key"], "very-secret-llm-key");
-    assert_eq!(request.body["llm"]["url"], "https://llm.example.invalid/v1");
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn leaving_the_api_key_blank_keeps_it_and_clearing_removes_it() {
     let app = TestApp::new().await;
     let admin = app.admin().await.clone();

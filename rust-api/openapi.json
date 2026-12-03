@@ -726,6 +726,48 @@
         ]
       }
     },
+    "/api/data/ai_auto_defaults": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Auto-transcribe / auto-detect ads on every podcast, on top of per-podcast opt-ins (admin)",
+        "operationId": "set_ai_auto_defaults",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiAutoDefaultsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoDefaults"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Admin access required"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/ai_enabled": {
       "post": {
         "tags": [
@@ -928,7 +970,7 @@
         "tags": [
           "settings"
         ],
-        "summary": "Which AI features (sidecar, transcription backend) are available",
+        "summary": "Which AI features (sidecar, transcription and ad-detection backends) are available",
         "operationId": "ai_status",
         "responses": {
           "200": {
@@ -2586,7 +2628,7 @@
         "tags": [
           "settings"
         ],
-        "summary": "Detect ads for an episode (AI sidecar)",
+        "summary": "Detect ads for an episode (remote LLM or AI sidecar)",
         "operationId": "detect_ads",
         "requestBody": {
           "content": {
@@ -14774,6 +14816,23 @@
           }
         }
       },
+      "AiAutoDefaultsRequest": {
+        "type": "object",
+        "properties": {
+          "auto_transcribe_all": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "auto_detect_ads_all": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
       "AiEnabledRequest": {
         "type": "object",
         "required": [
@@ -14955,6 +15014,22 @@
             "format": "int32"
           },
           "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AutoDefaults": {
+        "type": "object",
+        "description": "Server-wide switches, OR'd with each podcast's own opt-ins (`Podcasts.AutoTranscribe` /\n`AutoAdDetect`). Ad detection still runs only once a transcript exists.",
+        "required": [
+          "auto_transcribe_all",
+          "auto_detect_ads_all"
+        ],
+        "properties": {
+          "auto_transcribe_all": {
+            "type": "boolean"
+          },
+          "auto_detect_ads_all": {
             "type": "boolean"
           }
         }

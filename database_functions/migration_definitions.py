@@ -8992,3 +8992,35 @@ def migration_120_ai_transcription_backend(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "121",
+    "ai_auto_defaults",
+    "AISettings: auto-transcribe and auto-detect ads on every podcast, on top of the per-podcast opt-ins",
+    requires=["056"],
+    sqlite=True,
+)
+def migration_121_ai_auto_defaults(conn, db_type: str) -> None:
+    """AutoTranscribeAll and AutoAdDetectAll are admin switches OR'd with Podcasts.AutoTranscribe and
+    Podcasts.AutoAdDetect. Ad detection still waits for a transcript. Off by default."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("AISettings")')
+            existing = {row[1].lower() for row in cursor.fetchall()}
+        for column in ("AutoTranscribeAll", "AutoAdDetectAll"):
+            if db_type == "sqlite":
+                if column.lower() in existing:
+                    continue
+                # SQLite reports a column by its declared name, and its schema is all lowercase.
+                cursor.execute(f'ALTER TABLE "AISettings" ADD COLUMN {column.lower()} BOOLEAN NOT NULL DEFAULT 0')
+            elif not _column_exists(cursor, db_type, "AISettings", column):
+                table = '"AISettings"' if db_type == "postgresql" else "AISettings"
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} BOOLEAN NOT NULL DEFAULT FALSE")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

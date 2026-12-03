@@ -3,9 +3,9 @@
 //!
 //! Admins pick where transcription runs — the sidecar's whisper model, or any OpenAI-compatible
 //! `/audio/transcriptions` endpoint (no sidecar needed) — and the LLM backend used for ad
-//! detection — either the bundled local GGUF or a remote OpenAI-compatible endpoint — from the AI
-//! Settings page. API keys are stored encrypted (Fernet, same as other secrets) and never
-//! returned to clients.
+//! detection — either the sidecar's bundled local GGUF or a remote OpenAI-compatible / Anthropic
+//! endpoint that the API calls itself (`ad_detection_llm`) — from the AI Settings page. API keys
+//! are stored encrypted (Fernet, same as other secrets) and never returned to clients.
 
 use crate::database::DatabasePool;
 use crate::services::ai_client::LlmSpec;
@@ -204,29 +204,47 @@ pub async fn get_ai_settings(db_pool: &DatabasePool) -> Result<AiSettings, Strin
     })
 }
 
-/// Where transcription runs, per `AISettings.TranscriptionBackend`.
+/// Where an AI capability runs: transcription per `AISettings.TranscriptionBackend`, ad detection
+/// per `AISettings.LlmBackend`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AsrRoute {
-    /// The `pinepods-ai` sidecar's whisper.
+pub enum AiRoute {
+    /// The `pinepods-ai` sidecar (its whisper, or its bundled GGUF LLM).
     Sidecar,
-    /// An OpenAI-compatible server with a URL set.
+    /// A remote server with a URL set, called by the API itself.
     Remote,
-    /// The OpenAI-compatible backend is chosen but has no URL yet.
+    /// A remote backend is chosen but has no URL yet.
     Unconfigured,
 }
 
-/// The configured transcription route; a settings read error counts as the sidecar (the default).
-pub async fn asr_route(db_pool: &DatabasePool) -> AsrRoute {
-    match read_row(db_pool).await {
-        Ok(raw) if raw.uses_remote_asr() => {
-            if raw.transcription_url.as_deref().is_some_and(|u| !u.trim().is_empty()) {
-                AsrRoute::Remote
-            } else {
-                AsrRoute::Unconfigured
-            }
-        }
-        _ => AsrRoute::Sidecar,
+fn remote_route(url: Option<&str>) -> AiRoute {
+    if url.is_some_and(|u| !u.trim().is_empty()) {
+        AiRoute::Remote
+    } else {
+        AiRoute::Unconfigured
     }
+}
+
+/// The configured transcription route; a settings read error counts as the sidecar (the default).
+pub async fn asr_route(db_pool: &DatabasePool) -> AiRoute {
+    match read_row(db_pool).await {
+        Ok(raw) if raw.uses_remote_asr() => remote_route(raw.transcription_url.as_deref()),
+        _ => AiRoute::Sidecar,
+    }
+}
+
+/// Where ad detection runs: `remote`/`anthropic` LLM backends are called directly, `local` needs
+/// the sidecar. A settings read error counts as the sidecar (the default).
+pub async fn ad_route(db_pool: &DatabasePool) -> AiRoute {
+    match read_row(db_pool).await {
+        Ok(raw) if is_remote_llm(&raw.llm_backend) => remote_route(raw.llm_url.as_deref()),
+        _ => AiRoute::Sidecar,
+    }
+}
+
+/// LLM backends the API calls itself (OpenAI-compatible or Anthropic Messages); `local` runs in
+/// the sidecar.
+pub fn is_remote_llm(backend: &str) -> bool {
+    matches!(backend, "remote" | "anthropic")
 }
 
 /// An OpenAI-compatible transcription endpoint, resolved with its decrypted key.
@@ -399,4 +417,66 @@ pub async fn set_ai_enabled(db_pool: &DatabasePool, enabled: bool) -> Result<(),
         },
     });
     Ok(())
+}
+
+/// Server-wide switches, OR'd with each podcast's own opt-ins (`Podcasts.AutoTranscribe` /
+/// `AutoAdDetect`). Ad detection still runs only once a transcript exists.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct AutoDefaults {
+    pub auto_transcribe_all: bool,
+    pub auto_detect_ads_all: bool,
+}
+
+/// The server-wide auto switches; a read error counts as both off.
+pub async fn auto_defaults(db_pool: &DatabasePool) -> AutoDefaults {
+    let row: Option<(bool, bool)> = dialect_match!(db_pool, {
+        pg(pool) => q::query(
+            r#"SELECT autotranscribeall AS t, autoaddetectall AS a FROM "AISettings" WHERE aisettingsid = 1"#,
+        )
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .map(|r| (r.try_get::<bool, _>("t").unwrap_or(false), r.try_get::<bool, _>("a").unwrap_or(false))),
+        mysql(pool) => sqlx::query(
+            "SELECT AutoTranscribeAll AS t, AutoAdDetectAll AS a FROM AISettings WHERE AISettingsID = 1",
+        )
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .map(|r| (
+            r.try_get::<i8, _>("t").is_ok_and(|v| v != 0),
+            r.try_get::<i8, _>("a").is_ok_and(|v| v != 0),
+        )),
+    });
+    let (auto_transcribe_all, auto_detect_ads_all) = row.unwrap_or_default();
+    AutoDefaults { auto_transcribe_all, auto_detect_ads_all }
+}
+
+/// Set either server-wide auto switch; `None` keeps it.
+pub async fn set_auto_defaults(
+    db_pool: &DatabasePool,
+    transcribe: Option<bool>,
+    detect_ads: Option<bool>,
+) -> Result<AutoDefaults, String> {
+    dialect_match!(db_pool, {
+        pg(pool) => {
+            q::query(r#"
+                UPDATE "AISettings" SET autotranscribeall = COALESCE($1, autotranscribeall),
+                    autoaddetectall = COALESCE($2, autoaddetectall), updatedat = CURRENT_TIMESTAMP
+                WHERE aisettingsid = 1
+            "#)
+            .bind(transcribe).bind(detect_ads).execute(pool).await.map_err(|e| e.to_string())?;
+        },
+        mysql(pool) => {
+            sqlx::query("
+                UPDATE AISettings SET AutoTranscribeAll = COALESCE(?, AutoTranscribeAll),
+                    AutoAdDetectAll = COALESCE(?, AutoAdDetectAll), UpdatedAt = CURRENT_TIMESTAMP
+                WHERE AISettingsID = 1
+            ")
+            .bind(transcribe).bind(detect_ads).execute(pool).await.map_err(|e| e.to_string())?;
+        },
+    });
+    Ok(auto_defaults(db_pool).await)
 }
