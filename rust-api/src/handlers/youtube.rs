@@ -811,6 +811,10 @@ pub async fn process_youtube_channel(
     if !state.config.demo.enabled {
         download_missing_audio(state, &keep).await;
     }
+    for video in &new_episodes {
+        let media = crate::services::media::MediaRef::Video(video.episodeid);
+        crate::services::transcription::maybe_transcribe_new_episode(state.db_pool.clone(), media);
+    }
 
     Ok(new_episodes)
 }

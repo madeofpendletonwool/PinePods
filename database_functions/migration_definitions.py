@@ -9143,3 +9143,31 @@ def migration_124_users_oidc_subject(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "125",
+    "youtube_ads_detected",
+    "YouTubeVideos.AdsDetected: ad detection has run for a video, like Episodes.AdsDetected",
+    requires=["005", "056"],
+    sqlite=True,
+)
+def migration_125_youtube_ads_detected(conn, db_type: str) -> None:
+    """Videos get transcripts and skip segments in EpisodeTranscripts / EpisodeSkipSegments, whose
+    VideoID column and EpisodeID-xor-VideoID CHECK already allow them. AdsDetected is the video's
+    guard against scanning again, as Episodes.AdsDetected is for episodes."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("YouTubeVideos")')
+            if "adsdetected" not in {row[1].lower() for row in cursor.fetchall()}:
+                cursor.execute('ALTER TABLE "YouTubeVideos" ADD COLUMN adsdetected BOOLEAN DEFAULT 0')
+        elif not _column_exists(cursor, db_type, "YouTubeVideos", "AdsDetected"):
+            table = '"YouTubeVideos"' if db_type == "postgresql" else "YouTubeVideos"
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN AdsDetected BOOLEAN DEFAULT FALSE")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

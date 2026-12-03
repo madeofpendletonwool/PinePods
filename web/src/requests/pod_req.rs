@@ -3654,10 +3654,11 @@ pub async fn call_get_episode_skip_segments(
     api_key: &Option<String>,
     user_id: i32,
     episode_id: i32,
+    is_youtube: bool,
 ) -> Result<SkipSegmentsInfo, Error> {
     let url = format!(
-        "{}/api/data/episode_skip_segments?episode_id={}&user_id={}",
-        server_name, episode_id, user_id
+        "{}/api/data/episode_skip_segments?episode_id={}&user_id={}{}",
+        server_name, episode_id, user_id, youtube_param(is_youtube)
     );
     let api_key_ref = api_key
         .as_deref()
@@ -3771,6 +3772,12 @@ pub struct TranscribeEpisodeRequest {
     pub episode_id: i32,
     pub user_id: i32,
     pub force: bool,
+    pub is_youtube: bool,
+}
+
+/// The `&is_youtube=true` query suffix the AI endpoints take for YouTube videos.
+fn youtube_param(is_youtube: bool) -> &'static str {
+    if is_youtube { "&is_youtube=true" } else { "" }
 }
 
 pub async fn call_transcribe_episode(
@@ -3779,12 +3786,13 @@ pub async fn call_transcribe_episode(
     episode_id: i32,
     user_id: i32,
     force: bool,
+    is_youtube: bool,
 ) -> Result<(), Error> {
     let url = format!("{}/api/data/transcribe_episode", server_name);
     let api_key_ref = api_key
         .as_deref()
         .ok_or_else(|| anyhow::Error::msg("API key is missing"))?;
-    let body = serde_json::to_string(&TranscribeEpisodeRequest { episode_id, user_id, force })?;
+    let body = serde_json::to_string(&TranscribeEpisodeRequest { episode_id, user_id, force, is_youtube })?;
     let response = Request::post(&url)
         .header("Content-Type", "application/json")
         .header("Api-Key", api_key_ref)
@@ -3852,10 +3860,11 @@ pub async fn call_get_episode_transcript(
     api_key: &Option<String>,
     user_id: i32,
     episode_id: i32,
+    is_youtube: bool,
 ) -> Result<Option<StoredTranscript>, Error> {
     let url = format!(
-        "{}/api/data/episode_transcript?episode_id={}&user_id={}",
-        server_name, episode_id, user_id
+        "{}/api/data/episode_transcript?episode_id={}&user_id={}{}",
+        server_name, episode_id, user_id, youtube_param(is_youtube)
     );
     let api_key_ref = api_key
         .as_deref()
@@ -3875,11 +3884,12 @@ pub async fn call_export_episode_transcript(
     api_key: &str,
     user_id: i32,
     episode_id: i32,
+    is_youtube: bool,
     format: &str,
 ) -> Result<String, Error> {
     let url = format!(
-        "{}/api/data/episode_transcript_export?episode_id={}&user_id={}&format={}",
-        server_name, episode_id, user_id, format
+        "{}/api/data/episode_transcript_export?episode_id={}&user_id={}&format={}{}",
+        server_name, episode_id, user_id, format, youtube_param(is_youtube)
     );
     let response = Request::get(&url).header("Api-Key", api_key).send().await?;
     if !response.ok() {
@@ -4060,6 +4070,7 @@ pub struct DetectAdsRequest {
     pub user_id: i32,
     pub force: bool,
     pub download_first: bool,
+    pub is_youtube: bool,
 }
 
 /// Start ad detection. With `download_first`, an episode that isn't on the server is downloaded
@@ -4071,12 +4082,13 @@ pub async fn call_detect_ads(
     user_id: i32,
     force: bool,
     download_first: bool,
+    is_youtube: bool,
 ) -> Result<(), Error> {
     let url = format!("{}/api/data/detect_ads", server_name);
     let api_key_ref = api_key
         .as_deref()
         .ok_or_else(|| anyhow::Error::msg("API key is missing"))?;
-    let body = serde_json::to_string(&DetectAdsRequest { episode_id, user_id, force, download_first })?;
+    let body = serde_json::to_string(&DetectAdsRequest { episode_id, user_id, force, download_first, is_youtube })?;
     let response = Request::post(&url)
         .header("Content-Type", "application/json")
         .header("Api-Key", api_key_ref)
@@ -4099,6 +4111,7 @@ pub struct AdSegmentReviewRequest {
     pub segment_id: i32,
     pub user_id: i32,
     pub status: String,
+    pub is_youtube: bool,
 }
 
 pub async fn call_adjust_ad_segment_review(

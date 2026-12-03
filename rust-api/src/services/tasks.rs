@@ -9,6 +9,7 @@ use std::sync::Arc;
 use sqlx::Row;
 use tracing::{debug, warn};
 use crate::database::dialect::dialect_match;
+use crate::services::media::MediaRef;
 
 // New function that actually downloads an episode and waits for completion
 async fn download_episode_and_wait(
@@ -170,7 +171,7 @@ async fn download_episode_and_wait(
         }
     }
     crate::services::audio_processing::maybe_detect_silence_after_download(db_pool.clone(), episode_id);
-    crate::services::transcription::after_download(db_pool.clone(), episode_id, user_id);
+    crate::services::transcription::after_download(db_pool.clone(), MediaRef::Episode(episode_id), user_id);
 
     tracing::info!("Successfully downloaded episode {} - {}", episode_id, episode_title);
     Ok(episode_title)
@@ -241,11 +242,12 @@ async fn run_transcribe_task(
     db_pool: &DatabasePool,
     task_manager: Arc<TaskManager>,
     task_id: String,
-    episode_id: i32,
+    media: MediaRef,
     user_id: i32,
     force: bool,
 ) {
     use std::sync::atomic::{AtomicU32, Ordering};
+    let episode_id = media.id();
     use std::time::Duration;
 
     // Nudge to "Running" immediately so the UI reflects work in progress.
@@ -276,13 +278,18 @@ async fn run_transcribe_task(
         cb_progress.store((p * 100.0).round() as u32, Ordering::Relaxed);
     };
 
-    let result = crate::services::transcription::transcribe_episode(db_pool, episode_id, force, Some(user_id), on_progress).await;
+    let result =
+        crate::services::transcription::transcribe_episode(db_pool, media, force, Some(user_id), on_progress).await;
     ticker.abort();
 
     match result {
         Ok(_) => {
             if let Err(e) = task_manager
-                .complete_task(&task_id, Some(serde_json::json!({ "episode_id": episode_id })), None)
+                .complete_task(
+                    &task_id,
+                    Some(serde_json::json!({ "episode_id": episode_id, "is_youtube": media.is_video() })),
+                    None,
+                )
                 .await
             {
                 tracing::error!("Failed to mark transcribe task {} completed: {}", task_id, e);
@@ -292,6 +299,20 @@ async fn run_transcribe_task(
             tracing::error!("Transcribe task {} failed: {}", task_id, e);
             let _ = task_manager.fail_task(&task_id, e).await;
         }
+    }
+}
+
+/// Ads the user asked to find once this video's audio was on the server, else the usual
+/// auto-transcription.
+async fn after_video_download(task_manager: &Arc<TaskManager>, db_pool: &DatabasePool, video_id: i32, user_id: i32) {
+    let media = MediaRef::Video(video_id);
+    if crate::services::ad_detection::take_detect_after_download(media, user_id) {
+        let spawner = TaskSpawner::new(task_manager.clone(), db_pool.clone());
+        if let Err(e) = spawner.spawn_detect_ads(media, user_id, true).await {
+            tracing::warn!("Could not start ad detection for video {}: {}", video_id, e);
+        }
+    } else {
+        crate::services::transcription::after_download(db_pool.clone(), media, user_id);
     }
 }
 
@@ -765,13 +786,14 @@ impl TaskSpawner {
 
                 // Ads the user asked to find once this download finished, else the usual
                 // auto-transcription (which also moves ad times onto this copy when needed).
-                if crate::services::ad_detection::take_detect_after_download(episode_id, user_id) {
+                let media = MediaRef::Episode(episode_id);
+                if crate::services::ad_detection::take_detect_after_download(media, user_id) {
                     let spawner = TaskSpawner::new(task_manager.clone(), db_pool.clone());
-                    if let Err(e) = spawner.spawn_detect_ads(episode_id, user_id, true).await {
+                    if let Err(e) = spawner.spawn_detect_ads(media, user_id, true).await {
                         tracing::warn!("Could not start ad detection for episode {}: {}", episode_id, e);
                     }
                 } else {
-                    crate::services::transcription::after_download(db_pool.clone(), episode_id, user_id);
+                    crate::services::transcription::after_download(db_pool.clone(), media, user_id);
                 }
 
                 Ok(serde_json::json!({
@@ -826,18 +848,18 @@ impl TaskSpawner {
         .await
     }
 
-    /// Manually (re-)transcribe a single episode as a tracked background task. Reports live
+    /// Manually (re-)transcribe a single episode or video as a tracked background task. Reports live
     /// progress (streamed from the AI sidecar) so the queue shows a moving percentage rather than
     /// sitting on "pending" for a long episode.
-    pub async fn spawn_transcribe_episode(&self, episode_id: i32, user_id: i32, force: bool) -> AppResult<String> {
+    pub async fn spawn_transcribe_episode(&self, media: MediaRef, user_id: i32, force: bool) -> AppResult<String> {
         self.refuse_on_demo()?;
         let task_id = self
             .task_manager
-            .create_task_with_item_id("transcribe_episode".to_string(), user_id, Some(episode_id))
+            .create_task_with_item_id("transcribe_episode".to_string(), user_id, Some(media.id()))
             .await?;
         let (db_pool, task_manager, id) = (self.db_pool.clone(), self.task_manager.clone(), task_id.clone());
         tokio::spawn(async move {
-            run_transcribe_task(&db_pool, task_manager, id, episode_id, user_id, force).await;
+            run_transcribe_task(&db_pool, task_manager, id, media, user_id, force).await;
         });
         Ok(task_id)
     }
@@ -869,18 +891,20 @@ impl TaskSpawner {
                 if !task_manager.still_queued(&task_id).await {
                     continue;
                 }
-                run_transcribe_task(&db_pool, task_manager.clone(), task_id, episode_id, user_id, force).await;
+                let media = MediaRef::Episode(episode_id);
+                run_transcribe_task(&db_pool, task_manager.clone(), task_id, media, user_id, force).await;
             }
         });
         Ok(task_ids)
     }
 
-    /// Detect ads for a single episode as a tracked background task, reporting live progress
+    /// Detect ads for a single episode or video as a tracked background task, reporting live progress
     /// (one step per detection window). Transcribes first if needed (#790).
-    pub async fn spawn_detect_ads(&self, episode_id: i32, user_id: i32, force: bool) -> AppResult<String> {
+    pub async fn spawn_detect_ads(&self, media: MediaRef, user_id: i32, force: bool) -> AppResult<String> {
         self.refuse_on_demo()?;
         use std::sync::atomic::{AtomicU32, Ordering};
         use std::time::Duration;
+        let episode_id = media.id();
 
         let db_pool = self.db_pool.clone();
         let task_manager = self.task_manager.clone();
@@ -915,13 +939,22 @@ impl TaskSpawner {
                 cb_progress.store((p * 100.0).round() as u32, Ordering::Relaxed);
             };
 
-            let result = crate::services::ad_detection::detect_episode_ads(&db_pool, episode_id, force, Some(user_id), on_progress).await;
+            let result = crate::services::ad_detection::detect_episode_ads(
+                &db_pool, media, force, Some(user_id), on_progress,
+            )
+            .await;
             ticker.abort();
 
             match result {
                 Ok(count) => {
                     if let Err(e) = task_manager
-                        .complete_task(&task_id_clone, Some(serde_json::json!({ "episode_id": episode_id, "ads": count })), None)
+                        .complete_task(
+                            &task_id_clone,
+                            Some(serde_json::json!({
+                                "episode_id": episode_id, "is_youtube": media.is_video(), "ads": count,
+                            })),
+                            None,
+                        )
                         .await
                     {
                         tracing::error!("Failed to mark detect_ads task {} completed: {}", task_id_clone, e);
@@ -1050,6 +1083,7 @@ impl TaskSpawner {
                     // The file may predate download recording; make sure the download is
                     // registered so it appears on the Downloads page.
                     record_youtube_download(&db_pool, user_id, video_id, &output_path).await?;
+                    after_video_download(&task_manager, &db_pool, video_id, user_id).await;
                     return Ok(serde_json::json!({
                         "video_id": video_id,
                         "status": "already_downloaded",
@@ -1077,6 +1111,7 @@ impl TaskSpawner {
                         // in the per-video "downloaded" badge.
                         record_youtube_download(&db_pool, user_id, video_id, &output_path).await?;
 
+                        after_video_download(&task_manager, &db_pool, video_id, user_id).await;
                         Ok(serde_json::json!({
                             "video_id": video_id,
                             "user_id": user_id,

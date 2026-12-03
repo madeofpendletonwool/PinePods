@@ -1,6 +1,7 @@
 //! Ad detection through a remote LLM (OpenAI-compatible or Anthropic) that the API calls itself:
 //! without the AI sidecar, and bypassing it when it is connected. Also the automatic runs on new
-//! episodes with only remote backends, and the server-wide auto switches.
+//! episodes with only remote backends, and the server-wide auto switches. YouTube videos go through the
+//! same pipeline, manually and automatically.
 
 use std::sync::{Arc, Mutex};
 
@@ -9,10 +10,12 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
+use pinepods_api::services::media::MediaRef;
 
-use crate::harness::files::wav_with_gap;
+use crate::harness::files::{data_dir, wav_with_gap};
 use crate::harness::http::TestResponse;
 use crate::harness::mock_ai::SPONSOR_LINE;
+use crate::harness::youtube::Channel;
 use crate::harness::*;
 
 #[derive(Clone, Debug)]
@@ -93,23 +96,27 @@ async fn status(app: &TestApp, user: &TestUser) -> Value {
     app.get("/api/data/ai_status").key(user).send().await.ok_json()
 }
 
-async fn detect(app: &TestApp, user: &TestUser, episode: i32) -> TestResponse {
+async fn detect(app: &TestApp, user: &TestUser, media: MediaRef) -> TestResponse {
     app.post("/api/data/detect_ads")
         .key(user)
-        .json(&json!({ "episode_id": episode, "user_id": user.id }))
+        .json(&json!({ "episode_id": media.id(), "user_id": user.id, "is_youtube": media.is_video() }))
         .send()
         .await
 }
 
-async fn wait_for_ads(app: &TestApp, user: &TestUser, episode: i32) -> Vec<Value> {
+async fn skip_segments(app: &TestApp, user: &TestUser, media: MediaRef) -> TestResponse {
+    app.get("/api/data/episode_skip_segments")
+        .key(user)
+        .query("episode_id", media.id())
+        .query("user_id", user.id)
+        .query("is_youtube", media.is_video())
+        .send()
+        .await
+}
+
+async fn wait_for_ads(app: &TestApp, user: &TestUser, media: MediaRef) -> Vec<Value> {
     eventually("ads detected", || async {
-        let body = app.get("/api/data/episode_skip_segments")
-            .key(user)
-            .query("episode_id", episode)
-            .query("user_id", user.id)
-            .send()
-            .await
-            .ok_json();
+        let body = skip_segments(app, user, media).await.ok_json();
         let ads: Vec<Value> =
             body["segments"].as_array().unwrap().iter().filter(|s| s["kind"] == "ad").cloned().collect();
         (!ads.is_empty()).then_some(ads)
@@ -128,32 +135,53 @@ async fn podcast(app: &TestApp, user: &TestUser) -> i32 {
     app.subscribe(user, &app.feed("ads.xml", &feed(app, 1)), 1).await
 }
 
-async fn episode(app: &TestApp, user: &TestUser) -> i32 {
+async fn episode(app: &TestApp, user: &TestUser) -> MediaRef {
     let pod = podcast(app, user).await;
-    app.episode_id(user, pod, "Episode 1").await
+    MediaRef::Episode(app.episode_id(user, pod, "Episode 1").await)
 }
 
 /// Publishes a second episode and refreshes, returning its id.
-async fn new_episode(app: &TestApp, user: &TestUser, pod: i32) -> i32 {
+async fn new_episode(app: &TestApp, user: &TestUser, pod: i32) -> MediaRef {
     app.feed("ads.xml", &feed(app, 2));
     app.refresh().await;
-    app.episode_id(user, pod, "Episode 2").await
+    MediaRef::Episode(app.episode_id(user, pod, "Episode 2").await)
 }
 
-async fn transcript(app: &TestApp, user: &TestUser, episode: i32) -> Value {
+/// Publishes `channel` with its videos' audio already on the server, since the yt-dlp stub writes none.
+fn publish_with_audio(app: &TestApp, channel: &Channel) {
+    let dir = data_dir().join("downloads/youtube");
+    std::fs::create_dir_all(&dir).unwrap();
+    for v in &channel.videos {
+        std::fs::write(dir.join(format!("{}.mp3", v.id)), wav_with_gap(10, 5)).unwrap();
+    }
+    app.publish_channel(channel);
+}
+
+async fn video(app: &TestApp, pod: i32, channel: &Channel, n: u32) -> MediaRef {
+    let sql = format!(
+        r#"SELECT VideoID FROM "YouTubeVideos" WHERE PodcastID = {pod} AND YouTubeVideoID = '{}'"#,
+        channel.video_id(n)
+    );
+    MediaRef::Video(int(app, &sql).await.expect("video stored") as i32)
+}
+
+async fn transcript_response(app: &TestApp, user: &TestUser, media: MediaRef) -> TestResponse {
     app.get("/api/data/episode_transcript")
         .key(user)
-        .query("episode_id", episode)
+        .query("episode_id", media.id())
         .query("user_id", user.id)
+        .query("is_youtube", media.is_video())
         .send()
         .await
-        .ok_json()["transcript"]
-        .clone()
 }
 
-async fn wait_for_transcript(app: &TestApp, user: &TestUser, episode: i32) {
+async fn transcript(app: &TestApp, user: &TestUser, media: MediaRef) -> Value {
+    transcript_response(app, user, media).await.ok_json()["transcript"].clone()
+}
+
+async fn wait_for_transcript(app: &TestApp, user: &TestUser, media: MediaRef) {
     eventually("transcript complete", || async {
-        (transcript(app, user, episode).await["status"] == "complete").then_some(())
+        (transcript(app, user, media).await["status"] == "complete").then_some(())
     })
     .await
 }
@@ -322,10 +350,139 @@ async fn server_wide_switches_transcribe_and_scan_every_podcast() {
     let fresh = new_episode(&app, &user, pod).await;
     wait_for_transcript(&app, &user, fresh).await;
     wait_for_ads(&app, &user, fresh).await;
-    let first = app.episode_id(&user, pod, "Episode 1").await;
+    let first = MediaRef::Episode(app.episode_id(&user, pod, "Episode 1").await);
     assert_eq!(transcript(&app, &user, first).await, Value::Null, "older episodes are left alone");
 
     let only_transcribe = json!({ "auto_detect_ads_all": false });
     let set = app.post("/api/data/ai_auto_defaults").key(&admin).json(&only_transcribe).send().await.ok_json();
     assert_eq!(set, json!({ "auto_transcribe_all": true, "auto_detect_ads_all": false }), "absent keeps");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_is_transcribed_and_scanned_for_ads_on_request() {
+    let app = TestApp::new().await;
+    let (url, _) = start_llm_mock().await;
+    save(&app, remote_backends(&url)).await;
+    let user = app.user("watcher").await;
+    let channel = app.youtube_channel("talks").video(1, 1);
+    publish_with_audio(&app, &channel);
+    let pod = app.subscribe_channel(&user, &channel, 30).await;
+    let video = video(&app, pod, &channel, 1).await;
+
+    app.post("/api/data/transcribe_episode")
+        .key(&user)
+        .json(&json!({ "episode_id": video.id(), "user_id": user.id, "is_youtube": true }))
+        .send()
+        .await
+        .assert_ok();
+    wait_for_transcript(&app, &user, video).await;
+    let srt = app.get("/api/data/episode_transcript_export")
+        .key(&user)
+        .query("episode_id", video.id())
+        .query("user_id", user.id)
+        .query("is_youtube", true)
+        .query("format", "srt")
+        .send()
+        .await;
+    srt.assert_ok();
+    assert!(srt.text().contains(SPONSOR_LINE), "{}", srt.text());
+
+    detect(&app, &user, video).await.assert_ok();
+    let ads = wait_for_ads(&app, &user, video).await;
+    assert_eq!((ads[0]["start_time"].as_f64(), ads[0]["end_time"].as_f64()), (Some(10.0), Some(20.0)));
+    let stored = format!(r#"SELECT COUNT(*) FROM "EpisodeSkipSegments" WHERE VideoID = {}"#, video.id());
+    assert_eq!(int(&app, &stored).await, Some(1), "stored against the video");
+
+    let review = |is_youtube: bool| {
+        app.post("/api/data/adjust_ad_segment_review").key(&user).json(&json!({
+            "segment_id": ads[0]["segment_id"], "user_id": user.id, "status": "confirmed", "is_youtube": is_youtube,
+        }))
+    };
+    review(false).send().await.assert_status(404);
+    review(true).send().await.assert_ok();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_videos_of_an_opted_in_channel_are_transcribed_and_scanned() {
+    let app = TestApp::new().await;
+    let (url, _) = start_llm_mock().await;
+    save(&app, remote_backends(&url)).await;
+    let user = app.user("watcher").await;
+    let channel = app.youtube_channel("auto").video(1, 2);
+    publish_with_audio(&app, &channel);
+    let pod = app.subscribe_channel(&user, &channel, 30).await;
+    for path in ["/api/data/adjust_auto_transcribe", "/api/data/adjust_auto_ad_detect"] {
+        app.post(path)
+            .key(&user)
+            .json(&json!({ "podcast_id": pod, "user_id": user.id, "enabled": true }))
+            .send()
+            .await
+            .assert_ok();
+    }
+
+    let channel = channel.video(2, 0);
+    publish_with_audio(&app, &channel);
+    app.refresh().await;
+    let fresh = video(&app, pod, &channel, 2).await;
+    wait_for_transcript(&app, &user, fresh).await;
+    let ads = wait_for_ads(&app, &user, fresh).await;
+    assert_eq!(ads[0]["start_time"], 10.0);
+    let older = video(&app, pod, &channel, 1).await;
+    assert_eq!(transcript(&app, &user, older).await, Value::Null, "older videos are left alone");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_subscribers_reach_a_videos_ai_data() {
+    let app = TestApp::new().await;
+    let (url, chats) = start_llm_mock().await;
+    save(&app, remote_backends(&url)).await;
+    let owner = app.user("owner").await;
+    let other = app.user("other").await;
+    let channel = app.youtube_channel("private").video(1, 1);
+    publish_with_audio(&app, &channel);
+    let pod = app.subscribe_channel(&owner, &channel, 30).await;
+    let video = video(&app, pod, &channel, 1).await;
+    crate::rss_transcripts::seed_transcript(&app, video, "complete").await;
+    exec(&app, &format!(
+        r#"INSERT INTO "EpisodeSkipSegments" (VideoID, Kind, StartTime, EndTime, Source)
+           VALUES ({}, 'ad', 10.0, 20.0, 'llm')"#,
+        video.id()
+    ))
+    .await;
+    let segment = int(&app, &format!(r#"SELECT SegmentID FROM "EpisodeSkipSegments" WHERE VideoID = {}"#, video.id()))
+        .await
+        .unwrap();
+    let export = |user: &TestUser| {
+        app.get("/api/data/episode_transcript_export")
+            .key(user)
+            .query("episode_id", video.id())
+            .query("user_id", user.id)
+            .query("is_youtube", true)
+            .query("format", "txt")
+    };
+
+    let segments = skip_segments(&app, &owner, video).await.ok_json();
+    assert_eq!(segments["segments"][0]["start_time"], 10.0, "{segments}");
+    assert_eq!(transcript(&app, &owner, video).await["status"], "complete");
+    export(&owner).send().await.assert_ok();
+    let internal = |user: &TestUser| {
+        let url = format!("pinepods-internal://transcript/youtube/{}", video.id());
+        app.post("/api/data/fetch_transcript").key(user).json(&json!({ "url": url }))
+    };
+    assert_eq!(internal(&owner).send().await.ok_json()["success"], true);
+    internal(&other).send().await.assert_status(404);
+
+    let body = |user: &TestUser| json!({ "episode_id": video.id(), "user_id": user.id, "is_youtube": true });
+    app.post("/api/data/transcribe_episode").key(&other).json(&body(&other)).send().await.assert_status(404);
+    detect(&app, &other, video).await.assert_status(404);
+    transcript_response(&app, &other, video).await.assert_status(404);
+    export(&other).send().await.assert_status(404);
+    skip_segments(&app, &other, video).await.assert_status(404);
+    app.post("/api/data/adjust_ad_segment_review")
+        .key(&other)
+        .json(&json!({ "segment_id": segment, "user_id": other.id, "status": "rejected", "is_youtube": true }))
+        .send()
+        .await
+        .assert_status(404);
+    assert!(chats.lock().unwrap().is_empty(), "nothing ran for the other user");
 }

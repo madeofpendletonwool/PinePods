@@ -14,6 +14,7 @@ use crate::{
 };
 use tracing::{debug, error, info, warn};
 use crate::database::dialect::dialect_match;
+use crate::services::media::MediaRef;
 
 // Request struct for set_theme
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -3900,6 +3901,9 @@ pub struct TranscribeEpisodeRequest {
     pub user_id: i32,
     #[serde(default)]
     pub force: bool,
+    /// The id is a YouTube video's.
+    #[serde(default)]
+    pub is_youtube: bool,
 }
 
 #[utoipa::path(
@@ -3928,14 +3932,15 @@ pub async fn transcribe_episode(
     if key_id != request.user_id && !is_web_key {
         return Err(AppError::forbidden("You can only process your own episodes."));
     }
-    crate::handlers::require_episode_owner(&state, request.user_id, request.episode_id, false).await?;
+    crate::handlers::require_episode_owner(&state, request.user_id, request.episode_id, request.is_youtube).await?;
     if !crate::services::ai_client::transcription_available(&state.ai_available, &state.db_pool).await {
         return Err(AppError::service_unavailable("Transcription is not available."));
     }
 
+    let media = MediaRef::new(request.episode_id, request.is_youtube);
     let task_id = state
         .task_spawner
-        .spawn_transcribe_episode(request.episode_id, request.user_id, request.force)
+        .spawn_transcribe_episode(media, request.user_id, request.force)
         .await?;
 
     Ok(Json(serde_json::json!({ "task_id": task_id, "detail": "Transcription started." })))
@@ -4008,6 +4013,9 @@ pub async fn bulk_transcribe_episodes(
 pub struct EpisodeTranscriptQuery {
     pub episode_id: i32,
     pub user_id: i32,
+    /// The id is a YouTube video's.
+    #[serde(default)]
+    pub is_youtube: bool,
 }
 
 #[utoipa::path(
@@ -4035,9 +4043,10 @@ pub async fn get_episode_transcript(
     if key_id != query.user_id && !is_web_key {
         return Err(AppError::forbidden("You can only view your own episodes."));
     }
-    crate::handlers::require_episode_owner(&state, query.user_id, query.episode_id, false).await?;
+    crate::handlers::require_episode_owner(&state, query.user_id, query.episode_id, query.is_youtube).await?;
 
-    let transcript = crate::services::transcription::get_episode_transcript(&state.db_pool, query.episode_id)
+    let media = MediaRef::new(query.episode_id, query.is_youtube);
+    let transcript = crate::services::transcription::get_episode_transcript(&state.db_pool, media)
         .await
         .map_err(|e| AppError::internal(&e))?;
 
@@ -4048,6 +4057,9 @@ pub async fn get_episode_transcript(
 pub struct EpisodeTranscriptExportQuery {
     pub episode_id: i32,
     pub user_id: i32,
+    /// The id is a YouTube video's.
+    #[serde(default)]
+    pub is_youtube: bool,
     /// File format: srt, vtt or txt.
     // A String, parsed after the key check, so a bad key gets 401 rather than 400.
     #[param(value_type = crate::services::transcription::TranscriptFormat, inline)]
@@ -4081,17 +4093,19 @@ pub async fn export_episode_transcript(
     if key_id != query.user_id && !is_web_key {
         return Err(AppError::forbidden("You can only view your own episodes."));
     }
-    crate::handlers::require_episode_owner(&state, query.user_id, query.episode_id, false).await?;
+    crate::handlers::require_episode_owner(&state, query.user_id, query.episode_id, query.is_youtube).await?;
     let format: crate::services::transcription::TranscriptFormat =
         serde_json::from_value(serde_json::Value::String(query.format.to_ascii_lowercase()))
             .map_err(|_| AppError::bad_request("format must be srt, vtt or txt"))?;
 
-    let body = crate::services::transcription::export_episode_transcript(&state.db_pool, query.episode_id, format)
+    let media = MediaRef::new(query.episode_id, query.is_youtube);
+    let body = crate::services::transcription::export_episode_transcript(&state.db_pool, media, format)
         .await
         .map_err(|e| AppError::internal(&e))?
         .ok_or_else(|| AppError::not_found("This episode has no finished transcript."))?;
 
-    let filename = format!("episode-{}-transcript.{}", query.episode_id, format.extension());
+    let kind = if media.is_video() { "video" } else { "episode" };
+    let filename = format!("{}-{}-transcript.{}", kind, query.episode_id, format.extension());
     axum::response::Response::builder()
         .header(axum::http::header::CONTENT_TYPE, format.content_type())
         .header(axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", filename))
@@ -4280,6 +4294,9 @@ pub async fn get_silence_trim(
 pub struct SkipSegmentsQuery {
     pub episode_id: i32,
     pub user_id: i32,
+    /// The id is a YouTube video's.
+    #[serde(default)]
+    pub is_youtube: bool,
 }
 
 #[utoipa::path(
@@ -4307,12 +4324,13 @@ pub async fn get_episode_skip_segments(
     if key_id != query.user_id && !is_web_key {
         return Err(AppError::forbidden("You can only view your own episodes."));
     }
-    crate::handlers::require_episode_owner(&state, query.user_id, query.episode_id, false).await?;
+    crate::handlers::require_episode_owner(&state, query.user_id, query.episode_id, query.is_youtube).await?;
+    let media = MediaRef::new(query.episode_id, query.is_youtube);
 
     // Per-user view: enriches each segment with its DB id and (for ads) the requesting user's
     // effective status, so the player and transcript review UI share one shape.
     let segments = crate::services::ad_detection::get_episode_skip_segments_for_user(
-        &state.db_pool, query.user_id, query.episode_id,
+        &state.db_pool, query.user_id, media,
     )
     .await
     .map_err(|e| AppError::internal(&e))?;
@@ -4320,7 +4338,7 @@ pub async fn get_episode_skip_segments(
     // Which audio copy the ad times fit, so players can hold off skipping on a copy whose ads
     // sit elsewhere (dynamically inserted ads differ between fetches).
     let audio = if segments.iter().any(|s| s.kind == crate::services::ad_detection::KIND_AD) {
-        Some(crate::services::ad_detection::ad_audio_match(&state.db_pool, query.user_id, query.episode_id).await)
+        Some(crate::services::ad_detection::ad_audio_match(&state.db_pool, query.user_id, media).await)
     } else {
         None
     };
@@ -4385,6 +4403,9 @@ pub struct DetectAdsRequest {
     /// ad times match what the user plays.
     #[serde(default)]
     pub download_first: bool,
+    /// The id is a YouTube video's.
+    #[serde(default)]
+    pub is_youtube: bool,
 }
 
 #[utoipa::path(
@@ -4413,20 +4434,26 @@ pub async fn detect_ads(
     if key_id != request.user_id && !is_web_key {
         return Err(AppError::forbidden("You can only process your own episodes."));
     }
-    crate::handlers::require_episode_owner(&state, request.user_id, request.episode_id, false).await?;
+    crate::handlers::require_episode_owner(&state, request.user_id, request.episode_id, request.is_youtube).await?;
     if !crate::services::ai_client::ad_detection_available(&state.ai_available, &state.db_pool).await {
         return Err(AppError::service_unavailable("Ad detection is not available."));
     }
 
-    if request.download_first && !state.db_pool.check_downloaded(request.user_id, request.episode_id, false).await? {
-        if !state.downloads_enabled().await? {
+    let media = MediaRef::new(request.episode_id, request.is_youtube);
+    let on_server = match media {
+        MediaRef::Episode(id) => state.db_pool.check_downloaded(request.user_id, id, false).await?,
+        MediaRef::Video(id) => state.db_pool.get_youtube_video_location(id, request.user_id).await?.is_some(),
+    };
+    if request.download_first && !on_server {
+        if !media.is_video() && !state.downloads_enabled().await? {
             return Err(AppError::forbidden("Server downloads are disabled by the administrator."));
         }
-        crate::services::ad_detection::request_detect_after_download(request.episode_id, request.user_id);
-        let task_id = state
-            .task_spawner
-            .spawn_download_podcast_episode(request.episode_id, request.user_id)
-            .await?;
+        crate::services::ad_detection::request_detect_after_download(media, request.user_id);
+        let download = match media {
+            MediaRef::Episode(id) => state.task_spawner.spawn_download_podcast_episode(id, request.user_id).await,
+            MediaRef::Video(id) => state.task_spawner.spawn_download_youtube_video(id, request.user_id).await,
+        };
+        let task_id = download?;
         return Ok(Json(serde_json::json!({
             "task_id": task_id,
             "waiting_for_download": true,
@@ -4436,7 +4463,7 @@ pub async fn detect_ads(
 
     let task_id = state
         .task_spawner
-        .spawn_detect_ads(request.episode_id, request.user_id, request.force)
+        .spawn_detect_ads(media, request.user_id, request.force)
         .await?;
 
     Ok(Json(serde_json::json!({ "task_id": task_id, "detail": "Ad detection started." })))
@@ -4448,6 +4475,9 @@ pub struct AdSegmentReviewRequest {
     pub segment_id: i32,
     pub user_id: i32,
     pub status: String, // "confirmed" | "rejected"
+    /// The segment is on a YouTube video.
+    #[serde(default)]
+    pub is_youtube: bool,
 }
 
 #[utoipa::path(
@@ -4475,6 +4505,12 @@ pub async fn adjust_ad_segment_review(
     if key_id != request.user_id && !is_web_key {
         return Err(AppError::forbidden("You can only review your own ad segments."));
     }
+    let media = crate::services::ad_detection::segment_media(&state.db_pool, request.segment_id)
+        .await
+        .map_err(|e| AppError::internal(&e))?
+        .filter(|m| m.is_video() == request.is_youtube)
+        .ok_or_else(|| AppError::not_found("Segment not found"))?;
+    crate::handlers::require_episode_owner(&state, request.user_id, media.id(), media.is_video()).await?;
 
     crate::services::ad_detection::set_ad_segment_review(
         &state.db_pool, request.user_id, request.segment_id, &request.status,

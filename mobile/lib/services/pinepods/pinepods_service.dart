@@ -918,16 +918,19 @@ class PinepodsService {
   }
 
   // Get auto-skip segments (silence #727) for an episode, in seconds.
-  Future<List<SkipSegment>> getEpisodeSkipSegments(int episodeId, int userId) async =>
-      (await getEpisodeSkipInfo(episodeId, userId)).segments;
+  Future<List<SkipSegment>> getEpisodeSkipSegments(int episodeId, int userId,
+          {bool isYoutube = false}) async =>
+      (await getEpisodeSkipInfo(episodeId, userId, isYoutube: isYoutube)).segments;
 
   /// Skip ranges plus, when there are ads, which audio copy they were found on.
-  Future<SkipInfo> getEpisodeSkipInfo(int episodeId, int userId) async {
+  Future<SkipInfo> getEpisodeSkipInfo(int episodeId, int userId,
+      {bool isYoutube = false}) async {
     if (_server == null || _apiKey == null) {
       throw Exception('Not authenticated');
     }
     final url = Uri.parse(
-      '$_server/api/data/episode_skip_segments?episode_id=$episodeId&user_id=$userId',
+      '$_server/api/data/episode_skip_segments?episode_id=$episodeId&user_id=$userId'
+      '${isYoutube ? '&is_youtube=true' : ''}',
     );
     try {
       final response = await _get(url, headers: {'Api-Key': _apiKey!});
@@ -997,7 +1000,7 @@ class PinepodsService {
   // [downloadFirst], an episode not on the server is downloaded there first and
   // ads are detected on that copy, so they line up with what gets played.
   Future<bool> detectAds(int episodeId, int userId,
-      {bool force = false, bool downloadFirst = false}) async {
+      {bool force = false, bool downloadFirst = false, bool isYoutube = false}) async {
     if (_server == null || _apiKey == null) {
       throw Exception('Not authenticated');
     }
@@ -1011,6 +1014,7 @@ class PinepodsService {
           'user_id': userId,
           'force': force,
           'download_first': downloadFirst,
+          'is_youtube': isYoutube,
         }),
       );
       return response.statusCode == 200;
@@ -1023,7 +1027,7 @@ class PinepodsService {
   // POST /api/data/adjust_ad_segment_review — per-user confirm/deny of an ad.
   // `status` is "confirmed" or "rejected".
   Future<bool> adjustAdSegmentReview(
-      int segmentId, int userId, String status) async {
+      int segmentId, int userId, String status, {bool isYoutube = false}) async {
     if (_server == null || _apiKey == null) {
       throw Exception('Not authenticated');
     }
@@ -1036,6 +1040,7 @@ class PinepodsService {
           'segment_id': segmentId,
           'user_id': userId,
           'status': status,
+          'is_youtube': isYoutube,
         }),
       );
       return response.statusCode == 200;
@@ -1047,12 +1052,13 @@ class PinepodsService {
 
   // GET /api/data/episode_transcript — stored AI transcript (with cue segments).
   Future<StoredTranscript?> getEpisodeTranscript(
-      int episodeId, int userId) async {
+      int episodeId, int userId, {bool isYoutube = false}) async {
     if (_server == null || _apiKey == null) {
       throw Exception('Not authenticated');
     }
     final url = Uri.parse(
-      '$_server/api/data/episode_transcript?episode_id=$episodeId&user_id=$userId',
+      '$_server/api/data/episode_transcript?episode_id=$episodeId&user_id=$userId'
+      '${isYoutube ? '&is_youtube=true' : ''}',
     );
     try {
       final response = await http.get(url, headers: {'Api-Key': _apiKey!});
@@ -1076,7 +1082,8 @@ class PinepodsService {
   }
 
   /// The generated transcript as a file body: [format] is 'srt', 'vtt' or 'txt'.
-  Future<String> exportEpisodeTranscript(int episodeId, int userId, String format) async {
+  Future<String> exportEpisodeTranscript(int episodeId, int userId, String format,
+      {bool isYoutube = false}) async {
     if (_server == null || _apiKey == null) {
       throw Exception('Not authenticated');
     }
@@ -1084,6 +1091,7 @@ class PinepodsService {
       'episode_id': '$episodeId',
       'user_id': '$userId',
       'format': format,
+      if (isYoutube) 'is_youtube': 'true',
     });
     final response = await _get(url, headers: {'Api-Key': _apiKey!});
     if (response.statusCode != 200) {
@@ -1094,7 +1102,7 @@ class PinepodsService {
 
   // POST /api/data/transcribe_episode — trigger transcription (async).
   Future<bool> transcribeEpisode(int episodeId, int userId,
-      {bool force = false}) async {
+      {bool force = false, bool isYoutube = false}) async {
     if (_server == null || _apiKey == null) {
       throw Exception('Not authenticated');
     }
@@ -1107,6 +1115,7 @@ class PinepodsService {
           'episode_id': episodeId,
           'user_id': userId,
           'force': force,
+          'is_youtube': isYoutube,
         }),
       );
       return response.statusCode == 200;

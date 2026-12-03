@@ -1,6 +1,7 @@
 //! Pinepods-generated RSS feeds and RSS keys.
 
 use super::*;
+use crate::services::media::MediaRef;
 
 #[derive(Debug)]
 pub(super) struct RssEpisode {
@@ -11,8 +12,7 @@ pub(super) struct RssEpisode {
     duration: Option<i32>,
     author: Option<String>,
     artwork_url: Option<String>,
-    /// None for YouTube videos, whose ids are not episode ids.
-    episode_id: Option<i32>,
+    media: Option<MediaRef>,
     transcript_url: Option<String>,
 }
 
@@ -666,7 +666,7 @@ impl DatabasePool {
             duration: Some(episodeduration),
             author,
             artwork_url: episodeartwork.filter(|s| !s.is_empty()).map(|a| Self::absolute_url(domain, a)),
-            episode_id: (!is_youtube && episodeid > 0).then_some(episodeid),
+            media: (episodeid > 0).then(|| MediaRef::new(episodeid, is_youtube)),
             transcript_url: None,
         }
     }
@@ -679,39 +679,53 @@ impl DatabasePool {
         rss_key: &str,
         user_id: i32,
     ) -> AppResult<()> {
-        let ids: Vec<i32> = episodes.iter().filter_map(|e| e.episode_id).collect();
-        if ids.is_empty() {
+        let media: Vec<MediaRef> = episodes.iter().filter_map(|e| e.media).collect();
+        if media.is_empty() {
             return Ok(());
         }
+        let episode_ids: Vec<i32> = media.iter().filter_map(|m| m.episode_id()).collect();
+        let video_ids: Vec<i32> = media.iter().filter_map(|m| m.video_id()).collect();
         let source = crate::services::transcription::SOURCE_GENERATED;
-        let transcribed: std::collections::HashSet<i32> = dialect_match!(self, {
-            pg(pool) => q::query_scalar::<i32>(r#"
-                SELECT DISTINCT episodeid FROM "EpisodeTranscripts"
-                WHERE source = $1 AND status = 'complete' AND episodeid = ANY($2)
+        let rows: Vec<(Option<i32>, Option<i32>)> = dialect_match!(self, {
+            pg(pool) => q::query_as::<(Option<i32>, Option<i32>)>(r#"
+                SELECT DISTINCT episodeid, videoid FROM "EpisodeTranscripts"
+                WHERE source = $1 AND status = 'complete' AND (episodeid = ANY($2) OR videoid = ANY($3))
             "#)
                 .bind(source)
-                .bind(&ids)
+                .bind(&episode_ids)
+                .bind(&video_ids)
                 .fetch_all(pool)
-                .await?
-                .into_iter()
-                .collect(),
+                .await?,
             mysql(pool) => {
+                let list = |n: usize| if n == 0 { "NULL".to_string() } else { vec!["?"; n].join(",") };
                 let sql = format!(
-                    "SELECT DISTINCT EpisodeID FROM EpisodeTranscripts \
-                     WHERE Source = ? AND Status = 'complete' AND EpisodeID IN ({})",
-                    vec!["?"; ids.len()].join(","),
+                    "SELECT DISTINCT EpisodeID, VideoID FROM EpisodeTranscripts \
+                     WHERE Source = ? AND Status = 'complete' AND (EpisodeID IN ({}) OR VideoID IN ({}))",
+                    list(episode_ids.len()),
+                    list(video_ids.len()),
                 );
-                let mut query = sqlx::query_scalar::<_, i32>(sqlx::AssertSqlSafe(sql.as_str())).bind(source);
-                for &id in &ids {
+                let mut query =
+                    sqlx::query_as::<_, (Option<i32>, Option<i32>)>(sqlx::AssertSqlSafe(sql.as_str())).bind(source);
+                for &id in episode_ids.iter().chain(&video_ids) {
                     query = query.bind(id);
                 }
-                query.fetch_all(pool).await?.into_iter().collect()
+                query.fetch_all(pool).await?
             },
         });
+        let transcribed: std::collections::HashSet<MediaRef> = rows
+            .into_iter()
+            .filter_map(|(episode, video)| episode.map(MediaRef::Episode).or(video.map(MediaRef::Video)))
+            .collect();
         for episode in episodes.iter_mut() {
-            if let Some(id) = episode.episode_id.filter(|id| transcribed.contains(id)) {
+            if let Some(m) = episode.media.filter(|m| transcribed.contains(m)) {
+                let yt = if m.is_video() { "&type=youtube" } else { "" };
                 episode.transcript_url = Some(format!(
-                    "{}/api/data/stream_transcript/{}?api_key={}&user_id={}", domain, id, rss_key, user_id
+                    "{}/api/data/stream_transcript/{}?api_key={}&user_id={}{}",
+                    domain,
+                    m.id(),
+                    rss_key,
+                    user_id,
+                    yt
                 ));
             }
         }
@@ -1094,8 +1108,7 @@ impl DatabasePool {
                         duration,
                         author,
                         artwork_url,
-                        episode_id: (row.try_get::<i32, _>("isyoutube")? == 0)
-                            .then(|| row.try_get("episodeid")).transpose()?,
+                        media: Some(MediaRef::new(row.try_get("episodeid")?, row.try_get::<i32, _>("isyoutube")? != 0)),
                         transcript_url: None,
                     });
                 }
@@ -1220,8 +1233,7 @@ impl DatabasePool {
                         duration,
                         author,
                         artwork_url,
-                        episode_id: (row.try_get::<i64, _>("IsYouTube")? == 0)
-                            .then(|| row.try_get("EpisodeID")).transpose()?,
+                        media: Some(MediaRef::new(row.try_get("EpisodeID")?, row.try_get::<i64, _>("IsYouTube")? != 0)),
                         transcript_url: None,
                     });
                 }
@@ -1258,7 +1270,7 @@ mod tests {
             duration: None,
             author: Some("Lars\u{FFFF} Brownworth".to_string()),
             artwork_url: None,
-            episode_id: None,
+            media: None,
             transcript_url: None,
         };
         let image = "https://example.com/i.png";

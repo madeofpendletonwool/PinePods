@@ -394,7 +394,10 @@ async fn refresh_feed_group(
                     // Auto-transcribe new episodes for opted-in podcasts (ones that also
                     // auto-download wait for the download).
                     for id in ids {
-                        crate::services::transcription::maybe_transcribe_new_episode(state.db_pool.clone(), id);
+                        crate::services::transcription::maybe_transcribe_new_episode(
+                            state.db_pool.clone(),
+                            crate::services::media::MediaRef::Episode(id),
+                        );
                     }
                     true
                 }

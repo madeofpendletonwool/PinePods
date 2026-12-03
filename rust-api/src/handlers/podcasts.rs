@@ -2885,18 +2885,18 @@ pub async fn fetch_transcript(
     }
 
     // Internal AI transcript (#726): resolve from the DB and return as SRT so it renders through
-    // the same transcript UI as feed transcripts. URL form: pinepods-internal://transcript/<id>
-    if let Some(rest) = request.url.strip_prefix("pinepods-internal://transcript/") {
-        if let Ok(episode_id) = rest.parse::<i32>() {
-            let user_id = _state.db_pool.get_user_id_from_api_key(&api_key).await?;
-            require_episode_owner(&_state, user_id, episode_id, false).await?;
-            return match crate::services::transcription::get_episode_transcript_srt(&_state.db_pool, episode_id).await {
-                Ok(Some(srt)) => Ok(Json(serde_json::json!({ "success": true, "content": srt }))),
-                Ok(None) => Ok(Json(serde_json::json!({ "success": false, "error": "No transcript available" }))),
-                Err(e) => Ok(Json(serde_json::json!({ "success": false, "error": e }))),
-            };
-        }
-        return Ok(Json(serde_json::json!({ "success": false, "error": "Invalid internal transcript URL" })));
+    // the same transcript UI as feed transcripts.
+    if request.url.starts_with(crate::services::media::INTERNAL_TRANSCRIPT_PREFIX) {
+        let Some(media) = crate::services::media::MediaRef::from_transcript_url(&request.url) else {
+            return Ok(Json(serde_json::json!({ "success": false, "error": "Invalid internal transcript URL" })));
+        };
+        let user_id = _state.db_pool.get_user_id_from_api_key(&api_key).await?;
+        require_episode_owner(&_state, user_id, media.id(), media.is_video()).await?;
+        return match crate::services::transcription::get_episode_transcript_srt(&_state.db_pool, media).await {
+            Ok(Some(srt)) => Ok(Json(serde_json::json!({ "success": true, "content": srt }))),
+            Ok(None) => Ok(Json(serde_json::json!({ "success": false, "error": "No transcript available" }))),
+            Err(e) => Ok(Json(serde_json::json!({ "success": false, "error": e }))),
+        };
     }
 
     // The URL is caller-supplied and the body is returned, so keep it off internal hosts.
@@ -3655,11 +3655,10 @@ pub async fn stream_transcript(
 ) -> Result<axum::response::Response, AppError> {
     use crate::services::transcription::{export_episode_transcript, TranscriptFormat};
     authorize_stream_key(&state, &query, episode_id).await?;
-    if query.source_type.as_deref() == Some("youtube") {
-        return Err(AppError::not_found("This episode has no finished transcript."));
-    }
-    crate::handlers::require_episode_owner(&state, query.user_id, episode_id, false).await?;
-    let body = export_episode_transcript(&state.db_pool, episode_id, TranscriptFormat::Srt)
+    let is_youtube = query.source_type.as_deref() == Some("youtube");
+    crate::handlers::require_episode_owner(&state, query.user_id, episode_id, is_youtube).await?;
+    let media = crate::services::media::MediaRef::new(episode_id, is_youtube);
+    let body = export_episode_transcript(&state.db_pool, media, TranscriptFormat::Srt)
         .await
         .map_err(|e| AppError::internal(&e))?
         .ok_or_else(|| AppError::not_found("This episode has no finished transcript."))?;
