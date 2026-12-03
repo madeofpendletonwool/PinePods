@@ -854,6 +854,8 @@
     "origin_external": "harici sunucu",
     "password": "Parola",
     "password_hint": "Bir uygulama parolasıyla oturum açın. Pinepods parolanız uygulamalarda çalışmaz.",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "Kayıtlı parolayı korumak için boş bırakın",
     "recent_actions": "Son bölüm işlemleri",
     "reenter_notice": "Harici eşitleme sunucunuzun yeniden ayarlanması gerekiyor: ayarları bu güncellemede aktarılamadı.",

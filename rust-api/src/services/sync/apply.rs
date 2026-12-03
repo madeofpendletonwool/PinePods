@@ -279,8 +279,12 @@ pub async fn apply_subscription_changes(
         urls.iter().map(|u| u.trim().to_string()).filter(|u| !u.is_empty() && seen.insert(u.clone())).collect()
     };
     let (add, remove) = (clean(add), clean(remove));
+    let (remove, dropped) = match origin {
+        SyncOrigin::Client => super::pinepods_feed::client_removes(db, user_id, remove).await?,
+        _ => (remove, Vec::new()),
+    };
     // The user's own Pinepods feeds: never imported as a new podcast, and a device dropping one
-    // doesn't delete the podcast behind it (Pinepods decides what it shares).
+    // doesn't delete the podcast behind it (Pinepods decides what it shares, see `client_removes`).
     let own = |urls: Vec<String>, what: &str| -> Vec<String> {
         let (own, rest): (Vec<String>, Vec<String>) =
             urls.into_iter().partition(|u| super::pinepods_feed::is_own_feed_url(user_id, u));
@@ -309,6 +313,12 @@ pub async fn apply_subscription_changes(
 
     for url in &remove {
         db.remove_podcast_by_url(user_id, url, origin).await?;
+        summary.removed += 1;
+    }
+    // Logged as Pinepods' own: the client named the Pinepods feed, other devices and targets
+    // know the podcast by its own address.
+    for podcast_id in dropped {
+        db.remove_podcast_id(podcast_id, user_id, SyncOrigin::Pinepods).await?;
         summary.removed += 1;
     }
     // Known under this or an equivalent address (or as an alias): nothing to add.

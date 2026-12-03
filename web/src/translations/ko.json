@@ -854,6 +854,8 @@
     "origin_external": "외부 서버",
     "password": "비밀번호",
     "password_hint": "앱 비밀번호로 로그인하세요. Pinepods 비밀번호는 앱에서 사용할 수 없습니다.",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "저장된 비밀번호를 유지하려면 비워 두세요",
     "recent_actions": "최근 에피소드 작업",
     "reenter_notice": "외부 동기화 서버를 다시 설정해야 합니다. 이번 업데이트에서 설정을 옮길 수 없었습니다.",

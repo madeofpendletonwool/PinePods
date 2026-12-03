@@ -854,6 +854,8 @@
     "origin_external": "kanpoko zerbitzaria",
     "password": "Pasahitza",
     "password_hint": "Hasi saioa aplikazio-pasahitz batekin. Zure Pinepods pasahitzak ez du aplikazioetan funtzionatzen.",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "Utzi hutsik gordetako pasahitza mantentzeko",
     "recent_actions": "Azken atalen ekintzak",
     "reenter_notice": "Kanpoko sinkronizazio-zerbitzaria berriro konfiguratu behar da: bere ezarpenak ezin izan dira eguneratze honetan eraman.",

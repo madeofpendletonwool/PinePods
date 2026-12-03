@@ -14182,6 +14182,45 @@
         ]
       }
     },
+    "/api/sync/server/pinepods-feeds": {
+      "put": {
+        "tags": [
+          "sync"
+        ],
+        "summary": "Share every podcast with gpodder apps under its Pinepods feed",
+        "operationId": "put_pinepods_feeds",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetServerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncServerInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/sync/stats": {
       "get": {
         "tags": [
@@ -21395,7 +21434,8 @@
           "enabled",
           "username",
           "server_url",
-          "server_url_configured"
+          "server_url_configured",
+          "pinepods_feeds"
         ],
         "properties": {
           "enabled": {
@@ -21419,6 +21459,10 @@
               "null"
             ],
             "description": "A notice for the settings page, e.g. `reenter_external`: the external sync server has to\nbe entered again."
+          },
+          "pinepods_feeds": {
+            "type": "boolean",
+            "description": "Apps get every podcast under its Pinepods feed (transcripts, server copies), not only the\nones they can't fetch themselves."
           }
         }
       },

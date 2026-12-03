@@ -854,6 +854,8 @@
     "origin_external": "zunanji strežnik",
     "password": "Geslo",
     "password_hint": "Prijavite se z geslom aplikacije. Vaše geslo za Pinepods v aplikacijah ne deluje.",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "Pustite prazno, da ohranite shranjeno geslo",
     "recent_actions": "Nedavna dejanja z epizodami",
     "reenter_notice": "Zunanji strežnik za sinhronizacijo je treba znova nastaviti: njegovih nastavitev ob tej posodobitvi ni bilo mogoče prenesti.",

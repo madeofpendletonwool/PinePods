@@ -854,6 +854,8 @@
     "origin_external": "બાહ્ય સર્વર",
     "password": "પાસવર્ડ",
     "password_hint": "એપ પાસવર્ડ વડે સાઇન ઇન કરો. તમારો Pinepods પાસવર્ડ એપ્સમાં કામ કરતો નથી.",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "સાચવેલો પાસવર્ડ રાખવા માટે ખાલી છોડો",
     "recent_actions": "તાજેતરની એપિસોડ ક્રિયાઓ",
     "reenter_notice": "તમારા બાહ્ય સિંક સર્વરને ફરીથી સેટ કરવો પડશે: આ અપડેટમાં તેની સેટિંગ્સ લઈ જઈ શકાઈ નથી.",

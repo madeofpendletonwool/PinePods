@@ -8950,3 +8950,35 @@ def migration_119_user_auto_queue_new_podcasts(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "122",
+    "gpodder_pinepods_feeds",
+    "Users.GpodderPinepodsFeeds: share every podcast with gpodder apps under its Pinepods feed",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_122_gpodder_pinepods_feeds(conn, db_type: str) -> None:
+    """When on, the PinePods gpodder server shares every podcast of the user under its Pinepods
+    feed (transcripts, server copies), not only those apps can't fetch themselves. Off by default."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Users")')
+            exists = any(row[1].lower() == "gpodderpinepodsfeeds" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "Users", "GpodderPinepodsFeeds")
+        if not exists:
+            # SQLite reports a column by its declared name, and its schema is all lowercase.
+            table, column, default = {
+                "postgresql": ('"Users"', "GpodderPinepodsFeeds", "FALSE"),
+                "sqlite": ('"Users"', "gpodderpinepodsfeeds", "0"),
+            }.get(db_type, ("Users", "GpodderPinepodsFeeds", "FALSE"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} BOOLEAN NOT NULL DEFAULT {default}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

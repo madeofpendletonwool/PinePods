@@ -992,6 +992,8 @@
     "origin_external": "external server",
     "password": "Password",
     "password_hint": "Sign in with an app password. Your Pinepods password doesn't work in apps.",
+    "pinepods_feeds_toggle": "Sync all podcasts to gPodder apps through Pinepods feeds",
+    "pinepods_feeds_desc": "Transcripts and server copies reach your apps too. Apps swap each podcast's address once.",
     "password_keep": "Leave empty to keep the saved password",
     "recent_actions": "Recent episode actions",
     "reenter_notice": "Your external sync server needs to be set up again: its settings couldn't be carried over in this update.",

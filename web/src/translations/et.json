@@ -854,6 +854,8 @@
     "origin_external": "väline server",
     "password": "Parool",
     "password_hint": "Logi sisse rakenduse parooliga. Sinu Pinepodsi parool rakendustes ei tööta.",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "Jäta tühjaks, et salvestatud parool alles jääks",
     "recent_actions": "Viimased episoodide toimingud",
     "reenter_notice": "Väline sünkroonimisserver tuleb uuesti seadistada: selle seadeid ei saanud selle uuendusega üle kanda.",

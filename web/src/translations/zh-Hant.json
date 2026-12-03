@@ -854,6 +854,8 @@
     "origin_external": "外部伺服器",
     "password": "密碼",
     "password_hint": "請使用應用程式密碼登入。你的 Pinepods 密碼無法在應用程式中使用。",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "留空以保留已儲存的密碼",
     "recent_actions": "最近的單集操作",
     "reenter_notice": "需要重新設定外部同步伺服器：此次更新無法沿用其設定。",

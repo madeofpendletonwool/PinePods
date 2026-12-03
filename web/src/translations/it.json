@@ -854,6 +854,8 @@
     "origin_external": "server esterno",
     "password": "Password",
     "password_hint": "Accedi con una password per app. La tua password di Pinepods non funziona nelle app.",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "Lascia vuoto per mantenere la password salvata",
     "recent_actions": "Azioni recenti sugli episodi",
     "reenter_notice": "Il tuo server di sincronizzazione esterno va configurato di nuovo: le sue impostazioni non sono state mantenute con questo aggiornamento.",

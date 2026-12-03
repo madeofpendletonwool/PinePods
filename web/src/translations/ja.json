@@ -854,6 +854,8 @@
     "origin_external": "外部サーバー",
     "password": "パスワード",
     "password_hint": "アプリパスワードでログインします。Pinepods のパスワードはアプリでは使えません。",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "空欄なら保存済みのパスワードを使います",
     "recent_actions": "最近のエピソード操作",
     "reenter_notice": "外部同期サーバーを設定し直してください。今回の更新で設定を引き継げませんでした。",

@@ -854,6 +854,8 @@
     "origin_external": "server extern",
     "password": "Parolă",
     "password_hint": "Conectează-te cu o parolă de aplicație. Parola ta Pinepods nu funcționează în aplicații.",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "Lasă gol pentru a păstra parola salvată",
     "recent_actions": "Acțiuni recente pentru episoade",
     "reenter_notice": "Serverul tău de sincronizare extern trebuie configurat din nou: setările sale nu au putut fi preluate în această actualizare.",

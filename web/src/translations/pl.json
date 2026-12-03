@@ -854,6 +854,8 @@
     "origin_external": "serwer zewnętrzny",
     "password": "Hasło",
     "password_hint": "Zaloguj się hasłem aplikacji. Twoje hasło Pinepods nie działa w aplikacjach.",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "Zostaw puste, aby zachować zapisane hasło",
     "recent_actions": "Ostatnie działania na odcinkach",
     "reenter_notice": "Zewnętrzny serwer synchronizacji trzeba skonfigurować ponownie: jego ustawień nie udało się przenieść w tej aktualizacji.",

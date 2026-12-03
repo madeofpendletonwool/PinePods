@@ -854,6 +854,8 @@
     "origin_external": "serveur externe",
     "password": "Mot de passe",
     "password_hint": "Connectez-vous avec un mot de passe d'application. Votre mot de passe Pinepods ne fonctionne pas dans les applications.",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "Laissez vide pour conserver le mot de passe enregistré",
     "recent_actions": "Actions d'épisode récentes",
     "reenter_notice": "Votre serveur de synchronisation externe doit être reconfiguré : ses paramètres n'ont pas pu être repris lors de cette mise à jour.",

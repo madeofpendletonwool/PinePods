@@ -243,6 +243,8 @@ dialect_fn!([pg_episode_for_event, lite_episode_for_event]
         r#"SELECT p.podcastid, p.feedurl, p.username, p.password, COALESCE(p.isyoutubechannel, FALSE) AS yt,
                   e.episodeurl, e.episodeguid, e.episodeduration,
                   COALESCE(u.enablerssfeeds, FALSE) AS rss,
+                  COALESCE(u.gpodderpinepodsfeeds, FALSE) AS allfeeds,
+                  COALESCE(u.gpodderserverenabled, FALSE) AS server,
                   EXISTS (SELECT 1 FROM "DownloadedEpisodes" de WHERE de.episodeid = e.episodeid) AS downloaded,
                   (SELECT k.rsskey FROM "RssKeys" k
                    WHERE k.userid = p.userid
@@ -263,11 +265,13 @@ dialect_fn!([pg_episode_for_event, lite_episode_for_event]
     let feed_url: String = row.try_get::<Option<String>, _>("feedurl")?.unwrap_or_default();
     let username: Option<String> = row.try_get("username")?;
     let password: Option<String> = row.try_get("password")?;
+    let sharing = super::super::FeedSharing::new(row.try_get("allfeeds")?, row.try_get("server")?, row.try_get("rss")?);
     Ok(Some(episode_for_event(
         user_id,
         episode_id,
         row.try_get("podcastid")?,
-        super::super::shareable_feed(&feed_url, username.as_deref(), password.as_deref(), row.try_get("yt")?),
+        sharing,
+        (username.as_deref(), password.as_deref()),
         row.try_get::<bool, _>("yt")?,
         feed_url,
         row.try_get::<Option<String>, _>("episodeurl")?.unwrap_or_default(),
@@ -286,6 +290,8 @@ pub async fn mysql_episode_for_event(
         "SELECT p.PodcastID, p.FeedURL, p.Username, p.Password, p.IsYouTubeChannel AS yt,
                 e.EpisodeURL, e.EpisodeGUID, e.EpisodeDuration,
                 CAST(COALESCE(u.EnableRSSFeeds, 0) AS SIGNED) AS rss,
+                CAST(COALESCE(u.GpodderPinepodsFeeds, 0) AS SIGNED) AS allfeeds,
+                CAST(COALESCE(u.GpodderServerEnabled, 0) AS SIGNED) AS server,
                 CAST(EXISTS (SELECT 1 FROM DownloadedEpisodes de WHERE de.EpisodeID = e.EpisodeID) AS SIGNED)
                     AS downloaded,
                 (SELECT k.RssKey FROM RssKeys k
@@ -308,11 +314,14 @@ pub async fn mysql_episode_for_event(
     let username: Option<String> = row.try_get("Username")?;
     let password: Option<String> = row.try_get("Password")?;
     let yt: bool = row.try_get::<Option<bool>, _>("yt")?.unwrap_or(false);
+    let flag = |c: &str| -> AppResult<bool> { Ok(row.try_get::<i64, _>(c)? != 0) };
+    let sharing = super::FeedSharing::new(flag("allfeeds")?, flag("server")?, flag("rss")?);
     Ok(Some(episode_for_event(
         user_id,
         episode_id,
         row.try_get("PodcastID")?,
-        super::shareable_feed(&feed_url, username.as_deref(), password.as_deref(), yt),
+        sharing,
+        (username.as_deref(), password.as_deref()),
         yt,
         feed_url,
         row.try_get::<Option<String>, _>("EpisodeURL")?.unwrap_or_default(),
@@ -326,15 +335,16 @@ pub async fn mysql_episode_for_event(
     )))
 }
 
-/// An episode of a shareable feed is logged as it is; one of another podcast (YouTube aside)
-/// under the Pinepods feed it's shared as, by the enclosure URL that feed gives it, which the
-/// feed also uses as GUID. `pinepods` is (RSS feeds on, downloaded, podcast RSS key).
+/// An episode of a podcast shared as it is is logged as it is; one of a podcast shared under its
+/// Pinepods feed (YouTube aside) by the enclosure URL that feed gives it, which the feed also uses
+/// as GUID. `pinepods` is (RSS feeds on, downloaded, podcast RSS key).
 #[allow(clippy::too_many_arguments)]
 fn episode_for_event(
     user_id: i32,
     episode_id: i32,
     podcast_id: i32,
-    shareable: bool,
+    sharing: super::FeedSharing,
+    (username, password): (Option<&str>, Option<&str>),
     yt: bool,
     feed_url: String,
     episode_url: String,
@@ -343,7 +353,8 @@ fn episode_for_event(
     (rss, downloaded, key): (bool, bool, Option<String>),
 ) -> EpisodeForEvent {
     let guid = guid.filter(|g| !g.is_empty());
-    if !shareable && !yt {
+    let shareable = super::shareable_feed(&feed_url, username, password, yt);
+    if sharing.by_feed(&feed_url, username, password, yt) && !yt {
         let urls = super::pinepods_feed::event_urls(
             user_id,
             podcast_id,
@@ -573,6 +584,31 @@ impl DatabasePool {
             .map(|v| v != 0),
         });
         Ok(enabled.unwrap_or(false))
+    }
+
+    /// See `sync::FeedSharing::of`.
+    pub async fn sync_feed_sharing_uncached(&self, user_id: i32) -> AppResult<super::FeedSharing> {
+        let row: Option<(bool, bool, bool)> = dialect_match!(self, {
+            pg(pool) => q::query_as(
+                r#"SELECT COALESCE(gpodderpinepodsfeeds, FALSE), COALESCE(gpodderserverenabled, FALSE),
+                          COALESCE(enablerssfeeds, FALSE)
+                   FROM "Users" WHERE userid = $1"#,
+            )
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?,
+            mysql(pool) => sqlx::query_as::<_, (i64, i64, i64)>(
+                "SELECT CAST(COALESCE(GpodderPinepodsFeeds, 0) AS SIGNED),
+                        CAST(COALESCE(GpodderServerEnabled, 0) AS SIGNED),
+                        CAST(COALESCE(EnableRSSFeeds, 0) AS SIGNED)
+                 FROM Users WHERE UserID = ?",
+            )
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?
+            .map(|(a, s, r)| (a != 0, s != 0, r != 0)),
+        });
+        Ok(row.map(|(all, server, rss)| super::FeedSharing::new(all, server, rss)).unwrap_or_default())
     }
 
     /// One resolver query per chunk of keys; see `sync::resolver` for the match order.

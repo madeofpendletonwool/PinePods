@@ -854,6 +854,8 @@
     "origin_external": "ekstern server",
     "password": "Passord",
     "password_hint": "Logg inn med et app-passord. Pinepods-passordet ditt fungerer ikke i apper.",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "La stå tomt for å beholde det lagrede passordet",
     "recent_actions": "Siste episodehandlinger",
     "reenter_notice": "Den eksterne synkroniseringsserveren må settes opp på nytt: innstillingene kunne ikke overføres i denne oppdateringen.",

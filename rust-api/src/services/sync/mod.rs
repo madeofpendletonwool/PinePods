@@ -74,10 +74,56 @@ pub fn shareable_feed(feed_url: &str, username: Option<&str>, password: Option<&
         && !is_youtube
 }
 
+/// How the Pinepods gpodder server shares a user's podcasts with its clients: shareable feeds as
+/// they are, the rest under their Pinepods feed (`pinepods_feed`). With `Users.GpodderPinepodsFeeds`
+/// on (and the server, RSS feeds and SERVER_URL), every podcast goes under its Pinepods feed.
+/// External targets always get shareable feeds as they are.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FeedSharing {
+    all: bool,
+}
+
+impl FeedSharing {
+    pub fn new(setting: bool, server: bool, rss: bool) -> Self {
+        Self { all: setting && server && rss && crate::config::server_url().is_some() }
+    }
+
+    /// The user's sharing, cached like `sync_enabled`. A lookup failure counts as the default.
+    pub async fn of(db: &DatabasePool, user_id: i32) -> Self {
+        if let Some((sharing, at)) = FEED_SHARING.lock().unwrap().get(&user_id).copied() {
+            if at.elapsed() < SYNC_ENABLED_TTL {
+                return sharing;
+            }
+        }
+        match db.sync_feed_sharing_uncached(user_id).await {
+            Ok(sharing) => {
+                FEED_SHARING.lock().unwrap().insert(user_id, (sharing, Instant::now()));
+                sharing
+            }
+            Err(e) => {
+                tracing::warn!("Checking how user {} shares podcasts failed: {}", user_id, e);
+                Self::default()
+            }
+        }
+    }
+
+    /// Every podcast goes under its Pinepods feed.
+    pub fn all(self) -> bool {
+        self.all
+    }
+
+    /// Whether gpodder clients get this podcast under its Pinepods feed instead of its own address.
+    pub fn by_feed(self, feed_url: &str, username: Option<&str>, password: Option<&str>, is_youtube: bool) -> bool {
+        self.all || !shareable_feed(feed_url, username, password, is_youtube)
+    }
+}
+
 // Progress saves arrive every few seconds during playback, so whether a user syncs at all is
 // cached. Settings changes call `invalidate_sync_enabled`; the TTL covers anything that doesn't.
 const SYNC_ENABLED_TTL: Duration = Duration::from_secs(60);
 static SYNC_ENABLED: LazyLock<Mutex<HashMap<i32, (bool, Instant)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static FEED_SHARING: LazyLock<Mutex<HashMap<i32, (FeedSharing, Instant)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// True if the user uses the Pinepods gpodder server or has an enabled external target.
 /// A lookup failure counts as "no" (and is logged): events are best effort.
@@ -99,9 +145,10 @@ pub async fn sync_enabled(db: &DatabasePool, user_id: i32) -> bool {
     }
 }
 
-/// Forget the cached `sync_enabled` answer after the user's sync settings change.
+/// Forget the cached `sync_enabled` and `FeedSharing` answers after the user's sync settings change.
 pub fn invalidate_sync_enabled(user_id: i32) {
     SYNC_ENABLED.lock().unwrap().remove(&user_id);
+    FEED_SHARING.lock().unwrap().remove(&user_id);
 }
 
 #[cfg(test)]
@@ -115,6 +162,19 @@ mod tests {
         assert!(!shareable_feed("https://example.com/feed", Some("bob"), Some("pw"), false));
         assert!(!shareable_feed("file:///podcasts/local", None, None, false));
         assert!(!shareable_feed("https://www.youtube.com/channel/UC123", None, None, true));
+    }
+
+    #[test]
+    fn feed_sharing() {
+        let some = FeedSharing::default();
+        assert!(!some.all());
+        assert!(!some.by_feed("https://example.com/feed.xml", None, None, false));
+        assert!(some.by_feed("https://example.com/feed", Some("bob"), Some("pw"), false));
+        assert!(some.by_feed("https://www.youtube.com/channel/UC123", None, None, true));
+        let all = FeedSharing { all: true };
+        assert!(all.by_feed("https://example.com/feed.xml", None, None, false));
+        assert!(all.by_feed("local:///podcasts/local", None, None, false));
+        assert!(!FeedSharing::new(true, false, true).all() && !FeedSharing::new(true, true, false).all());
     }
 
     #[test]

@@ -536,6 +536,7 @@ fn create_sync_routes() -> OpenApiRouter<AppState> {
     use handlers::sync_settings as s;
     OpenApiRouter::new()
         .routes(routes!(s::get_server, s::put_server))
+        .routes(routes!(s::put_pinepods_feeds))
         .routes(routes!(s::list_app_passwords, s::create_app_password))
         .routes(routes!(s::revoke_app_password))
         .routes(routes!(s::dismiss_notice))

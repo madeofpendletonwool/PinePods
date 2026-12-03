@@ -1,11 +1,12 @@
 // Podcasts other devices can't fetch themselves (local folders, feeds behind credentials, YouTube
-// channels, whose videos are covered in `youtube`) are
-// shared with gpodder clients under Pinepods' own per-podcast RSS feed
+// channels, whose videos are covered in `youtube`), or every podcast when the user asks for it
+// (`FeedSharing`), are shared with gpodder clients under Pinepods' own per-podcast RSS feed
 // (`{SERVER_URL}/rss/{user}?api_key={podcast key}&podcast_id={podcast}`), whose items point at
 // Pinepods' stream links. The subscription log is kept in line with the podcasts that should be
 // shared (`reconcile`); episode events and published state use the feed's own addresses, and
-// actions naming a stream link are matched straight to its episode. External sync targets never
-// get any of it: the addresses carry a key and only work against this server.
+// actions naming a stream link are matched straight to its episode. External sync targets get a
+// podcast's own address instead (`for_targets`): the feed addresses carry a key and only work
+// against this server.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -98,7 +99,8 @@ pub fn event_urls(
     (!episode.is_empty()).then(|| (feed_url(&base, user_id, key, podcast_id), episode))
 }
 
-/// A podcast or YouTube channel shared under its Pinepods feed.
+/// A podcast or YouTube channel shared under its Pinepods feed. `original` is its own address
+/// when that could be shared as it is (see `FeedSharing`).
 #[derive(Debug, Clone)]
 pub struct PinepodsFeed {
     pub podcast_id: i32,
@@ -106,6 +108,7 @@ pub struct PinepodsFeed {
     pub key: String,
     pub base: String,
     pub youtube: bool,
+    pub original: Option<String>,
 }
 
 impl PinepodsFeed {
@@ -116,55 +119,103 @@ impl PinepodsFeed {
     }
 }
 
+/// A subscribed podcast as sharing sees it.
+struct Subscribed {
+    podcast_id: i32,
+    feed_url: String,
+    by_feed: bool,
+    shareable: bool,
+    youtube: bool,
+    key: Option<String>,
+}
+
 /// Server address and whether the user's RSS feeds are on; None when feeds can't be shared.
 async fn feed_base(db: &DatabasePool, user_id: i32) -> AppResult<Option<String>> {
     let Some(base) = crate::config::server_url() else { return Ok(None) };
     Ok(db.get_rss_feed_status(user_id).await?.then_some(base))
 }
 
-/// Every podcast of the user that should be shared under its Pinepods feed. A podcast's RSS key
-/// and alias are created on first use only; known as an alias, the address a client syncs back
-/// finds the podcast instead of a new feed.
-pub async fn desired(db: &DatabasePool, user_id: i32) -> AppResult<Vec<PinepodsFeed>> {
-    let Some(base) = feed_base(db, user_id).await? else { return Ok(Vec::new()) };
-    let podcasts = db.sync_unshared_podcasts(user_id).await?;
+/// Every podcast of the user that should be shared under its Pinepods feed, and the own address
+/// of each subscribed podcast that could be shared as it is. A podcast's RSS key and alias are
+/// created on first use only; known as an alias, the address a client syncs back finds the
+/// podcast instead of a new feed.
+async fn plan(db: &DatabasePool, user_id: i32) -> AppResult<(Vec<PinepodsFeed>, HashMap<i32, String>)> {
+    let podcasts = db.sync_subscribed_podcasts(user_id).await?;
+    let originals: HashMap<i32, String> =
+        podcasts.iter().filter(|p| p.shareable).map(|p| (p.podcast_id, p.feed_url.clone())).collect();
+    let Some(base) = feed_base(db, user_id).await? else { return Ok((Vec::new(), originals)) };
+    let podcasts: Vec<Subscribed> = podcasts.into_iter().filter(|p| p.by_feed).collect();
     if podcasts.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), originals));
     }
     let aliases = db.sync_pinepods_feed_aliases(user_id).await?;
     let mut out = Vec::new();
-    for (podcast_id, key, youtube) in podcasts {
-        let key = match key {
+    for p in podcasts {
+        let key = match p.key {
             Some(key) => key,
-            None => db.get_or_create_podcast_rss_key(user_id, podcast_id).await?,
+            None => db.get_or_create_podcast_rss_key(user_id, p.podcast_id).await?,
         };
-        let url = feed_url(&base, user_id, &key, podcast_id);
+        let url = feed_url(&base, user_id, &key, p.podcast_id);
         if !aliases.contains(&url) {
-            db.add_feed_alias(user_id, podcast_id, &url).await?;
+            db.add_feed_alias(user_id, p.podcast_id, &url).await?;
         }
-        out.push(PinepodsFeed { podcast_id, url, key, base: base.clone(), youtube });
+        let original = p.shareable.then_some(p.feed_url);
+        out.push(PinepodsFeed { podcast_id: p.podcast_id, url, key, base: base.clone(), youtube: p.youtube, original });
     }
-    Ok(out)
+    Ok((out, originals))
+}
+
+pub async fn desired(db: &DatabasePool, user_id: i32) -> AppResult<Vec<PinepodsFeed>> {
+    Ok(plan(db, user_id).await?.0)
 }
 
 /// Bring the subscription log in line with `desired`: an `add` for each feed whose last logged
-/// action isn't one, a `remove` for each logged Pinepods feed that is no longer shared. Safe to
-/// run concurrently: a doubled row folds away. Returns the desired feeds.
+/// action isn't one, a `remove` for each logged Pinepods feed that is no longer shared. A podcast
+/// that moves between its own address and its feed (`FeedSharing`) has the address clients knew
+/// it by removed before the new one is added, and an own address a client adds back while it is
+/// shared under its feed is removed again. Safe to run concurrently: a doubled row folds away.
+/// Returns the desired feeds.
 pub async fn reconcile(db: &DatabasePool, user_id: i32) -> AppResult<Vec<PinepodsFeed>> {
-    let feeds = desired(db, user_id).await?;
+    let (feeds, originals) = plan(db, user_id).await?;
     let mut last: HashMap<String, bool> = HashMap::new();
-    for (url, action) in db.sync_pinepods_feed_log(user_id).await? {
-        if is_own_feed_url(user_id, &url) {
-            last.insert(url, action.eq_ignore_ascii_case("add"));
-        }
+    for (url, action) in db.sync_subscription_log(user_id).await? {
+        last.insert(url, action.eq_ignore_ascii_case("add"));
     }
     let wanted: HashSet<&str> = feeds.iter().map(|f| f.url.as_str()).collect();
-    let mut changes: Vec<(String, &str)> =
-        feeds.iter().filter(|f| last.get(&f.url) != Some(&true)).map(|f| (f.url.clone(), "add")).collect();
-    let mut gone: Vec<&String> =
-        last.iter().filter(|(u, add)| **add && !wanted.contains(u.as_str())).map(|(u, _)| u).collect();
+    let mut changes: Vec<(String, &str)> = Vec::new();
+    for f in &feeds {
+        let new = last.get(&f.url) != Some(&true);
+        if let Some(original) = &f.original {
+            let key = super::feeds::feed_url_key(original);
+            let mut drop: Vec<&String> = last
+                .iter()
+                .filter(|(u, add)| **add && !is_feed_url(u) && super::feeds::feed_url_key(u) == key)
+                .map(|(u, _)| u)
+                .collect();
+            if new && last.get(original).is_none() {
+                drop.push(original);
+            }
+            drop.sort();
+            changes.extend(drop.into_iter().map(|u| (u.clone(), "remove")));
+        }
+        if new {
+            changes.push((f.url.clone(), "add"));
+        }
+    }
+    let mut gone: Vec<&String> = last
+        .iter()
+        .filter(|(u, add)| **add && is_own_feed_url(user_id, u) && !wanted.contains(u.as_str()))
+        .map(|(u, _)| u)
+        .collect();
     gone.sort();
-    changes.extend(gone.into_iter().map(|u| (u.clone(), "remove")));
+    for url in gone {
+        changes.push((url.clone(), "remove"));
+        let back = parse_feed_url(url)
+            .and_then(|(_, id)| originals.get(&id).filter(|_| !feeds.iter().any(|f| f.podcast_id == id)));
+        if let Some(original) = back.filter(|o| last.get(*o) != Some(&true)) {
+            changes.push((original.clone(), "add"));
+        }
+    }
     if !changes.is_empty() {
         info!("Sharing Pinepods feeds for user {}: {} subscription changes", user_id, changes.len());
         db.sync_log_own_subscriptions(user_id, &changes).await?;
@@ -230,11 +281,60 @@ pub async fn feed_addresses(
     Ok(named.into_iter().map(|id| id.and_then(|id| urls.get(&id).cloned())).collect())
 }
 
+/// What an external target gets of subscription log rows `(url, add)`: the add of a Pinepods feed
+/// as the podcast's own address when that can be shared, nothing else of a Pinepods feed, and no
+/// remove of a podcast the user still has (it moved to its Pinepods feed).
+pub async fn for_targets(db: &DatabasePool, user_id: i32, rows: Vec<(String, bool)>) -> AppResult<Vec<(String, bool)>> {
+    let originals: HashMap<i32, String> = db
+        .sync_subscribed_podcasts(user_id)
+        .await?
+        .into_iter()
+        .filter(|p| p.shareable)
+        .map(|p| (p.podcast_id, p.feed_url))
+        .collect();
+    let kept: HashSet<String> = originals.values().map(|u| super::feeds::feed_url_key(u)).collect();
+    Ok(rows
+        .into_iter()
+        .filter_map(|(url, add)| {
+            if is_feed_url(&url) {
+                let (_, id) = parse_feed_url(&url).filter(|(u, _)| add && *u == user_id)?;
+                return originals.get(&id).map(|o| (o.clone(), true));
+            }
+            (add || !kept.contains(&super::feeds::feed_url_key(&url))).then_some((url, add))
+        })
+        .collect())
+}
+
+/// Of a gpodder client's removes, `(the ones to apply as usual, podcasts to remove)`. While every
+/// podcast is shared under its Pinepods feed (`FeedSharing::all`), dropping the feed of a podcast
+/// that could be shared as it is unsubscribes it, and the podcast's other addresses, which clients
+/// were told to drop, are left alone.
+pub async fn client_removes(db: &DatabasePool, user_id: i32, urls: Vec<String>) -> AppResult<(Vec<String>, Vec<i32>)> {
+    if urls.is_empty() || !super::FeedSharing::of(db, user_id).await.all() {
+        return Ok((urls, Vec::new()));
+    }
+    let subscribed = db.sync_subscribed_podcasts(user_id).await?;
+    let keys = db.subscription_url_keys(user_id).await?;
+    let mut ids = Vec::new();
+    let mut rest = Vec::new();
+    for url in urls {
+        let id = parse_feed_url(&url).filter(|(u, _)| *u == user_id).map(|(_, id)| id);
+        match id {
+            Some(id) if subscribed.iter().any(|p| p.podcast_id == id && p.shareable) => ids.push(id),
+            Some(_) => rest.push(url),
+            None if keys.contains(&super::feeds::feed_url_key(&url)) => {}
+            None => rest.push(url),
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    Ok((rest, ids))
+}
+
 impl DatabasePool {
-    /// The user's subscribed podcasts that can't be shared as they are (YouTube channels among
-    /// them), with the RSS key covering only that podcast if one exists (see
-    /// `get_or_create_podcast_rss_key`), and whether it's a YouTube channel.
-    async fn sync_unshared_podcasts(&self, user_id: i32) -> AppResult<Vec<(i32, Option<String>, bool)>> {
+    /// The user's subscribed podcasts, with the RSS key covering only that podcast if one exists
+    /// (see `get_or_create_podcast_rss_key`).
+    async fn sync_subscribed_podcasts(&self, user_id: i32) -> AppResult<Vec<Subscribed>> {
         type Row = (i32, Option<String>, Option<String>, Option<String>, Option<bool>, Option<String>);
         let rows: Vec<Row> = dialect_match!(self, {
             pg(pool) => q::query_as(
@@ -266,13 +366,21 @@ impl DatabasePool {
             .fetch_all(pool)
             .await?,
         });
+        let sharing = super::FeedSharing::of(self, user_id).await;
         Ok(rows
             .into_iter()
-            .filter(|(_, url, user, pass, yt, _)| {
-                let url = url.as_deref().unwrap_or_default();
-                !super::shareable_feed(url, user.as_deref(), pass.as_deref(), yt.unwrap_or(false))
+            .map(|(podcast_id, url, user, pass, yt, key)| {
+                let (feed_url, youtube) = (url.unwrap_or_default(), yt.unwrap_or(false));
+                let (user, pass) = (user.as_deref(), pass.as_deref());
+                Subscribed {
+                    podcast_id,
+                    by_feed: sharing.by_feed(&feed_url, user, pass, youtube),
+                    shareable: super::shareable_feed(&feed_url, user, pass, youtube),
+                    feed_url,
+                    youtube,
+                    key: key.filter(|k| !k.is_empty()),
+                }
             })
-            .map(|r| (r.0, r.5.filter(|k| !k.is_empty()), r.4.unwrap_or(false)))
             .collect())
     }
 
@@ -298,24 +406,20 @@ impl DatabasePool {
         Ok(urls.into_iter().collect())
     }
 
-    /// The user's subscription log rows that may name a Pinepods feed, oldest first.
-    async fn sync_pinepods_feed_log(&self, user_id: i32) -> AppResult<Vec<(String, String)>> {
-        let pattern = format!("%/rss/{user_id}?%podcast_id=%");
+    /// The user's subscription log, oldest first.
+    async fn sync_subscription_log(&self, user_id: i32) -> AppResult<Vec<(String, String)>> {
         Ok(dialect_match!(self, {
             pg(pool) => q::query_as(
                 r#"SELECT podcasturl, action FROM "GpodderSyncSubscriptions"
-                   WHERE userid = $1 AND podcasturl LIKE $2 ORDER BY subscriptionid"#,
+                   WHERE userid = $1 ORDER BY subscriptionid"#,
             )
             .bind(user_id)
-            .bind(&pattern)
             .fetch_all(pool)
             .await?,
             mysql(pool) => sqlx::query_as(
-                "SELECT PodcastURL, Action FROM GpodderSyncSubscriptions
-                 WHERE UserID = ? AND PodcastURL LIKE ? ORDER BY SubscriptionID",
+                "SELECT PodcastURL, Action FROM GpodderSyncSubscriptions WHERE UserID = ? ORDER BY SubscriptionID",
             )
             .bind(user_id)
-            .bind(&pattern)
             .fetch_all(pool)
             .await?,
         }))
@@ -435,7 +539,7 @@ impl DatabasePool {
                        ) s, (SELECT FLOOR(EXTRACT(EPOCH FROM CLOCK_TIMESTAMP()))::BIGINT AS t) n
                        WHERE s.pos > 0 AND s.url IS NOT NULL
                          AND NOT EXISTS (SELECT 1 FROM "GpodderSyncEpisodeActions" a
-                                         WHERE a.userid = $1 AND a.episodeid = s.episodeid
+                                         WHERE a.userid = $1 AND a.episodeid = s.episodeid AND a.podcasturl = $4
                                            AND a.origin = 'pinepods' AND a.timestamp >= s.ts)"#,
                 )
                 .bind(user_id)
@@ -477,7 +581,7 @@ impl DatabasePool {
                      ) s
                      WHERE s.pos > 0 AND s.url IS NOT NULL
                        AND NOT EXISTS (SELECT 1 FROM GpodderSyncEpisodeActions a
-                                       WHERE a.UserID = ? AND a.EpisodeID = s.EpisodeID
+                                       WHERE a.UserID = ? AND a.EpisodeID = s.EpisodeID AND a.PodcastURL = ?
                                          AND a.Origin = 'pinepods' AND a.Timestamp >= s.ts)",
                 )
                 .bind(user_id)
@@ -489,6 +593,7 @@ impl DatabasePool {
                 .bind(user_id)
                 .bind(podcast_id)
                 .bind(user_id)
+                .bind(feed_url)
                 .execute(&mut *tx)
                 .await?
                 .rows_affected();

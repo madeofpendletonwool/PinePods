@@ -854,6 +854,8 @@
     "origin_external": "külső szerver",
     "password": "Jelszó",
     "password_hint": "Jelentkezz be alkalmazásjelszóval. A Pinepods-jelszavad nem működik az alkalmazásokban.",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "Hagyd üresen a mentett jelszó megtartásához",
     "recent_actions": "Legutóbbi epizódműveletek",
     "reenter_notice": "A külső szinkronizálási szervert újra be kell állítani: a beállításait ebben a frissítésben nem lehetett átvinni.",

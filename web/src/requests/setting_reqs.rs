@@ -3384,6 +3384,8 @@ pub struct SyncServerInfo {
     pub server_url: String,
     pub server_url_configured: bool,
     pub notice: Option<String>,
+    #[serde(default)]
+    pub pinepods_feeds: bool,
 }
 
 #[derive(Deserialize, Debug, Clone, PartialEq)]
@@ -3540,6 +3542,15 @@ pub async fn call_get_sync_server(server_name: &str, api_key: &str) -> Result<Sy
 
 pub async fn call_set_sync_server(server_name: &str, api_key: &str, enabled: bool) -> Result<SyncServerInfo, Error> {
     sync_send(sync_request("PUT", server_name, api_key, "/server").json(&serde_json::json!({ "enabled": enabled }))).await
+}
+
+pub async fn call_set_sync_pinepods_feeds(
+    server_name: &str,
+    api_key: &str,
+    enabled: bool,
+) -> Result<SyncServerInfo, Error> {
+    let body = serde_json::json!({ "enabled": enabled });
+    sync_send(sync_request("PUT", server_name, api_key, "/server/pinepods-feeds").json(&body)).await
 }
 
 pub async fn call_dismiss_sync_notice(server_name: &str, api_key: &str) -> Result<serde_json::Value, Error> {

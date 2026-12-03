@@ -854,6 +854,8 @@
     "origin_external": "ulkoinen palvelin",
     "password": "Salasana",
     "password_hint": "Kirjaudu sovellussalasanalla. Pinepods-salasanasi ei toimi sovelluksissa.",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "Jätä tyhjäksi säilyttääksesi tallennetun salasanan",
     "recent_actions": "Viimeisimmät jaksotoiminnot",
     "reenter_notice": "Ulkoinen synkronointipalvelimesi on määritettävä uudelleen: sen asetuksia ei voitu siirtää tässä päivityksessä.",

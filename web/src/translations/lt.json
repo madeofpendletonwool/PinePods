@@ -854,6 +854,8 @@
     "origin_external": "išorinis serveris",
     "password": "Slaptažodis",
     "password_hint": "Prisijunkite su programėlės slaptažodžiu. Jūsų Pinepods slaptažodis programėlėse neveikia.",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "Palikite tuščią, kad išliktų išsaugotas slaptažodis",
     "recent_actions": "Naujausi epizodų veiksmai",
     "reenter_notice": "Išorinį sinchronizavimo serverį reikia nustatyti iš naujo: šio atnaujinimo metu jo nustatymų perkelti nepavyko.",

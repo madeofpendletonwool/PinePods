@@ -854,6 +854,8 @@
     "origin_external": "שרת חיצוני",
     "password": "סיסמה",
     "password_hint": "התחברו עם סיסמת אפליקציה. סיסמת Pinepods שלכם לא עובדת באפליקציות.",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "השאירו ריק כדי לשמור על הסיסמה השמורה",
     "recent_actions": "פעולות אחרונות על פרקים",
     "reenter_notice": "יש להגדיר מחדש את שרת הסנכרון החיצוני: לא ניתן היה להעביר את ההגדרות שלו בעדכון הזה.",

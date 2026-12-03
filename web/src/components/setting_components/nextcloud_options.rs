@@ -8,7 +8,8 @@ use crate::requests::setting_reqs::{
     call_dismiss_sync_notice, call_get_sync_server, call_get_sync_stats, call_get_sync_target,
     call_list_app_passwords, call_list_sync_devices, call_remove_sync_device,
     call_rename_sync_device, call_revoke_app_password, call_run_sync, call_save_sync_target,
-    call_set_sync_server, call_test_sync_target, initiate_nextcloud_login, AppPasswordEntry,
+    call_set_sync_pinepods_feeds, call_set_sync_server, call_test_sync_target, initiate_nextcloud_login,
+    AppPasswordEntry,
     CreatedAppPassword, NextcloudAuthRequest, SyncDeviceEntry, SyncServerInfo, SyncStats,
     SyncTargetCredentials, SyncTargetInfo, SyncTestResponse,
 };
@@ -216,6 +217,23 @@ fn server_section(props: &ServerProps) -> Html {
         })
     };
 
+    let on_feeds_toggle = {
+        let (auth, toggling, on_change) = (auth.clone(), toggling.clone(), props.on_change.clone());
+        let on = server.pinepods_feeds;
+        Callback::from(move |_: MouseEvent| {
+            let Some((server_name, api_key)) = auth.clone() else { return };
+            let (toggling, on_change) = (toggling.clone(), on_change.clone());
+            toggling.set(true);
+            spawn_local(async move {
+                if let Err(e) = call_set_sync_pinepods_feeds(&server_name, &api_key, !on).await {
+                    notify_error(e.to_string());
+                }
+                toggling.set(false);
+                on_change.emit(());
+            });
+        })
+    };
+
     // Without a configured public URL, the address this browser reached Pinepods at is the best guess.
     let url = if server.server_url_configured {
         server.server_url.clone()
@@ -268,6 +286,23 @@ fn server_section(props: &ServerProps) -> Html {
                         <div class="settings-row-desc">{ i18n.t("sync_settings.password_hint") }</div>
                     </div>
                     <div class="settings-row-control"><code class="sync-code">{ server.username.clone() }</code></div>
+                </div>
+                <div class="settings-row">
+                    <div>
+                        <div class="settings-row-label">{ i18n.t("sync_settings.pinepods_feeds_toggle") }</div>
+                        <div class="settings-row-desc">{ i18n.t("sync_settings.pinepods_feeds_desc") }</div>
+                    </div>
+                    <div class="settings-row-control">
+                        <label class="toggle">
+                            <input
+                                type="checkbox"
+                                checked={server.pinepods_feeds}
+                                disabled={*toggling}
+                                onclick={on_feeds_toggle}
+                            />
+                            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                        </label>
+                    </div>
                 </div>
                 <AppPasswords />
                 <ServerDevices />

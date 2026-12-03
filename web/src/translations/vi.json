@@ -854,6 +854,8 @@
     "origin_external": "máy chủ bên ngoài",
     "password": "Mật khẩu",
     "password_hint": "Đăng nhập bằng mật khẩu ứng dụng. Mật khẩu Pinepods của bạn không dùng được trong ứng dụng.",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "Để trống để giữ mật khẩu đã lưu",
     "recent_actions": "Thao tác tập gần đây",
     "reenter_notice": "Cần thiết lập lại máy chủ đồng bộ bên ngoài: không thể chuyển cài đặt của nó trong bản cập nhật này.",

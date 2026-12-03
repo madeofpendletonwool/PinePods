@@ -854,6 +854,8 @@
     "origin_external": "externe server",
     "password": "Wachtwoord",
     "password_hint": "Log in met een app-wachtwoord. Je Pinepods-wachtwoord werkt niet in apps.",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "Laat leeg om het opgeslagen wachtwoord te behouden",
     "recent_actions": "Recente afleveringsacties",
     "reenter_notice": "Je externe synchronisatieserver moet opnieuw worden ingesteld: de instellingen konden bij deze update niet worden overgenomen.",

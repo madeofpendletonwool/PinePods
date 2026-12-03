@@ -8,6 +8,7 @@ mod accounts;
 mod ad_downloads;
 mod admin_only;
 mod ai;
+mod all_pinepods_feeds;
 mod auth_coverage;
 mod auto_queue_default;
 mod backups;

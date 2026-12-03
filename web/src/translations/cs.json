@@ -854,6 +854,8 @@
     "origin_external": "externí server",
     "password": "Heslo",
     "password_hint": "Přihlaste se heslem aplikace. Vaše heslo k Pinepods v aplikacích nefunguje.",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "Ponechte prázdné pro zachování uloženého hesla",
     "recent_actions": "Nedávné akce epizod",
     "reenter_notice": "Externí synchronizační server je třeba nastavit znovu: jeho nastavení nebylo možné při této aktualizaci převést.",

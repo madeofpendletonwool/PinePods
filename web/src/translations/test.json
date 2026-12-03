@@ -854,6 +854,8 @@
     "origin_external": "ZZTEST-ORIGIN-EXTERNAL-ZZTEST",
     "password": "ZZTEST-PASSWORD-ZZTEST",
     "password_hint": "ZZTEST-PASSWORD-HINT-ZZTEST",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "ZZTEST-PASSWORD-KEEP-ZZTEST",
     "recent_actions": "ZZTEST-RECENT-ACTIONS-ZZTEST",
     "reenter_notice": "ZZTEST-REENTER-NOTICE-ZZTEST",

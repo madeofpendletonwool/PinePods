@@ -854,6 +854,8 @@
     "origin_external": "servidor extern",
     "password": "Contrasenya",
     "password_hint": "Inicia la sessió amb una contrasenya d'aplicació. La contrasenya de Pinepods no funciona a les aplicacions.",
+    "pinepods_feeds_toggle": "",
+    "pinepods_feeds_desc": "",
     "password_keep": "Deixa-ho buit per mantenir la contrasenya desada",
     "recent_actions": "Accions d'episodis recents",
     "reenter_notice": "Cal tornar a configurar el servidor de sincronització extern: la seva configuració no s'ha pogut conservar en aquesta actualització.",
