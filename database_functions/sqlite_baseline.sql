@@ -987,7 +987,7 @@ CREATE INDEX idx_youtubevideos_podcastid_publishedat ON "YouTubeVideos" (podcast
 CREATE INDEX idx_youtubevideos_publishedat ON "YouTubeVideos" (publishedat);
 
 INSERT INTO "Users" (userid, fullname, username, email, hashed_pw, isadmin, timezone, timeformat, dateformat, firstlogin, gpodderurl, pod_sync_type, gpodderloginname, gpoddertoken, enablerssfeeds, auth_type, playbackspeed, autodownloaddeletedays, defaultvolume, gpodderserverenabled, language, usepodcastcovers, autodeleteoncomplete, usegravatar) VALUES (1, 'Background Tasks', 'background_tasks', 'inactive', :bg_password_hash, 0, 'UTC', 24, 'ISO', 0, '', 'None', '', '', 0, 'standard', 1.0, 0, 100, 0, 'en', 0, 0, 0);
-INSERT INTO "AISettings" (aisettingsid, transcriptionmodel, llmbackend, whisperdevice, whispercomputetype, enabled) VALUES (1, 'base', 'local', 'cpu', 'int8', 1);
+INSERT INTO "AISettings" (aisettingsid, transcriptionmodel, llmbackend, whisperdevice, whispercomputetype, enabled, autotranscribeall, autoaddetectall) VALUES (1, 'base', 'local', 'cpu', 'int8', 1, 0, 0);
 INSERT INTO "APIKeys" (apikeyid, userid, apikey) VALUES (1, 1, :bg_api_key);
 INSERT INTO "AppSettings" (appsettingsid, selfserviceuser, downloadenabled, newsfeedsubscribed, downloadfoldercover, downloadepisodecover, downloadmetadatasidecar, downloadmetadataformat, downloadmetadatasubfolder, podpingenabled, encryptionkey, ytdlpautoupdate, ytdlpchannel) VALUES (1, 0, 1, 0, 0, 0, 0, 'both', 1, 0, :encryption_key, 1, 'stable');
 INSERT INTO "Collections" (collectionid, userid, name, isdefault, icon) VALUES (1, 1, 'Saved', 1, 'ph-bookmark-simple');
