@@ -671,8 +671,10 @@ async fn fetch_video_details(ids: &[String]) -> Result<HashMap<String, VideoDeta
     let fetched: Vec<VideoDetails> = json_lines(&output.stdout).iter().filter_map(VideoDetails::from_json).collect();
     let stderr = String::from_utf8_lossy(&output.stderr);
     // A failing video makes yt-dlp exit non-zero; only a run with no per-video errors to show for
-    // it is a broken yt-dlp.
-    if !output.status.success() && fetched.is_empty() && !stderr.contains("ERROR: [youtube]") {
+    // it is a broken yt-dlp. Every video failing is YouTube blocking yt-dlp, not a channel of
+    // unreadable videos: as an error the refresh is retried instead of caching a feed that added nothing.
+    let nothing = fetched.is_empty() && details.is_empty();
+    if nothing || (!output.status.success() && fetched.is_empty() && !stderr.contains("ERROR: [youtube]")) {
         return Err(AppError::external_error(&format!("yt-dlp video fetch failed: {}", stderr.trim())));
     }
     if fetched.len() < ids.len() {
