@@ -10538,6 +10538,13 @@ body.search-takeover-open .drawer-icon { display: none; }
     color: var(--alert-color);
 }
 .pp-error i { font-size: 16px; margin-top: 1px; }
+.pp-local-list {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 12px 0 0;
+}
 .pp-note {
     display: flex;
     align-items: center;

@@ -252,7 +252,8 @@ pub async fn followed_people(
 }
 
 /// Add people to one of your podcasts (or one episode). Sent to PodPeopleDB, where they go live
-/// right away for everyone, and shown here immediately.
+/// right away for everyone, and shown here immediately; kept on this server instead when
+/// PodPeopleDB is turned off or the podcast is a private feed the Podcast Index doesn't know.
 #[utoipa::path(
     post,
     path = "/people/contribute",
@@ -274,4 +275,68 @@ pub async fn contribute_people(
 ) -> Result<Json<Vec<CreditedPerson>>, AppError> {
     let user_id = caller(&state, &headers).await?;
     Ok(Json(podpeople::contribute(&state.db_pool, &Endpoints::from_config(&state.config), user_id, &req).await?))
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct ContributionTarget {
+    /// True: people added go to PodPeopleDB. False: they stay on this server.
+    pub shared: bool,
+}
+
+/// Where people added to one of your podcasts go: PodPeopleDB, or this server only (PodPeopleDB
+/// turned off, or a private feed the Podcast Index doesn't know).
+#[utoipa::path(
+    get,
+    path = "/people/podcast/{podcast_id}/contribution_target",
+    tag = "people",
+    summary = "Where added people go",
+    params(("podcast_id" = i32, Path, description = "Your podcast id")),
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = ContributionTarget),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 404, description = "Not one of your podcasts"),
+    ),
+)]
+pub async fn contribution_target(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(podcast_id): Path<i32>,
+) -> Result<Json<ContributionTarget>, AppError> {
+    let user_id = caller(&state, &headers).await?;
+    store::owned_podcast(&state.db_pool, podcast_id, user_id).await?;
+    let shared = podpeople::shares_contributions(&state.db_pool, &Endpoints::from_config(&state.config), podcast_id).await?;
+    Ok(Json(ContributionTarget { shared }))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct RemoveLocalRequest {
+    pub podcast_id: i32,
+    /// Remove the person from this episode instead of the whole show.
+    pub episode_id: Option<i32>,
+    pub person_id: i32,
+}
+
+/// Remove a person you added that's kept on this server. Credits from the feed or PodPeopleDB
+/// are left alone.
+#[utoipa::path(
+    post,
+    path = "/people/remove_local",
+    tag = "people",
+    summary = "Remove a person added on this server",
+    request_body = RemoveLocalRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Everyone on the podcast or episode afterwards", body = Vec<CreditedPerson>),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 404, description = "Not one of your podcasts"),
+    ),
+)]
+pub async fn remove_local_person(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<RemoveLocalRequest>,
+) -> Result<Json<Vec<CreditedPerson>>, AppError> {
+    let user_id = caller(&state, &headers).await?;
+    Ok(Json(podpeople::remove_local(&state.db_pool, user_id, req.podcast_id, req.episode_id, req.person_id).await?))
 }

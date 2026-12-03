@@ -176,6 +176,10 @@ services:
       # Basic server info
       SEARCH_API_URL: 'https://search.pinepods.online/api/search'
       PEOPLE_API_URL: 'https://people.pinepods.online'
+      # Set to false to never contact the search service (add podcasts by feed URL)
+      # or PodPeopleDB (people added by hand stay on this server).
+      # SEARCH_ENABLED: 'false'
+      # PEOPLE_ENABLED: 'false'
       HOSTNAME: 'http://localhost:8040'
       # Database
       DB_TYPE: postgresql

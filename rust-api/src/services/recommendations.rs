@@ -71,6 +71,9 @@ struct Candidate {
 // Fetch category-filtered trending feeds from the search service. Degrades to an empty
 // list on any failure so recommendations never hard-fail on an upstream hiccup.
 async fn fetch_trending(cat: &str) -> Vec<serde_json::Value> {
+    if !crate::config::search_enabled() {
+        return Vec::new();
+    }
     let url = crate::handlers::podcasts::search_service_url("/api/trending");
     let params = [("cat", cat.to_string()), ("max", CANDIDATES_PER_CATEGORY.to_string())];
     match reqwest::Client::new().get(&url).query(&params).send().await {

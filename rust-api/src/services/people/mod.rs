@@ -15,6 +15,10 @@ use serde::{Deserialize, Serialize};
 pub struct Endpoints {
     pub people: String,
     pub search: String,
+    /// False with `PEOPLE_ENABLED=false`: PodPeopleDB is never called.
+    pub people_enabled: bool,
+    /// False with `SEARCH_ENABLED=false`: the search service is never called.
+    pub search_enabled: bool,
 }
 
 impl Endpoints {
@@ -22,6 +26,8 @@ impl Endpoints {
         Endpoints {
             people: config.api.people_api_url.trim_end_matches('/').to_string(),
             search: config.api.search_api_url.clone(),
+            people_enabled: config.api.people_enabled,
+            search_enabled: config.api.search_enabled,
         }
     }
 }
@@ -29,6 +35,8 @@ impl Endpoints {
 /// Credit sources, stored in `PodcastPeople.Source` / `EpisodePeople.Source`.
 pub const SOURCE_FEED: &str = "feed";
 pub const SOURCE_PODPEOPLE: &str = "podpeople";
+/// Added by a user and kept on this server (private feeds, or with PodPeopleDB turned off).
+pub const SOURCE_LOCAL: &str = "local";
 
 /// A person as shown on a podcast or episode page.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -49,7 +57,7 @@ pub struct CreditedPerson {
     pub scope: String,
     /// Episodes of this podcast the person is credited on.
     pub episode_count: i64,
-    /// "feed" and/or "podpeople".
+    /// "feed", "podpeople" and/or "local".
     pub sources: Vec<String>,
     /// False when every credit is an unreviewed community submission.
     pub verified: bool,
@@ -185,7 +193,7 @@ pub async fn startup(db: crate::database::DatabasePool, api: Endpoints) {
         Err(e) => tracing::warn!("Looking up podcasts without stored tags failed: {}", e),
     }
 
-    if podpeople::sync_enabled() {
+    if podpeople::sync_enabled(&api) {
         if let Err(e) = podpeople::sync(&db, &api, None).await {
             tracing::warn!("Startup PodPeopleDB sync failed: {}", e);
         }

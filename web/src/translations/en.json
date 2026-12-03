@@ -142,7 +142,10 @@
     "pause": "Pause",
     "minutes_ago": "{count}m ago",
     "hours_ago": "{count}h ago",
-    "days_ago": "{count}d ago"
+    "days_ago": "{count}d ago",
+    "search_off_title": "Discover is turned off",
+    "search_off_message": "This server doesn't use the search service, so there are no charts or search. You can still add podcasts by their feed URL.",
+    "add_by_feed_url": "Add by feed URL"
   },
   "audio": {
     "chapters": "Chapters",
@@ -1086,7 +1089,8 @@
     "last_error": "Last error:",
     "never": "never",
     "search_unavailable": "Search isn't available: Pinepods can't reach the search service. An admin can check it under Settings → Admin → Podcast update services.",
-    "search_failed": "Search failed"
+    "search_failed": "Search failed",
+    "search_off": "Turned off (SEARCH_ENABLED=false). This server never calls the search service."
   },
   "notification_center": {
     "active_tasks": "Active Tasks",
@@ -1284,7 +1288,9 @@
     "person_not_found_message": "This person isn't known to this server or PodPeopleDB.",
     "latest_episodes": "Latest episodes",
     "followed_empty_title": "You're not following anyone yet",
-    "followed_empty_message": "Follow hosts and guests from a podcast or episode page, and their new episodes on any show will show up here."
+    "followed_empty_message": "Follow hosts and guests from a podcast or episode page, and their new episodes on any show will show up here.",
+    "local_note": "Kept on this server only: this feed is private or PodPeopleDB is turned off, so nothing is sent anywhere.",
+    "added_here": "Added on this server"
   },
   "people_subs": {
     "avatar_alt": "Avatar for",
@@ -1491,7 +1497,8 @@
     "searching": "Searching...",
     "loading_podcasts": "Loading Podcasts...",
     "no_matches_found": "No Matches Found",
-    "try_manual_search": "Try a manual search below."
+    "try_manual_search": "Try a manual search below.",
+    "search_off": "Search is turned off on this server, so only matching by Podcast Index id works."
   },
   "podcast_layout": {
     "add": "Add podcast",

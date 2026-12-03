@@ -319,6 +319,7 @@ pub fn login() -> Html {
                                                                             state.auth_details = Some(wasm_auth_details.clone());
                                                                             state.server_details = server_details.server_details;
                                                                         });
+                                                                            login_requests::refresh_server_details(server_name.clone(), api_key.clone());
                                                                             Dispatch::<UserPreferencesState>::global().reduce_mut(move |state| {
                                                                                 state.gravatar_url = Some(gravatar_url);
                                                                             });

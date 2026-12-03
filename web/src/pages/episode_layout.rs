@@ -5736,6 +5736,7 @@ pub fn episode_layout() -> Html {
                         podcast_id={*podcast_id}
                         on_close={close_add_people}
                         on_added={on_people_added}
+                        current={people_rc.clone()}
                     />
                 }
             } else { html! {} } }

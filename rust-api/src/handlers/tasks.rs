@@ -212,7 +212,7 @@ pub async fn people_sync_internal(
     api: &crate::services::people::Endpoints,
 ) -> AppResult<serde_json::Value> {
     use crate::services::people::{external, podpeople};
-    let podcasts_updated = if podpeople::sync_enabled() { podpeople::sync(db_pool, api, None).await? } else { 0 };
+    let podcasts_updated = if podpeople::sync_enabled(api) { podpeople::sync(db_pool, api, None).await? } else { 0 };
     let people_refreshed = external::refresh_followed(db_pool, api).await?;
     tracing::info!(
         "People sync: {} podcasts got new PodPeopleDB credits, {} followed people refreshed",

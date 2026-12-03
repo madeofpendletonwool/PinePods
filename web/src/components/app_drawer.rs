@@ -34,6 +34,7 @@ pub fn back_button() -> Html {
 #[function_component(App_drawer)]
 pub fn app_drawer() -> Html {
     let (i18n, _) = use_translation();
+    let features = crate::components::context::use_server_features();
     let (stats_state, stats_dispatch) = use_store::<UserStatsStore>();
     // let selection = use_state(|| "".to_string());
     // let (state, _dispatch) = use_store::<AppState>();
@@ -301,8 +302,10 @@ pub fn app_drawer() -> Html {
                     { nav_item(Route::Podcasts, "ph-microphone-stage", &i18n_podcasts) }
                     { nav_item(Route::SubscribedPeople, "ph-user", &i18n_subscribed_people) }
                     { nav_item(Route::Search, "ph-magnifying-glass", &i18n_search) }
-                    <div class="sb-section">{&i18n_explore}</div>
-                    { nav_item(Route::Discover, "ph-compass", &i18n_discover) }
+                    if features.search {
+                        <div class="sb-section">{&i18n_explore}</div>
+                        { nav_item(Route::Discover, "ph-compass", &i18n_discover) }
+                    }
                 </nav>
 
                 // Settings + sign out at bottom

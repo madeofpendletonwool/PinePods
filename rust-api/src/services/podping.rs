@@ -22,16 +22,17 @@ const COOLDOWN: Duration = Duration::from_secs(5 * 60);
 const MAX_PAGES: usize = 10;
 
 /// The relay's address: `PINEPODS_PODPING_URL`, else the search service from `SEARCH_API_URL`.
-pub fn relay_url() -> String {
+/// None with search turned off and no relay of its own.
+pub fn relay_url() -> Option<String> {
     if let Some(url) = std::env::var("PINEPODS_PODPING_URL").ok().map(|u| u.trim().trim_end_matches('/').to_string()).filter(|u| !u.is_empty()) {
-        return url;
+        return Some(url);
     }
-    search_service_base()
+    crate::config::search_enabled().then(search_service_base)
 }
 
 /// The search service's base URL, from `SEARCH_API_URL` (".../api/search").
 pub fn search_service_base() -> String {
-    let search = std::env::var("SEARCH_API_URL").unwrap_or_else(|_| "https://search.pinepods.online/api/search".to_string());
+    let search = crate::config::search_api_url();
     let search = search.trim().trim_end_matches('/');
     search.strip_suffix("/api/search").unwrap_or(search).to_string()
 }
@@ -129,7 +130,10 @@ pub fn init(state: AppState) {
 
 /// One poll: join the relay if needed, read what was announced since, refresh the matches.
 pub async fn poll(state: &AppState) -> AppResult<usize> {
-    poll_relay(state, &relay_url()).await
+    match relay_url() {
+        Some(url) => poll_relay(state, &url).await,
+        None => Ok(0),
+    }
 }
 
 /// `poll` against the relay at `base`. Returns how many feeds were refreshed.
