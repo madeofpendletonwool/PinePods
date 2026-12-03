@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
+use crate::components::modal::{Modal, ModalSize};
 use yewdux::prelude::*;
 
 #[derive(Default, Clone, PartialEq, Store)]
@@ -198,7 +199,6 @@ pub fn label_picker_modal() -> Html {
             dispatch.reduce_mut(|s| s.picker = None);
         })
     };
-    let stop = Callback::from(|e: MouseEvent| e.stop_propagation());
 
     // A label counts as on when every episode in the picker has it.
     let is_on = |label_id: i32| {
@@ -242,64 +242,60 @@ pub fn label_picker_modal() -> Html {
         })
     };
 
+    let title = if episodes.len() > 1 {
+        i18n.t("labels.label_episodes_count").replace("{count}", &episodes.len().to_string())
+    } else {
+        i18n.t("labels.labels").to_string()
+    };
     html! {
-        <div class="fixed inset-0 z-50 overflow-y-auto bg-black bg-opacity-25" onclick={close.clone()}>
-            <div class="flex min-h-full items-center justify-center p-4">
-                <div class="modal-container relative w-full max-w-md rounded-lg shadow" onclick={stop}>
-                    <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t">
-                        <h3 class="text-xl font-semibold">{
-                            if episodes.len() > 1 {
-                                i18n.t("labels.label_episodes_count").replace("{count}", &episodes.len().to_string())
-                            } else {
-                                i18n.t("labels.labels").to_string()
-                            }
-                        }</h3>
-                        <button onclick={close.clone()} class="text-gray-400 bg-transparent rounded-lg text-sm w-8 h-8 inline-flex justify-center items-center">
-                            <i class="ph ph-x text-xl"></i>
-                        </button>
-                    </div>
-                    <div class="p-4 md:p-5">
-                        if state.labels.is_empty() {
-                            <p class="item_container-text text-sm mb-3">{ i18n.t("labels.none_yet") }</p>
-                        }
-                        <ul class="max-h-64 overflow-y-auto mb-3">
-                            { for state.labels.iter().map(|l| {
-                                let on = is_on(l.label_id);
-                                let id = l.label_id;
-                                let episodes = episodes.clone();
-                                let onclick = Callback::from(move |e: MouseEvent| {
-                                    e.stop_propagation();
-                                    set_label_on(id, episodes.clone(), !on);
-                                });
-                                html! {
-                                    <li class="dropdown-option flex items-center gap-2" {onclick}>
-                                        <i class={classes!("ph", if on { "ph-check-square" } else { "ph-square" }, "text-xl")}></i>
-                                        <span class={classes!("ep-label", color_class(&l.color))}>{ l.name.clone() }</span>
-                                    </li>
-                                }
-                            }) }
-                        </ul>
-                        <form class="label-new" onsubmit={create}>
-                            <input
-                                type="text"
-                                class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
-                                maxlength="64"
-                                placeholder={i18n.t("labels.new_label")}
-                                value={(*new_name).clone()}
-                                oninput={let new_name = new_name.clone(); Callback::from(move |e: InputEvent| {
-                                    let input: web_sys::HtmlInputElement = e.target_unchecked_into();
-                                    new_name.set(input.value());
-                                })}
-                            />
-                            <ColorPicker value={(*new_color).clone()} onchange={let c = new_color.clone(); Callback::from(move |v: String| c.set(v))} />
-                            <button type="submit" class="btn btn-secondary" disabled={*busy || new_name.trim().is_empty()}>
-                                { i18n.t("labels.add") }
+        <Modal
+            title={title}
+            icon={Some(AttrValue::Static("ph-tag"))}
+            size={ModalSize::Sm}
+            on_close={close.reform(|_: ()| MouseEvent::new("click").unwrap())}
+        >
+            if state.labels.is_empty() {
+                <div class="pm-list-empty">{ i18n.t("labels.none_yet") }</div>
+            } else {
+                <div class="pm-list">
+                    { for state.labels.iter().map(|l| {
+                        let on = is_on(l.label_id);
+                        let id = l.label_id;
+                        let episodes = episodes.clone();
+                        let onclick = Callback::from(move |e: MouseEvent| {
+                            e.stop_propagation();
+                            set_label_on(id, episodes.clone(), !on);
+                        });
+                        html! {
+                            <button type="button" class={classes!("pm-list-item", on.then_some("is-selected"))} {onclick}>
+                                <i class={classes!("ph", if on { "ph-check-square" } else { "ph-square" })}></i>
+                                <span class={classes!("ep-label", color_class(&l.color))}>{ l.name.clone() }</span>
                             </button>
-                        </form>
-                    </div>
+                        }
+                    }) }
                 </div>
-            </div>
-        </div>
+            }
+            <form class="pm-card pm-stack" onsubmit={create}>
+                <div class="pm-inline pm-inline--fill">
+                    <input
+                        type="text"
+                        class="input"
+                        maxlength="64"
+                        placeholder={i18n.t("labels.new_label")}
+                        value={(*new_name).clone()}
+                        oninput={let new_name = new_name.clone(); Callback::from(move |e: InputEvent| {
+                            let input: web_sys::HtmlInputElement = e.target_unchecked_into();
+                            new_name.set(input.value());
+                        })}
+                    />
+                    <button type="submit" class="pm-btn pm-btn--sm pm-btn--primary" disabled={*busy || new_name.trim().is_empty()}>
+                        <i class="ph ph-plus"></i>
+                        { i18n.t("labels.add") }
+                    </button>
+                </div>
+                <ColorPicker value={(*new_color).clone()} onchange={let c = new_color.clone(); Callback::from(move |v: String| c.set(v))} />
+            </form>
+        </Modal>
     }
 }
 

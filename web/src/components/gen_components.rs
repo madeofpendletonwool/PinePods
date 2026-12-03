@@ -752,101 +752,81 @@ pub fn first_admin_modal(props: &FirstAdminModalProps) -> Html {
     };
 
     html! {
-        <div class="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center">
-            <div class="bg-container-background rounded-lg p-8 max-w-md w-full mx-4 shadow-xl">
-                <h2 class="text-2xl font-bold mb-6 text-text-color">{ &i18n_welcome_to_pinepods }</h2>
-                <p class="mb-6 text-text-color">{ &i18n_setup_admin_hint }</p>
-
-                <form onsubmit={onsubmit} class="space-y-4">
-                    <div>
-                        <label for="fullname" class="block text-sm font-medium text-text-color mb-1">
-                            { &i18n_full_name }
-                        </label>
-                        <input
-                            type="text"
-                            id="fullname"
-                            value={(*fullname).clone()}
-                            onchange={let fullname = fullname.clone(); move |e: Event| {
-                                if let Some(input) = e.target_dyn_into::<HtmlInputElement>() {
-                                    fullname.set(input.value());
-                                }
-                            }}
-                            class="search-bar-input w-full px-3 py-2 border rounded-md focus:outline-none focus:ring focus:border-accent-color"
-                            placeholder="John Doe"
-                        />
-                    </div>
-
-                    <div>
-                        <label for="username" class="block text-sm font-medium text-text-color mb-1">
-                            { &i18n_username }
-                        </label>
-                        <input
-                            type="text"
-                            id="username"
-                            value={(*username).clone()}
-                            onchange={let username = username.clone(); move |e: Event| {
-                                if let Some(input) = e.target_dyn_into::<HtmlInputElement>() {
-                                    username.set(input.value());
-                                }
-                            }}
-                            class="search-bar-input w-full px-3 py-2 border rounded-md focus:outline-none focus:ring focus:border-accent-color"
-                            placeholder="johndoe"
-                        />
-                    </div>
-
-                    <div>
-                        <label for="email" class="block text-sm font-medium text-text-color mb-1">
-                            { &i18n_email }
-                        </label>
-                        <input
-                            type="email"
-                            id="email"
-                            value={(*email).clone()}
-                            onchange={let email = email.clone(); move |e: Event| {
-                                if let Some(input) = e.target_dyn_into::<HtmlInputElement>() {
-                                    email.set(input.value());
-                                }
-                            }}
-                            class="search-bar-input w-full px-3 py-2 border rounded-md focus:outline-none focus:ring focus:border-accent-color"
-                            placeholder="john@example.com"
-                        />
-                    </div>
-
-                    <div>
-                        <label for="password" class="block text-sm font-medium text-text-color mb-1">
-                            { &i18n_password }
-                        </label>
-                        <input
-                            type="password"
-                            id="password"
-                            value={(*password).clone()}
-                            onchange={let password = password.clone(); move |e: Event| {
-                                if let Some(input) = e.target_dyn_into::<HtmlInputElement>() {
-                                    password.set(input.value());
-                                }
-                            }}
-                            class="search-bar-input w-full px-3 py-2 border rounded-md focus:outline-none focus:ring focus:border-accent-color"
-                            placeholder="••••••••"
-                        />
-                    </div>
-
-                    if let Some(message) = &*validation_message {
-                        <div class="text-error-color text-sm mt-2">
-                            {message}
-                        </div>
-                    }
-
-                    <div class="flex justify-end space-x-3 mt-6">
-                        <button
-                            type="submit"
-                            class="px-4 py-2 bg-button-color text-button-text-color rounded-md hover:bg-hover-color focus:outline-none focus:ring transition-colors"
-                        >
-                            { &i18n_create_admin_account }
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
+        <crate::components::modal::Modal
+            title={i18n_welcome_to_pinepods.clone()}
+            subtitle={Some(AttrValue::from(i18n_setup_admin_hint.clone()))}
+            icon={Some(AttrValue::Static("ph-crown-simple"))}
+            on_close={Callback::noop()}
+            dismissible=false
+            footer={html! {
+                <button type="submit" form="first-admin-form" class="pm-btn pm-btn--primary">
+                    <i class="ph ph-user-plus"></i>
+                    { &i18n_create_admin_account }
+                </button>
+            }}
+        >
+            <form id="first-admin-form" {onsubmit} class="pm-body-form">
+                <div class="pm-field">
+                    <label for="admin-fullname" class="pm-label">{ &i18n_full_name }</label>
+                    <input
+                        type="text"
+                        id="admin-fullname"
+                        class="input"
+                        autocomplete="name"
+                        value={(*fullname).clone()}
+                        oninput={let fullname = fullname.clone(); move |e: InputEvent| {
+                            fullname.set(e.target_unchecked_into::<HtmlInputElement>().value());
+                        }}
+                        placeholder="John Doe"
+                    />
+                </div>
+                <div class="pm-field">
+                    <label for="admin-username" class="pm-label">{ &i18n_username }</label>
+                    <input
+                        type="text"
+                        id="admin-username"
+                        class="input"
+                        autocomplete="username"
+                        value={(*username).clone()}
+                        oninput={let username = username.clone(); move |e: InputEvent| {
+                            username.set(e.target_unchecked_into::<HtmlInputElement>().value());
+                        }}
+                        placeholder="johndoe"
+                    />
+                </div>
+                <div class="pm-field">
+                    <label for="admin-email" class="pm-label">{ &i18n_email }</label>
+                    <input
+                        type="email"
+                        id="admin-email"
+                        class="input"
+                        autocomplete="email"
+                        value={(*email).clone()}
+                        oninput={let email = email.clone(); move |e: InputEvent| {
+                            email.set(e.target_unchecked_into::<HtmlInputElement>().value());
+                        }}
+                        placeholder="john@example.com"
+                    />
+                </div>
+                <div class="pm-field">
+                    <label for="admin-password" class="pm-label">{ &i18n_password }</label>
+                    <input
+                        type="password"
+                        id="admin-password"
+                        class="input"
+                        autocomplete="new-password"
+                        value={(*password).clone()}
+                        oninput={let password = password.clone(); move |e: InputEvent| {
+                            password.set(e.target_unchecked_into::<HtmlInputElement>().value());
+                        }}
+                        placeholder="••••••••"
+                    />
+                </div>
+                if let Some(message) = &*validation_message {
+                    <p class="pm-error"><i class="ph ph-warning-circle"></i>{message}</p>
+                }
+            </form>
+        </crate::components::modal::Modal>
     }
 }
 
@@ -1304,11 +1284,11 @@ pub fn loading_modal(props: &LoadingModalProps) -> Html {
     }
 
     html! {
-        <div class="modal-overlay flex items-center justify-center">
-            <div class="modal-content text-center">
-                <div class="spinner mx-auto mb-4"></div>
-                <p class="modal-title">{ format!("Searching everywhere for {}...", props.name) }</p>
-                <p class="modal-subtitle mt-2">{ &i18n_this_may_take_a_moment }</p>
+        <div class="pm-overlay">
+            <div class="pm-dialog pm-dialog--sm pm-status" role="status" aria-live="polite">
+                <span class="pm-status-ring" aria-hidden="true"></span>
+                <p class="pm-title">{ format!("Searching everywhere for {}...", props.name) }</p>
+                <p class="pm-subtitle">{ &i18n_this_may_take_a_moment }</p>
             </div>
         </div>
     }

@@ -10,6 +10,7 @@ use wasm_bindgen::JsCast;
 use web_sys::HtmlElement;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
+use crate::components::modal::{CopyField, Modal, ModalSize};
 use yewdux::prelude::*;
 
 #[derive(Clone, PartialEq)]
@@ -651,20 +652,10 @@ pub fn oidc_settings() -> Html {
         })
     };
 
-    let on_background_click = {
-        let on_close_modal = on_close_modal.clone();
-        Callback::from(move |e: MouseEvent| {
-            let target = e.target().unwrap();
-            let element = target.dyn_into::<web_sys::Element>().unwrap();
-            if element.tag_name() == "DIV" {
-                on_close_modal.emit(e);
-            }
-        })
+    let close_modal = {
+        let page_state = page_state.clone();
+        Callback::from(move |_: ()| page_state.set(PageState::Hidden))
     };
-
-    let stop_propagation = Callback::from(|e: MouseEvent| {
-        e.stop_propagation();
-    });
 
     let remove_state = state.clone();
     let on_remove_provider = {
@@ -1050,52 +1041,43 @@ pub fn oidc_settings() -> Html {
         })
     };
 
+    let title = match &*page_state {
+        PageState::EditProvider(_) => i18n_edit_oidc_provider.clone(),
+        _ => i18n_add_oidc_provider.clone(),
+    };
     let add_provider_modal = html! {
-        <div id="add-provider-modal" tabindex="-1" aria-hidden="true"
-            class="fixed top-0 right-0 left-0 z-50 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25"
-            onclick={on_background_click.clone()}>
-            <div class="modal-container relative w-full max-w-2xl rounded-lg shadow"
-                style="max-height:90vh;display:flex;flex-direction:column;"
-                onclick={stop_propagation.clone()}>
-                <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t" style="flex-shrink:0;">
-                    <h3 style="font-size:16px;font-weight:600;color:var(--text-color);">
-                        {match &*page_state {
-                            PageState::AddProvider => &i18n_add_oidc_provider,
-                            PageState::EditProvider(_) => &i18n_edit_oidc_provider,
-                            PageState::Hidden => &i18n_add_oidc_provider,
-                        }}
-                    </h3>
-                    <button onclick={on_close_modal.clone()} class="iconbtn">
-                        <i class="ph ph-x" style="font-size:18px;"></i>
+        <Modal
+            title={title}
+            icon={Some(AttrValue::Static("ph-key"))}
+            size={ModalSize::Lg}
+            on_close={close_modal.clone()}
+            footer={html! {
+                <>
+                    <button type="button" onclick={on_close_modal.clone()} class="pm-btn pm-btn--ghost">
+                        {i18n.t("common.cancel")}
                     </button>
+                    <button type="submit" form="oidc-provider-form" class="pm-btn pm-btn--primary">
+                        <i class="ph ph-check"></i>
+                        {match &*page_state {
+                            PageState::AddProvider => &i18n_add,
+                            PageState::EditProvider(_) => &i18n_update,
+                            PageState::Hidden => &i18n_submit,
+                        }}
+                    </button>
+                </>
+            }}
+        >
+            <div class="pm-callout">
+                <i class="ph ph-info"></i>
+                <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:8px;">
+                    <span><strong>{&i18n_oidc_redirect_url}</strong>{" — "}{&i18n_use_this_url_when_configuring}</span>
+                    <CopyField value={redirect_url.clone()} />
                 </div>
-                <div class="p-4 md:p-5" style="overflow-y:auto;flex:1;">
-                    <div style="padding:12px;border-radius:8px;background:rgba(128,128,128,0.08);border:1px solid rgba(128,128,128,0.2);margin-bottom:16px;">
-                        <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
-                            <i class="ph ph-info" style="color:var(--accent-color);"></i>
-                            <span style="font-size:13px;font-weight:500;color:var(--text-color);">{&i18n_oidc_redirect_url}</span>
-                        </div>
-                        <div style="display:flex;align-items:center;gap:8px;padding:6px 8px;background:rgba(0,0,0,0.15);border-radius:4px;">
-                            <code style="font-size:12px;color:var(--text-color);flex:1;word-break:break-all;">
-                                {redirect_url.clone()}
-                            </code>
-                            <button
-                                onclick={onclick_copy.clone()}
-                                class="btn btn-ghost"
-                                style="padding:4px 6px;"
-                                title="Copy to clipboard"
-                            >
-                                <i class="ph ph-copy"></i>
-                            </button>
-                        </div>
-                        <p style="font-size:11px;color:var(--text-secondary-color);margin-top:6px;">
-                            {&i18n_use_this_url_when_configuring}
-                        </p>
-                    </div>
-                    <form class="space-y-4" action="#" onsubmit={on_submit}>
-                        <div class="grid grid-cols-2 gap-4">
-                            <div style="display:flex;flex-direction:column;gap:4px;">
-                                <label style="font-size:12px;font-weight:500;color:var(--text-color);">{&i18n_provider_name}</label>
+            </div>
+            <form id="oidc-provider-form" class="pm-body-form" action="#" onsubmit={on_submit}>
+                        <div class="pm-form-grid">
+                            <div class="pm-field">
+                                <label class="pm-label">{&i18n_provider_name}</label>
                                 <input
                                     type="text"
                                     class="input"
@@ -1105,8 +1087,8 @@ pub fn oidc_settings() -> Html {
                                     required=true
                                 />
                             </div>
-                            <div style="display:flex;flex-direction:column;gap:4px;">
-                                <label style="font-size:12px;font-weight:500;color:var(--text-color);">{&i18n_client_id}</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{&i18n_client_id}</label>
                                 <input
                                     type="text"
                                     class="input"
@@ -1115,10 +1097,10 @@ pub fn oidc_settings() -> Html {
                                     required=true
                                 />
                             </div>
-                            <div style="display:flex;flex-direction:column;gap:4px;">
-                                <label style="font-size:12px;font-weight:500;color:var(--text-color);">{&i18n_client_secret}
+                            <div class="pm-field">
+                                <label class="pm-label">{&i18n_client_secret}
                                     {match &*page_state {
-                                        PageState::EditProvider(_) => html! { <span style="font-size:11px;opacity:0.7;">{" (leave empty to keep current)"}</span> },
+                                        PageState::EditProvider(_) => html! { <span class="pm-label-note">{" (leave empty to keep current)"}</span> },
                                         _ => html! {}
                                     }}
                                 </label>
@@ -1134,8 +1116,8 @@ pub fn oidc_settings() -> Html {
                                     }}
                                 />
                             </div>
-                            <div style="display:flex;flex-direction:column;gap:4px;grid-column:span 2;">
-                                <label style="font-size:12px;font-weight:500;color:var(--text-color);">{&i18n_discovery_url}</label>
+                            <div class="pm-field pm-span-2">
+                                <label class="pm-label">{&i18n_discovery_url}</label>
                                 <div style="display:flex;gap:8px;">
                                     <input
                                         type="url"
@@ -1147,7 +1129,7 @@ pub fn oidc_settings() -> Html {
                                     />
                                     <button
                                         type="button"
-                                        class="btn btn-secondary"
+                                        class="pm-btn"
                                         onclick={on_discover}
                                         disabled={*discovering || discovery_url.trim().is_empty()}
                                     >
@@ -1159,10 +1141,10 @@ pub fn oidc_settings() -> Html {
                                         <span>{&i18n_discover}</span>
                                     </button>
                                 </div>
-                                <p style="font-size:11px;color:var(--text-secondary-color);">{&i18n_discovery_hint}</p>
+                                <p class="pm-hint">{&i18n_discovery_hint}</p>
                             </div>
-                            <div style="display:flex;flex-direction:column;gap:4px;">
-                                <label style="font-size:12px;font-weight:500;color:var(--text-color);">{&i18n_authorization_url}</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{&i18n_authorization_url}</label>
                                 <input
                                     type="url"
                                     class="input"
@@ -1172,8 +1154,8 @@ pub fn oidc_settings() -> Html {
                                     required=true
                                 />
                             </div>
-                            <div style="display:flex;flex-direction:column;gap:4px;">
-                                <label style="font-size:12px;font-weight:500;color:var(--text-color);">{&i18n_token_url}</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{&i18n_token_url}</label>
                                 <input
                                     type="url"
                                     class="input"
@@ -1183,8 +1165,8 @@ pub fn oidc_settings() -> Html {
                                     required=true
                                 />
                             </div>
-                            <div style="display:flex;flex-direction:column;gap:4px;">
-                                <label style="font-size:12px;font-weight:500;color:var(--text-color);">{&i18n_user_info_url}</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{&i18n_user_info_url}</label>
                                 <input
                                     type="url"
                                     class="input"
@@ -1194,8 +1176,8 @@ pub fn oidc_settings() -> Html {
                                     required=true
                                 />
                             </div>
-                            <div style="display:flex;flex-direction:column;gap:4px;grid-column:span 2;">
-                                <label style="font-size:12px;font-weight:500;color:var(--text-color);">{ &i18n_scopes }</label>
+                            <div class="pm-field pm-span-2">
+                                <label class="pm-label">{ &i18n_scopes }</label>
                                 <ScopeSelector
                                     selected_scopes={(*selected_scopes).clone()}
                                     on_select={scope_on_select}
@@ -1204,8 +1186,8 @@ pub fn oidc_settings() -> Html {
                                     user_info_url={(*user_info_url).clone()}
                                 />
                             </div>
-                            <div style="display:flex;flex-direction:column;gap:4px;">
-                                <label style="font-size:12px;font-weight:500;color:var(--text-color);">{ &i18n_button_text }</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{ &i18n_button_text }</label>
                                 <input
                                     type="text"
                                     class="input"
@@ -1215,35 +1197,35 @@ pub fn oidc_settings() -> Html {
                                     required=true
                                 />
                             </div>
-                            <div style="display:flex;flex-direction:column;gap:4px;">
-                                <label style="font-size:12px;font-weight:500;color:var(--text-color);">{ &i18n_button_color }</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{ &i18n_button_color }</label>
                                 <input
                                     type="color"
-                                    class="input" style="height:38px;padding:4px 8px;"
+                                    class="input pm-color"
                                     value={(*button_color).clone()}
                                     oninput={on_button_color_change}
                                 />
                             </div>
-                            <div style="display:flex;flex-direction:column;gap:4px;">
-                                <label style="font-size:12px;font-weight:500;color:var(--text-color);">{ &i18n_button_text_color }</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{ &i18n_button_text_color }</label>
                                 <input
                                     type="color"
-                                    class="input" style="height:38px;padding:4px 8px;"
+                                    class="input pm-color"
                                     value={(*button_text_color).clone()}
                                     oninput={on_button_text_color_change}
                                 />
                             </div>
-                            <div style="display:flex;flex-direction:column;gap:4px;grid-column:span 2;">
-                                <label style="font-size:12px;font-weight:500;color:var(--text-color);">{ &i18n_icon_svg_optional }</label>
+                            <div class="pm-field pm-span-2">
+                                <label class="pm-label">{ &i18n_icon_svg_optional }</label>
                                 <textarea
-                                    class="input" style="min-height:80px;"
+                                    class="input"
                                     value={(*icon_svg).clone()}
                                     oninput={on_icon_svg_change}
                                     placeholder="<svg>...</svg>"
                                 />
                             </div>
-                            <div style="display:flex;flex-direction:column;gap:4px;">
-                                <label style="font-size:12px;font-weight:500;color:var(--text-color);">{ &i18n_name_claim }</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{ &i18n_name_claim }</label>
                                 <input
                                     type="text"
                                     class="input"
@@ -1251,8 +1233,8 @@ pub fn oidc_settings() -> Html {
                                     oninput={on_name_claim_change}
                                 />
                             </div>
-                            <div style="display:flex;flex-direction:column;gap:4px;">
-                                <label style="font-size:12px;font-weight:500;color:var(--text-color);">{ &i18n_email_claim }</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{ &i18n_email_claim }</label>
                                 <input
                                     type="text"
                                     class="input"
@@ -1260,8 +1242,8 @@ pub fn oidc_settings() -> Html {
                                     oninput={on_email_claim_change}
                                 />
                             </div>
-                            <div style="display:flex;flex-direction:column;gap:4px;">
-                                <label style="font-size:12px;font-weight:500;color:var(--text-color);">{ &i18n_username_claim }</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{ &i18n_username_claim }</label>
                                 <input
                                     type="text"
                                     class="input"
@@ -1269,8 +1251,8 @@ pub fn oidc_settings() -> Html {
                                     oninput={on_username_claim_change}
                                 />
                             </div>
-                            <div style="display:flex;flex-direction:column;gap:4px;">
-                                <label style="font-size:12px;font-weight:500;color:var(--text-color);">{ &i18n_roles_claim }</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{ &i18n_roles_claim }</label>
                                 <input
                                     type="text"
                                     class="input"
@@ -1278,8 +1260,8 @@ pub fn oidc_settings() -> Html {
                                     oninput={on_roles_claim_change}
                                 />
                             </div>
-                            <div style="display:flex;flex-direction:column;gap:4px;">
-                                <label style="font-size:12px;font-weight:500;color:var(--text-color);">{ &i18n_user_role }</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{ &i18n_user_role }</label>
                                 <input
                                     type="text"
                                     class="input"
@@ -1287,8 +1269,8 @@ pub fn oidc_settings() -> Html {
                                     oninput={on_user_role_change}
                                 />
                             </div>
-                            <div style="display:flex;flex-direction:column;gap:4px;">
-                                <label style="font-size:12px;font-weight:500;color:var(--text-color);">{ &i18n_admin_role }</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{ &i18n_admin_role }</label>
                                 <input
                                     type="text"
                                     class="input"
@@ -1297,22 +1279,8 @@ pub fn oidc_settings() -> Html {
                                 />
                             </div>
                         </div>
-                        <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;">
-                            <button type="button" onclick={on_close_modal.clone()} class="btn btn-secondary">
-                                {i18n.t("common.cancel")}
-                            </button>
-                            <button type="submit" class="btn btn-primary">
-                                {match &*page_state {
-                                    PageState::AddProvider => &i18n_add,
-                                    PageState::EditProvider(_) => &i18n_update,
-                                    PageState::Hidden => &i18n_submit,
-                                }}
-                            </button>
-                        </div>
-                    </form>
-                </div>
-            </div>
-        </div>
+            </form>
+        </Modal>
     };
 
     html! {

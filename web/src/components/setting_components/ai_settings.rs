@@ -13,6 +13,7 @@ use crate::requests::pod_req::{
 use crate::components::i18n::use_translation;
 use web_sys::{HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
+use crate::components::modal::Modal;
 use yewdux::prelude::*;
 
 #[function_component(AiSettings)]
@@ -264,11 +265,6 @@ pub fn ai_settings() -> Html {
         let queue_open = queue_open.clone();
         Callback::from(move |_: MouseEvent| queue_open.set(true))
     };
-    let close_queue = {
-        let queue_open = queue_open.clone();
-        Callback::from(move |_: MouseEvent| queue_open.set(false))
-    };
-    let stop = Callback::from(|e: MouseEvent| e.stop_propagation());
 
     // The list of job rows shared by the modal body (empty-state handled by caller).
     let job_rows: Html = ai_tasks
@@ -500,28 +496,22 @@ pub fn ai_settings() -> Html {
             {
                 if *queue_open {
                     html! {
-                        <div class="fixed inset-0 z-50 overflow-y-auto bg-black bg-opacity-25" onclick={close_queue.clone()}>
-                            <div class="flex min-h-full items-center justify-center p-4">
-                                <div class="modal-container relative w-full max-w-md rounded-lg shadow" onclick={stop}>
-                                    <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t">
-                                        <h3 class="text-xl font-semibold">{ i18n.t("ai_settings.queue") }</h3>
-                                        <button onclick={close_queue.clone()} aria-label={i18n.t("common.close_modal")}
-                                            class="text-gray-400 bg-transparent rounded-lg text-sm w-8 h-8 inline-flex justify-center items-center">
-                                            <i class="ph ph-x text-xl"></i>
-                                        </button>
-                                    </div>
-                                    <div class="p-4 md:p-5">
-                                        {
-                                            if ai_count == 0 {
-                                                html! { <p class="settings-row-desc">{ i18n.t("ai_settings.no_active_jobs") }</p> }
-                                            } else {
-                                                html! { <ul class="max-h-[60vh] overflow-y-auto" style="list-style:none;margin:0;padding:0;">{ job_rows }</ul> }
-                                            }
-                                        }
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
+                        <Modal
+                            title={i18n.t("ai_settings.queue")}
+                            icon={Some(AttrValue::Static("ph-list-checks"))}
+                            on_close={{
+                                let queue_open = queue_open.clone();
+                                Callback::from(move |_: ()| queue_open.set(false))
+                            }}
+                        >
+                            {
+                                if ai_count == 0 {
+                                    html! { <div class="pm-list-empty">{ i18n.t("ai_settings.no_active_jobs") }</div> }
+                                } else {
+                                    html! { <ul style="list-style:none;margin:0;padding:0;">{ job_rows }</ul> }
+                                }
+                            }
+                        </Modal>
                     }
                 } else { html! {} }
             }
