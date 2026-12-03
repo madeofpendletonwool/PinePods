@@ -1,10 +1,12 @@
-//! Podcasts gpodder clients can't fetch themselves (here a local folder) are shared under
-//! Pinepods' own per-podcast RSS feed, with progress syncing both ways under its addresses.
+//! Podcasts gpodder clients can't fetch themselves (local folders, feeds behind credentials,
+//! YouTube channels) are shared under Pinepods' own per-podcast RSS feed, with progress syncing
+//! both ways under its addresses.
 
 use chrono::Utc;
 
 use crate::gpodder::{actions_for, strings};
-use crate::harness::files::{local_media_folder, mp3_bytes, ServerUrlEnv};
+use crate::harness::files::{data_dir, local_media_folder, mp3_bytes, ServerUrlEnv};
+use crate::harness::youtube::Channel;
 use crate::harness::gpodder::*;
 use crate::harness::*;
 
@@ -183,25 +185,164 @@ async fn nothing_is_shared_without_rss_feeds_or_a_server_url() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn credentialed_feeds_are_shared_and_youtube_channels_are_not() {
+async fn credentialed_feeds_are_shared_under_their_pinepods_feed() {
     let _env = ServerUrlEnv::set(Some(BASE)).await;
     let s = scene("pf-kinds").await;
     let private = local_podcast(&s.app, &s.user, "pf-private").await;
-    let youtube = local_podcast(&s.app, &s.user, "pf-youtube").await;
     let private_feed = "https://private.example.invalid/feed.xml";
     let sql = format!(
         r#"UPDATE "Podcasts" SET FeedURL = '{private_feed}', Username = 'bob', Password = 'pw'
            WHERE PodcastID = {private}"#
     );
     exec(&s.app, &sql).await;
-    exec(&s.app, &format!(r#"UPDATE "Podcasts" SET IsYouTubeChannel = TRUE WHERE PodcastID = {youtube}"#)).await;
     enable_rss(&s.app, &s.user).await;
 
     let subs = s.device("phone").await.subscription_changes(0).await.ok_json();
     let adds = strings(&subs, "add");
     assert!(feed_for(&adds, s.user.id, private).is_some(), "the credentialed feed is shared: {subs}");
     assert!(!adds.iter().any(|u| u.contains(private_feed)), "its own address stays private: {subs}");
-    assert!(feed_for(&adds, s.user.id, youtube).is_none(), "YouTube channels aren't shared: {subs}");
+}
+
+/// The stream link the feed gives YouTube `video`.
+fn video_link(feed: &str, user_id: i32, video: i32) -> String {
+    let key = feed.split("api_key=").nth(1).unwrap().split('&').next().unwrap();
+    format!("{BASE}/api/data/stream/{video}?api_key={key}&type=youtube&user_id={user_id}")
+}
+
+/// A subscribed YouTube channel of two videos: `(podcast, channel)`.
+async fn youtube_channel(s: &GpodderScene, name: &str) -> (i32, Channel) {
+    let channel = s.app.youtube_channel(name).video(1, 2).video(2, 1);
+    s.app.publish_channel(&channel);
+    (s.app.subscribe_channel(&s.user, &channel, 30).await, channel)
+}
+
+async fn video_id(s: &GpodderScene, pod: i32, youtube_id: &str) -> i32 {
+    let sql =
+        format!(r#"SELECT VideoID FROM "YouTubeVideos" WHERE PodcastID = {pod} AND YouTubeVideoID = '{youtube_id}'"#);
+    int(&s.app, &sql).await.unwrap_or_else(|| panic!("no video {youtube_id}")) as i32
+}
+
+async fn video_position(s: &GpodderScene, video: i32) -> Option<i64> {
+    let sql = format!(
+        r#"SELECT ListenDuration FROM "UserVideoHistory" WHERE UserID = {} AND VideoID = {video}"#,
+        s.user.id
+    );
+    int(&s.app, &sql).await
+}
+
+async fn video_progress(s: &GpodderScene, video: i32, position: f64) {
+    let update = json!({ "episode_id": video, "is_youtube": true, "position": position, "listened": 10.0 });
+    s.app.post("/api/data/progress").key(&s.user).json(&json!({ "updates": [update] })).send().await.assert_ok();
+}
+
+/// Pinepods' own log rows for `episode_url`.
+async fn own_rows(s: &GpodderScene, episode_url: &str) -> Option<i64> {
+    let sql = format!(
+        r#"SELECT COUNT(*) FROM "GpodderSyncEpisodeActions"
+           WHERE UserID = {} AND EpisodeURL = '{episode_url}' AND Origin = 'pinepods'"#,
+        s.user.id
+    );
+    int(&s.app, &sql).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn youtube_channels_are_shared_under_their_pinepods_feed() {
+    let _env = ServerUrlEnv::set(Some(BASE)).await;
+    let s = scene("pf-yt-feed").await;
+    let (pod, channel) = youtube_channel(&s, "pf-yt-feed").await;
+    enable_rss(&s.app, &s.user).await;
+
+    let subs = s.device("phone").await.subscription_changes(0).await.ok_json();
+    let adds = strings(&subs, "add");
+    let url = feed_for(&adds, s.user.id, pod).unwrap_or_else(|| panic!("the channel is shared: {subs}"));
+    assert!(!adds.iter().any(|u| u.contains("youtube.com")), "{subs}");
+
+    let key = url.split("api_key=").nth(1).unwrap().split('&').next().unwrap().to_string();
+    let feed = s.app.get(&format!("/api/feed/{}", s.user.id)).query("api_key", &key).query("podcast_id", pod);
+    let xml = feed.send().await.text();
+    let first = video_id(&s, pod, &channel.video_id(1)).await;
+    for n in [1, 2] {
+        let link = video_link(&url, s.user.id, video_id(&s, pod, &channel.video_id(n)).await);
+        assert!(xml.contains(&link.replace('&', "&amp;")), "the feed lists video {n} by {link}:\n{xml}");
+    }
+
+    let dir = data_dir().join("downloads/youtube");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{}.mp3", channel.video_id(1))), mp3_bytes()).unwrap();
+    let stream = |key: &str| {
+        let path = format!("/api/data/stream/{first}");
+        s.app.get(&path).query("api_key", key).query("type", "youtube").query("user_id", s.user.id)
+    };
+    let resp = stream(&key).send().await;
+    resp.assert_ok();
+    let other = local_podcast(&s.app, &s.user, "pf-yt-other").await;
+    let other_key = s.app.db().get_or_create_podcast_rss_key(s.user.id, other).await.unwrap();
+    assert!(!stream(&other_key).send().await.is_success(), "another podcast's key doesn't cover the video");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn youtube_progress_syncs_both_ways_under_the_stream_links() {
+    let _env = ServerUrlEnv::set(Some(BASE)).await;
+    let s = scene("pf-yt-progress").await;
+    let (pod, channel) = youtube_channel(&s, "pf-yt-progress").await;
+    enable_rss(&s.app, &s.user).await;
+    let video = video_id(&s, pod, &channel.video_id(1)).await;
+    let phone = s.device("phone").await;
+    let url = feed_for(&strings(&phone.subscription_changes(0).await.ok_json(), "add"), s.user.id, pod).unwrap();
+    let link = video_link(&url, s.user.id, video);
+
+    phone.upload_episode_batch(&[play_action(&url, &link, Utc::now(), 0, 90, 601)]).await.assert_ok();
+    assert_eq!(video_position(&s, video).await, Some(90), "a client's play moves the video");
+    let sql = format!(
+        r#"SELECT COUNT(*) FROM "GpodderSyncEpisodeActions" WHERE UserID = {} AND EpisodeID IS NOT NULL"#,
+        s.user.id
+    );
+    assert_eq!(int(&s.app, &sql).await, Some(0), "the link names no episode");
+    assert_eq!(own_rows(&s, &link).await, Some(0), "a client's play isn't echoed");
+
+    // Another user's link, or one for an episode id, never touches this video.
+    let stranger = link.replace(&format!("user_id={}", s.user.id), &format!("user_id={}", s.user.id + 1000));
+    let later = Utc::now() + chrono::Duration::seconds(1);
+    phone.upload_episode_batch(&[play_action(&url, &stranger, later, 0, 300, 601)]).await.assert_ok();
+    assert_eq!(video_position(&s, video).await, Some(90));
+
+    video_progress(&s, video, 150.0).await;
+    let pos = eventually("Pinepods video progress logged under the stream link", || async {
+        let eps = phone.episode_actions(0).await.ok_json();
+        let a = actions_for(&eps, &link).into_iter().find(|a| a["position"] == 150)?.clone();
+        Some((a["podcast"].as_str().unwrap_or_default().to_string(), a["guid"].clone()))
+    })
+    .await;
+    assert_eq!(pos, (url.clone(), json!(link.clone())));
+    video_progress(&s, video, 160.0).await;
+    assert_eq!(own_rows(&s, &link).await, Some(1), "progress coalesces into one row");
+
+    // Republishing finds the state already logged.
+    s.app.db().gpodder_publish_episode_state(s.user.id).await.unwrap();
+    assert_eq!(own_rows(&s, &link).await, Some(1), "no duplicate when published");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn youtube_progress_from_before_sharing_is_published_once() {
+    let _env = ServerUrlEnv::set(Some(BASE)).await;
+    let s = scene("pf-yt-publish").await;
+    let (pod, channel) = youtube_channel(&s, "pf-yt-publish").await;
+    let video = video_id(&s, pod, &channel.video_id(2)).await;
+    video_progress(&s, video, 120.0).await;
+    enable_rss(&s.app, &s.user).await;
+
+    let db = s.app.db();
+    assert!(db.gpodder_publish_episode_state(s.user.id).await.unwrap() >= 1);
+    let phone = s.device("phone").await;
+    let url = feed_for(&strings(&phone.subscription_changes(0).await.ok_json(), "add"), s.user.id, pod).unwrap();
+    let link = video_link(&url, s.user.id, video);
+    let eps = phone.episode_actions(0).await.ok_json();
+    let played = actions_for(&eps, &link);
+    assert_eq!(played.len(), 1, "{eps}");
+    assert_eq!((played[0]["podcast"].clone(), played[0]["position"].clone()), (json!(url), json!(120)));
+
+    assert_eq!(db.gpodder_publish_episode_state(s.user.id).await.unwrap(), 0);
+    assert_eq!(own_rows(&s, &link).await, Some(1));
 }
 
 #[tokio::test(flavor = "multi_thread")]

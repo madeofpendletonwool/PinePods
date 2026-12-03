@@ -20,6 +20,7 @@ pub mod pinepods_feed;
 pub mod push;
 pub mod resolver;
 pub mod targets;
+pub mod youtube;
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};

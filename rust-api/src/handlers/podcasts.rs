@@ -3592,7 +3592,8 @@ pub async fn stream_episode(
     }
 
     // Choose which lookup to use based on source_type
-    let mut file_path = if query.source_type.as_deref() == Some("youtube") {
+    let is_youtube = query.source_type.as_deref() == Some("youtube");
+    let mut file_path = if is_youtube {
         info!("Looking up YouTube video file path");
         state.db_pool.get_youtube_video_location(episode_id, query.user_id).await?
     } else {
@@ -3602,7 +3603,7 @@ pub async fn stream_episode(
 
     // Fall back to local-media episodes, which are not recorded in DownloadedEpisodes.
     // Their episode URL is a local:// pseudo-URL pointing under /opt/pinepods/local-media.
-    if file_path.is_none() {
+    if file_path.is_none() && !is_youtube {
         if let Some(url) = state.db_pool.get_episode_url_for_stream(episode_id, query.user_id).await? {
             if let Some(raw) = url.strip_prefix("local://") {
                 // validate_local_media_path canonicalizes and blocks path traversal outside the root

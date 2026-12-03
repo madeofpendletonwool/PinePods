@@ -1,4 +1,5 @@
-// Podcasts other devices can't fetch themselves (local folders, feeds behind credentials) are
+// Podcasts other devices can't fetch themselves (local folders, feeds behind credentials, YouTube
+// channels, whose videos are covered in `youtube`) are
 // shared with gpodder clients under Pinepods' own per-podcast RSS feed
 // (`{SERVER_URL}/rss/{user}?api_key={podcast key}&podcast_id={podcast}`), whose items point at
 // Pinepods' stream links. The subscription log is kept in line with the podcasts that should be
@@ -50,18 +51,33 @@ pub fn is_stream_url(url: &str) -> bool {
     STREAM_URL.is_match(url)
 }
 
-/// `(episode, user)` of a Pinepods stream link for a podcast episode (not a YouTube video).
-pub fn parse_stream_url(url: &str) -> Option<(i32, i32)> {
+/// The enclosure URL the RSS feed gives a YouTube video (see `get_rss_episodes`).
+pub fn video_url(base: &str, video_id: i32, key: &str, user_id: i32) -> String {
+    format!("{base}/api/data/stream/{video_id}?api_key={key}&type=youtube&user_id={user_id}")
+}
+
+/// `(id, user, is a YouTube video)` of a Pinepods stream link.
+fn stream_link(url: &str) -> Option<(i32, i32, bool)> {
     let c = STREAM_URL.captures(url)?;
-    let mut user = None;
+    let (mut user, mut youtube) = (None, false);
     for (k, v) in c[2].split('&').filter_map(|p| p.split_once('=')) {
         match k {
             "user_id" => user = v.parse().ok(),
-            "type" if v == "youtube" => return None,
+            "type" => youtube = v == "youtube",
             _ => {}
         }
     }
-    Some((c[1].parse().ok()?, user?))
+    Some((c[1].parse().ok()?, user?, youtube))
+}
+
+/// `(episode, user)` of a Pinepods stream link for a podcast episode (not a YouTube video).
+pub fn parse_stream_url(url: &str) -> Option<(i32, i32)> {
+    stream_link(url).filter(|l| !l.2).map(|(e, u, _)| (e, u))
+}
+
+/// `(video, user)` of a Pinepods stream link for a YouTube video.
+pub fn parse_video_url(url: &str) -> Option<(i32, i32)> {
+    stream_link(url).filter(|l| l.2).map(|(v, u, _)| (v, u))
 }
 
 /// What an episode event of a podcast shared under its Pinepods feed is logged as:
@@ -82,19 +98,21 @@ pub fn event_urls(
     (!episode.is_empty()).then(|| (feed_url(&base, user_id, key, podcast_id), episode))
 }
 
-/// A podcast shared under its Pinepods feed.
+/// A podcast or YouTube channel shared under its Pinepods feed.
 #[derive(Debug, Clone)]
 pub struct PinepodsFeed {
     pub podcast_id: i32,
     pub url: String,
     pub key: String,
     pub base: String,
+    pub youtube: bool,
 }
 
 impl PinepodsFeed {
-    /// The stream link prefix and suffix around an episode id.
+    /// The stream link prefix and suffix around an episode or video id.
     fn stream_parts(&self, user_id: i32) -> (String, String) {
-        (format!("{}/api/data/stream/", self.base), format!("?api_key={}&user_id={}", self.key, user_id))
+        let kind = if self.youtube { "&type=youtube" } else { "" };
+        (format!("{}/api/data/stream/", self.base), format!("?api_key={}{kind}&user_id={user_id}", self.key))
     }
 }
 
@@ -115,7 +133,7 @@ pub async fn desired(db: &DatabasePool, user_id: i32) -> AppResult<Vec<PinepodsF
     }
     let aliases = db.sync_pinepods_feed_aliases(user_id).await?;
     let mut out = Vec::new();
-    for (podcast_id, key) in podcasts {
+    for (podcast_id, key, youtube) in podcasts {
         let key = match key {
             Some(key) => key,
             None => db.get_or_create_podcast_rss_key(user_id, podcast_id).await?,
@@ -124,7 +142,7 @@ pub async fn desired(db: &DatabasePool, user_id: i32) -> AppResult<Vec<PinepodsF
         if !aliases.contains(&url) {
             db.add_feed_alias(user_id, podcast_id, &url).await?;
         }
-        out.push(PinepodsFeed { podcast_id, url, key, base: base.clone() });
+        out.push(PinepodsFeed { podcast_id, url, key, base: base.clone(), youtube });
     }
     Ok(out)
 }
@@ -160,7 +178,11 @@ pub async fn publish_state(db: &DatabasePool, user_id: i32, feeds: &[PinepodsFee
     let mut inserted = 0;
     for feed in feeds {
         let (prefix, suffix) = feed.stream_parts(user_id);
-        inserted += db.sync_publish_pinepods_feed(user_id, feed.podcast_id, &feed.url, &prefix, &suffix).await?;
+        inserted += if feed.youtube {
+            db.sync_publish_pinepods_videos(user_id, feed.podcast_id, &feed.url, &prefix, &suffix).await?
+        } else {
+            db.sync_publish_pinepods_feed(user_id, feed.podcast_id, &feed.url, &prefix, &suffix).await?
+        };
     }
     Ok(inserted)
 }
@@ -209,9 +231,10 @@ pub async fn feed_addresses(
 }
 
 impl DatabasePool {
-    /// The user's subscribed podcasts that can't be shared as they are, YouTube aside, with the
-    /// RSS key covering only that podcast if one exists (see `get_or_create_podcast_rss_key`).
-    async fn sync_unshared_podcasts(&self, user_id: i32) -> AppResult<Vec<(i32, Option<String>)>> {
+    /// The user's subscribed podcasts that can't be shared as they are (YouTube channels among
+    /// them), with the RSS key covering only that podcast if one exists (see
+    /// `get_or_create_podcast_rss_key`), and whether it's a YouTube channel.
+    async fn sync_unshared_podcasts(&self, user_id: i32) -> AppResult<Vec<(i32, Option<String>, bool)>> {
         type Row = (i32, Option<String>, Option<String>, Option<String>, Option<bool>, Option<String>);
         let rows: Vec<Row> = dialect_match!(self, {
             pg(pool) => q::query_as(
@@ -246,10 +269,10 @@ impl DatabasePool {
         Ok(rows
             .into_iter()
             .filter(|(_, url, user, pass, yt, _)| {
-                let yt = yt.unwrap_or(false);
-                !yt && !super::shareable_feed(url.as_deref().unwrap_or_default(), user.as_deref(), pass.as_deref(), yt)
+                let url = url.as_deref().unwrap_or_default();
+                !super::shareable_feed(url, user.as_deref(), pass.as_deref(), yt.unwrap_or(false))
             })
-            .map(|r| (r.0, r.5.filter(|k| !k.is_empty())))
+            .map(|r| (r.0, r.5.filter(|k| !k.is_empty()), r.4.unwrap_or(false)))
             .collect())
     }
 
@@ -497,7 +520,12 @@ mod tests {
         let url = stream_url("https://pods.example", 99, "k3y", 7);
         assert_eq!(url, "https://pods.example/api/data/stream/99?api_key=k3y&user_id=7");
         assert_eq!(parse_stream_url(&url), Some((99, 7)));
-        assert_eq!(parse_stream_url("https://p/api/data/stream/99?api_key=k&type=youtube&user_id=7"), None);
+        let video = video_url("https://pods.example", 99, "k3y", 7);
+        assert_eq!(video, "https://pods.example/api/data/stream/99?api_key=k3y&type=youtube&user_id=7");
+        assert_eq!(parse_stream_url(&video), None);
+        assert_eq!(parse_video_url(&video), Some((99, 7)));
+        assert_eq!(parse_video_url(&url), None);
+        assert_eq!(parse_video_url("https://p/api/data/stream/99?type=youtube&api_key=k"), None);
         assert_eq!(parse_stream_url("https://p/api/data/stream/99?api_key=k"), None);
         assert_eq!(parse_stream_url("https://cdn.example/99.mp3"), None);
     }

@@ -10,7 +10,7 @@ use tracing::{debug, info, warn};
 
 use super::model::{ActionKind, EpisodeAction};
 use super::resolver::{resolve, ResolveKey};
-use super::{sync_enabled, SyncOrigin};
+use super::{sync_enabled, youtube, SyncOrigin};
 use crate::database::DatabasePool;
 use crate::error::AppResult;
 use crate::services::tasks::TaskSpawner;
@@ -45,7 +45,8 @@ pub async fn apply_episode_actions(db: &DatabasePool, user_id: i32, actions: &[E
 }
 
 /// Apply already-resolved actions (`resolved[i]` is `actions[i]`'s EpisodeID). For callers that
-/// log the actions themselves (the gpodder server, rematch).
+/// log the actions themselves (the gpodder server, rematch). An unresolved action naming one of
+/// the user's YouTube videos by its stream link (see `youtube`) is applied to that video.
 ///
 /// - Only `play` and `new` change state; `download`/`delete` are ignored.
 /// - Per episode only the newest action (by action time) counts; on a tie the later one wins.
@@ -63,43 +64,53 @@ pub async fn apply_resolved(
     resolved: &[Option<i32>],
     origin: SyncOrigin,
 ) -> AppResult<ApplySummary> {
-    let mut summary = ApplySummary { received: actions.len(), matched: resolved.iter().flatten().count(), ..Default::default() };
+    let unresolved: Vec<usize> = (0..actions.len()).filter(|&i| resolved[i].is_none()).collect();
+    let keys: Vec<ResolveKey> = unresolved.iter().map(|&i| ResolveKey::of(&actions[i])).collect();
+    let mut items: Vec<Option<(i32, bool)>> = resolved.iter().map(|id| id.map(|id| (id, false))).collect();
+    for (i, video) in unresolved.into_iter().zip(youtube::stream_videos(db, user_id, &keys).await?) {
+        items[i] = video.map(|id| (id, true));
+    }
+    let matched = items.iter().flatten().count();
+    let mut summary = ApplySummary { received: actions.len(), matched, ..Default::default() };
 
-    let mut newest: HashMap<i32, &EpisodeAction> = HashMap::new();
+    // Keyed by (EpisodeID or VideoID, is a video).
+    let mut newest: HashMap<(i32, bool), &EpisodeAction> = HashMap::new();
     // Seconds played per episode across all its play actions (each covers `started` to `position`).
-    let mut played: HashMap<i32, i32> = HashMap::new();
-    for (action, episode_id) in actions.iter().zip(resolved) {
-        let Some(episode_id) = *episode_id else { continue };
+    let mut played: HashMap<(i32, bool), i32> = HashMap::new();
+    for (action, item) in actions.iter().zip(items) {
+        let Some(item) = item else { continue };
         if !matches!(action.action, ActionKind::Play | ActionKind::New) {
             continue;
         }
         if action.action == ActionKind::Play {
-            *played.entry(episode_id).or_insert(0) += play_seconds(action);
+            *played.entry(item).or_insert(0) += play_seconds(action);
         }
-        let keep = newest.get(&episode_id).is_none_or(|current| action.timestamp >= current.timestamp);
+        let keep = newest.get(&item).is_none_or(|current| action.timestamp >= current.timestamp);
         if keep {
-            newest.insert(episode_id, action);
+            newest.insert(item, action);
         }
     }
     if newest.is_empty() {
         return Ok(summary);
     }
 
-    let ids: Vec<i32> = newest.keys().copied().collect();
+    let ids: Vec<i32> = newest.keys().filter(|k| !k.1).map(|k| k.0).collect();
+    let video_ids: Vec<i32> = newest.keys().filter(|k| k.1).map(|k| k.0).collect();
     let states = db.sync_local_states(user_id, &ids).await?;
+    let video_states = db.sync_local_video_states(user_id, &video_ids).await?;
     let complete_within = match db.get_user_auto_complete_seconds(user_id).await {
         Ok(secs) if secs > 0 => secs,
         _ => DEFAULT_COMPLETE_WITHIN,
     };
 
     let received = chrono::Utc::now();
-    for (episode_id, action) in newest {
+    for ((episode_id, yt), action) in newest {
         // Not one of the user's episodes (can't happen through the resolver, but cheap to check).
-        let Some(state) = states.get(&episode_id) else { continue };
+        let Some(state) = (if yt { &video_states } else { &states }).get(&episode_id) else { continue };
         // A remote clock that runs ahead can't put a change in the future, where it would beat
         // every local write until the time came.
         let at = action.timestamp.min(received);
-        let listened = played.get(&episode_id).copied().unwrap_or(0).min(86_400);
+        let listened = played.get(&(episode_id, yt)).copied().unwrap_or(0).min(86_400);
         if state.listen_date.is_some_and(|local| at <= local) {
             // The position loses to the newer local change; the time played still counts.
             if listened > 0 {
@@ -108,7 +119,7 @@ pub async fn apply_resolved(
                     observed: Observed::At(at.naive_utc()),
                     client: ListenClient::Sync,
                     listened,
-                    ..ProgressWrite::now(episode_id, false, action.position.unwrap_or(0), WriteRule::ListenOnly)
+                    ..ProgressWrite::now(episode_id, yt, action.position.unwrap_or(0), WriteRule::ListenOnly)
                 };
                 db.write_progress(user_id, write, origin).await?;
                 db.add_listen_seconds(user_id, listened).await?;
@@ -121,7 +132,7 @@ pub async fn apply_resolved(
                 let Some(position) = action.position.filter(|p| *p >= 0) else { continue };
                 let local_duration = state.duration.filter(|d| *d > 0);
                 let action_total = action.total.filter(|t| *t > 0);
-                if let (None, Some(total)) = (local_duration, action_total) {
+                if let (None, Some(total), false) = (local_duration, action_total, yt) {
                     db.set_episode_duration_if_missing(episode_id, total).await?;
                 }
                 let total = action_total.or(local_duration);
@@ -132,20 +143,24 @@ pub async fn apply_resolved(
                         observed: Observed::At(at.naive_utc()),
                         client: ListenClient::Sync,
                         listened,
-                        ..ProgressWrite::now(episode_id, false, position, WriteRule::Newest)
+                        ..ProgressWrite::now(episode_id, yt, position, WriteRule::Newest)
                     };
                     db.write_progress(user_id, write, origin).await?;
                     db.add_listen_seconds(user_id, listened).await?;
                 }
                 if finished {
-                    db.mark_episode_completed(episode_id, user_id, false, origin).await?;
+                    db.mark_episode_completed(episode_id, user_id, yt, origin).await?;
                 }
             }
-            ActionKind::New => db.mark_episode_uncompleted(episode_id, user_id, false, origin).await?,
+            ActionKind::New => db.mark_episode_uncompleted(episode_id, user_id, yt, origin).await?,
             ActionKind::Download | ActionKind::Delete => continue,
         }
         // The change is as of the action's time, not ours, for the next comparison.
-        db.sync_set_listen_date(user_id, episode_id, at).await?;
+        if yt {
+            db.sync_set_video_listen_date(user_id, episode_id, at).await?;
+        } else {
+            db.sync_set_listen_date(user_id, episode_id, at).await?;
+        }
         summary.applied += 1;
     }
     debug!(
@@ -183,6 +198,9 @@ pub async fn rematch(db: &DatabasePool, podcast_id: i32) -> AppResult<usize> {
         return Ok(0);
     }
     db.sync_set_action_episodes(&matches).await?;
+    // Only the newly matched: the rest were applied when they arrived (videos among them).
+    let (actions, resolved): (Vec<EpisodeAction>, Vec<Option<i32>>) =
+        actions.into_iter().zip(resolved).filter(|(_, id)| id.is_some()).unzip();
     // These actions are already in the log, so the writes are unlogged.
     let summary = apply_resolved(db, user_id, &actions, &resolved, SyncOrigin::Unlogged).await?;
     debug!("Rematched {} logged actions for podcast {} (user {}), applied {}", matches.len(), podcast_id, user_id, summary.applied);

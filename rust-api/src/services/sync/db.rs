@@ -386,7 +386,8 @@ fn event_age(event: EpisodeEvent) -> i64 {
 // cursor readers see it again; otherwise a new row is inserted. "Unpushed" means above every
 // target's ActionsPushCursor, so an external target never misses a position.
 dialect_fn!([pg_log_episode, lite_log_episode]
-    pub async fn(conn: &mut q::Conn, user_id: i32, episode_id: i32, ep: &EpisodeForEvent, event: EpisodeEvent) -> AppResult<bool> {
+    pub async fn(conn: &mut q::Conn, user_id: i32, episode_id: Option<i32>, ep: &EpisodeForEvent, event: EpisodeEvent)
+        -> AppResult<bool> {
     let targets = q::pick(pg_lock_targets_shared, lite_lock_targets_shared)(conn, user_id).await?;
     let pushed = targets.max_push_cursor;
     let device_id = q::pick(pg_pinepods_device, lite_pinepods_device)(conn, user_id).await?;
@@ -410,12 +411,14 @@ dialect_fn!([pg_log_episode, lite_log_episode]
     let age = event_age(event);
     let latest = q::query(
         r#"SELECT a.actionid, a.action FROM "GpodderSyncEpisodeActions" a
-           WHERE a.episodeid = $1 AND a.userid = $2 AND a.origin = 'pinepods' AND a.actionid > $3
+           WHERE (a.episodeid = $1 OR ($1 IS NULL AND a.episodeid IS NULL AND a.episodeurl = $4))
+             AND a.userid = $2 AND a.origin = 'pinepods' AND a.actionid > $3
            ORDER BY a.actionid DESC LIMIT 1"#,
     )
     .bind(episode_id)
     .bind(user_id)
     .bind(pushed)
+    .bind(&ep.episode_url)
     .fetch_optional(&mut *conn)
     .await?;
     if let Some(row) = latest {
@@ -460,7 +463,13 @@ dialect_fn!([pg_log_episode, lite_log_episode]
     Ok(targets.any_enabled)
 });
 
-pub async fn mysql_log_episode(conn: &mut MySqlConnection, user_id: i32, episode_id: i32, ep: &EpisodeForEvent, event: EpisodeEvent) -> AppResult<bool> {
+pub async fn mysql_log_episode(
+    conn: &mut MySqlConnection,
+    user_id: i32,
+    episode_id: Option<i32>,
+    ep: &EpisodeForEvent,
+    event: EpisodeEvent,
+) -> AppResult<bool> {
     let targets = mysql_lock_targets_shared(conn, user_id).await?;
     let pushed = targets.max_push_cursor;
     let device_id = mysql_pinepods_device(conn, user_id).await?;
@@ -484,10 +493,13 @@ pub async fn mysql_log_episode(conn: &mut MySqlConnection, user_id: i32, episode
     let age = event_age(event);
     let latest = sqlx::query(
         "SELECT a.ActionID, a.Action FROM GpodderSyncEpisodeActions a
-         WHERE a.EpisodeID = ? AND a.UserID = ? AND a.Origin = 'pinepods' AND a.ActionID > ?
+         WHERE (a.EpisodeID = ? OR (? IS NULL AND a.EpisodeID IS NULL AND a.EpisodeURL = ?))
+           AND a.UserID = ? AND a.Origin = 'pinepods' AND a.ActionID > ?
          ORDER BY a.ActionID DESC LIMIT 1",
     )
     .bind(episode_id)
+    .bind(episode_id)
+    .bind(&ep.episode_url)
     .bind(user_id)
     .bind(pushed)
     .fetch_optional(&mut *conn)
