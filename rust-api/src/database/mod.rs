@@ -20,6 +20,7 @@ mod auth;
 mod mfa;
 mod oidc;
 mod users;
+mod demo;
 mod user_settings;
 mod server_settings;
 mod podcasts;

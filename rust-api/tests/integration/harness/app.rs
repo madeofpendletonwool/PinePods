@@ -61,6 +61,11 @@ impl TestApp {
 
     /// Build an app after letting the test tweak the server config (e.g. OIDC settings).
     pub async fn with_config(tweak: impl FnOnce(&mut Config)) -> TestApp {
+        Self::with_config_and_fixtures(|config, _| tweak(config)).await
+    }
+
+    /// Like [`with_config`](Self::with_config), for settings that point at fixture URLs.
+    pub async fn with_config_and_fixtures(tweak: impl FnOnce(&mut Config, &Fixtures)) -> TestApp {
         init_logging();
         let env = env::env();
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
@@ -137,8 +142,9 @@ impl TestApp {
                 people_enabled: true,
                 youtube_feed_url: fixtures.url("youtube/{channel_id}.xml"),
             },
+            demo: Default::default(),
         };
-        tweak(&mut config);
+        tweak(&mut config, &fixtures);
 
         let db_pool = DatabasePool::new(&config).await.expect("connect test database");
         let redis_client = RedisClient::new(&config).await.expect("connect test valkey (or the in-memory store)");
@@ -151,7 +157,7 @@ impl TestApp {
         let task_spawner = Arc::new(pinepods_api::services::tasks::TaskSpawner::new(
             task_manager.clone(),
             db_pool.clone(),
-        ));
+        ).with_demo(config.demo.enabled));
         let state = AppState {
             db_pool,
             redis_client: redis_client.clone(),

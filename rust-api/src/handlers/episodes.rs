@@ -176,7 +176,7 @@ pub async fn bulk_download_episodes(
     }
 
     // Check if server downloads are enabled
-    let downloads_enabled = state.db_pool.download_status().await?;
+    let downloads_enabled = state.downloads_enabled().await?;
     if !downloads_enabled {
         return Err(AppError::forbidden("Server downloads are disabled by the administrator."));
     }

@@ -14070,3 +14070,59 @@ button.pm-btn--sm { height: 34px; padding: 0 14px; font-size: 13px; }
 .pm-dialog .toggle input:focus-visible + .toggle-track { box-shadow: 0 0 0 3px color-mix(in srgb, var(--pm-accent) 30%, transparent); }
 .pm-disclosure summary:focus-visible { outline: 2px solid var(--pm-accent); outline-offset: 2px; border-radius: 6px; }
 .pm-disclosure summary:focus:not(:focus-visible) { outline: none; }
+
+/* ---- Public demo (DEMO_MODE) ------------------------------------------------------------ */
+.lp-demo {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 0 0 4px;
+    padding: 16px;
+    border-radius: 14px;
+    border: 1px solid color-mix(in srgb, var(--link-color) 40%, transparent);
+    background: color-mix(in srgb, var(--link-color) 10%, transparent);
+}
+.lp-demo-title { margin: 0; font-weight: 600; font-size: 16px; color: var(--text-color); }
+.lp-demo-text { margin: 0; font-size: 13.5px; line-height: 1.45; color: var(--text-secondary-color); }
+.lp-demo-error { margin: 0; font-size: 13.5px; color: var(--error-color); }
+
+.demo-banner {
+    position: fixed;
+    bottom: calc(1rem + env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 999;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: calc(100vw - 2rem);
+    padding: 6px 14px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--link-color) 45%, transparent);
+    background: color-mix(in srgb, var(--link-color) 18%, var(--container-background, #1f2228));
+    color: var(--text-color);
+    font-size: 12.5px;
+    line-height: 1.3;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+    pointer-events: auto;
+}
+/* Above the player bar while it shows. */
+body.audio-player-active .demo-banner { bottom: calc(72px + 0.75rem + env(safe-area-inset-bottom)); }
+.demo-banner > i { color: var(--link-color); font-size: 16px; flex-shrink: 0; }
+.demo-banner-time { font-weight: 600; white-space: nowrap; }
+.demo-banner-limits { color: var(--text-secondary-color); }
+.demo-banner--ended { border-color: color-mix(in srgb, var(--error-color) 50%, transparent); }
+.demo-banner--ended > i { color: var(--error-color); }
+.demo-banner-action {
+    border: none;
+    background: none;
+    padding: 0;
+    color: var(--link-color);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+@media (max-width: 640px) {
+    .demo-banner-limits { display: none; }
+}

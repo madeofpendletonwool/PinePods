@@ -415,7 +415,12 @@ pub async fn get_self_service_status(
     State(state): State<AppState>,
 ) -> Result<Json<SelfServiceStatusResponse>, AppError> {
     let status = state.db_pool.get_self_service_status().await?;
-    
+
+    // A demo signs visitors up through "Try the demo", and never offers to create the admin.
+    if state.config.demo.enabled {
+        return Ok(Json(SelfServiceStatusResponse { status: false, first_admin_created: true }));
+    }
+
     Ok(Json(SelfServiceStatusResponse {
         status: status.status,
         first_admin_created: status.admin_exists,

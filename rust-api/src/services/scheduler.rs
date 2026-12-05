@@ -205,6 +205,18 @@ impl BackgroundScheduler {
         self.scheduler.add(ytdlp_job).await?;
         self.scheduler.add(transcripts_job).await?;
 
+        // A public demo deletes its visitors' accounts once their session is over.
+        if app_state.config.demo.enabled {
+            let demo_state = app_state.clone();
+            let demo_job = Job::new_async("30 */5 * * * *", move |_uuid, _l| {
+                let state = demo_state.clone();
+                Box::pin(async move {
+                    guarded(JobKind::Cleanup, async move { crate::services::demo::reap_expired(&state).await.map(|_| ()) }).await;
+                })
+            })?;
+            self.scheduler.add(demo_job).await?;
+        }
+
         // Start the scheduler
         self.scheduler.start().await?;
         info!("✅ Background task scheduler started successfully");

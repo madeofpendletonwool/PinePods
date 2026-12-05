@@ -1405,7 +1405,7 @@ pub async fn download_podcast(
     require_episode_owner(&state, request.user_id, request.episode_id, request.is_youtube.unwrap_or(false)).await?;
 
     // Check if server downloads are enabled
-    let downloads_enabled = state.db_pool.download_status().await?;
+    let downloads_enabled = state.downloads_enabled().await?;
     if !downloads_enabled {
         return Err(AppError::forbidden("Server downloads are disabled by the administrator."));
     }

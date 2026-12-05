@@ -12,6 +12,58 @@ pub struct Config {
     pub email: EmailConfig,
     pub oidc: OIDCConfig,
     pub api: ApiConfig,
+    /// Public demo mode (`DEMO_MODE=true`); off on every normal install.
+    #[serde(default)]
+    pub demo: DemoConfig,
+}
+
+/// A public demo server: visitors get a throwaway account that is deleted after
+/// `session_minutes`, and anything that writes files, sends mail, reaches other servers or
+/// manages the server is refused (see `services::demo`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DemoConfig {
+    pub enabled: bool,
+    /// How long a demo account lives (`DEMO_SESSION_MINUTES`, default 120).
+    pub session_minutes: i64,
+    /// How many demo accounts may exist at once (`DEMO_MAX_SESSIONS`, default 50).
+    pub max_sessions: i64,
+    /// New demo accounts per client address per hour (`DEMO_SESSIONS_PER_IP_HOUR`, default 6).
+    pub sessions_per_ip_hour: usize,
+    /// Feeds each new demo account starts subscribed to (`DEMO_SEED_FEEDS`, comma separated).
+    pub seed_feeds: Vec<String>,
+}
+
+impl Default for DemoConfig {
+    fn default() -> Self {
+        Self { enabled: false, session_minutes: 120, max_sessions: 50, sessions_per_ip_hour: 6, seed_feeds: Vec::new() }
+    }
+}
+
+impl DemoConfig {
+    pub fn from_env() -> AppResult<Self> {
+        let enabled = matches!(
+            env_value("DEMO_MODE").map(|v| v.to_ascii_lowercase()).as_deref(),
+            Some("true" | "1" | "yes" | "on")
+        );
+        let defaults = Self::default();
+        let number = |name: &str, default: i64| -> AppResult<i64> {
+            match env_value(name) {
+                None => Ok(default),
+                Some(v) => v.parse::<i64>().ok().filter(|n| *n > 0).ok_or_else(|| {
+                    AppError::Config(format!("Invalid {name} '{v}': must be a whole number above 0"))
+                }),
+            }
+        };
+        Ok(Self {
+            enabled,
+            session_minutes: number("DEMO_SESSION_MINUTES", defaults.session_minutes)?,
+            max_sessions: number("DEMO_MAX_SESSIONS", defaults.max_sessions)?,
+            sessions_per_ip_hour: number("DEMO_SESSIONS_PER_IP_HOUR", defaults.sessions_per_ip_hour as i64)? as usize,
+            seed_feeds: env_value("DEMO_SEED_FEEDS")
+                .map(|v| v.split([',', '\n']).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect())
+                .unwrap_or_default(),
+        })
+    }
 }
 
 /// The hosted search and podcast-people services, used unless SEARCH_API_URL / PEOPLE_API_URL
@@ -339,6 +391,7 @@ impl Config {
             email,
             oidc,
             api,
+            demo: DemoConfig::from_env()?,
         })
     }
 

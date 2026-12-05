@@ -68,6 +68,17 @@ pub struct AppState {
     pub merged_episodes: crate::services::episode_aliases::MergedEpisodes,
 }
 
+impl AppState {
+    /// Whether episodes may be downloaded to the server: the admin's switch, and never on a
+    /// public demo.
+    pub async fn downloads_enabled(&self) -> error::AppResult<bool> {
+        if self.config.demo.enabled {
+            return Ok(false);
+        }
+        self.db_pool.download_status().await
+    }
+}
+
 /// Builds the spec-aware router. Handlers annotated with `#[utoipa::path]` and
 /// registered via `routes!` are collected into the OpenAPI document; route groups
 /// nested as plain `Router`s still serve but are not yet in the spec. Migrate a group
@@ -110,6 +121,8 @@ pub fn create_app(state: AppState) -> Router {
             async move { axum::Json(spec) }
         }))
         .merge(Scalar::with_url("/api/docs", api))
+        // A public demo refuses downloads, uploads, mail and server management.
+        .layer(axum::middleware::from_fn_with_state(state.clone(), services::demo::guard))
         // Episode ids of merged copies point at the episode they became.
         .layer(axum::middleware::from_fn_with_state(state.clone(), services::episode_aliases::follow_merged_episodes))
         // Middleware stack
@@ -185,6 +198,9 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::auth::get_user))
         .routes(routes!(handlers::auth::get_user_details_by_id))
         .routes(routes!(handlers::auth::get_self_service_status))
+        // Public demo mode
+        .routes(routes!(handlers::demo::demo_status))
+        .routes(routes!(handlers::demo::get_demo_session, handlers::demo::start_demo_session))
         .routes(routes!(handlers::auth::get_public_oidc_providers))
         .routes(routes!(handlers::auth::create_first_admin))
         .routes(routes!(handlers::auth::get_config))
