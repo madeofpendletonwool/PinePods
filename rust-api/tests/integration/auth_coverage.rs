@@ -32,6 +32,8 @@ const PUBLIC: &[(&str, Public)] = &[
     ("GET /api/health", Public::Open("container health check")),
     ("GET /api/data/self_service_status", Public::Open("login page: is sign-up enabled")),
     ("GET /api/data/public_oidc_providers", Public::Open("login page: OIDC buttons")),
+    ("GET /api/data/demo_status", Public::Open("login page: offer \"Try the demo\"")),
+    ("POST /api/data/demo_session", Public::Open("demo servers only; capped and rate limited")),
     ("GET /api/data/restore_status", Public::Open("setup page polls during a restore")),
     ("GET /api/data/get_available_languages", Public::Open("language picker before login")),
     ("GET /api/data/get_server_default_language", Public::Open("UI language before login")),

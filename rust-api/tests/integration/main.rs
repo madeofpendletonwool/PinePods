@@ -12,6 +12,7 @@ mod auth_coverage;
 mod auto_queue_default;
 mod backups;
 mod cross_user;
+mod demo;
 mod downloads;
 mod email;
 mod episode_search;

@@ -763,7 +763,7 @@ pub async fn download_status(
     let api_key = extract_api_key(&headers)?;
     require_valid_api_key(&state, &api_key).await?;
 
-    let result = state.db_pool.download_status().await?;
+    let result = state.downloads_enabled().await?;
     Ok(Json(result))
 }
 
@@ -2791,6 +2791,7 @@ pub async fn add_custom_podcast(
     // a channel page isn't a feed.
     let channel = crate::handlers::youtube::parse_channel_ref(&request.feed_url);
     if channel.is_some() || request.youtube_channel.unwrap_or(false) {
+        crate::services::demo::ensure_allowed(&state)?;
         let channel = channel.ok_or_else(|| AppError::bad_request(
             "Not a YouTube channel. Use a link like https://www.youtube.com/@name or https://www.youtube.com/channel/UC…",
         ))?;
@@ -3866,7 +3867,7 @@ pub async fn ai_status(
     } else {
         (false, false)
     };
-    let downloads_enabled = state.db_pool.download_status().await.unwrap_or(false);
+    let downloads_enabled = state.downloads_enabled().await.unwrap_or(false);
     Ok(Json(serde_json::json!({
         "available": available,
         "enabled": state.ai_available.is_enabled(),
@@ -4405,7 +4406,7 @@ pub async fn detect_ads(
     }
 
     if request.download_first && !state.db_pool.check_downloaded(request.user_id, request.episode_id, false).await? {
-        if !state.db_pool.download_status().await? {
+        if !state.downloads_enabled().await? {
             return Err(AppError::forbidden("Server downloads are disabled by the administrator."));
         }
         crate::services::ad_detection::request_detect_after_download(request.episode_id, request.user_id);

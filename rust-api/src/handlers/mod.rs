@@ -1,5 +1,6 @@
 mod media_stream;
 pub mod auth;
+pub mod demo;
 pub mod health;
 pub mod podcasts;
 pub mod progress;

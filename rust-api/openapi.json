@@ -2581,6 +2581,84 @@
         ]
       }
     },
+    "/api/data/demo_session": {
+      "get": {
+        "tags": [
+          "demo"
+        ],
+        "summary": "Get my demo session",
+        "operationId": "get_demo_session",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoSessionInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "demo"
+        ],
+        "summary": "Start a demo session",
+        "operationId": "start_demo_session",
+        "responses": {
+          "200": {
+            "description": "A new demo account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoSession"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This server isn't a demo"
+          },
+          "429": {
+            "description": "Too many demos started from this address"
+          },
+          "503": {
+            "description": "The demo is full"
+          }
+        }
+      }
+    },
+    "/api/data/demo_status": {
+      "get": {
+        "tags": [
+          "demo"
+        ],
+        "summary": "Demo status",
+        "operationId": "demo_status",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/data/detect_ads": {
       "post": {
         "tags": [
@@ -16457,6 +16535,64 @@
         "properties": {
           "share_code": {
             "type": "string"
+          }
+        }
+      },
+      "DemoSession": {
+        "type": "object",
+        "description": "A new demo account, as the login page receives it.",
+        "required": [
+          "user_id",
+          "username",
+          "api_key",
+          "expires_at"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "username": {
+            "type": "string"
+          },
+          "api_key": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the account is deleted, in seconds since 1970."
+          }
+        }
+      },
+      "DemoSessionInfo": {
+        "type": "object",
+        "properties": {
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the caller's demo account is deleted, in seconds since 1970; null for a normal account."
+          }
+        }
+      },
+      "DemoStatusResponse": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "session_minutes"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether this server is a public demo."
+          },
+          "session_minutes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long a demo account lives, in minutes."
           }
         }
       },

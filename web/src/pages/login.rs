@@ -8,6 +8,7 @@ use crate::components::notification_center::ToastNotification;
 use crate::components::setting_components::theme_options::initialize_default_theme;
 use crate::requests::login_requests::{self, call_check_mfa_enabled, call_create_first_admin};
 use crate::requests::login_requests::{call_add_login_user, AddUserRequest};
+use crate::requests::demo_requests::{call_demo_status, call_start_demo_session, DemoStatus};
 use crate::requests::login_requests::{
     call_first_login_done, call_get_public_oidc_providers, call_get_time_info,
     call_reset_password_create_code, call_self_service_login_status, call_setup_timezone_info,
@@ -130,6 +131,70 @@ pub fn login() -> Html {
     let api_unreachable = use_state(|| false);
     let oidc_providers = use_state(|| Vec::new());
     let disable_standard_login = use_state(|| false);
+    // Public demo servers offer a throwaway account instead of a sign-up.
+    let demo_status = use_state(|| None::<DemoStatus>);
+    let demo_starting = use_state(|| false);
+    let demo_error = use_state(|| None::<String>);
+    {
+        let demo_status = demo_status.clone();
+        use_effect_with((), move |_| {
+            if !crate::desktop::is_desktop() {
+                wasm_bindgen_futures::spawn_local(async move {
+                    let server_name = current_origin();
+                    let status = call_demo_status(&server_name).await;
+                    if status.enabled {
+                        demo_status.set(Some(status));
+                    }
+                });
+            }
+            || ()
+        });
+    }
+    let on_start_demo = {
+        let dispatch = dispatch.clone();
+        let demo_starting = demo_starting.clone();
+        let demo_error = demo_error.clone();
+        let failed_message = i18n.t("login.demo_failed").to_string();
+        Callback::from(move |e: MouseEvent| {
+            e.prevent_default();
+            if *demo_starting {
+                return;
+            }
+            demo_starting.set(true);
+            demo_error.set(None);
+            let dispatch = dispatch.clone();
+            let demo_starting = demo_starting.clone();
+            let demo_error = demo_error.clone();
+            let failed_message = failed_message.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let server_name = current_origin();
+                let result = async {
+                    let session = call_start_demo_session(&server_name).await?;
+                    let user_details =
+                        login_requests::call_get_user_details(&server_name, &session.api_key, &session.user_id).await?;
+                    let server_details = login_requests::call_get_api_config(&server_name, &session.api_key).await?;
+                    Ok::<_, anyhow::Error>((session, user_details, server_details))
+                }
+                .await;
+                match result {
+                    Ok((session, user_details, server_details)) => {
+                        let login_request = login_requests::LoginServerRequest {
+                            server_name,
+                            username: None,
+                            password: None,
+                            api_key: Some(session.api_key),
+                        };
+                        finish_verified_login(&dispatch, user_details, login_request, server_details).await;
+                    }
+                    Err(e) => {
+                        let message = e.to_string();
+                        demo_error.set(Some(if message.is_empty() { failed_message } else { message }));
+                        demo_starting.set(false);
+                    }
+                }
+            });
+        })
+    };
 
     use_effect_with((), move |_| {
         initialize_default_theme();
@@ -1899,6 +1964,26 @@ pub fn login() -> Html {
                 title={i18n.t("login.welcome_back")}
                 subtitle={Some(AttrValue::from(i18n.t("login.sign_in_subtitle")))}
             />
+            if let Some(demo) = (*demo_status).clone() {
+                <div class="lp-demo">
+                    <p class="lp-demo-title">{ i18n.t("login.demo_title") }</p>
+                    <p class="lp-demo-text">
+                        { i18n.t("login.demo_text").replace("{minutes}", &demo.session_minutes.to_string()) }
+                    </p>
+                    <PlayButton
+                        label={i18n.t("login.demo_button")}
+                        icon="ph-play"
+                        busy={*demo_starting}
+                        onclick={Some(on_start_demo.clone())}
+                    />
+                    if let Some(error) = (*demo_error).clone() {
+                        <p class="lp-demo-error" role="alert">{ error }</p>
+                    }
+                </div>
+                if !*disable_standard_login {
+                    <div class="lp-divider">{ i18n.t("login.demo_or_sign_in") }</div>
+                }
+            }
             if *api_unreachable {
                 <div class="lp-alert" role="alert">
                     <i class="ph ph-warning-circle" aria-hidden="true"></i>
@@ -1989,6 +2074,15 @@ pub fn login() -> Html {
         }
         </>
     }
+}
+
+/// The server this page was served by.
+fn current_origin() -> String {
+    window()
+        .and_then(|w| w.location().origin().ok())
+        .unwrap_or_default()
+        .trim_end_matches('/')
+        .to_string()
 }
 
 // Store a login that passed its second factor, load the user's theme and time settings, then

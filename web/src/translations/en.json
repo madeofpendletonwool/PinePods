@@ -832,6 +832,14 @@
     "import_verification_text": "The following podcasts were found. Please unselect any podcasts you don't want to add, and then click the button below. A large amount of podcasts will take a little while to parse all the feeds and add them. The loading animation will disappear once all complete. Be patient!",
     "opml_import_completed": "OPML Import Completed! You can link the new podcasts to their Podcast Index entries under Match Podcasts to Podcast Index, which gives host and guest lookups one more way to find them."
   },
+  "demo": {
+    "banner_active": "Demo account, deleted in {time}.",
+    "banner_limits": "Downloads, uploads and server settings are off in the demo.",
+    "banner_ended": "Your demo has ended, and its account was deleted.",
+    "banner_restart": "Start a new demo",
+    "minutes_left": "{minutes} min",
+    "hours_left": "{hours} h {minutes} min"
+  },
   "login": {
     "account_created_successfully": "Account created successfully! You can now login.",
     "admin_created_success": "Admin account created successfully",
@@ -911,6 +919,11 @@
     "scene_9": "Above the Fog",
     "welcome_back": "Welcome back",
     "sign_in_subtitle": "Sign in to pick up where you left off.",
+    "demo_title": "Try PinePods, no sign-up",
+    "demo_text": "You get a private demo account of your own. It and everything in it are deleted after {minutes} minutes.",
+    "demo_button": "Try the demo",
+    "demo_or_sign_in": "or sign in",
+    "demo_failed": "Couldn't start the demo. Please try again.",
     "desktop_subtitle": "Connect to your PinePods server to pick up where you left off.",
     "change_server_title": "Tune in elsewhere",
     "change_server_subtitle": "Sign in to a different PinePods server.",
