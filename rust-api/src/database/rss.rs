@@ -415,8 +415,10 @@ impl DatabasePool {
         // Get episodes
         let episodes = self.get_rss_episodes(user_id, limit, source_type, &effective_podcast_ids, podcast_filter, domain, &user_rss_key).await?;
 
+        // A podcast's own feed keeps its name, so apps it is shared with (gpodder) list it as itself.
+        let title = if podcast_filter { podcast_name } else { format!("Pinepods - {}", podcast_name) };
         Self::write_rss_document(
-            &format!("Pinepods - {}", podcast_name),
+            &title,
             &feed_description,
             &username,
             &feed_image,
