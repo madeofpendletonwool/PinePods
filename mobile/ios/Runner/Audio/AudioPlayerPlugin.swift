@@ -202,6 +202,9 @@ public class AudioPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
             player.setSkipIntervals(forwardMs: forwardMs, backwardMs: backwardMs)
         }
 
+        if #available(iOS 14.0, *) {
+            CarPlayNowPlayingHelper.shared.playbackPlayer = player
+        }
         player.playEpisode(
             url: url,
             startPosition: startPosition,

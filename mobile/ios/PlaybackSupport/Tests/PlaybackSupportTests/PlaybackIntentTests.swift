@@ -150,6 +150,19 @@ final class PlaybackIntentTests: XCTestCase {
         XCTAssertFalse(intent.toggleShouldPause(transportActive: false, itemUsable: false))
     }
 
+    func testRemoteSpeedCyclesFromTheSelectedRateEvenWhenPaused() {
+        var intent = PlaybackIntent()
+        for rate: Float in [1.25, 1.5, 1.75, 2, 0.5, 0.75, 1] {
+            XCTAssertEqual(intent.nextRemotePlaybackRate, rate)
+            intent.setRate(intent.nextRemotePlaybackRate)
+            XCTAssertFalse(intent.canPlay)
+        }
+        intent.setRate(1.1)
+        XCTAssertEqual(intent.nextRemotePlaybackRate, 1.25)
+        intent.setRate(3)
+        XCTAssertEqual(intent.nextRemotePlaybackRate, 0.5)
+    }
+
     func testInvalidRatesDoNotReplaceUserPreference() {
         var intent = PlaybackIntent()
         intent.setRate(2)
