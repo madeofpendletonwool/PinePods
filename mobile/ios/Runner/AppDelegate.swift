@@ -6,6 +6,7 @@ import MediaPlayer
 
 @main
 @objc class AppDelegate: FlutterAppDelegate {
+    private let mainEngine = FlutterEngine(name: "PinePods", project: nil, allowHeadlessExecution: true)
 
     override func application(
         _ application: UIApplication,
@@ -18,10 +19,29 @@ import MediaPlayer
         // This must happen before CarPlay connects for Now Playing to work
         setupAudioForCarPlay()
 
-        // NOTE: CarPlayNowPlayingChannel is registered in SceneDelegate
-        // because that's where the active Flutter engine lives in scene-based apps
-
+        // CarPlay can be the first scene, before UIKit creates a phone window.
+        start(mainEngine)
         return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    }
+
+    func engineForWindow() -> FlutterEngine {
+        guard mainEngine.viewController != nil else { return mainEngine }
+
+        // An additional iPad window needs its own Flutter view controller and engine.
+        let engine = FlutterEngine(name: "PinePods window")
+        start(engine)
+        return engine
+    }
+
+    private func start(_ engine: FlutterEngine) {
+        engine.run()
+        GeneratedPluginRegistrant.register(with: engine)
+        if let registrar = engine.registrar(forPlugin: "AudioPlayerPlugin") {
+            AudioPlayerPlugin.register(with: registrar)
+        }
+        if let registrar = engine.registrar(forPlugin: "CarPlayNowPlayingChannel") {
+            CarPlayNowPlayingChannel.register(with: registrar)
+        }
     }
 
     private func setupAudioForCarPlay() {
