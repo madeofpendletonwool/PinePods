@@ -4,6 +4,12 @@ struct PlaybackIntent {
     /// Seconds after which an episode load that never finished counts as stuck.
     static let loadTimeout: TimeInterval = 30
 
+    static let remotePlaybackRates: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
+
+    var nextRemotePlaybackRate: Float {
+        Self.remotePlaybackRates.first { $0 > rate } ?? Self.remotePlaybackRates[0]
+    }
+
     private(set) var rate: Float = 1
     private(set) var generation: UInt64 = 0
     private var requested = false
