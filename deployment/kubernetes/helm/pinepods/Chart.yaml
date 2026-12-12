@@ -1,6 +1,7 @@
 apiVersion: v2
 name: pinepods
 version: 0.1.0
+appVersion: "latest"
 description: A Helm chart for deploying Pinepods - A complete podcast management system and allows you to play, download, and keep track of podcasts you enjoy. All self hosted and enjoyed on your own server!
 dependencies:
   - name: postgresql

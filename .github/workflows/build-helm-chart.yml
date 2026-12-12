@@ -54,7 +54,7 @@ jobs:
             exit 1
           fi
           echo "Setting chart version to $version"
-          yq e ".version = \"$version\"" -i deployment/kubernetes/helm/pinepods/Chart.yaml
+          yq e ".version = \"$version\" | .appVersion = \"$version\"" -i deployment/kubernetes/helm/pinepods/Chart.yaml
 
       - name: Package Helm chart
         run: |
