@@ -8,9 +8,8 @@ replicaCount: 1
 image:
   # -- Repository to pull the container image from
   repository: madeofpendletonwool/pinepods
-  # -- Tag of the image to pull
-  # Default uses 'latest' but it's recommended to use a specific version
-  tag: latest
+  # -- Tag of the image to pull. Defaults to the chart's appVersion.
+  tag: ""
   # -- Image pull policy
   # Defaults to IfNotPresent but consider using Always if using latest tag - You know, if you like living on the edge. You could even use nightly.
   pullPolicy: IfNotPresent
