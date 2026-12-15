@@ -6,6 +6,7 @@ pub mod audio_processing;
 pub mod auth;
 pub mod demo;
 pub mod download_metadata;
+pub mod music_assistant;
 pub mod episode_aliases;
 pub mod feed_health;
 pub mod feed_privacy;

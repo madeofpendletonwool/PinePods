@@ -171,6 +171,7 @@ fn language_manager() -> Html {
             <crate::components::demo_banner::DemoBanner />
             <DesktopBridge />
             <CollectionPickerModal />
+            <crate::components::music_assistant::PlaybackFocusTracker />
             <LabelPickerModal />
         </BrowserRouter>
     }
