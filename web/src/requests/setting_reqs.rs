@@ -3664,8 +3664,15 @@ pub async fn call_dismiss_import(server_name: &str, api_key: &str, id: i32) -> R
 
 // ---- search service and Podping (/api/data/update_services, admin) -------------------------------
 
+pub fn status_on() -> bool {
+    true
+}
+
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 pub struct SearchServiceStatus {
+    /// False when the server has search turned off (older servers: on).
+    #[serde(default = "crate::requests::setting_reqs::status_on")]
+    pub enabled: bool,
     pub url: String,
     pub reachable: bool,
     pub latency_ms: Option<u64>,

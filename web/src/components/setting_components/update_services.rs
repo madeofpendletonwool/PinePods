@@ -77,7 +77,9 @@ pub fn update_services_section() -> Html {
     };
 
     let search = &i.search;
-    let search_state = if search.reachable {
+    let search_state = if !search.enabled {
+        i18n.t("update_services.search_off").to_string()
+    } else if search.reachable {
         i18n.t("update_services.reachable").replace("{ms}", &search.latency_ms.unwrap_or(0).to_string())
     } else {
         format!("{} {}", i18n.t("update_services.unreachable"), search.error.clone().unwrap_or_default())
@@ -98,7 +100,7 @@ pub fn update_services_section() -> Html {
                     <div class="settings-row-label">{ i18n.t("update_services.search_title") }</div>
                     <div class="settings-row-desc" style="overflow-wrap:anywhere">{ &search.url }</div>
                     <div class="settings-row-desc">
-                        <i class={classes!("ph", if search.reachable { "ph-check-circle" } else { "ph-warning-circle" })}></i>
+                        <i class={classes!("ph", if !search.enabled { "ph-prohibit" } else if search.reachable { "ph-check-circle" } else { "ph-warning-circle" })}></i>
                         { format!(" {search_state}") }
                     </div>
                 </div>

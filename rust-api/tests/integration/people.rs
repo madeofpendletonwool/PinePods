@@ -326,3 +326,106 @@ async fn external_episodes_come_from_shows_outside_the_library() {
     assert_eq!(elsewhere["feedurl"], "https://other.example.invalid/feed.xml");
     assert_eq!(elsewhere["artworkurl"], "https://img.example.invalid/f.jpg");
 }
+
+fn batch_keys(app: &TestApp) -> Vec<Value> {
+    app.fixtures()
+        .hits("people-api/api/v2/podcasts/batch")
+        .iter()
+        .flat_map(|h| serde_json::from_slice::<Value>(&h.body).unwrap()["podcasts"].as_array().unwrap().clone())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn private_feed_addresses_never_reach_podpeople() {
+    let app = TestApp::new().await;
+    let user = app.user("patron").await;
+    let public_url = app.fixtures().serve_feed("public.xml", show("Public").to_xml());
+    let private_url = format!("{}?auth=s3cr3t-token", app.fixtures().serve_feed("members.xml", show("Members").to_xml()));
+    app.subscribe(&user, &public_url, 3).await;
+    let private = app.subscribe(&user, &private_url, 3).await;
+    app.fixtures().serve("people-api/api/v2/podcasts/batch", Fixture::new("application/json", json!({ "results": [] }).to_string()));
+
+    podpeople::sync(app.db(), &endpoints(&app), None).await.unwrap();
+    let keys = batch_keys(&app);
+    assert!(keys.iter().any(|k| k["feed_url"] == public_url.as_str()), "{keys:#?}");
+    let sent = serde_json::to_string(&keys).unwrap();
+    assert!(!sent.contains("s3cr3t"), "{sent}");
+
+    // Added people stay on this server.
+    let target = app.get(&format!("/api/data/people/podcast/{private}/contribution_target")).key(&user).send().await.ok_json();
+    assert_eq!(target["shared"], false);
+    let after = app
+        .post("/api/data/people/contribute")
+        .key(&user)
+        .json(&json!({ "podcast_id": private, "people": [{ "name": "Pat Premium" }] }))
+        .send()
+        .await
+        .ok_json();
+    assert!(app.fixtures().hits("people-api/api/v2/submissions").is_empty());
+    let pat = find(&after, "Pat Premium");
+    assert_eq!(pat["sources"], json!(["local"]));
+    assert_eq!(pat["verified"], true);
+
+    // Neither the sync nor a refresh removes them; removing does.
+    podpeople::sync(app.db(), &endpoints(&app), None).await.unwrap();
+    let people = podcast_people(&app, &user, private).await;
+    assert!(names(&people["people"]).contains(&"Pat Premium".to_string()), "{people:#}");
+    let id = pat["id"].as_i64().unwrap();
+    let after = app
+        .post("/api/data/people/remove_local")
+        .key(&user)
+        .json(&json!({ "podcast_id": private, "person_id": id }))
+        .send()
+        .await
+        .ok_json();
+    assert!(!names(&after).contains(&"Pat Premium".to_string()), "{after:#}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn people_turned_off_never_calls_podpeople() {
+    let app = TestApp::with_config(|c| c.api.people_enabled = false).await;
+    let user = app.user("offline").await;
+    let feed_url = app.fixtures().serve_feed("quiet.xml", show("Quiet").to_xml());
+    let pod = app.subscribe(&user, &feed_url, 3).await;
+
+    let api = endpoints(&app);
+    assert!(!podpeople::sync_enabled(&api));
+    let config = app.get("/api/data/config").key(&user).send().await.ok_json();
+    assert_eq!(config["people_enabled"], false);
+    assert_eq!(config["search_enabled"], true);
+
+    let target = app.get(&format!("/api/data/people/podcast/{pod}/contribution_target")).key(&user).send().await.ok_json();
+    assert_eq!(target["shared"], false);
+    let after = app
+        .post("/api/data/people/contribute")
+        .key(&user)
+        .json(&json!({ "podcast_id": pod, "people": [{ "name": "Local Lou" }] }))
+        .send()
+        .await
+        .ok_json();
+    assert_eq!(find(&after, "Local Lou")["sources"], json!(["local"]));
+    let hits = app.get("/api/data/people/search?q=Lou").key(&user).send().await.ok_json();
+    assert_eq!(names(&hits), ["Local Lou"]);
+    let discover = app.get("/api/data/podpeople/discover?kind=top-hosts").key(&user).send().await.ok_json();
+    assert_eq!(discover, json!([]));
+    assert!(app.fixtures().hits("people-api/api/v2/submissions").is_empty());
+    assert!(app.fixtures().hits("people-api/api/v2/people/search").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn search_turned_off_never_calls_the_search_service() {
+    let app = TestApp::with_config(|c| c.api.search_enabled = false).await;
+    let user = app.user("nosearch").await;
+    app.fixtures().serve("search-api/api/search", Fixture::new("application/json", json!({ "feeds": [] }).to_string()));
+
+    let config = app.get("/api/data/config").key(&user).send().await.ok_json();
+    assert_eq!(config["search_enabled"], false);
+    app.get("/api/data/proxy_search?query=news&index=podcastindex").key(&user).send().await.assert_status(503);
+    app.get("/api/data/proxy_trending").key(&user).send().await.assert_status(503);
+    app.get("/api/data/proxy_categories").key(&user).send().await.assert_status(503);
+    assert!(app.fixtures().hits("search-api/api/search").is_empty());
+
+    // Adding by feed URL still works.
+    let feed_url = app.fixtures().serve_feed("direct.xml", show("Direct").to_xml());
+    app.subscribe(&user, &feed_url, 3).await;
+}
