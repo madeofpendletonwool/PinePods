@@ -406,6 +406,7 @@ impl DatabasePool {
         } else {
             ("All Podcasts".to_string(), format!("{}/static/assets/favicon.png", domain), "RSS feed for all podcasts from Pinepods".to_string())
         };
+        let feed_image = Self::absolute_url(domain, feed_image);
 
         // Stream URLs carry the user's RSS key, except for a scoped key: handing out the
         // user's universal key there would undo the scope.
@@ -608,6 +609,16 @@ impl DatabasePool {
         Ok(rss_content)
     }
 
+    /// Server-relative paths (local podcasts' `/api/local-media/...` artwork) prefixed with the feed's domain:
+    /// feed readers fetch images on their own and can't resolve a path.
+    pub(super) fn absolute_url(domain: &str, url: String) -> String {
+        if url.starts_with('/') && !url.starts_with("//") {
+            format!("{}{}", domain.trim_end_matches('/'), url)
+        } else {
+            url
+        }
+    }
+
     /// Format a stored ISO timestamp (`%Y-%m-%dT%H:%M:%S`) as an RFC-822 pubDate.
     pub(super) fn rss_pub_date(iso: &str) -> String {
         use chrono::{DateTime, Utc, NaiveDateTime};
@@ -654,7 +665,7 @@ impl DatabasePool {
             pub_date: Self::rss_pub_date(episodepubdate),
             duration: Some(episodeduration),
             author,
-            artwork_url: episodeartwork.filter(|s| !s.is_empty()),
+            artwork_url: episodeartwork.filter(|s| !s.is_empty()).map(|a| Self::absolute_url(domain, a)),
             episode_id: (!is_youtube && episodeid > 0).then_some(episodeid),
             transcript_url: None,
         }
@@ -1063,7 +1074,10 @@ impl DatabasePool {
                     // Use episode-specific artwork if available, otherwise fall back to podcast artwork
                     let episode_artwork: Option<String> = row.try_get("episodeartwork").ok();
                     let podcast_artwork: Option<String> = row.try_get("artworkurl").ok();
-                    let artwork_url = episode_artwork.filter(|url| !url.is_empty()).or(podcast_artwork);
+                    let artwork_url = episode_artwork
+                        .filter(|url| !url.is_empty())
+                        .or(podcast_artwork)
+                        .map(|a| Self::absolute_url(domain, a));
                     
                     let pub_date = match row.try_get::<chrono::NaiveDateTime, _>("episodepubdate") {
                         Ok(naive) => DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc)
@@ -1186,7 +1200,10 @@ impl DatabasePool {
                     // Use episode-specific artwork if available, otherwise fall back to podcast artwork
                     let episode_artwork: Option<String> = row.try_get("EpisodeArtwork").ok();
                     let podcast_artwork: Option<String> = row.try_get("ArtworkURL").ok();
-                    let artwork_url = episode_artwork.filter(|url| !url.is_empty()).or(podcast_artwork);
+                    let artwork_url = episode_artwork
+                        .filter(|url| !url.is_empty())
+                        .or(podcast_artwork)
+                        .map(|a| Self::absolute_url(domain, a));
                     
                     let pub_date = match row.try_get::<chrono::NaiveDateTime, _>("EpisodePubDate") {
                         Ok(naive) => DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc)
@@ -1241,6 +1258,8 @@ mod tests {
             duration: None,
             author: Some("Lars\u{FFFF} Brownworth".to_string()),
             artwork_url: None,
+            episode_id: None,
+            transcript_url: None,
         };
         let image = "https://example.com/i.png";
         let xml = DatabasePool::write_rss_document("Feed\u{0}", "line\none\ttab", "nick", image, &[episode]).unwrap();
@@ -1249,5 +1268,16 @@ mod tests {
         assert!(xml.contains("<![CDATA[ 000004BC 00000000]]>"));
         assert!(xml.contains("Lars Brownworth"));
         assert!(xml.contains("line\none\ttab"));
+    }
+
+    #[test]
+    fn absolute_url() {
+        let d = "https://pods.example.com";
+        assert_eq!(DatabasePool::absolute_url(d, "/api/local-media/_artwork/a.jpg".into()),
+            "https://pods.example.com/api/local-media/_artwork/a.jpg");
+        assert_eq!(DatabasePool::absolute_url("https://pods.example.com/", "/x.png".into()), format!("{d}/x.png"));
+        let cdn = "https://cdn.example.com/a.jpg";
+        assert_eq!(DatabasePool::absolute_url(d, cdn.into()), cdn);
+        assert_eq!(DatabasePool::absolute_url(d, "//cdn.example.com/a.jpg".into()), "//cdn.example.com/a.jpg");
     }
 }
