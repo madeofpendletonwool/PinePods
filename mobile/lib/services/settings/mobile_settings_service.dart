@@ -385,6 +385,32 @@ class MobileSettingsService extends SettingsService {
   }
 
   @override
+  bool get keepSleepTimer => _sharedPreferences.getBool('keepSleepTimer') ?? false;
+
+  @override
+  set keepSleepTimer(bool value) {
+    _sharedPreferences.setBool('keepSleepTimer', value);
+    settingsNotifier.sink.add('keepSleepTimer');
+  }
+
+  @override
+  String get sleepTimerWindow => _sharedPreferences.getString('sleepTimerWindow') ?? '';
+
+  @override
+  set sleepTimerWindow(String value) {
+    _sharedPreferences.setString('sleepTimerWindow', value);
+    settingsNotifier.sink.add('sleepTimerWindow');
+  }
+
+  @override
+  String get lastSleepTimer => _sharedPreferences.getString('lastSleepTimer') ?? '';
+
+  @override
+  set lastSleepTimer(String value) {
+    _sharedPreferences.setString('lastSleepTimer', value);
+  }
+
+  @override
   String get language => _sharedPreferences.getString('language') ?? '';
 
   @override

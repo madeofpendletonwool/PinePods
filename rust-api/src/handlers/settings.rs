@@ -763,7 +763,7 @@ pub async fn download_status(
     let api_key = extract_api_key(&headers)?;
     require_valid_api_key(&state, &api_key).await?;
 
-    let result = state.db_pool.download_status().await?;
+    let result = state.downloads_enabled().await?;
     Ok(Json(result))
 }
 
@@ -2787,47 +2787,23 @@ pub async fn add_custom_podcast(
         return Err(AppError::forbidden("You can only add podcasts for yourself!"));
     }
 
-    // Check if this is a YouTube channel request
-    if request.youtube_channel.unwrap_or(false) {
-        // Extract channel ID from YouTube URL
-        let channel_id = extract_youtube_channel_id(&request.feed_url)?;
-
-        // Check if channel already exists
-        let existing_id = state.db_pool.check_existing_channel_subscription(
+    // YouTube channels go through the channel path whether or not the client said so, since
+    // a channel page isn't a feed.
+    let channel = crate::handlers::youtube::parse_channel_ref(&request.feed_url);
+    if channel.is_some() || request.youtube_channel.unwrap_or(false) {
+        crate::services::demo::ensure_allowed(&state)?;
+        let channel = channel.ok_or_else(|| AppError::bad_request(
+            "Not a YouTube channel. Use a link like https://www.youtube.com/@name or https://www.youtube.com/channel/UC…",
+        ))?;
+        let channel_id = crate::handlers::youtube::resolve_channel_id(channel).await?;
+        let (podcast_id, _) = crate::handlers::youtube::subscribe_channel(
+            &state,
+            request.user_id,
             &channel_id,
-            request.user_id,
-        ).await?;
-
-        if let Some(podcast_id) = existing_id {
-            // Channel already subscribed, return existing podcast details
-            let podcast_details = state.db_pool.get_podcast_details(request.user_id, podcast_id).await?;
-            return Ok(Json(serde_json::json!({ "data": podcast_details })));
-        }
-
-        // Get channel info using yt-dlp (bypasses Google API limits)
-        let channel_info = crate::handlers::youtube::get_youtube_channel_info(&channel_id).await?;
-
-        let feed_cutoff = request.feed_cutoff.unwrap_or(30);
-
-        // Add YouTube channel to database
-        let podcast_id = state.db_pool.add_youtube_channel(
-            &channel_info,
-            request.user_id,
-            feed_cutoff,
-        ).await?;
-
-        // Spawn background task to process YouTube videos
-        let state_clone = state.clone();
-        let channel_id_clone = channel_id.clone();
-        tokio::spawn(async move {
-            if let Err(e) = crate::handlers::refresh::import_added_channel(&state_clone, podcast_id, &channel_id_clone, feed_cutoff).await {
-                warn!("Error processing YouTube channel {}: {}", channel_id_clone, e);
-            }
-        });
-
-        // Get complete podcast details for response
+            request.feed_cutoff.unwrap_or(30),
+        )
+        .await?;
         let podcast_details = state.db_pool.get_podcast_details(request.user_id, podcast_id).await?;
-
         return Ok(Json(serde_json::json!({ "data": podcast_details })));
     }
 
@@ -2860,43 +2836,6 @@ pub async fn add_custom_podcast(
     Ok(Json(serde_json::json!({ "data": podcast_details })))
 }
 
-// Helper function to extract YouTube channel ID from various URL formats
-fn extract_youtube_channel_id(url: &str) -> Result<String, AppError> {
-    // Support various YouTube URL formats:
-    // - https://www.youtube.com/channel/UC...
-    // - https://youtube.com/channel/UC...
-    // - https://www.youtube.com/@channelname
-    // - youtube.com/@channelname
-    // - Just the channel ID itself: UC...
-
-    let url_lower = url.to_lowercase();
-
-    // If it's already a channel ID (starts with UC)
-    if url.starts_with("UC") && !url.contains('/') && !url.contains('.') {
-        return Ok(url.to_string());
-    }
-
-    // Extract from /channel/ URLs
-    if url_lower.contains("/channel/") {
-        if let Some(channel_part) = url.split("/channel/").nth(1) {
-            let channel_id = channel_part.split(&['/', '?', '&'][..]).next().unwrap_or("");
-            if !channel_id.is_empty() {
-                return Ok(channel_id.to_string());
-            }
-        }
-    }
-
-    // For @handle URLs, we need to use yt-dlp to resolve the channel ID
-    // This will be handled by get_youtube_channel_info, so we return the URL as-is
-    if url_lower.contains("/@") || url.starts_with('@') {
-        return Ok(url.to_string());
-    }
-
-    Err(AppError::bad_request(&format!(
-        "Invalid YouTube channel URL. Expected format: https://www.youtube.com/channel/UC... or https://www.youtube.com/@channelname or just the channel ID. Got: {}",
-        url
-    )))
-}
 
 // Get notification settings - matches Python notification_settings GET function exactly
 #[utoipa::path(
@@ -3928,7 +3867,7 @@ pub async fn ai_status(
     } else {
         (false, false)
     };
-    let downloads_enabled = state.db_pool.download_status().await.unwrap_or(false);
+    let downloads_enabled = state.downloads_enabled().await.unwrap_or(false);
     Ok(Json(serde_json::json!({
         "available": available,
         "enabled": state.ai_available.is_enabled(),
@@ -4467,7 +4406,7 @@ pub async fn detect_ads(
     }
 
     if request.download_first && !state.db_pool.check_downloaded(request.user_id, request.episode_id, false).await? {
-        if !state.db_pool.download_status().await? {
+        if !state.downloads_enabled().await? {
             return Err(AppError::forbidden("Server downloads are disabled by the administrator."));
         }
         crate::services::ad_detection::request_detect_after_download(request.episode_id, request.user_id);

@@ -29,6 +29,10 @@ class CarPlayService {
 
   final FlutterCarplay _flutterCarplay = FlutterCarplay();
   bool _isConnected = false;
+
+  /// Whether CarPlay is connected, for features that behave differently in
+  /// the car.
+  static bool connected = false;
   bool _isSettingUp = false;  // Guard against concurrent setup
   bool _refreshPending = false;  // A refresh asked for while one was running
   Timer? _refreshRetryTimer;  // Retries the initial load until credentials hydrate
@@ -91,12 +95,14 @@ class CarPlayService {
           return;
         }
         _isConnected = true;
+        connected = true;
         _setupNowPlayingTemplate();
         // Refresh dynamic tab content now that we have a live connection
         await _refreshDynamicTabs();
         await _refreshNowPlayingTab();
       } else if (status == ConnectionStatusTypes.disconnected) {
         _isConnected = false;
+        connected = false;
         _isSettingUp = false;
         _refreshPending = false;
         _refreshRetryTimer?.cancel();

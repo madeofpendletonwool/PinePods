@@ -9,6 +9,7 @@ class CarPlayNowPlayingHelper: NSObject, CPNowPlayingTemplateObserver {
 
     static let shared = CarPlayNowPlayingHelper()
 
+    weak var playbackPlayer: PinepodsAudioPlayer?
     private var isConfigured = false
 
     override init() {
@@ -27,10 +28,8 @@ class CarPlayNowPlayingHelper: NSObject, CPNowPlayingTemplateObserver {
 
         NSLog("[CarPlayNowPlayingHelper] Configuring CPNowPlayingTemplate.shared")
 
-        // Create playback rate button (1x, 1.5x, 2x)
-        let rateButton = CPNowPlayingPlaybackRateButton { _ in
-            NSLog("[CarPlayNowPlayingHelper] Rate button pressed")
-            // The actual rate change is handled by MPRemoteCommandCenter.changePlaybackRateCommand
+        let rateButton = CPNowPlayingPlaybackRateButton { [weak self] _ in
+            self?.playbackPlayer?.cyclePlaybackSpeed()
         }
 
         // Set the buttons - play/pause/skip are automatic from MPRemoteCommandCenter

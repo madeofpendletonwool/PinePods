@@ -142,7 +142,10 @@
     "pause": "Pause",
     "minutes_ago": "{count}m ago",
     "hours_ago": "{count}h ago",
-    "days_ago": "{count}d ago"
+    "days_ago": "{count}d ago",
+    "search_off_title": "Discover is turned off",
+    "search_off_message": "This server doesn't use the search service, so there are no charts or search. You can still add podcasts by their feed URL.",
+    "add_by_feed_url": "Add by feed URL"
   },
   "audio": {
     "chapters": "Chapters",
@@ -263,7 +266,9 @@
     "update": "Update",
     "username": "Username",
     "yes": "Yes",
-    "close": "Close"
+    "close": "Close",
+    "show": "Show",
+    "hide": "Hide"
   },
   "context_menu_button": {
     "download_episode": "Download Episode",
@@ -361,10 +366,25 @@
     "no_downloaded_episodes_found": "No Downloaded Episodes Found",
     "no_episode_downloads_found": "No Episode Downloads Found",
     "load_more": "Load More",
-    "search_downloaded_episodes": "Search downloaded episodes...",
+    "search_downloaded_episodes": "Search titles and podcasts",
     "select": "Select",
     "confirm_delete_title": "Delete downloaded episodes",
-    "confirm_delete_message": "You're about to delete {count} episode{plural}. This can't be undone."
+    "confirm_delete_message": "You're about to delete {count} episode{plural}. This can't be undone.",
+    "stat_episodes": "{count} episodes",
+    "stat_episode": "{count} episode",
+    "stat_podcasts": "{count} podcasts",
+    "stat_podcast": "{count} podcast",
+    "selected_count": "{count} selected",
+    "select_all": "Select all {count}",
+    "sort": "Sort",
+    "recently_downloaded": "Recently downloaded",
+    "view_episodes": "Episodes",
+    "view_podcasts": "Podcasts",
+    "filter_all": "All",
+    "unplayed": "Unplayed",
+    "all_podcasts": "All podcasts",
+    "no_matches": "No matching downloads",
+    "no_matches_description": "Try fewer words, or a different filter or podcast."
   },
   "email_settings": {
     "auth_required": "Auth Required",
@@ -812,6 +832,14 @@
     "import_verification_text": "The following podcasts were found. Please unselect any podcasts you don't want to add, and then click the button below. A large amount of podcasts will take a little while to parse all the feeds and add them. The loading animation will disappear once all complete. Be patient!",
     "opml_import_completed": "OPML Import Completed! You can link the new podcasts to their Podcast Index entries under Match Podcasts to Podcast Index, which gives host and guest lookups one more way to find them."
   },
+  "demo": {
+    "banner_active": "Demo account, deleted in {time}.",
+    "banner_limits": "Downloads, uploads and server settings are off in the demo.",
+    "banner_ended": "Your demo has ended, and its account was deleted.",
+    "banner_restart": "Start a new demo",
+    "minutes_left": "{minutes} min",
+    "hours_left": "{hours} h {minutes} min"
+  },
   "login": {
     "account_created_successfully": "Account created successfully! You can now login.",
     "admin_created_success": "Admin account created successfully",
@@ -835,6 +863,8 @@
     "error_checking_first_login_status": "Error checking first login status",
     "error_checking_mfa_status": "Error Checking MFA Status",
     "error_checking_status": "Error checking status",
+    "api_unreachable_title": "Can't reach the server API",
+    "api_unreachable_body": "The page loaded, but the PinePods API isn't responding, so signing in and first-time setup won't work. Check the container logs: the API may have failed to start (often because Valkey/Redis is unreachable), or a reverse proxy may be blocking /api.",
     "error_creating_account": "Error creating account",
     "error_fetching_languages": "Error fetching available languages",
     "error_fetching_oidc_providers": "Error fetching OIDC providers",
@@ -889,6 +919,11 @@
     "scene_9": "Above the Fog",
     "welcome_back": "Welcome back",
     "sign_in_subtitle": "Sign in to pick up where you left off.",
+    "demo_title": "Try PinePods, no sign-up",
+    "demo_text": "You get a private demo account of your own. It and everything in it are deleted after {minutes} minutes.",
+    "demo_button": "Try the demo",
+    "demo_or_sign_in": "or sign in",
+    "demo_failed": "Couldn't start the demo. Please try again.",
     "desktop_subtitle": "Connect to your PinePods server to pick up where you left off.",
     "change_server_title": "Tune in elsewhere",
     "change_server_subtitle": "Sign in to a different PinePods server.",
@@ -914,7 +949,12 @@
     "scan_qr_or_enter_code": "Either scan the QR code with your authenticator app or enter the code manually. Then enter the code from your authenticator app to verify.",
     "setup_mfa": "Setup MFA",
     "verify": "Verify",
-    "verify_code": "Verify Code:"
+    "verify_code": "Verify Code:",
+    "setup_subtitle": "Protect your account with an authenticator app.",
+    "step_scan": "Scan this QR code with your authenticator app",
+    "step_manual": "Can't scan it? Enter this key instead",
+    "step_enter": "Enter the 6-digit code it shows",
+    "code_wrong": "That code didn't match. Wait for the next one and try again."
   },
   "navigation": {
     "downloads": "Downloads",
@@ -1064,7 +1104,8 @@
     "last_error": "Last error:",
     "never": "never",
     "search_unavailable": "Search isn't available: Pinepods can't reach the search service. An admin can check it under Settings → Admin → Podcast update services.",
-    "search_failed": "Search failed"
+    "search_failed": "Search failed",
+    "search_off": "Turned off (SEARCH_ENABLED=false). This server never calls the search service."
   },
   "notification_center": {
     "active_tasks": "Active Tasks",
@@ -1262,7 +1303,9 @@
     "person_not_found_message": "This person isn't known to this server or PodPeopleDB.",
     "latest_episodes": "Latest episodes",
     "followed_empty_title": "You're not following anyone yet",
-    "followed_empty_message": "Follow hosts and guests from a podcast or episode page, and their new episodes on any show will show up here."
+    "followed_empty_message": "Follow hosts and guests from a podcast or episode page, and their new episodes on any show will show up here.",
+    "local_note": "Kept on this server only: this feed is private or PodPeopleDB is turned off, so nothing is sent anywhere.",
+    "added_here": "Added on this server"
   },
   "people_subs": {
     "avatar_alt": "Avatar for",
@@ -1469,7 +1512,8 @@
     "searching": "Searching...",
     "loading_podcasts": "Loading Podcasts...",
     "no_matches_found": "No Matches Found",
-    "try_manual_search": "Try a manual search below."
+    "try_manual_search": "Try a manual search below.",
+    "search_off": "Search is turned off on this server, so only matching by Podcast Index id works."
   },
   "podcast_layout": {
     "add": "Add podcast",
@@ -1948,7 +1992,11 @@
     "library": "Library",
     "less": "Less",
     "more": "More",
-    "episodes_played": "Episodes Played"
+    "episodes_played": "Episodes Played",
+    "rewind": "Rewind",
+    "rewind_title": "Your listening, as a story",
+    "rewind_sub": "Play back a month or a year: your top shows, episodes, voices and habits.",
+    "play_rewind": "Play Rewind"
   },
   "validation": {
     "invalid_email": "Invalid email address",
@@ -2098,5 +2146,75 @@
     "only_in_app": "Only in the desktop app",
     "only_in_app_description": "Downloading episodes to your computer needs the Pinepods desktop app.",
     "listen_offline": "Listen offline"
+  },
+  "rewind": {
+    "title": "{period} Rewind",
+    "play": "Play",
+    "pause": "Pause",
+    "close": "Close",
+    "next": "Next",
+    "previous": "Previous",
+    "replay": "Replay",
+    "done": "Done",
+    "error": "Your Rewind couldn't be loaded.",
+    "hours": "hours",
+    "minutes": "minutes",
+    "intro_kicker": "Pinepods Rewind",
+    "intro_title": "Your {period}",
+    "intro_sub": "Let's look back at what you listened to.",
+    "empty_title": "Nothing to rewind yet",
+    "empty_sub": "There's no listening recorded for {period}. Press play on something and check back.",
+    "time_kicker": "You spent",
+    "time_days": "That's more than {days} full days of listening.",
+    "n_podcasts": "{n} podcasts",
+    "n_episodes": "{n} episodes",
+    "n_finished": "{n} finished",
+    "more_than": "{pct}% more than {period}",
+    "less_than": "{pct}% less than {period}",
+    "first_kicker": "{period} started with",
+    "top_show_kicker": "Your top podcast",
+    "top_show_sub": "{time} across {n} episodes",
+    "top_show_share": "{pct}% of everything you played",
+    "top_shows_kicker": "Your top podcasts",
+    "top_episode_kicker": "The episode you spent the most time with",
+    "top_episode_sub": "{time} of listening",
+    "new_kicker": "You discovered",
+    "new_show": "new podcast",
+    "new_shows": "new podcasts",
+    "new_sub": "Your favourite find: {name}",
+    "genres_kicker": "Your top genre",
+    "people_kicker": "The voices you spent the most time with",
+    "when_kicker": "You're",
+    "kind_early_riser": "An early riser",
+    "kind_morning": "A morning listener",
+    "kind_afternoon": "An afternoon listener",
+    "kind_evening": "An evening listener",
+    "kind_night_owl": "A night owl",
+    "when_sub": "You listened most around {hour}.",
+    "when_day": "{day} was your biggest day of the week.",
+    "day_0": "Sunday",
+    "day_1": "Monday",
+    "day_2": "Tuesday",
+    "day_3": "Wednesday",
+    "day_4": "Thursday",
+    "day_5": "Friday",
+    "day_6": "Saturday",
+    "times_from": "Days and times count from {date}, when Pinepods began recording them.",
+    "streak_kicker": "Your longest streak",
+    "days_in_a_row": "days in a row",
+    "biggest_day": "Your biggest day was {date}: {time}.",
+    "active_days": "You listened on {n} days.",
+    "months_kicker": "Your biggest month",
+    "habits_kicker": "How you listen",
+    "habit_speed": "average playback speed",
+    "habit_saved": "saved by speed, trimmed silence and skipped ads",
+    "habit_day_one": "of new episodes played within a day of release",
+    "card_title": "My {period} Rewind",
+    "card_top_show": "Top podcast",
+    "card_listened": "Listened",
+    "card_episodes": "Episodes",
+    "card_shows": "Podcasts",
+    "card_genre": "Top genre",
+    "card_days": "Days listened"
   }
 }

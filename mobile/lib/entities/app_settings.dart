@@ -110,6 +110,13 @@ class AppSettings {
   /// Android: pause, rather than lower the volume, for another app's short sounds.
   final bool pauseForInterruptions;
 
+  /// Start the last sleep timer again whenever playback starts.
+  final bool keepSleepTimer;
+
+  /// Time of day [keepSleepTimer] applies in, "fromMinutes-toMinutes"; empty
+  /// for any time.
+  final String sleepTimerWindow;
+
   /// UI language code (e.g. en, pt-BR, zh-Hans); empty follows the device.
   final String language;
 
@@ -146,6 +153,8 @@ class AppSettings {
     this.artworkAccentColors = true,
     this.autoPlayQueue = true,
     this.pauseForInterruptions = true,
+    this.keepSleepTimer = false,
+    this.sleepTimerWindow = '',
     this.language = '',
   });
 
@@ -182,6 +191,8 @@ class AppSettings {
         artworkAccentColors = true,
         autoPlayQueue = true,
         pauseForInterruptions = true,
+        keepSleepTimer = false,
+        sleepTimerWindow = '',
         language = '';
 
   AppSettings copyWith({
@@ -217,6 +228,8 @@ class AppSettings {
     bool? artworkAccentColors,
     bool? autoPlayQueue,
     bool? pauseForInterruptions,
+    bool? keepSleepTimer,
+    String? sleepTimerWindow,
     String? language,
   }) =>
       AppSettings(
@@ -252,6 +265,8 @@ class AppSettings {
         artworkAccentColors: artworkAccentColors ?? this.artworkAccentColors,
         autoPlayQueue: autoPlayQueue ?? this.autoPlayQueue,
         pauseForInterruptions: pauseForInterruptions ?? this.pauseForInterruptions,
+        keepSleepTimer: keepSleepTimer ?? this.keepSleepTimer,
+        sleepTimerWindow: sleepTimerWindow ?? this.sleepTimerWindow,
         language: language ?? this.language,
       );
 }

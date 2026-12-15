@@ -646,6 +646,10 @@ class PinepodsAudioPlayer: NSObject {
         player?.volume = max(0, min(1, volume))
     }
 
+    func cyclePlaybackSpeed() {
+        setPlaybackSpeed(playbackIntent.nextRemotePlaybackRate)
+    }
+
     func setPlaybackSpeed(_ speed: Float) {
         NSLog("[PinepodsAudioPlayer] setPlaybackSpeed: \(speed)")
         playbackIntent.setRate(speed)
@@ -654,6 +658,7 @@ class PinepodsAudioPlayer: NSObject {
             player.rate = playbackIntent.rate
         }
         updateNowPlayingPlaybackInfo()
+        sendEvent(["type": "playbackSpeed", "speed": playbackIntent.rate])
     }
 
     /// Push the user-configured skip intervals to the remote command center so

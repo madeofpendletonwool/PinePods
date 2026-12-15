@@ -192,6 +192,10 @@ pub struct ConfigResponse {
     pub proxy_protocol: String,
     pub reverse_proxy: String,
     pub people_url: String,
+    /// False with `SEARCH_ENABLED=false`: hide search and Discover; podcasts are added by feed URL.
+    pub search_enabled: bool,
+    /// False with `PEOPLE_ENABLED=false`: PodPeopleDB is off; people added stay on this server.
+    pub people_enabled: bool,
 }
 
 // Extract basic auth credentials from Authorization header
@@ -411,7 +415,12 @@ pub async fn get_self_service_status(
     State(state): State<AppState>,
 ) -> Result<Json<SelfServiceStatusResponse>, AppError> {
     let status = state.db_pool.get_self_service_status().await?;
-    
+
+    // A demo signs visitors up through "Try the demo", and never offers to create the admin.
+    if state.config.demo.enabled {
+        return Ok(Json(SelfServiceStatusResponse { status: false, first_admin_created: true }));
+    }
+
     Ok(Json(SelfServiceStatusResponse {
         status: status.status,
         first_admin_created: status.admin_exists,
@@ -537,8 +546,8 @@ pub async fn get_config(
     let proxy_port = std::env::var("PINEPODS_PORT").unwrap_or_else(|_| "8040".to_string());
     let proxy_protocol = std::env::var("PROXY_PROTOCOL").unwrap_or_else(|_| "http".to_string());
     let reverse_proxy = std::env::var("REVERSE_PROXY").unwrap_or_else(|_| "False".to_string());
-    let api_url = std::env::var("SEARCH_API_URL").unwrap_or_else(|_| "https://search.pinepods.online/api/search".to_string());
-    let people_url = std::env::var("PEOPLE_API_URL").unwrap_or_else(|_| "https://people.pinepods.online".to_string());
+    let api_url = crate::config::search_api_url();
+    let people_url = crate::config::people_api_url();
     
     // Build proxy URL based on reverse proxy setting
     let proxy_url = if reverse_proxy == "True" {
@@ -555,6 +564,8 @@ pub async fn get_config(
         proxy_protocol,
         reverse_proxy,
         people_url,
+        search_enabled: state.config.api.search_enabled,
+        people_enabled: state.config.api.people_enabled,
     }))
 }
 
@@ -1191,6 +1202,16 @@ fn create_oidc_redirect_url(frontend_base: &str, params: &str) -> String {
     redirect_url
 }
 
+// Exact membership for an OIDC role selector. Providers may return a single
+// string (for example `sub`) or an array of role strings.
+fn oidc_claim_has_role(claim: Option<&serde_json::Value>, role: &str) -> bool {
+    match claim {
+        Some(serde_json::Value::String(value)) => value == role,
+        Some(serde_json::Value::Array(values)) => values.iter().any(|value| value.as_str() == Some(role)),
+        _ => false,
+    }
+}
+
 // Helper function to create appropriate response for mobile vs web
 fn create_oidc_response(frontend_base: &str, params: &str) -> axum::response::Response {
     let redirect_url = create_oidc_redirect_url(frontend_base, params);
@@ -1473,17 +1494,14 @@ pub async fn oidc_callback(
 
     // Role verification - EXACT match to Python
     if let (Some(roles_claim), Some(user_role)) = (roles_claim.as_ref().filter(|s| !s.is_empty()), user_role.as_ref().filter(|s| !s.is_empty())) {
-        if let Some(roles) = userinfo_response.get(roles_claim).and_then(|v| v.as_array()) {
-            let has_user_role = roles.iter().any(|r| r.as_str() == Some(user_role));
-            let has_admin_role = admin_role.as_ref().map_or(false, |admin_role| {
-                roles.iter().any(|r| r.as_str() == Some(admin_role))
-            });
-            
-            if !has_user_role && !has_admin_role {
-                return Ok(create_oidc_response(&frontend_base, "error=no_access"));
-            }
-        } else {
+        let claim = userinfo_response.get(roles_claim);
+        if !matches!(claim, Some(serde_json::Value::String(_)) | Some(serde_json::Value::Array(_))) {
             return Ok(create_oidc_response(&frontend_base, "error=no_access&details=invalid_roles"));
+        }
+        let has_user_role = oidc_claim_has_role(claim, user_role);
+        let has_admin_role = admin_role.as_ref().is_some_and(|role| oidc_claim_has_role(claim, role));
+        if !has_user_role && !has_admin_role {
+            return Ok(create_oidc_response(&frontend_base, "error=no_access"));
         }
     }
 
@@ -1573,8 +1591,8 @@ pub async fn oidc_callback(
 
         // Update admin role - EXACT match to Python
         if let (Some(roles_claim), Some(admin_role)) = (roles_claim.as_ref().filter(|s| !s.is_empty()), admin_role.as_ref().filter(|s| !s.is_empty())) {
-            if let Some(roles) = userinfo_response.get(roles_claim).and_then(|v| v.as_array()) {
-                let is_admin = roles.iter().any(|r| r.as_str() == Some(admin_role));
+            if let Some(roles) = userinfo_response.get(roles_claim) {
+                let is_admin = oidc_claim_has_role(Some(roles), admin_role);
                 state.db_pool.set_isadmin(user_id, is_admin).await?;
             }
         }
@@ -1625,8 +1643,8 @@ pub async fn oidc_callback(
                 
                 // Set admin role for new user - EXACT match to Python
                 if let (Some(roles_claim), Some(admin_role)) = (roles_claim.as_ref().filter(|s| !s.is_empty()), admin_role.as_ref().filter(|s| !s.is_empty())) {
-                    if let Some(roles) = userinfo_response.get(roles_claim).and_then(|v| v.as_array()) {
-                        let is_admin = roles.iter().any(|r| r.as_str() == Some(admin_role));
+                    if let Some(roles) = userinfo_response.get(roles_claim) {
+                        let is_admin = oidc_claim_has_role(Some(roles), admin_role);
                         state.db_pool.set_isadmin(user_id, is_admin).await?;
                     }
                 }
@@ -2191,6 +2209,32 @@ fn construct_base_url_from_request(headers: &HeaderMap) -> Result<String, AppErr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oidc_scalar_role_claims_require_exact_matching() {
+        let subject = serde_json::json!("owner-subject");
+        assert!(oidc_claim_has_role(Some(&subject), "owner-subject"));
+        for role in ["owner", "Owner-subject", "owner-subject ", "other-subject"] {
+            assert!(!oidc_claim_has_role(Some(&subject), role));
+        }
+    }
+
+    #[test]
+    fn oidc_array_role_claims_keep_exact_membership() {
+        let roles = serde_json::json!(["listener", "admin", 123, null]);
+        assert!(oidc_claim_has_role(Some(&roles), "listener"));
+        assert!(oidc_claim_has_role(Some(&roles), "admin"));
+        assert!(!oidc_claim_has_role(Some(&roles), "123"));
+        assert!(!oidc_claim_has_role(Some(&roles), "missing"));
+    }
+
+    #[test]
+    fn oidc_missing_or_malformed_role_claims_deny_access() {
+        assert!(!oidc_claim_has_role(None, "admin"));
+        for claim in [serde_json::json!(null), serde_json::json!(true), serde_json::json!(123), serde_json::json!({"admin": true}), serde_json::json!([])] {
+            assert!(!oidc_claim_has_role(Some(&claim), "admin"));
+        }
+    }
 
     fn hosts(h: &[&str]) -> Vec<String> {
         h.iter().map(|s| s.to_string()).collect()

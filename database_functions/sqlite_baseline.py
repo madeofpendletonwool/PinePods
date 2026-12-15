@@ -14,6 +14,7 @@ Check without writing: add --check.
 """
 
 import json
+import logging
 import os
 import re
 import secrets
@@ -246,14 +247,35 @@ def apply_baseline(conn):
     conn.commit()
 
 
+ADMIN_ENV_VARS = ("FULLNAME", "USERNAME", "EMAIL", "PASSWORD")
+
+
+def env_admin():
+    """The initial admin from FULLNAME/USERNAME/EMAIL/PASSWORD, or None unless all four are set.
+
+    A partial set is warned about: otherwise no admin appears and nothing says why.
+    """
+    values = [os.environ.get(name) for name in ADMIN_ENV_VARS]
+    if all(values):
+        return tuple(values)
+    if any(values):
+        missing = ", ".join(n for n, v in zip(ADMIN_ENV_VARS, values) if not v)
+        logging.getLogger(__name__).warning(
+            "Initial admin not created: %s must also be set (all of %s are needed). "
+            "Create the first admin in the web app instead.",
+            missing, ", ".join(ADMIN_ENV_VARS),
+        )
+    return None
+
+
 def create_env_admin(cur):
     """Same as migration 004: an admin from FULLNAME/USERNAME/EMAIL/PASSWORD, when all are set."""
     from argon2 import PasswordHasher
 
-    fullname, username = os.environ.get("FULLNAME"), os.environ.get("USERNAME")
-    email, password = os.environ.get("EMAIL"), os.environ.get("PASSWORD")
-    if not all([fullname, username, email, password]):
+    admin = env_admin()
+    if not admin:
         return
+    fullname, username, email, password = admin
     cur.execute(
         'INSERT INTO "Users" (fullname, username, email, hashed_pw, isadmin) VALUES (?, ?, ?, ?, 1) '
         "ON CONFLICT (username) DO NOTHING RETURNING userid",

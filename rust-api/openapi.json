@@ -2581,6 +2581,84 @@
         ]
       }
     },
+    "/api/data/demo_session": {
+      "get": {
+        "tags": [
+          "demo"
+        ],
+        "summary": "Get my demo session",
+        "operationId": "get_demo_session",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoSessionInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "demo"
+        ],
+        "summary": "Start a demo session",
+        "operationId": "start_demo_session",
+        "responses": {
+          "200": {
+            "description": "A new demo account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoSession"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This server isn't a demo"
+          },
+          "429": {
+            "description": "Too many demos started from this address"
+          },
+          "503": {
+            "description": "The demo is full"
+          }
+        }
+      }
+    },
+    "/api/data/demo_status": {
+      "get": {
+        "tags": [
+          "demo"
+        ],
+        "summary": "Demo status",
+        "operationId": "demo_status",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/data/detect_ads": {
       "post": {
         "tags": [
@@ -7508,6 +7586,95 @@
         ]
       }
     },
+    "/api/data/people/podcast/{podcast_id}/contribution_target": {
+      "get": {
+        "tags": [
+          "people"
+        ],
+        "summary": "Where added people go",
+        "operationId": "contribution_target",
+        "parameters": [
+          {
+            "name": "podcast_id",
+            "in": "path",
+            "description": "Your podcast id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContributionTarget"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "Not one of your podcasts"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/people/remove_local": {
+      "post": {
+        "tags": [
+          "people"
+        ],
+        "summary": "Remove a person added on this server",
+        "operationId": "remove_local_person",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveLocalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Everyone on the podcast or episode afterwards",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CreditedPerson"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "Not one of your podcasts"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/people/search": {
       "get": {
         "tags": [
@@ -8382,6 +8549,7 @@
           "podcasts"
         ],
         "summary": "Get podcast downloads paged",
+        "description": "One page of the user's downloaded episodes and videos. Pass podcast_id 0 for every podcast. `search` is split on whitespace and every word must match the title or podcast name. `filter` is all, unplayed, in_progress or completed; `sort_by` is date, downloaded, duration or title.",
         "operationId": "get_podcast_downloads_paged",
         "parameters": [
           {
@@ -8464,6 +8632,7 @@
           {
             "name": "podcast_id",
             "in": "path",
+            "description": "Podcast to list, or 0 for all",
             "required": true,
             "schema": {
               "type": "integer",
@@ -10029,6 +10198,61 @@
           },
           "401": {
             "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/rewind": {
+      "get": {
+        "tags": [
+          "podcasts"
+        ],
+        "summary": "Get a Rewind",
+        "operationId": "get_rewind",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "description": "`YYYY` for a year, `YYYY-MM` for a month (the user's timezone).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The Rewind",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rewind"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed period"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Another user's Rewind"
           }
         },
         "security": [
@@ -15560,7 +15784,9 @@
           "proxy_port",
           "proxy_protocol",
           "reverse_proxy",
-          "people_url"
+          "people_url",
+          "search_enabled",
+          "people_enabled"
         ],
         "properties": {
           "api_url": {
@@ -15583,6 +15809,14 @@
           },
           "people_url": {
             "type": "string"
+          },
+          "search_enabled": {
+            "type": "boolean",
+            "description": "False with `SEARCH_ENABLED=false`: hide search and Discover; podcasts are added by feed URL."
+          },
+          "people_enabled": {
+            "type": "boolean",
+            "description": "False with `PEOPLE_ENABLED=false`: PodPeopleDB is off; people added stay on this server."
           }
         }
       },
@@ -15645,6 +15879,18 @@
             "items": {
               "$ref": "#/components/schemas/ContributePerson"
             }
+          }
+        }
+      },
+      "ContributionTarget": {
+        "type": "object",
+        "required": [
+          "shared"
+        ],
+        "properties": {
+          "shared": {
+            "type": "boolean",
+            "description": "True: people added go to PodPeopleDB. False: they stay on this server."
           }
         }
       },
@@ -16122,7 +16368,7 @@
             "items": {
               "type": "string"
             },
-            "description": "\"feed\" and/or \"podpeople\"."
+            "description": "\"feed\", \"podpeople\" and/or \"local\"."
           },
           "verified": {
             "type": "boolean",
@@ -16289,6 +16535,64 @@
         "properties": {
           "share_code": {
             "type": "string"
+          }
+        }
+      },
+      "DemoSession": {
+        "type": "object",
+        "description": "A new demo account, as the login page receives it.",
+        "required": [
+          "user_id",
+          "username",
+          "api_key",
+          "expires_at"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "username": {
+            "type": "string"
+          },
+          "api_key": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the account is deleted, in seconds since 1970."
+          }
+        }
+      },
+      "DemoSessionInfo": {
+        "type": "object",
+        "properties": {
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the caller's demo account is deleted, in seconds since 1970; null for a normal account."
+          }
+        }
+      },
+      "DemoStatusResponse": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "session_minutes"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether this server is a public demo."
+          },
+          "session_minutes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long a demo account lives, in minutes."
           }
         }
       },
@@ -18759,6 +19063,11 @@
           "episode_count": {
             "type": "integer",
             "format": "int64"
+          },
+          "total_size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes on disk for this podcast's matching downloads (0 when sizes weren't recorded)."
           }
         }
       },
@@ -19272,7 +19581,7 @@
           },
           "relay_url": {
             "type": "string",
-            "description": "Where announcements are read from (`PINEPODS_PODPING_URL`, else the search service)."
+            "description": "Where announcements are read from (`PINEPODS_PODPING_URL`, else the search service).\nEmpty when search is turned off and there's no relay of its own."
           },
           "relay": {
             "type": [
@@ -19893,6 +20202,31 @@
           }
         }
       },
+      "RemoveLocalRequest": {
+        "type": "object",
+        "required": [
+          "podcast_id",
+          "person_id"
+        ],
+        "properties": {
+          "podcast_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "episode_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Remove the person from this episode instead of the whole show."
+          },
+          "person_id": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "RemovePodcastIdRequest": {
         "type": "object",
         "required": [
@@ -20228,6 +20562,60 @@
         "properties": {
           "backup_filename": {
             "type": "string"
+          }
+        }
+      },
+      "Rewind": {
+        "type": "object",
+        "description": "A Rewind: a month's or a year's listening told as a story.",
+        "required": [
+          "period",
+          "report",
+          "previous_seconds",
+          "new_podcasts",
+          "new_podcast_count"
+        ],
+        "properties": {
+          "period": {
+            "type": "string",
+            "description": "`YYYY` or `YYYY-MM`."
+          },
+          "report": {
+            "$ref": "#/components/schemas/ListeningReport"
+          },
+          "previous_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Listening in the period before, for comparison."
+          },
+          "history_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the period starts before the listening log: listening before this day is counted\nfrom the history, which has totals and top lists but no days or times."
+          },
+          "first_play": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportEpisode",
+                "description": "The first thing played in the period; null when part of it comes from the history."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "new_podcasts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportPodcast"
+            },
+            "description": "Podcasts first played in the period, most listened first."
+          },
+          "new_podcast_count": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -20585,10 +20973,15 @@
       "SearchServiceStatus": {
         "type": "object",
         "required": [
+          "enabled",
           "url",
           "reachable"
         ],
         "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "False with `SEARCH_ENABLED=false`: the service is never called."
+          },
           "url": {
             "type": "string",
             "description": "The search service's address (`SEARCH_API_URL` without its path)."

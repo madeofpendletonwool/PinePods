@@ -14,9 +14,12 @@ import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.launch
 
 class PinepodsLibrarySessionCallback(
     private val service: PinepodsMediaService,
@@ -24,7 +27,8 @@ class PinepodsLibrarySessionCallback(
     private var eventStreamHandler: AudioEventStreamHandler?
 ) : MediaLibraryService.MediaLibrarySession.Callback {
 
-    private val scope = CoroutineScope(Dispatchers.Main)
+    // Supervisor: one failed request must not cancel the rest (browsing included).
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     fun updateEventStreamHandler(handler: AudioEventStreamHandler) {
         this.eventStreamHandler = handler
@@ -41,6 +45,13 @@ class PinepodsLibrarySessionCallback(
     ): MediaSession.ConnectionResult {
         Log.d(TAG, "onConnect called by ${controller.packageName}")
         AudioPlayerPlugin.logToFlutter("INFO", TAG, "onConnect: accepting connection from ${controller.packageName}")
+
+        // A car or other outside controller can connect and press play with the
+        // app closed, without browsing first: start the app so it can respond.
+        if (controller.packageName != service.packageName) {
+            PinepodsEngine.startIfNeeded(service)
+        }
+        if (isCar(controller.packageName)) connectedCars++
 
         // Accept all connections (including Android Auto) and additionally expose
         // our custom rewind / fast-forward session commands so the custom-layout
@@ -59,6 +70,10 @@ class PinepodsLibrarySessionCallback(
         )
     }
 
+    override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
+        if (isCar(controller.packageName)) connectedCars = (connectedCars - 1).coerceAtLeast(0)
+    }
+
     override fun onGetLibraryRoot(
         session: MediaLibraryService.MediaLibrarySession,
         browser: MediaSession.ControllerInfo,
@@ -69,15 +84,8 @@ class PinepodsLibrarySessionCallback(
 
         // A car browsing with the app closed: start the app's engine without UI
         // so the lists can be filled (they refresh once it's ready).
-        if (browser.packageName != service.packageName && !PinepodsEngine.isRunning) {
-            Log.d(TAG, "Starting Flutter engine for ${browser.packageName}")
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                try {
-                    PinepodsEngine.obtain(service)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Could not start Flutter engine", e)
-                }
-            }
+        if (browser.packageName != service.packageName) {
+            PinepodsEngine.startIfNeeded(service)
         }
 
         try {
@@ -299,21 +307,54 @@ class PinepodsLibrarySessionCallback(
     ): ListenableFuture<MutableList<MediaItem>> {
         Log.d(TAG, "onAddMediaItems: ${mediaItems.size} items")
 
-        // If Flutter hasn't connected yet, can't play anything
-        if (mediaBrowserHelper == null) {
-            Log.w(TAG, "MediaBrowserHelper not ready yet, cannot play items")
-            return super.onAddMediaItems(mediaSession, controller, mediaItems)
-        }
-
-        // When Android Auto selects an item to play, handle it here
-        mediaItems.forEach { mediaItem ->
-            val mediaId = mediaItem.mediaId
-            Log.d(TAG, "Playing media ID: $mediaId")
-            mediaBrowserHelper!!.playFromMediaId(mediaId)
+        // The app plays the selection; while it is still starting (car tapped
+        // with the app closed) the request waits for it instead of being lost.
+        val mediaIds = mediaItems.map { it.mediaId }
+        scope.launch {
+            val helper = service.awaitDart()
+            if (helper == null) {
+                AudioPlayerPlugin.logToFlutter("WARN", TAG, "App not ready - dropped play request for $mediaIds")
+                return@launch
+            }
+            mediaIds.forEach { mediaId ->
+                Log.d(TAG, "Playing media ID: $mediaId")
+                helper.playFromMediaId(mediaId)
+            }
         }
 
         return super.onAddMediaItems(mediaSession, controller, mediaItems)
     }
+
+    // Play pressed with nothing loaded (car connecting, a headset or car
+    // button, or the app just reopened). Without this Media3 plays the empty
+    // player, which ends at once and reports a bogus completion. The app picks
+    // the episode and starts it; the failed future then makes Media3 just call
+    // play() on what is loaded.
+    override fun onPlaybackResumption(
+        mediaSession: MediaSession,
+        controller: MediaSession.ControllerInfo
+    ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+        AudioPlayerPlugin.logToFlutter("INFO", TAG, "Playback resumption requested by ${controller.packageName}")
+        PinepodsEngine.startIfNeeded(service)
+        val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+        // Completed outside the coroutine: a coroutine that throws would
+        // cancel this callback's whole scope.
+        scope.launch {
+            val resumed = try {
+                service.awaitDart()?.resumePlayback() ?: false
+            } catch (e: Exception) {
+                Log.w(TAG, "Resume failed", e)
+                false
+            }
+            AudioPlayerPlugin.logToFlutter("INFO", TAG,
+                if (resumed) "Resumed playback" else "Nothing to resume")
+            result.setException(ResumeHandledByApp(resumed))
+        }
+        return result
+    }
+
+    private class ResumeHandledByApp(resumed: Boolean) :
+        Exception(if (resumed) "Resumed by the app" else "Nothing to resume")
 
     // Records which controller pauses or stops playback, since those otherwise
     // leave no trace in the app log.
@@ -403,5 +444,20 @@ class PinepodsLibrarySessionCallback(
         // the media session custom layout (Android Auto + notification).
         const val ACTION_REWIND = "com.gooseberrydevelopment.pinepods.REWIND"
         const val ACTION_FAST_FORWARD = "com.gooseberrydevelopment.pinepods.FAST_FORWARD"
+
+        // Android Auto on the phone, or a car's own media app (Android Automotive).
+        private val carPackages = setOf(
+            "com.google.android.projection.gearhead",
+            "com.android.car.media",
+            "com.google.android.car.media",
+        )
+        // Counted: Android Auto can hold more than one connection at a time.
+        private var connectedCars = 0
+
+        private fun isCar(packageName: String) = packageName in carPackages
+
+        /** Whether a car is connected to the media session right now. */
+        val isCarConnected: Boolean
+            get() = connectedCars > 0
     }
 }

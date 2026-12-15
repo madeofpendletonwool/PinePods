@@ -265,30 +265,25 @@ impl DatabasePool {
         search: &str,
         filter: &str,
     ) -> AppResult<Vec<crate::handlers::podcasts::PodcastDownloadSummary>> {
-        // The summary feeds the downloads page's podcast list. Applying the same search/filter
-        // the per-podcast paged query uses keeps the list (and its episode counts) in sync with
-        // what actually shows when a podcast is expanded — without this the page can't filter
-        // out podcasts whose episodes aren't loaded yet.
-        let has_search = !search.is_empty();
-        let search_pattern = format!("%{}%", search);
+        // Same search/filter as the paged query, so the podcast list and its counts match
+        // what the episode list shows.
+        let terms = download_search_terms(search);
         dialect_match!(self, {
             pg(pool) => {
-                // Search matches episode/video title OR the podcast name (a name match surfaces the
-                // whole podcast). Bound once as $3 and referenced from both UNION branches.
-                let ep_search = if has_search {
-                    " AND (e.episodetitle ILIKE $3 OR ep.podcastname ILIKE $3)"
-                } else { "" };
-                let yt_search = if has_search {
-                    " AND (yv.videotitle ILIKE $3 OR yp.podcastname ILIKE $3)"
-                } else { "" };
+                // Terms are bound from $2 and shared by both UNION branches.
+                let ep_search = pg_term_clauses("e.episodetitle", "ep.podcastname", 2, terms.len());
+                let yt_search = pg_term_clauses("yv.videotitle", "yp.podcastname", 2, terms.len());
+                let ep_done = "COALESCE((SELECT ues.completed FROM \"UserEpisodeState\" ues WHERE ues.episodeid = e.episodeid AND ues.userid = de.userid), FALSE)";
                 let ep_filter = match filter {
-                    "completed"   => " AND COALESCE((SELECT ues.completed FROM \"UserEpisodeState\" ues WHERE ues.episodeid = e.episodeid AND ues.userid = de.userid), FALSE) = TRUE",
-                    "in_progress" => " AND COALESCE((SELECT ues.completed FROM \"UserEpisodeState\" ues WHERE ues.episodeid = e.episodeid AND ues.userid = de.userid), FALSE) = FALSE AND ueh.listenduration IS NOT NULL AND ueh.listenduration > 0",
-                    _             => "",
+                    "completed"   => format!(" AND {ep_done} = TRUE"),
+                    "in_progress" => format!(" AND {ep_done} = FALSE AND ueh.listenduration IS NOT NULL AND ueh.listenduration > 0"),
+                    "unplayed"    => format!(" AND {ep_done} = FALSE AND COALESCE(ueh.listenduration, 0) = 0"),
+                    _             => String::new(),
                 };
                 let yt_filter = match filter {
                     "completed"   => " AND yv.completed = TRUE",
                     "in_progress" => " AND yv.completed = FALSE AND yv.listenposition IS NOT NULL AND yv.listenposition > 0",
+                    "unplayed"    => " AND yv.completed = FALSE AND COALESCE(yv.listenposition, 0) = 0",
                     _             => "",
                 };
                 let sql = format!(
@@ -296,9 +291,10 @@ impl DatabasePool {
                         p.podcastid,
                         p.podcastname,
                         p.artworkurl,
-                        COUNT(*) AS episode_count
+                        COUNT(*) AS episode_count,
+                        COALESCE(SUM(downloads.size), 0)::bigint AS total_size
                     FROM (
-                        SELECT ep.podcastid
+                        SELECT ep.podcastid, de.downloadedsize AS size
                         FROM "DownloadedEpisodes" de
                         INNER JOIN "Episodes" e ON de.episodeid = e.episodeid
                         INNER JOIN "Podcasts" ep ON e.feedid = ep.feedid AND ep.userid = de.userid
@@ -307,28 +303,22 @@ impl DatabasePool {
 
                         UNION ALL
 
-                        SELECT yv.podcastid
+                        SELECT yv.podcastid, dv.downloadedsize AS size
                         FROM "DownloadedVideos" dv
                         INNER JOIN "YouTubeVideos" yv ON dv.videoid = yv.videoid
                         INNER JOIN "Podcasts" yp ON yv.podcastid = yp.podcastid
-                        WHERE dv.userid = $2{yt_search}{yt_filter}
+                        WHERE dv.userid = $1{yt_search}{yt_filter}
                     ) downloads
                     INNER JOIN "Podcasts" p ON downloads.podcastid = p.podcastid
                     GROUP BY p.podcastid, p.podcastname, p.artworkurl
                     ORDER BY p.podcastname ASC"#,
-                    ep_search = ep_search,
-                    ep_filter = ep_filter,
-                    yt_search = yt_search,
-                    yt_filter = yt_filter,
                 );
 
-                // SAFETY: sql is built from static literals plus the validated has_search/filter
-                // dispatch above. User-supplied search text is bound as $3, never interpolated.
-                let mut q = q::query(sqlx::AssertSqlSafe(sql.as_str()))
-                    .bind(user_id)
-                    .bind(user_id);
-                if has_search {
-                    q = q.bind(search_pattern.clone());
+                // SAFETY: sql is built from static literals and numbered placeholders; search
+                // terms are bound, never interpolated.
+                let mut q = q::query(sqlx::AssertSqlSafe(sql.as_str())).bind(user_id);
+                for t in &terms {
+                    q = q.bind(t.clone());
                 }
                 let rows = q.fetch_all(pool).await?;
 
@@ -339,27 +329,26 @@ impl DatabasePool {
                         podcastname: row.try_get("podcastname")?,
                         artworkurl: row.try_get("artworkurl").ok(),
                         episode_count: row.try_get("episode_count")?,
+                        total_size: row.try_get("total_size").unwrap_or(0),
                     });
                 }
                 Ok(summaries)
             },
             mysql(pool) => {
-                // MySQL has no `$n` reuse, so the search pattern is bound once per `?` in textual
-                // order: branch 1 (title, name), then branch 2 (title, name).
-                let ep_search = if has_search {
-                    " AND (Episodes.EpisodeTitle LIKE ? OR ep.PodcastName LIKE ?)"
-                } else { "" };
-                let yt_search = if has_search {
-                    " AND (YouTubeVideos.VideoTitle LIKE ? OR yp.PodcastName LIKE ?)"
-                } else { "" };
+                // `?` can't be reused: each branch binds user id, then every term twice.
+                let ep_search = mysql_term_clauses("Episodes.EpisodeTitle", "ep.PodcastName", terms.len());
+                let yt_search = mysql_term_clauses("YouTubeVideos.VideoTitle", "yp.PodcastName", terms.len());
+                let ep_done = "COALESCE((SELECT ues.Completed FROM UserEpisodeState ues WHERE ues.EpisodeID = Episodes.EpisodeID AND ues.UserID = DownloadedEpisodes.UserID), 0)";
                 let ep_filter = match filter {
-                    "completed"   => " AND COALESCE((SELECT ues.Completed FROM UserEpisodeState ues WHERE ues.EpisodeID = Episodes.EpisodeID AND ues.UserID = DownloadedEpisodes.UserID), 0) = 1",
-                    "in_progress" => " AND COALESCE((SELECT ues.Completed FROM UserEpisodeState ues WHERE ues.EpisodeID = Episodes.EpisodeID AND ues.UserID = DownloadedEpisodes.UserID), 0) = 0 AND UserEpisodeHistory.ListenDuration IS NOT NULL AND UserEpisodeHistory.ListenDuration > 0",
-                    _             => "",
+                    "completed"   => format!(" AND {ep_done} = 1"),
+                    "in_progress" => format!(" AND {ep_done} = 0 AND UserEpisodeHistory.ListenDuration IS NOT NULL AND UserEpisodeHistory.ListenDuration > 0"),
+                    "unplayed"    => format!(" AND {ep_done} = 0 AND COALESCE(UserEpisodeHistory.ListenDuration, 0) = 0"),
+                    _             => String::new(),
                 };
                 let yt_filter = match filter {
                     "completed"   => " AND YouTubeVideos.Completed = 1",
                     "in_progress" => " AND YouTubeVideos.Completed = 0 AND YouTubeVideos.ListenPosition IS NOT NULL AND YouTubeVideos.ListenPosition > 0",
+                    "unplayed"    => " AND YouTubeVideos.Completed = 0 AND COALESCE(YouTubeVideos.ListenPosition, 0) = 0",
                     _             => "",
                 };
                 let sql = format!(
@@ -367,9 +356,10 @@ impl DatabasePool {
                         p.PodcastID as podcastid,
                         p.PodcastName as podcastname,
                         p.ArtworkURL as artworkurl,
-                        COUNT(*) AS episode_count
+                        COUNT(*) AS episode_count,
+                        CAST(COALESCE(SUM(downloads.size), 0) AS SIGNED) AS total_size
                     FROM (
-                        SELECT ep.PodcastID as podcastid
+                        SELECT ep.PodcastID as podcastid, DownloadedEpisodes.DownloadedSize as size
                         FROM DownloadedEpisodes
                         INNER JOIN Episodes ON DownloadedEpisodes.EpisodeID = Episodes.EpisodeID
                         INNER JOIN Podcasts ep ON Episodes.FeedID = ep.FeedID AND ep.UserID = DownloadedEpisodes.UserID
@@ -378,7 +368,7 @@ impl DatabasePool {
 
                         UNION ALL
 
-                        SELECT YouTubeVideos.PodcastID as podcastid
+                        SELECT YouTubeVideos.PodcastID as podcastid, DownloadedVideos.DownloadedSize as size
                         FROM DownloadedVideos
                         INNER JOIN YouTubeVideos ON DownloadedVideos.VideoID = YouTubeVideos.VideoID
                         INNER JOIN Podcasts yp ON YouTubeVideos.PodcastID = yp.PodcastID
@@ -387,21 +377,15 @@ impl DatabasePool {
                     INNER JOIN Podcasts p ON downloads.podcastid = p.PodcastID
                     GROUP BY p.PodcastID, p.PodcastName, p.ArtworkURL
                     ORDER BY p.PodcastName ASC",
-                    ep_search = ep_search,
-                    ep_filter = ep_filter,
-                    yt_search = yt_search,
-                    yt_filter = yt_filter,
                 );
 
-                // SAFETY: see Postgres branch — only validated literals are interpolated; the
-                // search text is always bound.
-                let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(user_id);
-                if has_search {
-                    q = q.bind(search_pattern.clone()).bind(search_pattern.clone());
-                }
-                q = q.bind(user_id);
-                if has_search {
-                    q = q.bind(search_pattern.clone()).bind(search_pattern.clone());
+                // SAFETY: see Postgres branch.
+                let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
+                for _ in 0..2 {
+                    q = q.bind(user_id);
+                    for t in &terms {
+                        q = q.bind(t.clone()).bind(t.clone());
+                    }
                 }
                 let rows = q.fetch_all(pool).await?;
 
@@ -412,6 +396,7 @@ impl DatabasePool {
                         podcastname: row.try_get("podcastname")?,
                         artworkurl: row.try_get("artworkurl").ok(),
                         episode_count: row.try_get::<i64, _>("episode_count")?,
+                        total_size: row.try_get::<i64, _>("total_size").unwrap_or(0),
                     });
                 }
                 Ok(summaries)
@@ -419,6 +404,8 @@ impl DatabasePool {
         })
     }
 
+    /// One page of a user's downloads. `podcast_id` 0 means every podcast.
+    #[allow(clippy::too_many_arguments)]
     pub async fn get_podcast_downloads_paged(
         &self,
         user_id: i32,
@@ -427,25 +414,23 @@ impl DatabasePool {
         offset: i64,
         search: &str,
         filter: &str,
+        sort_by: &str,
+        sort_order: &str,
     ) -> AppResult<(Vec<crate::handlers::podcasts::DownloadedEpisode>, i64)> {
-        let has_search = !search.is_empty();
-        let search_pattern = format!("%{}%", search);
+        let terms = download_search_terms(search);
+        let order_by = download_order_by(sort_by, sort_order);
+        // Applied to the merged set, so the aliases cover episodes and videos alike.
+        let filter_clause = match filter {
+            "completed"   => " WHERE completed = TRUE",
+            "in_progress" => " WHERE completed = FALSE AND listenduration IS NOT NULL AND listenduration > 0",
+            "unplayed"    => " WHERE completed = FALSE AND COALESCE(listenduration, 0) = 0",
+            _             => "",
+        };
         dialect_match!(self, {
             pg(pool) => {
-                // Search ($11, bound after limit/offset) matches title OR podcast name; the
-                // completion filter is applied to the merged `combined` set so its `completed`
-                // and `listenduration` aliases cover both episodes and youtube videos.
-                let ep_search = if has_search {
-                    " AND (\"Episodes\".episodetitle ILIKE $11 OR \"Podcasts\".podcastname ILIKE $11)"
-                } else { "" };
-                let yt_search = if has_search {
-                    " AND (\"YouTubeVideos\".videotitle ILIKE $11 OR \"Podcasts\".podcastname ILIKE $11)"
-                } else { "" };
-                let filter_clause = match filter {
-                    "completed"   => " WHERE completed = TRUE",
-                    "in_progress" => " WHERE completed = FALSE AND listenduration IS NOT NULL AND listenduration > 0",
-                    _             => "",
-                };
+                // $1 user, $2 podcast (0 = all), $3 limit, $4 offset, terms from $5.
+                let ep_search = pg_term_clauses("\"Episodes\".episodetitle", "\"Podcasts\".podcastname", 5, terms.len());
+                let yt_search = pg_term_clauses("\"YouTubeVideos\".videotitle", "\"Podcasts\".podcastname", 5, terms.len());
                 let sql = format!(
                     r#"SELECT *, COUNT(*) OVER() AS total_count FROM (
                         SELECT
@@ -466,6 +451,7 @@ impl DatabasePool {
                             "Podcasts".podcastindexid as podcastindexid,
                             "Podcasts".websiteurl as websiteurl,
                             "DownloadedEpisodes".downloadedlocation as downloadedlocation,
+                            "DownloadedEpisodes".downloadeddate as downloadeddate,
                             "UserEpisodeHistory".listenduration as listenduration,
                             COALESCE((SELECT ues.completed FROM "UserEpisodeState" ues WHERE ues.episodeid = "Episodes".episodeid AND ues.userid = "Podcasts".userid), FALSE) as completed,
                             CASE WHEN "SavedEpisodes".episodeid IS NOT NULL THEN TRUE ELSE FALSE END AS saved,
@@ -485,10 +471,10 @@ impl DatabasePool {
                             AND "SavedEpisodes".userid = $1
                         LEFT JOIN "EpisodeQueue" ON
                             "DownloadedEpisodes".episodeid = "EpisodeQueue".episodeid
-                            AND "EpisodeQueue".userid = $2
+                            AND "EpisodeQueue".userid = $1
                             AND "EpisodeQueue".is_youtube = FALSE
-                        WHERE "DownloadedEpisodes".userid = $3
-                        AND "Podcasts".podcastid = $4{ep_search}
+                        WHERE "DownloadedEpisodes".userid = $1
+                        AND ($2 = 0 OR "Podcasts".podcastid = $2){ep_search}
 
                         UNION ALL
 
@@ -510,6 +496,7 @@ impl DatabasePool {
                             "Podcasts".podcastindexid as podcastindexid,
                             "Podcasts".websiteurl as websiteurl,
                             "DownloadedVideos".downloadedlocation as downloadedlocation,
+                            "DownloadedVideos".downloadeddate as downloadeddate,
                             "YouTubeVideos".listenposition as listenduration,
                             "YouTubeVideos".completed as completed,
                             CASE WHEN "SavedVideos".videoid IS NOT NULL THEN TRUE ELSE FALSE END AS saved,
@@ -523,40 +510,29 @@ impl DatabasePool {
                         LEFT JOIN "Users" ON "Podcasts".userid = "Users".userid
                         LEFT JOIN "SavedVideos" ON
                             "DownloadedVideos".videoid = "SavedVideos".videoid
-                            AND "SavedVideos".userid = $5
+                            AND "SavedVideos".userid = $1
                         LEFT JOIN "EpisodeQueue" ON
                             "DownloadedVideos".videoid = "EpisodeQueue".episodeid
-                            AND "EpisodeQueue".userid = $6
+                            AND "EpisodeQueue".userid = $1
                             AND "EpisodeQueue".is_youtube = TRUE
-                        WHERE "DownloadedVideos".userid = $7
-                        AND "Podcasts".podcastid = $8{yt_search}
+                        WHERE "DownloadedVideos".userid = $1
+                        AND ($2 = 0 OR "Podcasts".podcastid = $2){yt_search}
                     ) combined{filter_clause}
-                    ORDER BY episodepubdate DESC
-                    LIMIT $9 OFFSET $10"#,
-                    ep_search = ep_search,
-                    yt_search = yt_search,
-                    filter_clause = filter_clause,
+                    ORDER BY {order_by}
+                    LIMIT $3 OFFSET $4"#,
                 );
 
-                // SAFETY: sql is built from static literals plus the validated has_search/filter
-                // dispatch; the search text is bound as $11, never interpolated.
+                // SAFETY: sql is built from static literals, numbered placeholders and the
+                // whitelisted sort column; search terms are bound, never interpolated.
                 let mut q = q::query(sqlx::AssertSqlSafe(sql.as_str()))
-                    .bind(user_id)    // $1 SavedEpisodes join
-                    .bind(user_id)    // $2 EpisodeQueue join
-                    .bind(user_id)    // $3 DownloadedEpisodes WHERE
-                    .bind(podcast_id) // $4 regular podcast filter
-                    .bind(user_id)    // $5 SavedVideos join
-                    .bind(user_id)    // $6 EpisodeQueue join
-                    .bind(user_id)    // $7 DownloadedVideos WHERE
-                    .bind(podcast_id) // $8 youtube podcast filter
-                    .bind(limit)      // $9
-                    .bind(offset);    // $10
-                if has_search {
-                    q = q.bind(search_pattern.clone()); // $11
+                    .bind(user_id)
+                    .bind(podcast_id)
+                    .bind(limit)
+                    .bind(offset);
+                for t in &terms {
+                    q = q.bind(t.clone());
                 }
-                let rows = q
-                    .fetch_all(pool)
-                    .await?;
+                let rows = q.fetch_all(pool).await?;
 
                 let total: i64 = rows.first()
                     .and_then(|r| r.try_get::<i64, _>("total_count").ok())
@@ -593,20 +569,10 @@ impl DatabasePool {
                 Ok((episodes, total))
             },
             mysql(pool) => {
-                // Search patterns are bound in textual order: episode branch (title, name) then
-                // youtube branch (title, name). The completion filter is applied to the merged
-                // `combined` set (lowercase `completed`/`listenduration` aliases).
-                let ep_search = if has_search {
-                    " AND (Episodes.EpisodeTitle LIKE ? OR Podcasts.PodcastName LIKE ?)"
-                } else { "" };
-                let yt_search = if has_search {
-                    " AND (YouTubeVideos.VideoTitle LIKE ? OR Podcasts.PodcastName LIKE ?)"
-                } else { "" };
-                let filter_clause = match filter {
-                    "completed"   => " WHERE completed = 1",
-                    "in_progress" => " WHERE completed = 0 AND listenduration IS NOT NULL AND listenduration > 0",
-                    _             => "",
-                };
+                // Binds follow textual order: per branch the joins' user ids, the podcast
+                // filter twice, then every term twice; limit and offset last.
+                let ep_search = mysql_term_clauses("Episodes.EpisodeTitle", "Podcasts.PodcastName", terms.len());
+                let yt_search = mysql_term_clauses("YouTubeVideos.VideoTitle", "Podcasts.PodcastName", terms.len());
                 let sql = format!(
                     "SELECT *, COUNT(*) OVER() AS total_count FROM (
                         SELECT
@@ -627,6 +593,7 @@ impl DatabasePool {
                             Podcasts.PodcastIndexID as podcastindexid,
                             Podcasts.WebsiteURL as websiteurl,
                             DownloadedEpisodes.DownloadedLocation as downloadedlocation,
+                            DownloadedEpisodes.DownloadedDate as downloadeddate,
                             UserEpisodeHistory.ListenDuration as listenduration,
                             COALESCE((SELECT ues.Completed FROM UserEpisodeState ues WHERE ues.EpisodeID = Episodes.EpisodeID AND ues.UserID = Podcasts.UserID), 0) as completed,
                             CASE WHEN SavedEpisodes.EpisodeID IS NOT NULL THEN TRUE ELSE FALSE END AS saved,
@@ -649,7 +616,7 @@ impl DatabasePool {
                             AND EpisodeQueue.UserID = ?
                             AND EpisodeQueue.is_youtube = FALSE
                         WHERE DownloadedEpisodes.UserID = ?
-                        AND Podcasts.PodcastID = ?{ep_search}
+                        AND (? = 0 OR Podcasts.PodcastID = ?){ep_search}
 
                         UNION ALL
 
@@ -671,6 +638,7 @@ impl DatabasePool {
                             Podcasts.PodcastIndexID as podcastindexid,
                             Podcasts.WebsiteURL as websiteurl,
                             DownloadedVideos.DownloadedLocation as downloadedlocation,
+                            DownloadedVideos.DownloadedDate as downloadeddate,
                             YouTubeVideos.ListenPosition as listenduration,
                             YouTubeVideos.Completed as completed,
                             CASE WHEN SavedVideos.VideoID IS NOT NULL THEN TRUE ELSE FALSE END AS saved,
@@ -690,31 +658,24 @@ impl DatabasePool {
                             AND EpisodeQueue.UserID = ?
                             AND EpisodeQueue.is_youtube = TRUE
                         WHERE DownloadedVideos.UserID = ?
-                        AND Podcasts.PodcastID = ?{yt_search}
+                        AND (? = 0 OR Podcasts.PodcastID = ?){yt_search}
                     ) combined{filter_clause}
-                    ORDER BY episodepubdate DESC
+                    ORDER BY {order_by}
                     LIMIT ? OFFSET ?",
-                    ep_search = ep_search,
-                    yt_search = yt_search,
-                    filter_clause = filter_clause,
                 );
 
-                // SAFETY: see Postgres branch — validated literals only; search text is bound.
-                let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
-                    .bind(user_id)    // SavedEpisodes join
-                    .bind(user_id)    // EpisodeQueue join
-                    .bind(user_id)    // DownloadedEpisodes WHERE
-                    .bind(podcast_id); // regular podcast filter
-                if has_search {
-                    q = q.bind(search_pattern.clone()).bind(search_pattern.clone());
-                }
-                q = q
-                    .bind(user_id)    // SavedVideos join
-                    .bind(user_id)    // EpisodeQueue join
-                    .bind(user_id)    // DownloadedVideos WHERE
-                    .bind(podcast_id); // youtube podcast filter
-                if has_search {
-                    q = q.bind(search_pattern.clone()).bind(search_pattern.clone());
+                // SAFETY: see Postgres branch.
+                let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
+                for _ in 0..2 {
+                    q = q
+                        .bind(user_id)
+                        .bind(user_id)
+                        .bind(user_id)
+                        .bind(podcast_id)
+                        .bind(podcast_id);
+                    for t in &terms {
+                        q = q.bind(t.clone()).bind(t.clone());
+                    }
                 }
                 let rows = q
                     .bind(limit)
@@ -1314,4 +1275,39 @@ impl DatabasePool {
             },
         })
     }
+}
+
+/// Whitespace-separated search terms as LIKE patterns; every term must match the title or the
+/// podcast name, so "kerr law" finds "We now have Kerr's Law".
+fn download_search_terms(search: &str) -> Vec<String> {
+    search
+        .split_whitespace()
+        .take(8)
+        .map(|t| format!("%{}%", t))
+        .collect()
+}
+
+fn pg_term_clauses(title: &str, name: &str, first: usize, n: usize) -> String {
+    (0..n)
+        .map(|i| format!(" AND ({title} ILIKE ${k} OR {name} ILIKE ${k})", k = first + i))
+        .collect()
+}
+
+fn mysql_term_clauses(title: &str, name: &str, n: usize) -> String {
+    (0..n)
+        .map(|_| format!(" AND ({title} LIKE ? OR {name} LIKE ?)"))
+        .collect()
+}
+
+/// ORDER BY for the merged downloads set, from a whitelist; episodeid breaks ties so pages
+/// don't overlap.
+fn download_order_by(sort_by: &str, sort_order: &str) -> String {
+    let dir = if sort_order.eq_ignore_ascii_case("asc") { "ASC" } else { "DESC" };
+    let col = match sort_by {
+        "title" => "LOWER(episodetitle)",
+        "duration" => "episodeduration",
+        "downloaded" => "downloadeddate",
+        _ => "episodepubdate",
+    };
+    format!("{col} {dir}, episodeid {dir}")
 }

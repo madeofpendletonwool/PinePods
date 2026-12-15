@@ -17,7 +17,7 @@ String bottomNavLabel(BuildContext context, String page) {
     'Home' => l.nav_home,
     'Feed' => l.feed,
     'Inbox' => l.inbox,
-    'Saved' => l.saved,
+    'Saved' => l.nav_collections,
     'Podcasts' => l.podcasts,
     'People' => l.nav_people,
     'Downloads' => l.downloads,

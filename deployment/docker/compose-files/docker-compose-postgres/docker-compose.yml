@@ -25,6 +25,10 @@ services:
       # Basic Server Info
       SEARCH_API_URL: "https://search.pinepods.online/api/search"
       PEOPLE_API_URL: "https://people.pinepods.online"
+      # Set to false to never contact the search service (add podcasts by feed URL)
+      # or PodPeopleDB (people added by hand stay on this server).
+      # SEARCH_ENABLED: "false"
+      # PEOPLE_ENABLED: "false"
       HOSTNAME: "http://localhost:8040"
       # Database Vars
       DB_TYPE: postgresql
@@ -33,6 +37,8 @@ services:
       DB_USER: postgres
       DB_PASSWORD: myS3curepass
       DB_NAME: pinepods_database
+      # For an externally pre-provisioned database, set DB_CREATE_DATABASE=false.
+      # Startup then probes only DB_NAME and does not connect to postgres or create a DB.
       # Valkey Settings
       VALKEY_HOST: valkey
       VALKEY_PORT: 6379

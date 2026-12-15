@@ -739,6 +739,27 @@ class MediaBrowserHelper(
     }
 
     /**
+     * Asks the app to start the episode to resume (the last one in progress,
+     * else the next in the queue). True once it has started one.
+     */
+    suspend fun resumePlayback(): Boolean = suspendCancellableCoroutine { continuation ->
+        methodChannel.invokeMethod("resumePlayback", null, object : MethodChannel.Result {
+            override fun success(result: Any?) {
+                if (continuation.isActive) continuation.resume(result == true)
+            }
+
+            override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+                AudioPlayerPlugin.logToFlutter("ERROR", TAG, "resumePlayback failed: $errorMessage")
+                if (continuation.isActive) continuation.resume(false)
+            }
+
+            override fun notImplemented() {
+                if (continuation.isActive) continuation.resume(false)
+            }
+        })
+    }
+
+    /**
      * Search for episodes/podcasts
      */
     suspend fun search(query: String): List<MediaBrowserCompat.MediaItem> {

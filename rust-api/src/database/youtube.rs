@@ -36,7 +36,7 @@ impl DatabasePool {
                 }
             },
             mysql(pool) => {
-                let row = sqlx::query("SELECT PodcastID FROM Podcasts WHERE FeedURL = ? AND UserID = ?")
+                let row = sqlx::query("SELECT PodcastID AS podcastid FROM Podcasts WHERE FeedURL = ? AND UserID = ?")
                     .bind(format!("https://www.youtube.com/channel/{}", channel_id))
                     .bind(user_id)
                     .fetch_optional(pool)

@@ -48,6 +48,8 @@ class SettingsBloc extends Bloc {
   final BehaviorSubject<bool> _artworkAccentColors = BehaviorSubject<bool>();
   final BehaviorSubject<bool> _autoPlayQueue = BehaviorSubject<bool>();
   final BehaviorSubject<bool> _pauseForInterruptions = BehaviorSubject<bool>();
+  final BehaviorSubject<bool> _keepSleepTimer = BehaviorSubject<bool>();
+  final BehaviorSubject<String> _sleepTimerWindow = BehaviorSubject<String>();
   final BehaviorSubject<String> _language = BehaviorSubject<String>();
   var _currentSettings = AppSettings.sensibleDefaults();
 
@@ -125,6 +127,8 @@ class SettingsBloc extends Bloc {
       artworkAccentColors: _settingsService.artworkAccentColors,
       autoPlayQueue: _settingsService.autoPlayQueue,
       pauseForInterruptions: _settingsService.pauseForInterruptions,
+      keepSleepTimer: _settingsService.keepSleepTimer,
+      sleepTimerWindow: _settingsService.sleepTimerWindow,
       language: _settingsService.language,
     );
 
@@ -333,6 +337,18 @@ class SettingsBloc extends Bloc {
       _settingsService.pauseForInterruptions = value;
     });
 
+    _keepSleepTimer.listen((value) {
+      _currentSettings = _currentSettings.copyWith(keepSleepTimer: value);
+      _settings.add(_currentSettings);
+      _settingsService.keepSleepTimer = value;
+    });
+
+    _sleepTimerWindow.listen((value) {
+      _currentSettings = _currentSettings.copyWith(sleepTimerWindow: value);
+      _settings.add(_currentSettings);
+      _settingsService.sleepTimerWindow = value;
+    });
+
     _language.listen((value) {
       _currentSettings = _currentSettings.copyWith(language: value);
       _settings.add(_currentSettings);
@@ -403,6 +419,10 @@ class SettingsBloc extends Bloc {
   void Function(bool) get setAutoPlayQueue => _autoPlayQueue.add;
 
   void Function(bool) get setPauseForInterruptions => _pauseForInterruptions.add;
+
+  void Function(bool) get setKeepSleepTimer => _keepSleepTimer.add;
+
+  void Function(String) get setSleepTimerWindow => _sleepTimerWindow.add;
 
   void Function(String) get setLanguage => _language.add;
 
@@ -495,6 +515,8 @@ class SettingsBloc extends Bloc {
     _artworkAccentColors.close();
     _autoPlayQueue.close();
     _pauseForInterruptions.close();
+    _keepSleepTimer.close();
+    _sleepTimerWindow.close();
     _language.close();
     _settings.close();
   }
