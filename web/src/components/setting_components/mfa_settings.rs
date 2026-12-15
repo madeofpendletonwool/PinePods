@@ -5,11 +5,11 @@ use crate::requests::setting_reqs::{
     call_disable_mfa, call_generate_mfa_secret, call_mfa_settings, call_verify_temp_mfa,
 };
 use std::borrow::Borrow;
-use wasm_bindgen::JsCast;
 use yew::platform::spawn_local;
 use yew::prelude::*;
 use yewdux::prelude::*;
 use crate::components::i18n::use_translation;
+use crate::components::modal::{CopyField, Modal, OtpInput};
 
 #[function_component(MFAOptions)]
 pub fn mfa_options() -> Html {
@@ -23,12 +23,10 @@ pub fn mfa_options() -> Html {
 
     // Capture i18n strings before they get moved
     let i18n_error_getting_mfa_status = i18n.t("mfa_settings.error_getting_mfa_status").to_string();
-    let i18n_mfa_code_verification_failed = i18n.t("mfa_settings.mfa_code_verification_failed").to_string();
     let i18n_failed_to_verify_mfa_code = i18n.t("mfa_settings.failed_to_verify_mfa_code").to_string();
     let i18n_error_disabling_mfa = i18n.t("mfa_settings.error_disabling_mfa").to_string();
     let i18n_failed_to_generate_totp_secret = i18n.t("mfa_settings.failed_to_generate_totp_secret").to_string();
     let i18n_setup_mfa = i18n.t("mfa_settings.setup_mfa").to_string();
-    let i18n_scan_qr_or_enter_code = i18n.t("mfa_settings.scan_qr_or_enter_code").to_string();
     let i18n_verify_code = i18n.t("mfa_settings.verify_code").to_string();
     let i18n_verify = i18n.t("mfa_settings.verify").to_string();
     let i18n_close = i18n.t("common.cancel").to_string();
@@ -132,27 +130,16 @@ pub fn mfa_options() -> Html {
     let mfa_secret = use_state(|| String::new());
 
     // Define the function to close the modal
+    let verifying = use_state(|| false);
+    let code_error = use_state(|| false);
     let close_modal = {
         let page_state = page_state.clone();
-        Callback::from(move |_| {
+        let code = code.clone();
+        Callback::from(move |_: ()| {
+            code.set(String::new());
             page_state.set(PageState::Hidden);
         })
     };
-
-    let on_background_click = {
-        let on_close_modal = close_modal.clone();
-        Callback::from(move |e: MouseEvent| {
-            let target = e.target().unwrap();
-            let element = target.dyn_into::<web_sys::Element>().unwrap();
-            if element.tag_name() == "DIV" {
-                on_close_modal.emit(e);
-            }
-        })
-    };
-
-    let stop_propagation = Callback::from(|e: MouseEvent| {
-        e.stop_propagation();
-    });
 
     let open_setup_modal = {
         let mfa_code = mfa_code.clone();
@@ -220,50 +207,51 @@ pub fn mfa_options() -> Html {
         })
     };
 
-    // Define the function to close the modal
     let verify_code = {
         let page_state = page_state.clone();
         let api_key = api_key.clone();
         let user_id = state.user_details.as_ref().map(|ud| ud.UserID.clone());
         let server_name = server_name.clone();
         let code = code.clone();
-        let mfa_status_clone = mfa_status.clone();
-        let i18n_mfa_code_verification_failed = i18n_mfa_code_verification_failed.clone();
+        let verifying = verifying.clone();
+        let code_error = code_error.clone();
+        let mfa_status_update = mfa_status.clone();
         let i18n_failed_to_verify_mfa_code = i18n_failed_to_verify_mfa_code.clone();
 
-        Callback::from(move |_| {
-            let i18n_mfa_code_verification_failed = i18n_mfa_code_verification_failed.clone();
+        Callback::from(move |entered: String| {
+            if *verifying || entered.len() != 6 {
+                return;
+            }
             let i18n_failed_to_verify_mfa_code = i18n_failed_to_verify_mfa_code.clone();
             let api_key = api_key.clone();
             let user_id = user_id.clone();
             let server_name = server_name.clone();
             let page_state = page_state.clone();
             let code = code.clone();
-            let _dispatch = _dispatch.clone();
-            let mfa_status_update = mfa_status_clone.clone();
+            let verifying = verifying.clone();
+            let code_error = code_error.clone();
+            let mfa_status_update = mfa_status_update.clone();
+            verifying.set(true);
+            code_error.set(false);
 
             wasm_bindgen_futures::spawn_local(async move {
-                match call_verify_temp_mfa(
+                let result = call_verify_temp_mfa(
                     &server_name.unwrap(),
                     &api_key.unwrap().unwrap(),
                     user_id.unwrap(),
-                    (*code).clone(),
+                    entered,
                 )
-                .await
-                {
-                    Ok(response) => {
-                        if response.verified {
-                            // Handle successful verification, e.g., updating UI state or navigating
-                            page_state.set(PageState::Hidden); // Example: hiding MFA prompt
-                            mfa_status_update.set(true); // Update MFA status
-                                                         // refresh_mfa_status.emit(());
-                        } else {
-                            Dispatch::<NotificationState>::global().reduce_mut(|audio_state| {
-                                audio_state.error_message =
-                                    Option::from(i18n_mfa_code_verification_failed.clone())
-                            });
-                            // Handle failed verification, e.g., showing an error message
-                        }
+                .await;
+                verifying.set(false);
+                match result {
+                    Ok(response) if response.verified => {
+                        code.set(String::new());
+                        page_state.set(PageState::Hidden);
+                        mfa_status_update.set(true);
+                    }
+                    Ok(_) => {
+                        code.set(String::new());
+                        code_error.set(true);
                     }
                     Err(e) => {
                         let formatted_error = format_error_message(&e.to_string());
@@ -274,7 +262,6 @@ pub fn mfa_options() -> Html {
                                 formatted_error
                             ))
                         });
-                        // Handle error appropriately, e.g., showing an error message
                     }
                 }
             });
@@ -283,52 +270,77 @@ pub fn mfa_options() -> Html {
 
     let on_code_change = {
         let code = code.clone();
-        Callback::from(move |e: InputEvent| {
-            code.set(
-                e.target_unchecked_into::<web_sys::HtmlInputElement>()
-                    .value(),
-            );
+        let code_error = code_error.clone();
+        Callback::from(move |value: String| {
+            code_error.set(false);
+            code.set(value);
         })
     };
-    // let svg_data_url = format!("data:image/svg+xml;utf8,{}", url_encode(&(*mfa_code).clone()));
+    let on_verify_click = {
+        let verify_code = verify_code.clone();
+        let code = code.clone();
+        Callback::from(move |_: MouseEvent| verify_code.emit((*code).clone()))
+    };
+    let on_cancel_click = {
+        let close_modal = close_modal.clone();
+        Callback::from(move |_: MouseEvent| close_modal.emit(()))
+    };
     let qr_code_svg = (*mfa_code).clone();
     let setup_mfa_modal = html! {
-        <div id="setup-mfa-modal" tabindex="-1" aria-hidden="true" class="fixed top-0 right-0 left-0 z-50 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25" onclick={on_background_click.clone()}>
-            <div class="modal-container relative w-full max-w-md rounded-lg shadow" onclick={stop_propagation.clone()}>
-                <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t">
-                    <h3 style="font-size:16px;font-weight:600;color:var(--text-color);">
-                        {&i18n_setup_mfa}
-                    </h3>
-                    <button onclick={close_modal.clone()} class="iconbtn">
-                        <i class="ph ph-x" style="font-size:18px;"></i>
-                    </button>
-                </div>
-                <div class="p-4 md:p-5" style="display:flex;flex-direction:column;gap:14px;">
-                    <p style="font-size:13px;color:var(--text-secondary-color);">
-                        {&i18n_scan_qr_or_enter_code}
-                    </p>
-                    <div style="align-self:center;background:#fff;border-radius:8px;overflow:hidden;padding:16px;box-shadow:0 4px 12px rgba(0,0,0,.2);">
-                        <SafeHtml html={qr_code_svg} />
-                    </div>
-                    <div class="mfa-code-box" style="padding:10px 14px;border-radius:6px;overflow-x:auto;white-space:nowrap;max-width:100%;font-size:13px;">
-                        {(*mfa_secret).clone()}
-                    </div>
-                    <div style="display:flex;flex-direction:column;gap:6px;">
-                        <label style="font-size:13px;font-weight:500;color:var(--text-color);">{&i18n_verify_code}</label>
-                        <input oninput={on_code_change} type="text" class="input" required=true />
-                    </div>
-                </div>
-                <div style="display:flex;justify-content:flex-end;gap:8px;padding:0 16px 16px;">
-                    <button onclick={close_modal.clone()} class="btn btn-secondary">
-                        {&i18n_close}
-                    </button>
-                    <button onclick={verify_code.clone()} class="btn btn-primary">
-                        <i class="ph ph-check"></i>
+        <Modal
+            title={i18n_setup_mfa.clone()}
+            subtitle={Some(AttrValue::from(i18n.t("mfa_settings.setup_subtitle")))}
+            icon={Some(AttrValue::Static("ph-shield-check"))}
+            on_close={close_modal.clone()}
+            dismissible={!*verifying}
+            footer={html! {
+                <>
+                    <button type="button" onclick={on_cancel_click} class="pm-btn pm-btn--ghost">{&i18n_close}</button>
+                    <button type="button" onclick={on_verify_click} class="pm-btn pm-btn--primary"
+                        disabled={code.len() != 6 || *verifying}>
+                        if *verifying {
+                            <span class="pm-spinner" aria-hidden="true"></span>
+                        } else {
+                            <i class="ph ph-check"></i>
+                        }
                         {&i18n_verify}
                     </button>
+                </>
+            }}
+        >
+            <div class="pm-steps">
+                <div class="pm-step">
+                    <span class="pm-step-num">{"1"}</span>
+                    <div class="pm-step-body">
+                        <p class="pm-step-title">{i18n.t("mfa_settings.step_scan")}</p>
+                        <div class="pm-qr"><SafeHtml html={qr_code_svg} /></div>
+                        <details class="pm-disclosure">
+                            <summary>{i18n.t("mfa_settings.step_manual")}</summary>
+                            <CopyField value={(*mfa_secret).clone()} />
+                        </details>
+                    </div>
+                </div>
+                <div class="pm-step">
+                    <span class="pm-step-num">{"2"}</span>
+                    <div class="pm-step-body">
+                        <p class="pm-step-title">{i18n.t("mfa_settings.step_enter")}</p>
+                        <OtpInput
+                            id={Some(AttrValue::Static("mfa-verify-code"))}
+                            label={Some(AttrValue::from(i18n_verify_code.clone()))}
+                            value={AttrValue::from((*code).clone())}
+                            on_change={on_code_change}
+                            on_complete={Some(verify_code.clone())}
+                            error={*code_error}
+                            disabled={*verifying}
+                            autofocus=true
+                        />
+                        if *code_error {
+                            <p class="pm-error pm-error--center"><i class="ph ph-warning-circle"></i>{i18n.t("mfa_settings.code_wrong")}</p>
+                        }
+                    </div>
                 </div>
             </div>
-        </div>
+        </Modal>
     };
 
     html! {

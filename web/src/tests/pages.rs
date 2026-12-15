@@ -142,14 +142,32 @@ fn close(root: web_sys::Element, app: yew::AppHandle<Harness>) {
     root.remove();
 }
 
-/// Mount `page` signed in with an API that knows `routes`, and return what it shows.
-async fn shown_when_signed_in(page: Page, routes: Value) -> String {
+/// What the page shows once every string in `expected` is on it, or after five seconds.
+/// Pages fill in as their requests answer, and a slow runner can take longer than `render`
+/// waits, so a test reads the page when it is ready rather than at a fixed time.
+async fn text_once_shown(root: &web_sys::Element, expected: &[&str]) -> String {
+    for _ in 0..50 {
+        let shown = text(root);
+        if expected.iter().all(|e| shown.contains(e)) {
+            return shown;
+        }
+        TimeoutFuture::new(100).await;
+    }
+    text(root)
+}
+
+/// Mount `page` signed in with an API that knows `routes`, check that it shows everything in
+/// `expected`, and return what it shows.
+async fn shows_when_signed_in(page: Page, routes: Value, expected: &[&str]) -> String {
     answer_api_with(routes);
     sign_in();
     let (root, app) = render(page).await;
-    let shown = text(&root);
+    let shown = text_once_shown(&root, expected).await;
     close(root, app);
     sign_out();
+    for e in expected {
+        assert_shows(&shown, e);
+    }
     shown
 }
 
@@ -161,47 +179,47 @@ fn assert_shows(shown: &str, expected: &str) {
 
 #[wasm_bindgen_test]
 async fn the_home_page_welcomes_a_new_listener() {
-    assert_shows(&shown_when_signed_in(Page::Home, json!({})).await, "Welcome to Pinepods");
+    shows_when_signed_in(Page::Home, json!({}), &["Welcome to Pinepods"]).await;
 }
 
 #[wasm_bindgen_test]
 async fn the_feed_page_explains_how_to_add_podcasts() {
-    assert_shows(&shown_when_signed_in(Page::Feed, json!({})).await, "No Recent Episodes Found");
+    shows_when_signed_in(Page::Feed, json!({}), &["No Recent Episodes Found"]).await;
 }
 
 #[wasm_bindgen_test]
 async fn the_saved_page_offers_its_sort_options() {
-    assert_shows(&shown_when_signed_in(Page::Saved, json!({})).await, "Newest First");
+    shows_when_signed_in(Page::Saved, json!({}), &["Newest First"]).await;
 }
 
 #[wasm_bindgen_test]
 async fn the_history_page_has_an_empty_state() {
-    assert_shows(&shown_when_signed_in(Page::History, json!({})).await, "No Episode History Found");
+    shows_when_signed_in(Page::History, json!({}), &["No Episode History Found"]).await;
 }
 
 #[wasm_bindgen_test]
 async fn the_downloads_page_has_an_empty_state() {
-    assert_shows(&shown_when_signed_in(Page::Downloads, json!({})).await, "No Episode Downloads Found");
+    shows_when_signed_in(Page::Downloads, json!({}), &["No Episode Downloads Found"]).await;
 }
 
 #[wasm_bindgen_test]
 async fn the_queue_page_has_an_empty_state() {
-    assert_shows(&shown_when_signed_in(Page::Queue, json!({})).await, "No Queued Episodes Found");
+    shows_when_signed_in(Page::Queue, json!({}), &["No Queued Episodes Found"]).await;
 }
 
 #[wasm_bindgen_test]
 async fn the_podcasts_page_has_an_empty_state() {
-    assert_shows(&shown_when_signed_in(Page::Podcasts, json!({})).await, "No Podcasts Fo");
+    shows_when_signed_in(Page::Podcasts, json!({}), &["No Podcasts Fo"]).await;
 }
 
 #[wasm_bindgen_test]
 async fn the_search_page_renders() {
-    assert_shows(&shown_when_signed_in(Page::Search, json!({})).await, "Search");
+    shows_when_signed_in(Page::Search, json!({}), &["Search"]).await;
 }
 
 #[wasm_bindgen_test]
 async fn the_playlists_page_offers_creating_one() {
-    assert_shows(&shown_when_signed_in(Page::Playlists, json!({})).await, "New playlist");
+    shows_when_signed_in(Page::Playlists, json!({}), &["New playlist"]).await;
 }
 
 #[wasm_bindgen_test]
@@ -229,25 +247,22 @@ async fn playlist_cards_spell_out_rules_totals_and_whats_next() {
     }));
     sign_in();
     let (root, app) = render(Page::Playlists).await;
-    TimeoutFuture::new(200).await;
-    let shown = text(&root);
-    close(root, app);
-    sign_out();
-    for expected in [
+    let expected = [
         "Quick Listens", "5 episodes", "2h 24m left", "3 podcasts", "1 started",
         "Unplayed + In progress", "Under 15 min", "Last 2 days", "Newest First",
         "Up next", "Inbox agents", "Hard Fork", "+4 more",
-    ] {
+    ];
+    let shown = text_once_shown(&root, &expected).await;
+    close(root, app);
+    sign_out();
+    for expected in expected {
         assert_shows(&shown, expected);
     }
 }
 
 #[wasm_bindgen_test]
 async fn the_discover_page_has_its_sections() {
-    let shown = shown_when_signed_in(Page::Discover, json!({})).await;
-    assert_shows(&shown, "Discover");
-    assert_shows(&shown, "For You");
-    assert_shows(&shown, "Browse by category");
+    shows_when_signed_in(Page::Discover, json!({}), &["Discover", "For You", "Browse by category"]).await;
 }
 
 #[wasm_bindgen_test]
@@ -269,41 +284,39 @@ async fn discover_spotlights_trending_shows_and_their_fresh_episodes() {
     }));
     sign_in();
     let (root, app) = render(Page::Discover).await;
-    TimeoutFuture::new(200).await;
-    let shown = text(&root);
-    close(root, app);
-    sign_out();
-    for expected in [
+    let expected = [
         "Morning Brief", "Deep reporting, every week.", "Play latest", "Follow",
         "Fresh episodes", "Inside the newsroom", "Tech Weekly", "25m",
         "Top charts", "Show 6",
-    ] {
+    ];
+    let shown = text_once_shown(&root, &expected).await;
+    close(root, app);
+    sign_out();
+    for expected in expected {
         assert_shows(&shown, expected);
     }
 }
 
 #[wasm_bindgen_test]
 async fn the_settings_page_tells_you_when_the_server_cannot_be_reached() {
-    assert_shows(&shown_when_signed_in(Page::Settings, json!({})).await, "Is the server reachable?");
+    shows_when_signed_in(Page::Settings, json!({}), &["Is the server reachable?"]).await;
 }
 
 #[wasm_bindgen_test]
 async fn the_stats_page_has_its_heading() {
-    assert_shows(&shown_when_signed_in(Page::Stats, json!({})).await, "User Statistics");
+    shows_when_signed_in(Page::Stats, json!({}), &["User Statistics"]).await;
 }
 
 #[wasm_bindgen_test]
 async fn the_not_found_page_links_home() {
-    let shown = shown_when_signed_in(Page::NotFound, json!({})).await;
-    assert_shows(&shown, "404");
-    assert_shows(&shown, "Head back home");
+    shows_when_signed_in(Page::NotFound, json!({}), &["404", "Head back home"]).await;
 }
 
 // Data from the server reaches the screen.
 
 #[wasm_bindgen_test]
 async fn queued_episodes_are_listed() {
-    let shown = shown_when_signed_in(
+    shows_when_signed_in(
         Page::Queue,
         json!({ "/api/data/get_queued_episodes": { "data": [{
             "episodeid": 11,
@@ -314,14 +327,14 @@ async fn queued_episodes_are_listed() {
             "episodepubdate": "2026-01-02T03:04:05",
             "episodeduration": 1800,
         }] } }),
+        &["An Episode In The Queue"],
     )
     .await;
-    assert_shows(&shown, "An Episode In The Queue");
 }
 
 #[wasm_bindgen_test]
 async fn the_stats_page_shows_the_servers_numbers() {
-    let shown = shown_when_signed_in(
+    shows_when_signed_in(
         Page::Stats,
         json!({ "/api/data/get_stats": {
             "UserCreated": "2026-01-02T03:04:05",
@@ -333,10 +346,9 @@ async fn the_stats_page_shows_the_servers_numbers() {
             "GpodderUrl": "",
             "Pod_Sync_Type": "None",
         } }),
+        &["321", "987"],
     )
     .await;
-    assert_shows(&shown, "321");
-    assert_shows(&shown, "987");
 }
 
 fn podcast_with_counts() -> Value {
@@ -358,26 +370,26 @@ fn podcast_with_counts() -> Value {
 
 #[wasm_bindgen_test]
 async fn the_podcasts_page_counts_every_episode_by_default() {
-    let shown = shown_when_signed_in(
+    let shown = shows_when_signed_in(
         Page::Podcasts,
         json!({ "/api/data/return_pods/2": podcast_with_counts() }),
+        &["742"],
     )
     .await;
-    assert_shows(&shown, "742");
     assert!(!shown.contains("19"), "unplayed count shown without the setting: {shown}");
 }
 
 #[wasm_bindgen_test]
 async fn the_podcasts_page_counts_unplayed_episodes_when_chosen() {
-    let shown = shown_when_signed_in(
+    let shown = shows_when_signed_in(
         Page::Podcasts,
         json!({
             "/api/data/return_pods/2": podcast_with_counts(),
             "/api/data/get_podcast_count_display/2": { "user_id": 2, "display": "unplayed" },
         }),
+        &["19"],
     )
     .await;
-    assert_shows(&shown, "19");
     assert!(!shown.contains("742"), "total shown instead of unplayed: {shown}");
 }
 

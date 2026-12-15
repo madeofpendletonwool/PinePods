@@ -74,7 +74,13 @@ async fn main() -> AppResult<()> {
     // Initialize task management
     let task_manager = Arc::new(TaskManager::new(redis_client.clone(), db_pool.clone(), instance_id.clone()));
     task_manager.spawn_liveness();
-    let task_spawner = Arc::new(TaskSpawner::new(task_manager.clone(), db_pool.clone()));
+    let task_spawner = Arc::new(TaskSpawner::new(task_manager.clone(), db_pool.clone()).with_demo(config.demo.enabled));
+    if config.demo.enabled {
+        info!(
+            "🧪 Demo mode: visitors get throwaway accounts for {} minutes (at most {} at once); downloads, uploads, mail and server management are off",
+            config.demo.session_minutes, config.demo.max_sessions
+        );
+    }
     let websocket_manager = Arc::new(WebSocketManager::new());
     let now_playing_manager = Arc::new(handlers::nowplaying::NowPlayingManager::new());
     let import_progress_manager = Arc::new(ImportProgressManager::new(redis_client.clone()));
