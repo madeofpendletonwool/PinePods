@@ -252,7 +252,7 @@ async fn queue_auto_downloads(
     if !auto_download || new_episodes.is_empty() {
         return;
     }
-    if !state.db_pool.download_status().await.unwrap_or(false) {
+    if !state.downloads_enabled().await.unwrap_or(false) {
         debug!("Skipping auto-download — server downloads disabled");
         return;
     }

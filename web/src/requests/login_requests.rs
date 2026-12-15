@@ -154,6 +154,31 @@ pub struct GetApiDetails {
     pub proxy_protocol: Option<String>,
     pub reverse_proxy: Option<String>,
     pub people_url: Option<String>,
+    /// False when the server has the search service turned off (older servers: on).
+    #[serde(default = "default_on")]
+    pub search_enabled: bool,
+    /// False when the server has PodPeopleDB turned off (older servers: on).
+    #[serde(default = "default_on")]
+    pub people_enabled: bool,
+}
+
+fn default_on() -> bool {
+    true
+}
+
+/// Re-read the server's config after a restored session, so a changed setting (search or
+/// PodPeopleDB turned off) applies without signing in again.
+pub fn refresh_server_details(server_name: String, api_key: String) {
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Ok(details) = call_get_api_config(&server_name, &api_key).await {
+            Dispatch::<AppState>::global().reduce_mut(move |state| {
+                if state.server_details.as_ref() != Some(&details) {
+                    state.server_details = Some(details);
+                    state.store_app_state();
+                }
+            });
+        }
+    });
 }
 
 pub async fn call_get_api_config(

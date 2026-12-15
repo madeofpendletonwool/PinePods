@@ -1939,6 +1939,8 @@
   "whos_in_this_episode": "Who's in this episode?",
   "who_hosts_this_show": "Who hosts this show?",
   "podpeople_added_unverified": "Added to PodPeopleDB for everyone right away, marked unverified until reviewed.",
+  "people_kept_on_server": "Kept on this server only: this feed is private or PodPeopleDB is turned off, so nothing is sent anywhere.",
+  "people_added_on_server": "Added on this server",
   "host": "Host",
   "guest": "Guest",
   "add_people_hint": "Name, or several: Alice, Bob and Carol",

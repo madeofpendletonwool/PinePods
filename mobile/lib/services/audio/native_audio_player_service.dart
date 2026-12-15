@@ -246,6 +246,13 @@ class NativeAudioPlayerService extends AudioPlayerService {
       case 'playbackState':
         _handlePlaybackStateEvent(event);
         break;
+      case 'playbackSpeed':
+        final speed = (event['speed'] as num?)?.toDouble();
+        if (speed != null && speed != _playbackSpeed) {
+          _playbackSpeed = speed;
+          _speedState.add(speed);
+        }
+        break;
       case 'error':
         _handleErrorEvent(event);
         break;
