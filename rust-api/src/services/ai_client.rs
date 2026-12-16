@@ -1,10 +1,12 @@
 //! HTTP client + availability gating for the optional `pinepods-ai` sidecar (#726).
 //!
 //! The sidecar is optional: when `PINEPODS_AI_URL` is unset, or the service is unreachable, its
-//! features (ad detection, model pulls, sidecar transcription) are disabled. Transcription can
-//! instead go to an OpenAI-compatible server (`services::transcription_openai`), which needs no
-//! sidecar; [`transcription_active`] / [`transcription_available`] gate it. `AiAvailability` holds
-//! a shared flag that a periodic health check updates, so handlers can cheaply gate on it.
+//! features (model pulls, sidecar transcription, local-LLM ad detection) are disabled.
+//! Transcription can instead go to an OpenAI-compatible server (`services::transcription_openai`)
+//! and ad detection to a remote LLM (`services::ad_detection_llm`), neither of which needs the
+//! sidecar; [`transcription_active`] / [`ad_detection_active`] and their `_available` twins gate
+//! them. `AiAvailability` holds a shared flag that a periodic health check updates, so handlers can
+//! cheaply gate on it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -12,6 +14,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info, warn};
+
+use crate::services::ai_settings::{self, AiRoute};
 
 /// Shared, cheaply-cloneable availability flag for the AI sidecar.
 #[derive(Clone)]
@@ -55,37 +59,57 @@ impl Default for AiAvailability {
     }
 }
 
-/// A sidecar URL is configured and an admin hasn't turned AI off. Background sidecar work (ad
-/// detection) gates on this; transcription uses [`transcription_active`].
-pub async fn ai_active(db_pool: &crate::database::DatabasePool) -> bool {
-    ai_base_url().is_some() && crate::services::ai_settings::ai_enabled(db_pool).await.unwrap_or(true)
+/// Work on `route` can run: an admin hasn't turned AI off, and either the remote backend has a URL
+/// or the sidecar is configured.
+async fn route_active(db_pool: &crate::database::DatabasePool, route: AiRoute) -> bool {
+    route_configured(route, ai_base_url().is_some()) && ai_settings::ai_enabled(db_pool).await.unwrap_or(true)
 }
 
-/// Transcription can run: an admin hasn't turned AI off, and either the OpenAI-compatible backend
-/// has a URL or the sidecar is configured. Background transcription gates on this.
+fn route_configured(route: AiRoute, sidecar_url: bool) -> bool {
+    match route {
+        AiRoute::Remote => true,
+        AiRoute::Sidecar => sidecar_url,
+        AiRoute::Unconfigured => false,
+    }
+}
+
+/// Requests for `route` can be accepted now: AI is on, and either the remote backend has a URL or
+/// the sidecar answers its health check.
+fn route_available(availability: &AiAvailability, route: AiRoute) -> bool {
+    availability.is_enabled()
+        && match route {
+            AiRoute::Remote => true,
+            AiRoute::Sidecar => availability.is_connected(),
+            AiRoute::Unconfigured => false,
+        }
+}
+
+/// Transcription can run (OpenAI-compatible server or sidecar). Background transcription gates on
+/// this.
 pub async fn transcription_active(db_pool: &crate::database::DatabasePool) -> bool {
-    use crate::services::ai_settings::{asr_route, AsrRoute};
-    let configured = match asr_route(db_pool).await {
-        AsrRoute::Remote => true,
-        AsrRoute::Sidecar => ai_base_url().is_some(),
-        AsrRoute::Unconfigured => false,
-    };
-    configured && crate::services::ai_settings::ai_enabled(db_pool).await.unwrap_or(true)
+    route_active(db_pool, ai_settings::asr_route(db_pool).await).await
 }
 
-/// Transcription requests can be accepted now: AI is on, and either the OpenAI-compatible backend
-/// has a URL or the sidecar answers its health check.
+/// Transcription requests can be accepted now.
 pub async fn transcription_available(
     availability: &AiAvailability,
     db_pool: &crate::database::DatabasePool,
 ) -> bool {
-    use crate::services::ai_settings::{asr_route, AsrRoute};
-    availability.is_enabled()
-        && match asr_route(db_pool).await {
-            AsrRoute::Remote => true,
-            AsrRoute::Sidecar => availability.is_connected(),
-            AsrRoute::Unconfigured => false,
-        }
+    route_available(availability, ai_settings::asr_route(db_pool).await)
+}
+
+/// Ad detection can run (a remote/anthropic LLM called directly, or the sidecar's local LLM).
+/// Background ad detection gates on this.
+pub async fn ad_detection_active(db_pool: &crate::database::DatabasePool) -> bool {
+    route_active(db_pool, ai_settings::ad_route(db_pool).await).await
+}
+
+/// Ad detection requests can be accepted now.
+pub async fn ad_detection_available(
+    availability: &AiAvailability,
+    db_pool: &crate::database::DatabasePool,
+) -> bool {
+    route_available(availability, ai_settings::ad_route(db_pool).await)
 }
 
 /// The configured base URL of the sidecar, or `None` if the feature is off.
@@ -127,11 +151,11 @@ pub struct TranscribeResult {
     pub duration: f64,
 }
 
-/// Which LLM backend the sidecar should use for ad detection, resolved from `AISettings`
-/// and sent per request so the sidecar stays stateless.
+/// Which LLM backend ad detection uses, resolved from `AISettings`; sent per request to the
+/// sidecar (so it stays stateless) for `local`, used directly for remote backends.
 #[derive(Debug, Clone, Serialize)]
 pub struct LlmSpec {
-    pub backend: String, // "local" (bundled GGUF) | "remote" (OpenAI-compatible)
+    pub backend: String, // "local" (bundled GGUF) | "remote" (OpenAI-compatible) | "anthropic"
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -141,7 +165,7 @@ pub struct LlmSpec {
 }
 
 /// One detected ad time range (seconds).
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct AdSpan {
     pub start: f64,
     pub end: f64,
@@ -154,7 +178,7 @@ pub struct AdDetectResult {
 }
 
 /// The sidecar's `/models` listing.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 pub struct ModelsInfo {
     #[serde(default)]
     pub whisper: Vec<String>,
@@ -358,7 +382,7 @@ pub async fn list_models(remote_url: Option<&str>) -> Result<ModelsInfo, String>
 /// No-op logging churn: only transitions are logged.
 pub fn spawn_health_monitor(availability: AiAvailability) {
     if ai_base_url().is_none() {
-        info!("AI sidecar not configured (PINEPODS_AI_URL unset); AI features disabled");
+        info!("AI sidecar not configured (PINEPODS_AI_URL unset); only remote AI backends can be used");
         return;
     }
     tokio::spawn(async move {
@@ -377,4 +401,17 @@ pub fn spawn_health_monitor(availability: AiAvailability) {
             tokio::time::sleep(Duration::from_secs(30)).await;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_backends_run_without_a_sidecar_url() {
+        assert!(route_configured(AiRoute::Remote, false));
+        assert!(!route_configured(AiRoute::Sidecar, false));
+        assert!(route_configured(AiRoute::Sidecar, true));
+        assert!(!route_configured(AiRoute::Unconfigured, true));
+    }
 }

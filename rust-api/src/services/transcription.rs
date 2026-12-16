@@ -402,7 +402,7 @@ pub async fn transcribe_episode(
     let transcript_id = insert_running(db_pool, episode_id).await?;
 
     let result = match ai_settings::asr_route(db_pool).await {
-        ai_settings::AsrRoute::Sidecar => {
+        ai_settings::AiRoute::Sidecar => {
             // Use the admin-configured whisper model (AISettings), falling back to the sidecar default.
             let model = ai_settings::transcription_model(db_pool).await;
             ai_client::transcribe(&file_path, None, Some(&model), on_progress).await
@@ -656,13 +656,15 @@ pub async fn get_auto_transcribe(db_pool: &DatabasePool, podcast_id: i32) -> Res
     Ok(enabled)
 }
 
-/// Whether any subscription to the episode's feed opted into auto-transcription, and whether one
-/// of those also auto-downloads to the server.
+/// Whether any subscription to the episode's feed opted into auto-transcription (or an admin turned
+/// it on for every podcast), and whether one of those also auto-downloads to the server.
 async fn auto_transcribe_opt_in(db_pool: &DatabasePool, episode_id: i32) -> (bool, bool) {
     let row = dialect_match!(db_pool, {
         pg(pool) => q::query(r#"
             SELECT COALESCE(BOOL_OR(COALESCE(p.autotranscribe, FALSE)), FALSE) AS t,
-                   COALESCE(BOOL_OR(COALESCE(p.autotranscribe, FALSE) AND COALESCE(p.autodownload, FALSE)), FALSE) AS d
+                   COALESCE(BOOL_OR(COALESCE(p.autotranscribe, FALSE) AND COALESCE(p.autodownload, FALSE)), FALSE) AS d,
+                   COALESCE(BOOL_OR(COALESCE(p.autodownload, FALSE)), FALSE) AS a,
+                   COUNT(p.podcastid) > 0 AS s
             FROM "Episodes" e JOIN "Podcasts" p ON e.feedid = p.feedid
             WHERE e.episodeid = $1
         "#)
@@ -671,10 +673,15 @@ async fn auto_transcribe_opt_in(db_pool: &DatabasePool, episode_id: i32) -> (boo
         .await
         .ok()
         .flatten()
-        .map(|r| (r.try_get::<bool, _>("t").unwrap_or(false), r.try_get::<bool, _>("d").unwrap_or(false))),
+        .map(|r| {
+            let flag = |c: &str| r.try_get::<bool, _>(c).unwrap_or(false);
+            (flag("t"), flag("d"), flag("a"), flag("s"))
+        }),
         mysql(pool) => sqlx::query("
             SELECT CAST(COALESCE(MAX(COALESCE(p.AutoTranscribe, 0)), 0) AS SIGNED) AS t,
-                   CAST(COALESCE(MAX(COALESCE(p.AutoTranscribe, 0) AND COALESCE(p.AutoDownload, 0)), 0) AS SIGNED) AS d
+                   CAST(COALESCE(MAX(COALESCE(p.AutoTranscribe, 0) AND COALESCE(p.AutoDownload, 0)), 0) AS SIGNED) AS d,
+                   CAST(COALESCE(MAX(COALESCE(p.AutoDownload, 0)), 0) AS SIGNED) AS a,
+                   CAST(COUNT(p.PodcastID) > 0 AS SIGNED) AS s
             FROM Episodes e JOIN Podcasts p ON e.FeedID = p.FeedID
             WHERE e.EpisodeID = ?
         ")
@@ -683,12 +690,17 @@ async fn auto_transcribe_opt_in(db_pool: &DatabasePool, episode_id: i32) -> (boo
         .await
         .ok()
         .flatten()
-        .map(|r| (
-            r.try_get::<i64, _>("t").map(|v| v != 0).unwrap_or(false),
-            r.try_get::<i64, _>("d").map(|v| v != 0).unwrap_or(false),
-        )),
+        .map(|r| {
+            let flag = |c: &str| r.try_get::<i64, _>(c).is_ok_and(|v| v != 0);
+            (flag("t"), flag("d"), flag("a"), flag("s"))
+        }),
     });
-    row.unwrap_or((false, false))
+    let Some((opted_in, downloads, any_downloads, subscribed)) = row else { return (false, false) };
+    if subscribed && ai_settings::auto_defaults(db_pool).await.auto_transcribe_all {
+        (true, any_downloads)
+    } else {
+        (opted_in, downloads)
+    }
 }
 
 /// Auto-transcribe hook for a newly arrived episode. When an opted-in subscription also

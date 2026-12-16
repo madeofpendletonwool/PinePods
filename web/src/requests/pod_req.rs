@@ -3968,6 +3968,18 @@ pub struct AiStatus {
     /// Transcription goes to an OpenAI-compatible server instead of the AI container.
     #[serde(default)]
     pub remote_transcription: bool,
+    /// Ad detection requests are accepted: a remote LLM is set up, or the AI container answers.
+    #[serde(default)]
+    pub ad_detection_available: bool,
+    /// Ad detection goes to a remote LLM instead of the AI container.
+    #[serde(default)]
+    pub remote_ad_detection: bool,
+    /// Admin switch: every podcast auto-transcribes, whatever its own setting.
+    #[serde(default)]
+    pub auto_transcribe_all: bool,
+    /// Admin switch: every podcast auto-detects ads once transcribed.
+    #[serde(default)]
+    pub auto_detect_ads_all: bool,
 }
 
 fn default_true() -> bool {
@@ -3987,6 +3999,35 @@ pub async fn call_set_ai_enabled(
         .header("Api-Key", api_key_ref)
         .header("Content-Type", "application/json")
         .body(serde_json::json!({ "enabled": enabled }).to_string())?
+        .send()
+        .await?;
+    if response.ok() {
+        Ok(())
+    } else {
+        let text = response.text().await.unwrap_or_default();
+        Err(Error::msg(text))
+    }
+}
+
+/// Set either server-wide auto switch; `None` keeps it.
+pub async fn call_set_ai_auto_defaults(
+    server_name: &str,
+    api_key: &Option<String>,
+    auto_transcribe_all: Option<bool>,
+    auto_detect_ads_all: Option<bool>,
+) -> Result<(), Error> {
+    let url = format!("{}/api/data/ai_auto_defaults", server_name);
+    let api_key_ref = api_key
+        .as_deref()
+        .ok_or_else(|| anyhow::Error::msg("API key is missing"))?;
+    let body = serde_json::json!({
+        "auto_transcribe_all": auto_transcribe_all,
+        "auto_detect_ads_all": auto_detect_ads_all,
+    });
+    let response = Request::post(&url)
+        .header("Api-Key", api_key_ref)
+        .header("Content-Type", "application/json")
+        .body(body.to_string())?
         .send()
         .await?;
     if response.ok() {
