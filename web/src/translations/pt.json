@@ -1763,6 +1763,7 @@
     "ai_service": "",
     "connected": "",
     "not_connected": "",
+    "not_needed": "",
     "checking": "",
     "intro": "",
     "ready": "",

@@ -127,8 +127,12 @@ pub fn ai_settings() -> Html {
         }
     };
 
+    // With transcription and ad detection both on external services, an absent AI container is fine.
+    let sidecar_unneeded = ai_status.remote_transcription && ai_status.remote_ad_detection;
     let connection_badge = if ai_status.connected {
         html! { <span style="color:var(--success-color);font-weight:500;">{ i18n.t("ai_settings.connected") }</span> }
+    } else if *checked && sidecar_unneeded {
+        html! { <span style="color:var(--text-secondary-color);">{ i18n.t("ai_settings.not_needed") }</span> }
     } else if *checked {
         html! { <span style="color:var(--error-color);font-weight:500;">{ i18n.t("ai_settings.not_connected") }</span> }
     } else {
