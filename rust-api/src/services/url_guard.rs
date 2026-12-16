@@ -646,4 +646,29 @@ mod tests {
         assert!(!allowed(Some("nas.lan"), ip("169.254.169.254"), &list));
         assert_eq!(judge(Some("nas.lan"), ip("10.0.0.1"), &list), (Verdict::Trusted, Some("nas.lan".into())));
     }
+
+    #[tokio::test]
+    async fn a_redirect_to_an_internal_host_name_is_not_followed() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 1024];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let reply = if String::from_utf8_lossy(&buf[..n]).starts_with("GET /secret") {
+                    "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nsecret".to_string()
+                } else {
+                    format!("HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                };
+                let _ = sock.write_all(reply.as_bytes()).await;
+            }
+        });
+
+        // The first hop is an IP literal the caller would have checked; only the redirect is tested.
+        let client = guarded_client().build().unwrap();
+        let err = client.get(format!("http://127.0.0.1:{port}/r")).send().await.unwrap_err();
+        assert!(err.is_connect() || err.is_redirect(), "{err:?}");
+    }
 }
