@@ -186,12 +186,15 @@ fn chat_request(llm: &LlmSpec, system: &str, user: &str) -> Result<(String, Valu
             } else {
                 format!("{}/chat/completions", base)
             };
-            let payload = json!({
+            let mut payload = json!({
                 "model": model,
                 "messages": [{ "role": "system", "content": system }, { "role": "user", "content": user }],
                 "temperature": 0.1,
-                "max_tokens": max_tokens(),
             });
+            // OpenAI's reasoning models reject max_tokens; other compatible servers may not know the
+            // newer name.
+            let tokens = if is_openai_chat(&url) { "max_completion_tokens" } else { "max_tokens" };
+            payload[tokens] = json!(max_tokens());
             Ok((url, payload))
         }
         "anthropic" => {
@@ -215,6 +218,27 @@ fn chat_request(llm: &LlmSpec, system: &str, user: &str) -> Result<(String, Valu
     }
 }
 
+/// OpenAI's own Chat Completions endpoint, not another OpenAI-compatible server.
+fn is_openai_chat(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|u| {
+        u.scheme() == "https"
+            && u.host_str() == Some("api.openai.com")
+            && u.port_or_known_default() == Some(443)
+            && u.path() == "/v1/chat/completions"
+    })
+}
+
+/// OpenAI's 400 for a model that only accepts the default temperature.
+fn rejected_temperature(status: u16, body: &str) -> bool {
+    if status != 400 {
+        return false;
+    }
+    let Ok(body) = serde_json::from_str::<Value>(body) else { return false };
+    let error = &body["error"];
+    error["param"] == "temperature"
+        && matches!(error["code"].as_str(), Some("unsupported_value" | "unsupported_parameter"))
+}
+
 /// The reply text of a chat response.
 fn reply_text(backend: &str, data: &Value) -> Result<String, String> {
     if backend == "anthropic" {
@@ -234,18 +258,58 @@ fn reply_text(backend: &str, data: &Value) -> Result<String, String> {
 
 async fn llm_chat(client: &reqwest::Client, llm: &LlmSpec, system: &str, user: &str) -> Result<String, String> {
     let (url, payload) = chat_request(llm, system, user)?;
-    let mut req = client.post(&url).json(&payload);
-    if let Some(key) = llm.api_key.as_deref().filter(|k| !k.is_empty()) {
-        req = req.bearer_auth(key);
+    let data = send_chat(client, llm, &url, payload, is_openai_chat(&url)).await?;
+    reply_text(&llm.backend, &data)
+}
+
+/// Post one chat request. `openai` is OpenAI's own endpoint, which may refuse the temperature.
+async fn send_chat(
+    client: &reqwest::Client,
+    llm: &LlmSpec,
+    url: &str,
+    mut payload: Value,
+    openai: bool,
+) -> Result<Value, String> {
+    let request = |payload: &Value| {
+        let mut req = client.post(url).json(payload);
+        if let Some(key) = llm.api_key.as_deref().filter(|k| !k.is_empty()) {
+            req = req.bearer_auth(key);
+            if llm.backend == "anthropic" {
+                req = req.header("x-api-key", key); // z.ai accepts either
+            }
+        }
         if llm.backend == "anthropic" {
-            req = req.header("x-api-key", key); // z.ai accepts either
+            req = req.header("anthropic-version", "2023-06-01");
+        }
+        req
+    };
+    match post_with_retry(request(&payload), url).await {
+        // Some OpenAI models accept only their default temperature: ask once more without it.
+        Err(LlmError::Rejected { status, body, .. }) if openai && rejected_temperature(status, &body) => {
+            info!("{} does not accept temperature 0.1 for this model; retrying without it", url);
+            if let Some(fields) = payload.as_object_mut() {
+                fields.remove("temperature");
+            }
+            post_with_retry(request(&payload), url).await
+        }
+        other => other,
+    }
+    .map_err(LlmError::into_message)
+}
+
+/// Why a request to the LLM failed.
+enum LlmError {
+    /// The endpoint answered with a status that retrying won't change.
+    Rejected { status: u16, body: String, message: String },
+    Failed(String),
+}
+
+impl LlmError {
+    fn into_message(self) -> String {
+        match self {
+            LlmError::Rejected { message, .. } | LlmError::Failed(message) => message,
         }
     }
-    if llm.backend == "anthropic" {
-        req = req.header("anthropic-version", "2023-06-01");
-    }
-    let data = post_with_retry(req, &url).await?;
-    reply_text(&llm.backend, &data)
 }
 
 /// Seconds to wait before retry `attempt` (0-based): `Retry-After` when it is a number, else
@@ -259,15 +323,21 @@ fn retry_wait(retry_after: Option<&str>, attempt: u32) -> Duration {
 }
 
 /// Send `req`, retrying on 429/5xx with backoff; returns the JSON body.
-async fn post_with_retry(req: reqwest::RequestBuilder, url: &str) -> Result<Value, String> {
+async fn post_with_retry(req: reqwest::RequestBuilder, url: &str) -> Result<Value, LlmError> {
     let attempts = max_retries();
     let mut last_status = String::new();
     for attempt in 0..attempts {
-        let req = req.try_clone().ok_or_else(|| "LLM request can't be retried".to_string())?;
-        let resp = req.send().await.map_err(|e| format!("LLM endpoint unreachable at {} ({})", url, e))?;
+        let req = req.try_clone().ok_or_else(|| LlmError::Failed("LLM request can't be retried".to_string()))?;
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| LlmError::Failed(format!("LLM endpoint unreachable at {} ({})", url, e)))?;
         let status = resp.status();
         let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(str::to_string);
-        let body = resp.text().await.map_err(|e| format!("reading the LLM response from {}: {}", url, e))?;
+        let body = resp
+            .text()
+            .await
+            .map_err(|e| LlmError::Failed(format!("reading the LLM response from {}: {}", url, e)))?;
         if status.as_u16() == 429 || status.is_server_error() {
             last_status = format!("{}: {}", status, truncate(body.trim()));
             if attempt + 1 == attempts {
@@ -285,16 +355,18 @@ async fn post_with_retry(req: reqwest::RequestBuilder, url: &str) -> Result<Valu
             continue;
         }
         if !status.is_success() {
-            return Err(format!("{} returned {}: {}", url, status, truncate(body.trim())));
+            let message = format!("{} returned {}: {}", url, status, truncate(body.trim()));
+            return Err(LlmError::Rejected { status: status.as_u16(), body, message });
         }
-        return serde_json::from_str(&body)
-            .map_err(|e| format!("LLM response from {} is not JSON ({}): {}", url, e, truncate(body.trim())));
+        return serde_json::from_str(&body).map_err(|e| {
+            LlmError::Failed(format!("LLM response from {} is not JSON ({}): {}", url, e, truncate(body.trim())))
+        });
     }
-    Err(format!(
+    Err(LlmError::Failed(format!(
         "LLM endpoint rate-limited/unavailable after {} attempts ({}). Check your provider's \
          balance/plan/rate limits or try a lighter model.",
         attempts, last_status
-    ))
+    )))
 }
 
 fn truncate(text: &str) -> String {
@@ -435,6 +507,94 @@ mod tests {
         let (_, body) = chat_request(&spec("remote", "https://h"), "sys", "usr").unwrap();
         assert_eq!(body["messages"][0], json!({ "role": "system", "content": "sys" }));
         assert_eq!(body["temperature"], 0.1);
+    }
+
+    #[test]
+    fn openai_gets_max_completion_tokens_and_others_keep_max_tokens() {
+        for base in ["https://api.openai.com/v1", "https://API.OPENAI.COM:443/v1/", "https://api.openai.com/v1/chat/completions"] {
+            let (url, body) = chat_request(&spec("remote", base), "s", "u").unwrap();
+            assert!(is_openai_chat(&url), "{url}");
+            assert_eq!(body["max_completion_tokens"], max_tokens(), "{base}");
+            assert!(body.get("max_tokens").is_none(), "{base}");
+            assert_eq!(body["temperature"], 0.1);
+        }
+        for base in ["http://ollama:11434/v1", "http://api.openai.com/v1", "https://api.openai.com:8443/v1", "https://api.openai.com.evil/v1"] {
+            let (url, body) = chat_request(&spec("remote", base), "s", "u").unwrap();
+            assert!(!is_openai_chat(&url), "{url}");
+            assert_eq!(body["max_tokens"], max_tokens(), "{base}");
+            assert!(body.get("max_completion_tokens").is_none(), "{base}");
+        }
+        let (_, body) = chat_request(&spec("anthropic", "https://api.anthropic.com"), "s", "u").unwrap();
+        assert_eq!(body["max_tokens"], max_tokens());
+    }
+
+    #[test]
+    fn only_openais_temperature_error_is_a_temperature_rejection() {
+        let err = |param: &str, code: &str| json!({ "error": { "param": param, "code": code } }).to_string();
+        assert!(rejected_temperature(400, &err("temperature", "unsupported_value")));
+        assert!(rejected_temperature(400, &err("temperature", "unsupported_parameter")));
+        assert!(!rejected_temperature(400, &err("reasoning_effort", "unsupported_parameter")));
+        assert!(!rejected_temperature(400, &err("temperature", "invalid_type")));
+        assert!(!rejected_temperature(401, &err("temperature", "unsupported_value")));
+        assert!(!rejected_temperature(400, "not json"));
+    }
+
+    /// A chat endpoint that answers each request with the next reply, recording the bodies it got.
+    async fn mock_chat(replies: Vec<(u16, Value)>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {
+        use axum::{extract::State, http::StatusCode, routing::post, Json, Router};
+        use std::sync::{Arc, Mutex};
+        type Shared = (Arc<Mutex<Vec<Value>>>, Arc<Mutex<std::collections::VecDeque<(u16, Value)>>>);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let state: Shared = (seen.clone(), Arc::new(Mutex::new(replies.into())));
+        let app = Router::new()
+            .route(
+                "/v1/chat/completions",
+                post(|State((seen, replies)): State<Shared>, Json(body): Json<Value>| async move {
+                    seen.lock().unwrap().push(body);
+                    let (status, reply) = replies.lock().unwrap().pop_front().expect("an unexpected request");
+                    (StatusCode::from_u16(status).unwrap(), Json(reply))
+                }),
+            )
+            .with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1/chat/completions", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (url, seen)
+    }
+
+    fn temperature_error(param: &str) -> Value {
+        json!({ "error": { "param": param, "code": "unsupported_value", "message": "nope" } })
+    }
+
+    fn answer() -> Value {
+        json!({ "choices": [{ "message": { "content": "{\"ads\": []}" } }] })
+    }
+
+    #[tokio::test]
+    async fn openai_is_asked_again_without_a_rejected_temperature() {
+        let (url, seen) = mock_chat(vec![(400, temperature_error("temperature")), (200, answer())]).await;
+        let llm = spec("remote", &url);
+        let (_, payload) = chat_request(&llm, "s", "u").unwrap();
+        let data = send_chat(&reqwest::Client::new(), &llm, &url, payload, true).await.unwrap();
+        assert_eq!(reply_text("remote", &data).unwrap(), r#"{"ads": []}"#);
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0]["temperature"], 0.1);
+        assert!(seen[1].get("temperature").is_none(), "{}", seen[1]);
+        assert_eq!(seen[1]["messages"], seen[0]["messages"]);
+    }
+
+    #[tokio::test]
+    async fn other_rejections_are_not_retried() {
+        // Another parameter rejected by OpenAI, and a temperature rejection from a server that isn't OpenAI.
+        for (param, openai) in [("reasoning_effort", true), ("temperature", false)] {
+            let (url, seen) = mock_chat(vec![(400, temperature_error(param))]).await;
+            let llm = spec("remote", &url);
+            let (_, payload) = chat_request(&llm, "s", "u").unwrap();
+            let err = send_chat(&reqwest::Client::new(), &llm, &url, payload, openai).await.unwrap_err();
+            assert!(err.contains("400"), "{err}");
+            assert_eq!(seen.lock().unwrap().len(), 1, "{param} {openai}");
+        }
     }
 
     #[test]
