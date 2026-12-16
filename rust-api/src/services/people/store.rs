@@ -113,7 +113,7 @@ async fn fill_missing(db: &DatabasePool, existing: &ExistingPerson, seed: &Perso
 
 /// Person ids for names seen in a feed, creating people that don't exist yet. Keyed by
 /// normalized name. Caller holds [`WRITE_LOCK`].
-async fn resolve_by_name(db: &DatabasePool, seeds: &[PersonSeed]) -> AppResult<HashMap<String, i32>> {
+pub(crate) async fn resolve_by_name(db: &DatabasePool, seeds: &[PersonSeed]) -> AppResult<HashMap<String, i32>> {
     // One seed per normalized name, keeping the first image/link any mention offers.
     let mut by_norm: HashMap<String, PersonSeed> = HashMap::new();
     let mut order = Vec::new();

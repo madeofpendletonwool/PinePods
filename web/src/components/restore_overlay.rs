@@ -92,19 +92,14 @@ pub fn restore_overlay() -> Html {
     let dont_close = i18n.t("restore_overlay.dont_close");
 
     html! {
-        <div class="fixed inset-0 bg-black bg-opacity-70 z-[9999] flex items-center justify-center p-4">
-            <div class="modal-container relative w-full max-w-md rounded-lg shadow p-8 flex flex-col items-center text-center">
-                <div class="loading-spinner mb-6"></div>
-                <h2 style="font-size:1.5rem;font-weight:700;color:var(--text-color);margin-bottom:0.75rem;">
-                    { title }
-                </h2>
-                <p style="font-size:1rem;color:var(--text-color);margin-bottom:1.5rem;line-height:1.6;">
-                    { message }
-                </p>
-                <div class="w-full rounded-md px-4 py-3" style="border:1px solid var(--border-color);background-color:rgba(0,0,0,0.12);">
-                    <p style="font-size:0.85rem;color:var(--text-secondary-color);line-height:1.5;opacity:0.85;">
-                        { dont_close }
-                    </p>
+        <div class="pm-overlay pm-overlay--blocking">
+            <div class="pm-dialog pm-dialog--sm pm-status" role="alertdialog" aria-live="assertive">
+                <span class="pm-status-ring" aria-hidden="true"></span>
+                <p class="pm-title">{ title }</p>
+                <p class="pm-subtitle">{ message }</p>
+                <div class="pm-callout pm-callout--warn" style="margin-top:14px;text-align:left;">
+                    <i class="ph ph-warning"></i>
+                    <span>{ dont_close }</span>
                 </div>
             </div>
         </div>

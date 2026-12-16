@@ -534,13 +534,12 @@ def migration_004_default_users(conn, db_type: str):
                 """, ('Background Tasks', 'background_tasks', 'inactive', hashed_password, False))
         
         # Create admin user from environment variables if provided
-        admin_fullname = os.environ.get("FULLNAME")
-        admin_username = os.environ.get("USERNAME")
-        admin_email = os.environ.get("EMAIL")
-        admin_pw = os.environ.get("PASSWORD")
-        
+        from database_functions.sqlite_baseline import env_admin
+        admin = env_admin()
+
         admin_created = False
-        if all([admin_fullname, admin_username, admin_email, admin_pw]):
+        if admin:
+            admin_fullname, admin_username, admin_email, admin_pw = admin
             hashed_pw = hash_password(admin_pw)
             if hashed_pw:
                 if db_type == 'postgresql':
@@ -8944,6 +8943,80 @@ def migration_119_user_auto_queue_new_podcasts(conn, db_type: str) -> None:
                 "sqlite": ('"UserSettings"', "autoqueuenewpodcasts", "0"),
             }.get(db_type, ("UserSettings", "AutoQueueNewPodcasts", "FALSE"))
             cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} BOOLEAN NOT NULL DEFAULT {default}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "120",
+    "ai_transcription_backend",
+    "AISettings: transcription through an OpenAI-compatible /audio/transcriptions endpoint instead of the sidecar",
+    requires=["056"],
+    sqlite=True,
+)
+def migration_120_ai_transcription_backend(conn, db_type: str) -> None:
+    """TranscriptionBackend is 'sidecar' (NULL reads the same) or 'openai'. The 'openai' backend posts
+    audio to TranscriptionUrl + /audio/transcriptions in TranscriptionChunkSeconds pieces, so it works
+    without the pinepods-ai container. TranscriptionApiKey is stored encrypted like LlmApiKey."""
+    columns = [
+        ("TranscriptionBackend", "VARCHAR(20)"),
+        ("TranscriptionUrl", "TEXT"),
+        ("TranscriptionApiKey", "TEXT"),
+        ("TranscriptionRemoteModel", "VARCHAR(255)"),
+        ("TranscriptionLanguage", "VARCHAR(32)"),
+        ("TranscriptionChunkSeconds", "INT"),
+    ]
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("AISettings")')
+            existing = {row[1].lower() for row in cursor.fetchall()}
+        for column, sql_type in columns:
+            if db_type == "sqlite":
+                if column.lower() in existing:
+                    continue
+                # SQLite reports a column by its declared name, and its schema is all lowercase.
+                lite_type = "INTEGER" if sql_type == "INT" else "TEXT"
+                cursor.execute(f'ALTER TABLE "AISettings" ADD COLUMN {column.lower()} {lite_type}')
+            elif not _column_exists(cursor, db_type, "AISettings", column):
+                table = '"AISettings"' if db_type == "postgresql" else "AISettings"
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type} NULL")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "121",
+    "ai_auto_defaults",
+    "AISettings: auto-transcribe and auto-detect ads on every podcast, on top of the per-podcast opt-ins",
+    requires=["056"],
+    sqlite=True,
+)
+def migration_121_ai_auto_defaults(conn, db_type: str) -> None:
+    """AutoTranscribeAll and AutoAdDetectAll are admin switches OR'd with Podcasts.AutoTranscribe and
+    Podcasts.AutoAdDetect. Ad detection still waits for a transcript. Off by default."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("AISettings")')
+            existing = {row[1].lower() for row in cursor.fetchall()}
+        for column in ("AutoTranscribeAll", "AutoAdDetectAll"):
+            if db_type == "sqlite":
+                if column.lower() in existing:
+                    continue
+                # SQLite reports a column by its declared name, and its schema is all lowercase.
+                cursor.execute(f'ALTER TABLE "AISettings" ADD COLUMN {column.lower()} BOOLEAN NOT NULL DEFAULT 0')
+            elif not _column_exists(cursor, db_type, "AISettings", column):
+                table = '"AISettings"' if db_type == "postgresql" else "AISettings"
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} BOOLEAN NOT NULL DEFAULT FALSE")
         conn.commit()
     except Exception:
         conn.rollback()

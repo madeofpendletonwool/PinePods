@@ -22,6 +22,31 @@ The API sends a **file path** (under the shared downloads mount) and receives th
 transcript text plus segment-level timestamps. Point the API at this service with
 the `PINEPODS_AI_URL` env var (e.g. `http://pinepods-ai:8100`).
 
+## Transcription without this container
+
+Transcription can instead use any OpenAI-compatible `POST /audio/transcriptions` server
+(Speaches, faster-whisper-server, whisper.cpp server, OpenAI, Groq, …). In **Settings → AI**
+an admin sets **Transcription backend** to *OpenAI-compatible server* and fills in:
+
+- **Server URL** — base URL including the API version, e.g. `http://speaches:8000/v1`.
+- **API key** — optional; sent as `Authorization: Bearer …`, stored encrypted, never shown again.
+  Leave blank to keep the stored key; *Clear key* removes it.
+- **Model** — sent as `model` (default `whisper-1`).
+- **Language** — optional ISO-639-1 code; blank lets the server detect it.
+- **Chunk length** — seconds per request (10–780, default 600; 780 s of 16 kHz mono WAV stays
+  under OpenAI's 25 MiB limit). Each chunk is cut at the quietest point near its end.
+
+The API decodes the episode with `ffmpeg` and sends each chunk as WAV with only `file`, `model`,
+`response_format=verbose_json` and `language`.
+
+## Ad detection without this container
+
+With the ad-detection model set to *Remote* (OpenAI-compatible `/chat/completions`) or
+*Anthropic* (Messages API) and a URL filled in, the API calls the LLM itself, with the same
+prompt, windows, span merging and 429/5xx retries as this service. `AI_LLM_MAX_TOKENS`
+(default 1024) and `AI_LLM_MAX_RETRIES` (default 4) set on the API container apply. Only the
+*Local (bundled)* model and model pulls need this container.
+
 ## Dynamic ads
 
 Many podcasts insert different ads each time an episode is fetched, so ad times only

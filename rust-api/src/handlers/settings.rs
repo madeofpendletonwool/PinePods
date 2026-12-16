@@ -763,7 +763,7 @@ pub async fn download_status(
     let api_key = extract_api_key(&headers)?;
     require_valid_api_key(&state, &api_key).await?;
 
-    let result = state.db_pool.download_status().await?;
+    let result = state.downloads_enabled().await?;
     Ok(Json(result))
 }
 
@@ -2791,6 +2791,7 @@ pub async fn add_custom_podcast(
     // a channel page isn't a feed.
     let channel = crate::handlers::youtube::parse_channel_ref(&request.feed_url);
     if channel.is_some() || request.youtube_channel.unwrap_or(false) {
+        crate::services::demo::ensure_allowed(&state)?;
         let channel = channel.ok_or_else(|| AppError::bad_request(
             "Not a YouTube channel. Use a link like https://www.youtube.com/@name or https://www.youtube.com/channel/UC…",
         ))?;
@@ -3835,7 +3836,7 @@ pub async fn adjust_skip_times(
     get,
     path = "/ai_status",
     tag = "settings",
-    summary = "Whether the optional AI sidecar is available",
+    summary = "Which AI features (sidecar, transcription and ad-detection backends) are available",
     security(("api_key" = [])),
     responses(
         (status = 200, description = "Success", body = serde_json::Value),
@@ -3846,40 +3847,53 @@ pub async fn ai_status(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    use crate::services::ai_settings::{ad_route, asr_route, get_ai_settings, AiRoute};
     let api_key = extract_api_key(&headers)?;
     require_valid_api_key(&state, &api_key).await?;
-    let available = state.ai_available.is_available();
-    // Per-capability readiness: transcription needs a whisper model (always defaulted); ad removal
-    // needs a configured LLM backend (a local model, or a remote URL).
-    let (transcription_ready, ad_removal_ready) = if available {
-        match crate::services::ai_settings::get_ai_settings(&state.db_pool).await {
-            Ok(s) => {
-                let tr = !s.transcription_model.is_empty();
-                let ad = match s.llm_backend.as_str() {
-                    "remote" | "anthropic" => s.llm_url.as_deref().map(|u| !u.is_empty()).unwrap_or(false),
-                    _ => s.llm_model.as_deref().map(|m| !m.is_empty()).unwrap_or(false),
-                };
-                (tr, ad)
-            }
-            Err(_) => (available, false),
-        }
-    } else {
-        (false, false)
-    };
-    let downloads_enabled = state.db_pool.download_status().await.unwrap_or(false);
+    let sidecar = state.ai_available.is_available();
+    let enabled = state.ai_available.is_enabled();
+    let route = asr_route(&state.db_pool).await;
+    let ads_route = ad_route(&state.db_pool).await;
+    let settings = get_ai_settings(&state.db_pool).await.ok();
+    // Each capability needs its remote backend (with a URL), or the sidecar plus a model for it. Ad
+    // removal also needs transcripts.
+    let transcription_ready = enabled
+        && match route {
+            AiRoute::Remote => true,
+            AiRoute::Sidecar => sidecar && settings.as_ref().map_or(true, |s| !s.transcription_model.is_empty()),
+            AiRoute::Unconfigured => false,
+        };
+    let ad_detection_available = enabled
+        && match ads_route {
+            AiRoute::Remote => true,
+            AiRoute::Sidecar => sidecar,
+            AiRoute::Unconfigured => false,
+        };
+    let ad_removal_ready = transcription_ready
+        && ad_detection_available
+        && (ads_route == AiRoute::Remote
+            || settings.as_ref().is_some_and(|s| s.llm_model.as_deref().is_some_and(|m| !m.is_empty())));
+    let downloads_enabled = state.downloads_enabled().await.unwrap_or(false);
+    let auto = crate::services::ai_settings::auto_defaults(&state.db_pool).await;
     Ok(Json(serde_json::json!({
-        "available": available,
-        "enabled": state.ai_available.is_enabled(),
+        "available": sidecar || transcription_ready || ad_removal_ready,
+        "sidecar_available": sidecar,
+        "enabled": enabled,
         "connected": state.ai_available.is_connected(),
+        "remote_transcription": route == AiRoute::Remote,
+        "remote_ad_detection": ads_route == AiRoute::Remote,
         "transcription_ready": transcription_ready,
+        "ad_detection_available": ad_detection_available,
         "ad_removal_ready": ad_removal_ready,
         "downloads_enabled": downloads_enabled,
+        "auto_transcribe_all": auto.auto_transcribe_all,
+        "auto_detect_ads_all": auto.auto_detect_ads_all,
     })))
 }
 
 // ---- Transcription endpoints (#726) ----
 
-// Manually (re-)transcribe an episode via the AI sidecar
+// Manually (re-)transcribe an episode via the configured transcription backend
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct TranscribeEpisodeRequest {
     pub episode_id: i32,
@@ -3892,7 +3906,7 @@ pub struct TranscribeEpisodeRequest {
     post,
     path = "/transcribe_episode",
     tag = "settings",
-    summary = "Transcribe an episode (AI sidecar)",
+    summary = "Transcribe an episode (AI sidecar or OpenAI-compatible server)",
     request_body = TranscribeEpisodeRequest,
     security(("api_key" = [])),
     responses(
@@ -3915,8 +3929,8 @@ pub async fn transcribe_episode(
         return Err(AppError::forbidden("You can only process your own episodes."));
     }
     crate::handlers::require_episode_owner(&state, request.user_id, request.episode_id, false).await?;
-    if !state.ai_available.is_available() {
-        return Err(AppError::service_unavailable("AI service is not available."));
+    if !crate::services::ai_client::transcription_available(&state.ai_available, &state.db_pool).await {
+        return Err(AppError::service_unavailable("Transcription is not available."));
     }
 
     let task_id = state
@@ -3942,7 +3956,7 @@ pub struct BulkTranscribeEpisodesRequest {
     post,
     path = "/bulk_transcribe_episodes",
     tag = "settings",
-    summary = "Queue transcriptions for several episodes (AI sidecar)",
+    summary = "Queue transcriptions for several episodes",
     request_body = BulkTranscribeEpisodesRequest,
     security(("api_key" = [])),
     responses(
@@ -3973,8 +3987,8 @@ pub async fn bulk_transcribe_episodes(
         return Err(AppError::bad_request("No episodes given."));
     }
     crate::handlers::require_episodes_owner(&state, request.user_id, &episode_ids, false).await?;
-    if !state.ai_available.is_available() {
-        return Err(AppError::service_unavailable("AI service is not available."));
+    if !crate::services::ai_client::transcription_available(&state.ai_available, &state.db_pool).await {
+        return Err(AppError::service_unavailable("Transcription is not available."));
     }
 
     let count = episode_ids.len();
@@ -4377,7 +4391,7 @@ pub struct DetectAdsRequest {
     post,
     path = "/detect_ads",
     tag = "settings",
-    summary = "Detect ads for an episode (AI sidecar)",
+    summary = "Detect ads for an episode (remote LLM or AI sidecar)",
     request_body = DetectAdsRequest,
     security(("api_key" = [])),
     responses(
@@ -4400,12 +4414,12 @@ pub async fn detect_ads(
         return Err(AppError::forbidden("You can only process your own episodes."));
     }
     crate::handlers::require_episode_owner(&state, request.user_id, request.episode_id, false).await?;
-    if !state.ai_available.is_available() {
-        return Err(AppError::service_unavailable("AI service is not available."));
+    if !crate::services::ai_client::ad_detection_available(&state.ai_available, &state.db_pool).await {
+        return Err(AppError::service_unavailable("Ad detection is not available."));
     }
 
     if request.download_first && !state.db_pool.check_downloaded(request.user_id, request.episode_id, false).await? {
-        if !state.db_pool.download_status().await? {
+        if !state.downloads_enabled().await? {
             return Err(AppError::forbidden("Server downloads are disabled by the administrator."));
         }
         crate::services::ad_detection::request_detect_after_download(request.episode_id, request.user_id);
@@ -4741,6 +4755,48 @@ pub async fn set_ai_enabled(
     Ok(Json(serde_json::json!({ "enabled": request.enabled })))
 }
 
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct AiAutoDefaultsRequest {
+    #[serde(default)]
+    pub auto_transcribe_all: Option<bool>,
+    #[serde(default)]
+    pub auto_detect_ads_all: Option<bool>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/ai_auto_defaults",
+    tag = "settings",
+    summary = "Auto-transcribe / auto-detect ads on every podcast, on top of per-podcast opt-ins (admin)",
+    request_body = AiAutoDefaultsRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = crate::services::ai_settings::AutoDefaults),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Admin access required"),
+    ),
+)]
+pub async fn set_ai_auto_defaults(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<AiAutoDefaultsRequest>,
+) -> Result<Json<crate::services::ai_settings::AutoDefaults>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+    let key_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    if !state.db_pool.user_admin_check(key_id).await? {
+        return Err(AppError::forbidden("Admin access required."));
+    }
+    let auto = crate::services::ai_settings::set_auto_defaults(
+        &state.db_pool,
+        request.auto_transcribe_all,
+        request.auto_detect_ads_all,
+    )
+    .await
+    .map_err(|e| AppError::internal(&e))?;
+    Ok(Json(auto))
+}
+
 #[utoipa::path(
     get,
     path = "/ytdlp_settings",
@@ -4874,13 +4930,18 @@ pub async fn get_ai_models(
     if !state.db_pool.user_admin_check(key_id).await? {
         return Err(AppError::forbidden("Admin access required."));
     }
-    if !state.ai_available.is_available() {
+    let remote_url = query.remote_url.as_deref().filter(|u| !u.trim().is_empty());
+    let models = if state.ai_available.is_available() {
+        crate::services::ai_client::list_models(remote_url).await.map_err(|e| AppError::internal(&e))?
+    } else if let (Some(url), true) = (remote_url, state.ai_available.is_enabled()) {
+        // No sidecar: only a remote endpoint's models can be listed, by the API itself.
+        crate::services::ai_client::ModelsInfo {
+            llm_remote: crate::services::ad_detection_llm::list_remote_models(url).await,
+            ..Default::default()
+        }
+    } else {
         return Err(AppError::service_unavailable("AI service is not available."));
-    }
-
-    let models = crate::services::ai_client::list_models(query.remote_url.as_deref())
-        .await
-        .map_err(|e| AppError::internal(&e))?;
+    };
 
     Ok(Json(serde_json::json!({ "models": models })))
 }

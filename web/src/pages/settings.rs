@@ -222,6 +222,21 @@ fn query_param(query: &str, key: &str) -> Option<String> {
     })
 }
 
+/// Podcast Index matching. With search turned off only matching by id works, so say so.
+#[function_component(PodcastIndexSection)]
+fn podcast_index_section() -> Html {
+    let (i18n, _) = use_translation();
+    let search_on = crate::components::context::use_server_features().search;
+    html! {
+        <>
+            if !search_on {
+                <p class="settings-row-desc px-6 pt-4">{ i18n.t("podcast_index_matching.search_off") }</p>
+            }
+            <setting_components::podcast_index_matching::PodcastIndexMatching />
+        </>
+    }
+}
+
 fn section_body(id: &str, themes_trigger: &UseStateHandle<u32>) -> Html {
     use setting_components::*;
     match id {
@@ -251,7 +266,7 @@ fn section_body(id: &str, themes_trigger: &UseStateHandle<u32>) -> Html {
         "custom_feed" => html! { <custom_feed::CustomFeed /> },
         "local_podcast" => html! { <local_podcast::LocalPodcast /> },
         "feed_problems" => html! { <feed_problems::FeedProblemsSection /> },
-        "podcast_index" => html! { <podcast_index_matching::PodcastIndexMatching /> },
+        "podcast_index" => html! { <PodcastIndexSection /> },
         "podcast_sync" => html! { <nextcloud_options::SyncOptions /> },
         "import" => html! { <import_options::ImportOptions /> },
         "export" => html! { <export_settings::ExportOptions /> },

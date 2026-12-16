@@ -3576,7 +3576,8 @@ class PinepodsService {
   }
 
   /// Add people to a podcast (or one of its episodes). They go to PodPeopleDB,
-  /// live right away as unverified. Returns everyone credited afterwards;
+  /// live right away as unverified, or stay on this server for private feeds
+  /// and when PodPeopleDB is turned off. Returns everyone credited afterwards;
   /// throws with the server's (or PodPeopleDB's) reason on failure.
   Future<List<CreditedPerson>> contributePeople({
     required int podcastId,
@@ -3590,6 +3591,39 @@ class PinepodsService {
         'podcast_id': podcastId,
         if (episodeId != null) 'episode_id': episodeId,
         'people': people.map((p) => p.toJson()).toList(),
+      }),
+    );
+    if (response.statusCode != 200) throw Exception(_errorMessage(response));
+    return (jsonDecode(response.body) as List<dynamic>)
+        .map((e) => CreditedPerson.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  /// Whether people added to this podcast go to PodPeopleDB (true) or stay on
+  /// this server (PodPeopleDB turned off, or a private feed). Older servers: true.
+  Future<bool> getContributionTarget(int podcastId) async {
+    try {
+      final response = await _get(_peopleUrl('podcast/$podcastId/contribution_target'), headers: _authHeaders);
+      if (response.statusCode != 200) return true;
+      return (jsonDecode(response.body) as Map<String, dynamic>)['shared'] != false;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// Remove a person added on this server only. Returns everyone credited afterwards.
+  Future<List<CreditedPerson>> removeLocalPerson({
+    required int podcastId,
+    int? episodeId,
+    required int personId,
+  }) async {
+    final response = await _post(
+      _peopleUrl('remove_local'),
+      headers: {..._authHeaders, 'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'podcast_id': podcastId,
+        if (episodeId != null) 'episode_id': episodeId,
+        'person_id': personId,
       }),
     );
     if (response.statusCode != 200) throw Exception(_errorMessage(response));

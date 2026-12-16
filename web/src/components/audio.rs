@@ -31,6 +31,7 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{window, HtmlAudioElement, HtmlElement};
 use yew::prelude::*;
+use crate::components::modal::Modal;
 use yew::{function_component, html, Callback, Html};
 use yew_router::history::{BrowserHistory, History};
 use yewdux::prelude::*;
@@ -78,7 +79,6 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
 
     // Capture i18n strings before they get moved
     let i18n_chapters = i18n.t("audio.chapters").to_string();
-    let i18n_close_modal = i18n.t("common.close_modal").to_string();
     let i18n_no_audio_playing = i18n.t("audio.no_audio_playing").to_string();
     let i18n_no_chapters_available = i18n.t("audio.no_chapters_available").to_string();
     let _i18n_shownotes = i18n.t("audio.shownotes").to_string();
@@ -1120,31 +1120,14 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
             page_state.set(PageState::Shown);
         })
     };
-    let stop_propagation = Callback::from(|e: MouseEvent| {
-        e.stop_propagation();
-    });
     let audio_dispatch = _audio_dispatch.clone();
     let chapter_select_modal = html! {
-        <div id="chapter-select-modal" tabindex="-1" aria-hidden="true"
-            class="chapter-select-modal fixed top-0 right-0 left-0 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25"
-            onclick={on_close_modal.clone()}>  // Add this onclick handler
-            <div class="modal-container relative p-4 w-full max-w-md max-h-full rounded-lg shadow"
-                onclick={stop_propagation.clone()}>  // Add this to prevent clicks inside the modal from closing it
-                <div class="modal-container relative rounded-lg shadow">
-                    // Header remains the same
-                    <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t">
-                        <h3 class="text-xl font-semibold">{&i18n_chapters}</h3>
-                        <button onclick={on_close_modal.clone()}
-                            class="end-2.5 text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ms-auto inline-flex justify-center items-center">
-                            <svg class="w-3 h-3" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 14 14">
-                                <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m1 1 6 6m0 0 6 6M7 7l6-6M7 7l-6 6"/>
-                            </svg>
-                            <span class="sr-only">{&i18n_close_modal}</span>
-                        </button>
-                    </div>
-
-                    // Updated chapters list
-                    <div class="p-4 md:p-5 max-h-[70vh] overflow-y-auto">
+        <Modal
+            title={i18n_chapters.clone()}
+            icon={Some(AttrValue::Static("ph-list-numbers"))}
+            on_close={on_close_modal.reform(|_: ()| MouseEvent::new("click").unwrap())}
+        >
+            <div class="pm-chapters">
                         { if let Some(chapters) = &audio_state.episode_chapters {
                             if let Some(audio_props) = &audio_state.currently_playing {
                                 chapters.iter().enumerate().map(|(index, chapter)| {
@@ -1230,15 +1213,13 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                                     }
                                 }).collect::<Html>()
                             } else {
-                                html! { <div class="text-center p-4">{&i18n_no_audio_playing}</div> }
+                                html! { <div class="pm-list-empty">{&i18n_no_audio_playing}</div> }
                             }
                         } else {
-                            html! { <div class="text-center p-4">{&i18n_no_chapters_available}</div> }
+                            html! { <div class="pm-list-empty">{&i18n_no_chapters_available}</div> }
                         }}
-                    </div>
-                </div>
             </div>
-        </div>
+        </Modal>
     };
 
     let audio_state = _audio_dispatch.get();

@@ -142,7 +142,10 @@
     "pause": "Pause",
     "minutes_ago": "{count}m ago",
     "hours_ago": "{count}h ago",
-    "days_ago": "{count}d ago"
+    "days_ago": "{count}d ago",
+    "search_off_title": "Discover is turned off",
+    "search_off_message": "This server doesn't use the search service, so there are no charts or search. You can still add podcasts by their feed URL.",
+    "add_by_feed_url": "Add by feed URL"
   },
   "audio": {
     "chapters": "Chapters",
@@ -263,7 +266,9 @@
     "update": "Update",
     "username": "Username",
     "yes": "Yes",
-    "close": "Close"
+    "close": "Close",
+    "show": "Show",
+    "hide": "Hide"
   },
   "context_menu_button": {
     "download_episode": "Download Episode",
@@ -708,6 +713,7 @@
     "auto_transcribe_desc": "Transcribe new episodes automatically as they arrive",
     "auto_ad_detect": "Auto-detect ads on new episodes",
     "auto_ad_detect_desc": "Detect ads automatically (requires auto-transcribe)",
+    "enabled_server_wide": "Enabled server-wide by an admin.",
     "ad_skip_auto_activate_desc": "Skip detected ads automatically (off = confirm each on the episode page first)",
     "silence_trim_updated": "Silence trim settings updated.",
     "silence_trim_error": "Error updating silence trim.",
@@ -827,6 +833,14 @@
     "import_verification_text": "The following podcasts were found. Please unselect any podcasts you don't want to add, and then click the button below. A large amount of podcasts will take a little while to parse all the feeds and add them. The loading animation will disappear once all complete. Be patient!",
     "opml_import_completed": "OPML Import Completed! You can link the new podcasts to their Podcast Index entries under Match Podcasts to Podcast Index, which gives host and guest lookups one more way to find them."
   },
+  "demo": {
+    "banner_active": "Demo account, deleted in {time}.",
+    "banner_limits": "Downloads, uploads and server settings are off in the demo.",
+    "banner_ended": "Your demo has ended, and its account was deleted.",
+    "banner_restart": "Start a new demo",
+    "minutes_left": "{minutes} min",
+    "hours_left": "{hours} h {minutes} min"
+  },
   "login": {
     "account_created_successfully": "Account created successfully! You can now login.",
     "admin_created_success": "Admin account created successfully",
@@ -850,6 +864,8 @@
     "error_checking_first_login_status": "Error checking first login status",
     "error_checking_mfa_status": "Error Checking MFA Status",
     "error_checking_status": "Error checking status",
+    "api_unreachable_title": "Can't reach the server API",
+    "api_unreachable_body": "The page loaded, but the PinePods API isn't responding, so signing in and first-time setup won't work. Check the container logs: the API may have failed to start (often because Valkey/Redis is unreachable), or a reverse proxy may be blocking /api.",
     "error_creating_account": "Error creating account",
     "error_fetching_languages": "Error fetching available languages",
     "error_fetching_oidc_providers": "Error fetching OIDC providers",
@@ -904,6 +920,11 @@
     "scene_9": "Above the Fog",
     "welcome_back": "Welcome back",
     "sign_in_subtitle": "Sign in to pick up where you left off.",
+    "demo_title": "Try PinePods, no sign-up",
+    "demo_text": "You get a private demo account of your own. It and everything in it are deleted after {minutes} minutes.",
+    "demo_button": "Try the demo",
+    "demo_or_sign_in": "or sign in",
+    "demo_failed": "Couldn't start the demo. Please try again.",
     "desktop_subtitle": "Connect to your PinePods server to pick up where you left off.",
     "change_server_title": "Tune in elsewhere",
     "change_server_subtitle": "Sign in to a different PinePods server.",
@@ -929,7 +950,12 @@
     "scan_qr_or_enter_code": "Either scan the QR code with your authenticator app or enter the code manually. Then enter the code from your authenticator app to verify.",
     "setup_mfa": "Setup MFA",
     "verify": "Verify",
-    "verify_code": "Verify Code:"
+    "verify_code": "Verify Code:",
+    "setup_subtitle": "Protect your account with an authenticator app.",
+    "step_scan": "Scan this QR code with your authenticator app",
+    "step_manual": "Can't scan it? Enter this key instead",
+    "step_enter": "Enter the 6-digit code it shows",
+    "code_wrong": "That code didn't match. Wait for the next one and try again."
   },
   "navigation": {
     "downloads": "Downloads",
@@ -1079,7 +1105,8 @@
     "last_error": "Last error:",
     "never": "never",
     "search_unavailable": "Search isn't available: Pinepods can't reach the search service. An admin can check it under Settings → Admin → Podcast update services.",
-    "search_failed": "Search failed"
+    "search_failed": "Search failed",
+    "search_off": "Turned off (SEARCH_ENABLED=false). This server never calls the search service."
   },
   "notification_center": {
     "active_tasks": "Active Tasks",
@@ -1277,7 +1304,9 @@
     "person_not_found_message": "This person isn't known to this server or PodPeopleDB.",
     "latest_episodes": "Latest episodes",
     "followed_empty_title": "You're not following anyone yet",
-    "followed_empty_message": "Follow hosts and guests from a podcast or episode page, and their new episodes on any show will show up here."
+    "followed_empty_message": "Follow hosts and guests from a podcast or episode page, and their new episodes on any show will show up here.",
+    "local_note": "Kept on this server only: this feed is private or PodPeopleDB is turned off, so nothing is sent anywhere.",
+    "added_here": "Added on this server"
   },
   "people_subs": {
     "avatar_alt": "Avatar for",
@@ -1484,7 +1513,8 @@
     "searching": "Searching...",
     "loading_podcasts": "Loading Podcasts...",
     "no_matches_found": "No Matches Found",
-    "try_manual_search": "Try a manual search below."
+    "try_manual_search": "Try a manual search below.",
+    "search_off": "Search is turned off on this server, so only matching by Podcast Index id works."
   },
   "podcast_layout": {
     "add": "Add podcast",
@@ -2032,8 +2062,9 @@
     "ai_service": "AI service:",
     "connected": "Connected",
     "not_connected": "Not connected",
+    "not_needed": "Not used: transcription and ad detection run on external services",
     "checking": "Checking…",
-    "intro": "AI features run on the optional pinepods-ai container. Enable transcription or ad detection per podcast from that podcast's settings, or run them on individual episodes from the episode page. Nothing runs automatically without opting in.",
+    "intro": "AI features run on the optional pinepods-ai container, or on external services you set up below: an OpenAI-compatible transcription server and a remote LLM. Enable transcription or ad detection per podcast from that podcast's settings, or run them on individual episodes from the episode page. Nothing runs automatically without opting in.",
     "ready": "Ready",
     "not_configured": "Not configured",
     "capabilities": "Capabilities",
@@ -2041,6 +2072,7 @@
     "ad_removal": "Ad removal",
     "dynamic_ads_note": "Ad times only fit the copy of an episode they were found on, and many podcasts insert different ads each time an episode is fetched. For accurate skipping, turn on auto-download for podcasts you detect ads on, so ads are found on the server copy that gets played, and use \"Delete downloads when finished\" (in Auto-Delete Downloads settings, or per podcast) to keep the disk in check. When someone streams instead, players only skip if the stream's length matches the analyzed copy.",
     "ad_removal_hint": "Ad removal needs a language model. Below, either pull a local GGUF model and select it, or switch the ad-detection model to Remote and point it at an OpenAI-compatible endpoint (e.g. Ollama). Then save.",
+    "ad_removal_hint_remote": "Ad removal needs a language model. Without the AI container, set the ad-detection model to Remote (OpenAI-compatible) or Anthropic, enter its URL and model, then save.",
     "models": "Models",
     "transcription_model": "Transcription model (Whisper)",
     "llm_backend": "Ad-detection model",
@@ -2051,12 +2083,31 @@
     "llm_model_name": "Model name",
     "llm_api_key": "API key",
     "api_key_set": "•••••• (leave blank to keep)",
+    "transcription_backend": "Transcription backend",
+    "transcription_backend_desc": "Where audio is sent for transcription. An OpenAI-compatible server (Speaches, faster-whisper-server, whisper.cpp server, OpenAI, Groq…) works without the AI container.",
+    "asr_backend_sidecar": "AI container (whisper)",
+    "asr_backend_openai": "OpenAI-compatible server",
+    "transcription_url": "Server URL",
+    "transcription_url_desc": "Base URL including the API version, e.g. http://whisper:8000/v1. PinePods posts to <URL>/audio/transcriptions.",
+    "transcription_api_key": "API key (optional)",
+    "clear_api_key": "Clear key",
+    "keep_api_key": "Keep key",
+    "api_key_will_clear": "Key will be removed on save",
+    "transcription_remote_model": "Model",
+    "transcription_language": "Language (optional)",
+    "transcription_language_desc": "ISO-639-1 code such as en or de. Leave blank to let the server detect it.",
+    "transcription_chunk_seconds": "Chunk length (seconds)",
+    "transcription_chunk_seconds_desc": "Audio is sent in pieces of about this length, cut at a pause (10–780, default 600).",
     "llm_local_model": "Local model",
     "select_model": "Select a model…",
     "saving": "Saving…",
     "save": "Save AI settings",
     "saved": "AI settings saved.",
     "save_error": "Could not save AI settings",
+    "auto_transcribe_all": "Auto-transcribe every podcast",
+    "auto_transcribe_all_desc": "Transcribe new episodes of every subscribed podcast, not just the ones opted in.",
+    "auto_detect_ads_all": "Auto-detect ads on every podcast",
+    "auto_detect_ads_all_desc": "Scan every new transcript for ads, not just on podcasts opted in. Needs a transcript.",
     "pull_model": "Pull a model",
     "hf_repo": "HF repo (e.g. org/model-GGUF)",
     "hf_filename": "File (e.g. model.Q4_K_M.gguf)",

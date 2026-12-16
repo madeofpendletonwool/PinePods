@@ -41,6 +41,7 @@ import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_audio_service.dart';
 import 'package:pinepods_mobile/services/pinepods/oidc_service.dart';
 import 'package:pinepods_mobile/services/pinepods/login_service.dart';
+import 'package:pinepods_mobile/services/pinepods/server_features.dart';
 import 'package:pinepods_mobile/services/auth_notifier.dart';
 import 'package:pinepods_mobile/services/carplay/carplay_service.dart';
 import 'package:pinepods_mobile/services/settings/mobile_settings_service.dart';
@@ -212,6 +213,7 @@ class PinepodsPodcastAppState extends State<PinepodsPodcastApp> {
         _language = event.language;
       });
       _syncAccountLanguage(event);
+      _syncServerFeatures(event);
 
       // Keep the now-playing socket in step with auth state. connect() is
       // idempotent (a no-op when already connected to the same session), so
@@ -227,10 +229,21 @@ class PinepodsPodcastAppState extends State<PinepodsPodcastApp> {
     L.current = lookupAppLocalizations(
         resolveAppLocale(_language, WidgetsBinding.instance.platformDispatcher.locales));
     _syncAccountLanguage(widget.settingsBloc!.currentSettings);
+    _syncServerFeatures(widget.settingsBloc!.currentSettings);
 
     // Cover the already-authenticated cold-start case (the settings stream may
     // not re-emit before the user starts playing).
     _syncNowPlayingConnection(widget.settingsBloc!.currentSettings);
+  }
+
+  String? _featuresSyncedFor;
+
+  /// Learn what the server has turned on (search, PodPeopleDB) once per sign-in.
+  void _syncServerFeatures(AppSettings settings) {
+    final account = '${settings.pinepodsServer}|${settings.pinepodsApiKey}';
+    if (_featuresSyncedFor == account) return;
+    _featuresSyncedFor = account;
+    ServerFeatures.refresh(settings.pinepodsServer, settings.pinepodsApiKey);
   }
 
   /// Adopt the account's language, as the web app does, when the user chose
@@ -659,6 +672,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
         GlobalServices.offlineActionQueue?.flush();
 
         final settings = Provider.of<SettingsBloc>(context, listen: false).currentSettings;
+        ServerFeatures.refresh(settings.pinepodsServer, settings.pinepodsApiKey);
         DownloadCleanupService.run(
           context: context,
           pinepodsService: GlobalServices.pinepodsService,
@@ -746,24 +760,29 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
                               );
                             },
                           ),
-                          IconButton(
-                            tooltip: L.of(context)!.search_for_podcasts_hint,
-                            icon: const Icon(PhosphorIconsRegular.magnifyingGlass),
-                            onPressed: () async {
-                              await Navigator.push(
-                                context,
-                                defaultTargetPlatform == TargetPlatform.iOS
-                                    ? MaterialPageRoute<void>(
-                                        fullscreenDialog: false,
-                                        settings: const RouteSettings(name: 'pinepods_search'),
-                                        builder: (context) => const PinepodsSearch(),
-                                      )
-                                    : SlideRightRoute(
-                                        widget: const PinepodsSearch(),
-                                        settings: const RouteSettings(name: 'pinepods_search'),
-                                      ),
-                              );
-                            },
+                          ValueListenableBuilder<ServerFeatures>(
+                            valueListenable: ServerFeatures.current,
+                            builder: (context, features, _) => !features.search
+                                ? const SizedBox.shrink()
+                                : IconButton(
+                                tooltip: L.of(context)!.search_for_podcasts_hint,
+                                icon: const Icon(PhosphorIconsRegular.magnifyingGlass),
+                                onPressed: () async {
+                                  await Navigator.push(
+                                    context,
+                                    defaultTargetPlatform == TargetPlatform.iOS
+                                        ? MaterialPageRoute<void>(
+                                            fullscreenDialog: false,
+                                            settings: const RouteSettings(name: 'pinepods_search'),
+                                            builder: (context) => const PinepodsSearch(),
+                                          )
+                                        : SlideRightRoute(
+                                            widget: const PinepodsSearch(),
+                                            settings: const RouteSettings(name: 'pinepods_search'),
+                                          ),
+                                  );
+                                },
+                              ),
                           ),
                           PopupMenuButton<String>(
                             onSelected: _menuSelect,
