@@ -141,6 +141,48 @@ async fn videos_ytdlp_cannot_read_are_skipped_without_failing_the_channel() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_members_only_video_alone_does_not_fail_the_channel() {
+    let app = TestApp::new().await;
+    let user = app.user("watcher").await;
+    let channel = app.youtube_channel("membersonly").video(1, 2);
+    app.publish_channel(&channel);
+    let pod = app.subscribe_channel(&user, &channel, 30).await;
+
+    let channel = channel.video(2, 0);
+    app.publish_channel(&channel);
+    app.hide_video(&channel.video_id(2));
+    app.refresh().await;
+    app.refresh().await;
+
+    assert_eq!(app.video_ids(pod).await, vec![channel.video_id(1)]);
+    assert_eq!(failures(&app, pod).await, Some(0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn youtube_blocking_ytdlp_fails_the_refresh_until_it_lets_up() {
+    let app = TestApp::new().await;
+    let user = app.user("watcher").await;
+    let channel = app.youtube_channel("botcheck").video(1, 2);
+    app.publish_channel(&channel);
+    let pod = app.subscribe_channel(&user, &channel, 30).await;
+
+    let channel = channel.video(2, 0);
+    app.publish_channel(&channel);
+    app.block_video(&channel.video_id(2));
+    app.refresh().await;
+    assert_eq!(failures(&app, pod).await, Some(1));
+    assert_eq!(app.video_ids(pod).await, vec![channel.video_id(1)]);
+
+    // The unchanged feed isn't taken as already read, so the video arrives once YouTube lets up.
+    let _ = std::fs::remove_file(app.env.ytdlp_dir.join("videos").join(format!("{}.blocked", channel.video_id(2))));
+    app.publish_channel(&channel);
+    exec(&app, &format!(r#"UPDATE "Podcasts" SET LastRefreshAttempt = '2000-01-01 00:00:00' WHERE PodcastID = {pod}"#)).await;
+    app.refresh().await;
+    assert_eq!(app.video_ids(pod).await, vec![channel.video_id(1), channel.video_id(2)]);
+    assert_eq!(failures(&app, pod).await, Some(0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_manual_refresh_streams_new_videos() {
     let app = TestApp::new().await;
     let user = app.user("watcher").await;

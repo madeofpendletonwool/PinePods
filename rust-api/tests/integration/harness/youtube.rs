@@ -26,7 +26,9 @@ for a in "$@"; do
   case "$a" in
     *watch\?v=*)
       id="${a##*v=}"
-      if [ -f "$dir/videos/$id.json" ]; then cat "$dir/videos/$id.json"; echo; else echo "ERROR: [youtube] $id: Video unavailable" >&2; status=1; fi ;;
+      if [ -f "$dir/videos/$id.json" ]; then cat "$dir/videos/$id.json"; echo
+      elif [ -f "$dir/videos/$id.blocked" ]; then echo "ERROR: [youtube] $id: Sign in to confirm you're not a bot. Use --cookies-from-browser or --cookies for the authentication." >&2; status=1
+      else echo "ERROR: [youtube] $id: Video unavailable" >&2; status=1; fi ;;
     */@*)
       h="${a##*/@}"; h="${h%%/*}"
       if [ -f "$dir/handles/$h.json" ]; then cat "$dir/handles/$h.json"; else echo "ERROR: [youtube:tab] @$h: This channel does not exist." >&2; status=1; fi ;;
@@ -194,6 +196,12 @@ impl TestApp {
     /// Make yt-dlp unable to read this video (members-only, removed, ...).
     pub fn hide_video(&self, video_id: &str) {
         let _ = std::fs::remove_file(self.ytdlp_dir().join("videos").join(format!("{video_id}.json")));
+    }
+
+    /// Make yt-dlp fail this video with YouTube's bot check.
+    pub fn block_video(&self, video_id: &str) {
+        self.hide_video(video_id);
+        std::fs::write(self.ytdlp_dir().join("videos").join(format!("{video_id}.blocked")), "").unwrap();
     }
 
     /// Feed requests for the channel so far.
