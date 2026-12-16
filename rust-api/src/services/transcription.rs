@@ -377,7 +377,8 @@ pub async fn transcribe_episode(
             return Ok(());
         }
     }
-    let _guard = InFlightGuard(episode_id);
+    // Released before a failure is recorded, so a retry started on seeing it isn't skipped.
+    let guard = InFlightGuard(episode_id);
 
     let downloads = audio_processing::episode_downloads(db_pool, episode_id).await?;
     let download = prefer_user
@@ -445,6 +446,7 @@ pub async fn transcribe_episode(
             Ok(())
         }
         Err(e) => {
+            drop(guard);
             fail_row(db_pool, transcript_id).await;
             Err(e)
         }
