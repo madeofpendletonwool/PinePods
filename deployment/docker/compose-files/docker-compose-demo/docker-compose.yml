@@ -1,0 +1,45 @@
+# A public demo server, like try.pinepods.online. Visitors press "Try the demo" on the login
+# page and get a throwaway account of their own, deleted after DEMO_SESSION_MINUTES. Server
+# downloads, uploads, OPML import, backups, mail, single sign-on, sync to other servers,
+# YouTube, AI and every admin setting are turned off.
+#
+# Wipe everything (all accounts, the database) whenever you like, e.g. nightly from cron:
+#   docker compose down -v && docker compose up -d
+services:
+  pinepods:
+    image: madeofpendletonwool/pinepods:latest
+    ports:
+      - "8040:8040"
+    environment:
+      DEMO_MODE: "true"
+      # How long a visitor's account lives, and how many may exist at once.
+      DEMO_SESSION_MINUTES: "120"
+      DEMO_MAX_SESSIONS: "50"
+      # New demos per visitor address per hour.
+      DEMO_SESSIONS_PER_IP_HOUR: "6"
+      # Feeds each visitor starts subscribed to, comma separated. Feeds with a few hundred
+      # episodes load in a second or two; very long ones keep loading after the visitor is in.
+      DEMO_SEED_FEEDS: "https://feeds.npr.org/510289/podcast.xml,https://feeds.npr.org/510325/podcast.xml"
+      # Optional: an admin account for you. Its admin settings are read-only on a demo too.
+      # USERNAME: admin
+      # PASSWORD: change-me
+      # FULLNAME: Demo Admin
+      # EMAIL: admin@example.com
+      DB_TYPE: sqlite
+      DB_PATH: /opt/pinepods/data/pinepods.db
+      DEBUG_MODE: false
+      PUID: ${UID:-911}
+      PGID: ${GID:-911}
+      TZ: "UTC"
+    volumes:
+      - demo-data:/opt/pinepods/data
+    # Nothing is written here on a demo; small in-memory folders make sure of it.
+    tmpfs:
+      - /opt/pinepods/downloads:size=64m
+      - /opt/pinepods/backups:size=16m
+    mem_limit: 1g
+    cpus: 1.5
+    restart: always
+
+volumes:
+  demo-data:

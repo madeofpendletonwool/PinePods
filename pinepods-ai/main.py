@@ -35,6 +35,7 @@ import threading
 import time
 from contextlib import contextmanager
 from typing import Optional
+from urllib.parse import urlsplit
 
 import requests
 from fastapi import FastAPI, HTTPException, Header
@@ -387,6 +388,22 @@ def _post_with_retry(url: str, headers: dict, payload: dict) -> dict:
     )
 
 
+def _openai_rejected_temperature(error: requests.HTTPError) -> bool:
+    response = error.response
+    if response is None or response.status_code != 400:
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    details = body.get("error") if isinstance(body, dict) else None
+    return (
+        isinstance(details, dict)
+        and details.get("param") == "temperature"
+        and details.get("code") in ("unsupported_value", "unsupported_parameter")
+    )
+
+
 def _llm_chat(spec: LlmSpec, system: str, user: str) -> str:
     """Run a chat completion against the configured backend and return the content."""
     # Remote, OpenAI-compatible (Ollama, LM Studio, OpenAI, z.ai general API, …).
@@ -402,9 +419,23 @@ def _llm_chat(spec: LlmSpec, system: str, user: str) -> str:
             "model": spec.model or "",
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             "temperature": 0.1,
-            "max_tokens": LLM_MAX_TOKENS,
         }
-        data = _post_with_retry(url, headers, payload)
+        endpoint = urlsplit(url)
+        is_openai = (
+            endpoint.scheme == "https"
+            and endpoint.netloc.lower() in ("api.openai.com", "api.openai.com:443")
+            and endpoint.path == "/v1/chat/completions"
+        )
+        # OpenAI reasoning models can reject max_tokens.
+        payload["max_completion_tokens" if is_openai else "max_tokens"] = LLM_MAX_TOKENS
+        try:
+            data = _post_with_retry(url, headers, payload)
+        except requests.HTTPError as error:
+            if not is_openai or not _openai_rejected_temperature(error):
+                raise
+            retry_payload = payload.copy()
+            del retry_payload["temperature"]
+            data = _post_with_retry(url, headers, retry_payload)
         return data["choices"][0]["message"]["content"]
 
     # Anthropic-compatible Messages API (Anthropic, z.ai Coding Plan via /api/anthropic, …).

@@ -120,6 +120,10 @@ pub fn navigation_handler(props: &NavigationHandlerProps) -> Html {
                                                                                 .server_details;
                                                                     },
                                                                 );
+                                                                crate::requests::login_requests::refresh_server_details(
+                                                                    server_name.clone(),
+                                                                    api_key.clone(),
+                                                                );
                                                                 Dispatch::<UserPreferencesState>::global().reduce_mut(move |state| {
                                                                     state.gravatar_url = Some(gravatar_url);
                                                                 });

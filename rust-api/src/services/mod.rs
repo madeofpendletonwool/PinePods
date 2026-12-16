@@ -1,12 +1,15 @@
 pub mod ad_detection;
+pub mod ad_detection_llm;
 pub mod ai_client;
 pub mod ai_settings;
 pub mod audio_duration;
 pub mod audio_processing;
 pub mod auth;
+pub mod demo;
 pub mod download_metadata;
 pub mod episode_aliases;
 pub mod feed_health;
+pub mod feed_privacy;
 pub mod feed_metadata;
 pub mod feed_transcripts;
 pub mod feeds;
@@ -24,6 +27,7 @@ pub mod task_manager;
 pub mod tasks;
 pub mod transcript_search;
 pub mod transcription;
+pub mod transcription_openai;
 pub mod url_guard;
 pub mod ytdlp;
 

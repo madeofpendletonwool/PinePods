@@ -1405,7 +1405,7 @@ pub async fn download_podcast(
     require_episode_owner(&state, request.user_id, request.episode_id, request.is_youtube.unwrap_or(false)).await?;
 
     // Check if server downloads are enabled
-    let downloads_enabled = state.db_pool.download_status().await?;
+    let downloads_enabled = state.downloads_enabled().await?;
     if !downloads_enabled {
         return Err(AppError::forbidden("Server downloads are disabled by the administrator."));
     }
@@ -3521,8 +3521,44 @@ pub async fn stream_episode(
     headers: HeaderMap,
     method: axum::http::Method,
 ) -> Result<axum::response::Response, AppError> {
-    let api_key = &query.api_key;
     tracing::debug!("Stream request for episode {} (user_id {})", episode_id, query.user_id);
+    authorize_stream_key(&state, &query, episode_id).await?;
+
+    // Choose which lookup to use based on source_type
+    let mut file_path = if query.source_type.as_deref() == Some("youtube") {
+        info!("Looking up YouTube video file path");
+        state.db_pool.get_youtube_video_location(episode_id, query.user_id).await?
+    } else {
+        info!("Looking up regular episode file path");
+        state.db_pool.get_download_location(episode_id, query.user_id).await?
+    };
+
+    // Fall back to local-media episodes, which are not recorded in DownloadedEpisodes.
+    // Their episode URL is a local:// pseudo-URL pointing under /opt/pinepods/local-media.
+    if file_path.is_none() {
+        if let Some(url) = state.db_pool.get_episode_url_for_stream(episode_id, query.user_id).await? {
+            if let Some(raw) = url.strip_prefix("local://") {
+                // validate_local_media_path canonicalizes and blocks path traversal outside the root
+                let resolved = crate::handlers::local_podcast::validate_local_media_path(raw)?;
+                info!("Resolved local-media episode to: {}", resolved.display());
+                file_path = Some(resolved.to_string_lossy().to_string());
+            }
+        }
+    }
+
+    if let Some(path) = file_path {
+        debug!("Found file at: {}", path);
+        
+        super::media_stream::serve_episode_file(&path, method, &headers).await
+    } else {
+        Err(AppError::not_found("Episode not found or not downloaded"))
+    }
+}
+
+/// Checks a stream-style `api_key` + `user_id` query: an RSS key (scoped keys only for their podcasts) or a regular
+/// API key for that user (or the web key).
+async fn authorize_stream_key(state: &crate::AppState, query: &StreamQuery, episode_id: i32) -> Result<(), AppError> {
+    let api_key = &query.api_key;
 
     // Try RSS key validation FIRST (RSS keys are used in RSS feeds for streaming)
     let mut is_valid = false;
@@ -3558,7 +3594,7 @@ pub async fn stream_episode(
 
     // If not a valid RSS key, try regular API key validation
     if !is_valid {
-        match validate_api_key(&state, api_key).await {
+        match validate_api_key(state, api_key).await {
             Ok(false) => debug!("Not a valid API key either"),
             Ok(true) => {
                 // Try to get user_id, but don't fail if it errors (might be cached RSS key)
@@ -3591,35 +3627,43 @@ pub async fn stream_episode(
         }
     }
 
-    // Choose which lookup to use based on source_type
-    let mut file_path = if query.source_type.as_deref() == Some("youtube") {
-        info!("Looking up YouTube video file path");
-        state.db_pool.get_youtube_video_location(episode_id, query.user_id).await?
-    } else {
-        info!("Looking up regular episode file path");
-        state.db_pool.get_download_location(episode_id, query.user_id).await?
-    };
+    Ok(())
+}
 
-    // Fall back to local-media episodes, which are not recorded in DownloadedEpisodes.
-    // Their episode URL is a local:// pseudo-URL pointing under /opt/pinepods/local-media.
-    if file_path.is_none() {
-        if let Some(url) = state.db_pool.get_episode_url_for_stream(episode_id, query.user_id).await? {
-            if let Some(raw) = url.strip_prefix("local://") {
-                // validate_local_media_path canonicalizes and blocks path traversal outside the root
-                let resolved = crate::handlers::local_podcast::validate_local_media_path(raw)?;
-                info!("Resolved local-media episode to: {}", resolved.display());
-                file_path = Some(resolved.to_string_lossy().to_string());
-            }
-        }
+/// The episode's finished generated transcript as SRT, authorised like `/stream/{episode_id}` so podcast apps
+/// reading a Pinepods RSS feed can fetch it.
+#[utoipa::path(
+    get,
+    path = "/stream_transcript/{episode_id}",
+    tag = "podcasts",
+    summary = "Generated transcript as SRT, authorised by an RSS or API key",
+    params(StreamQuery, ("episode_id" = i32, Path)),
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "The transcript", content_type = "application/x-subrip"),
+        (status = 401, description = "Invalid or missing key"),
+        (status = 404, description = "No finished transcript for this episode"),
+    ),
+)]
+pub async fn stream_transcript(
+    State(state): State<crate::AppState>,
+    Path(episode_id): Path<i32>,
+    Query(query): Query<StreamQuery>,
+) -> Result<axum::response::Response, AppError> {
+    use crate::services::transcription::{export_episode_transcript, TranscriptFormat};
+    authorize_stream_key(&state, &query, episode_id).await?;
+    if query.source_type.as_deref() == Some("youtube") {
+        return Err(AppError::not_found("This episode has no finished transcript."));
     }
-
-    if let Some(path) = file_path {
-        debug!("Found file at: {}", path);
-        
-        super::media_stream::serve_episode_file(&path, method, &headers).await
-    } else {
-        Err(AppError::not_found("Episode not found or not downloaded"))
-    }
+    crate::handlers::require_episode_owner(&state, query.user_id, episode_id, false).await?;
+    let body = export_episode_transcript(&state.db_pool, episode_id, TranscriptFormat::Srt)
+        .await
+        .map_err(|e| AppError::internal(&e))?
+        .ok_or_else(|| AppError::not_found("This episode has no finished transcript."))?;
+    axum::response::Response::builder()
+        .header(axum::http::header::CONTENT_TYPE, TranscriptFormat::Srt.content_type())
+        .body(axum::body::Body::from(body))
+        .map_err(|e| AppError::internal(&format!("Failed to build response: {}", e)))
 }
 
 // Get RSS key endpoint - get or create RSS key for user
@@ -3841,8 +3885,10 @@ pub async fn get_podpeople_discover(
         _ => return Err(AppError::bad_request("Invalid discover kind")),
     };
 
-    let people_url = std::env::var("PEOPLE_API_URL")
-        .unwrap_or_else(|_| "https://people.pinepods.online".to_string());
+    if !state.config.api.people_enabled {
+        return Ok(Json(if path == "stats" { serde_json::json!({}) } else { serde_json::json!([]) }));
+    }
+    let people_url = crate::config::people_api_url();
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
@@ -4281,13 +4327,13 @@ pub async fn proxy_search(
     if !is_valid {
         return Err(AppError::unauthorized("Invalid API key"));
     }
+    require_search(&state)?;
 
     if params.query.trim().is_empty() {
         return Err(AppError::bad_request("Enter something to search for"));
     }
 
-    let search_api_url = std::env::var("SEARCH_API_URL")
-        .unwrap_or_else(|_| "https://search.pinepods.online/api/search".to_string());
+    let search_api_url = crate::config::search_api_url();
 
     // Forward params via reqwest's query builder so encoding is handled for us.
     let mut query_params: Vec<(&str, String)> = vec![
@@ -4317,6 +4363,15 @@ pub async fn proxy_search(
     Ok(Json(body))
 }
 
+/// `SEARCH_ENABLED=false`: refuse before calling anything.
+fn require_search(state: &AppState) -> Result<(), AppError> {
+    if state.config.api.search_enabled {
+        Ok(())
+    } else {
+        Err(AppError::service_unavailable("Search is turned off on this server".to_string()))
+    }
+}
+
 /// The search service didn't answer: a 503 naming it, so clients can say so.
 fn search_unreachable(url: &str, e: reqwest::Error) -> AppError {
     tracing::warn!("Search service {} unreachable: {}", url, e);
@@ -4340,9 +4395,7 @@ fn service_host(url: &str) -> String {
 // convention ends in "/api/search" (e.g. https://search.pinepods.online/api/search).
 // Lets discovery calls (trending/categories) reuse the same internal host config.
 pub fn search_service_url(endpoint: &str) -> String {
-    let base = std::env::var("SEARCH_API_URL")
-        .unwrap_or_else(|_| "https://search.pinepods.online/api/search".to_string());
-    base.replace("/api/search", endpoint)
+    crate::config::search_api_url().replace("/api/search", endpoint)
 }
 
 #[derive(Deserialize, Debug, utoipa::IntoParams)]
@@ -4384,6 +4437,7 @@ pub async fn proxy_trending(
     if !is_valid {
         return Err(AppError::unauthorized("Invalid API key"));
     }
+    require_search(&state)?;
 
     let url = search_service_url("/api/trending");
 
@@ -4458,6 +4512,7 @@ pub async fn proxy_episodes(
     if !state.db_pool.verify_api_key(&api_key).await? {
         return Err(AppError::unauthorized("Invalid API key"));
     }
+    require_search(&state)?;
 
     let feeds: Vec<&str> = params
         .feeds
@@ -4517,6 +4572,7 @@ pub async fn proxy_categories(
     if !is_valid {
         return Err(AppError::unauthorized("Invalid API key"));
     }
+    require_search(&state)?;
 
     let url = search_service_url("/api/categories");
 

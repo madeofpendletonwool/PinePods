@@ -6,8 +6,8 @@ use crate::requests::setting_reqs::{
 use yew::prelude::*;
 use yewdux::prelude::*;
 // use crate::gen_components::_ErrorMessageProps::error_message;
-use wasm_bindgen::JsCast;
 use crate::components::i18n::use_translation;
+use crate::components::modal::{ConfirmModal, CopyField, Modal};
 
 #[function_component(APIKeys)]
 pub fn api_keys() -> Html {
@@ -27,8 +27,7 @@ pub fn api_keys() -> Html {
     let i18n_error_getting_api_info_2 = i18n.t("api_keys.error_getting_api_info").to_string();
     let i18n_api_key_deleted_successfully = i18n.t("api_keys.api_key_deleted_successfully").to_string();
     let i18n_error_deleting_api_key = i18n.t("api_keys.error_deleting_api_key").to_string();
-    let i18n_close_modal = i18n.t("api_keys.close_modal").to_string();
-    let i18n_delete_api_key = i18n.t("api_keys.delete_api_key").to_string();
+        let i18n_delete_api_key = i18n.t("api_keys.delete_api_key").to_string();
     let i18n_delete_api_key_confirmation = i18n.t("api_keys.delete_api_key_confirmation").to_string();
     let i18n_delete = i18n.t("api_keys.delete").to_string();
     let i18n_cancel = i18n.t("api_keys.cancel").to_string();
@@ -141,25 +140,10 @@ pub fn api_keys() -> Html {
     // Define the function to close the modal
     let close_modal = {
         let page_state = page_state.clone();
-        Callback::from(move |_| {
+        Callback::from(move |_: ()| {
             page_state.set(PageState::Hidden);
         })
     };
-
-    let on_background_click = {
-        let on_close_modal = close_modal.clone();
-        Callback::from(move |e: MouseEvent| {
-            let target = e.target().unwrap();
-            let element = target.dyn_into::<web_sys::Element>().unwrap();
-            if element.tag_name() == "DIV" {
-                on_close_modal.emit(e);
-            }
-        })
-    };
-
-    let stop_propagation = Callback::from(|e: MouseEvent| {
-        e.stop_propagation();
-    });
 
     // Define the function to open the modal and request a new API key
     let request_state = state.clone();
@@ -263,62 +247,39 @@ pub fn api_keys() -> Html {
     };
 
     let delete_api_modal = html! {
-        <div id="create-user-modal" tabindex="-1" aria-hidden="true" class="fixed top-0 right-0 left-0 z-50 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25" onclick={on_background_click.clone()}>
-            <div class="modal-container relative p-4 w-full max-w-md max-h-full rounded-lg shadow" onclick={stop_propagation.clone()}>
-                <div class="relative rounded-lg shadow">
-                    <div class="flex flex-col items-start justify-between p-4 md:p-5 border-b rounded-t">
-                        <button onclick={close_modal.clone()} class="self-end text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ms-auto inline-flex justify-center items-center dark:hover:bg-gray-600 dark:hover:text-white">
-                            <svg class="w-3 h-3" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 14 14">
-                                <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m1 1 6 6m0 0 6 6M7 7l6-6M7 7l-6 6"/>
-                            </svg>
-                            <span class="sr-only">{&i18n_close_modal}</span>
-                        </button>
-                        <h3 style="font-size:16px;font-weight:600;color:var(--text-color);margin-bottom:8px;">
-                            {&i18n_delete_api_key}
-                        </h3>
-                        <p style="font-size:13px;color:var(--text-secondary-color);">
-                            {&i18n_delete_api_key_confirmation}
-                        </p>
-                        <div class="flex justify-between space-x-4" style="margin-top:16px;">
-                            <button onclick={delete_api_key} class="btn btn-danger">
-                                <i class="ph ph-trash"></i>
-                                {&i18n_delete}
-                            </button>
-                            <button onclick={close_modal.clone()} class="btn btn-ghost">
-                                {&i18n_cancel}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
+        <ConfirmModal
+            title={i18n_delete_api_key.clone()}
+            message={Some(AttrValue::from(i18n_delete_api_key_confirmation.clone()))}
+            confirm_label={i18n_delete.clone()}
+            cancel_label={Some(AttrValue::from(i18n_cancel.clone()))}
+            icon={Some(AttrValue::Static("ph-trash"))}
+            danger=true
+            on_confirm={delete_api_key}
+            on_close={close_modal.clone()}
+        />
     };
 
     let create_api_modal = html! {
-        <div id="create-user-modal" tabindex="-1" aria-hidden="true" class="fixed top-0 right-0 left-0 z-50 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25" onclick={on_background_click.clone()}>
-            <div class="modal-container relative p-4 w-full max-w-md max-h-full rounded-lg shadow" onclick={stop_propagation.clone()}>
-                <div class="flex flex-col items-start justify-between p-4 md:p-5 border-b rounded-t ">
-                    <button onclick={close_modal.clone()} class="end-2.5 text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ms-auto inline-flex justify-center items-center dark:hover:bg-gray-600 dark:hover:text-white">
-                        <svg class="w-3 h-3" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 14 14">
-                            <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m1 1 6 6m0 0 6 6M7 7l6-6M7 7l-6 6"/>
-                        </svg>
-                        <span class="sr-only">{ &i18n_close_modal }</span>
-                    </button>
-                    <h3 style="font-size:16px;font-weight:600;color:var(--text-color);margin-bottom:8px;">
-                        {&i18n_new_api_key_created}
-                    </h3>
-                    <p style="font-size:13px;color:var(--text-secondary-color);">
-                        {&i18n_api_key_save_instructions}
-                    </p>
-                    <div class="mfa-code-box mt-4 p-4 rounded-md overflow-x-auto whitespace-nowrap max-w-full">
-                        {api_key_display}
-                    </div>
-                    <button onclick={close_modal.clone()} class="btn btn-primary" style="margin-top:16px;">
-                        {&i18n_ok}
-                    </button>
-                </div>
+        <Modal
+            title={i18n_new_api_key_created.clone()}
+            icon={Some(AttrValue::Static("ph-key"))}
+            on_close={close_modal.clone()}
+            footer={html! {
+                <button type="button" onclick={{
+                    let close_modal = close_modal.clone();
+                    Callback::from(move |_: MouseEvent| close_modal.emit(()))
+                }} class="pm-btn pm-btn--primary">
+                    <i class="ph ph-check"></i>
+                    {&i18n_ok}
+                </button>
+            }}
+        >
+            <div class="pm-callout pm-callout--warn">
+                <i class="ph ph-warning"></i>
+                <span>{&i18n_api_key_save_instructions}</span>
             </div>
-        </div>
+            <CopyField value={api_key_display} />
+        </Modal>
     };
 
     html! {
