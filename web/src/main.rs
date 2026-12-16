@@ -168,6 +168,7 @@ fn language_manager() -> Html {
                 <Switch<Route> render={switch} />
             </NavigationHandler>
             <RestoreOverlay />
+            <crate::components::demo_banner::DemoBanner />
             <DesktopBridge />
             <CollectionPickerModal />
             <LabelPickerModal />

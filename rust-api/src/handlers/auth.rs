@@ -192,6 +192,10 @@ pub struct ConfigResponse {
     pub proxy_protocol: String,
     pub reverse_proxy: String,
     pub people_url: String,
+    /// False with `SEARCH_ENABLED=false`: hide search and Discover; podcasts are added by feed URL.
+    pub search_enabled: bool,
+    /// False with `PEOPLE_ENABLED=false`: PodPeopleDB is off; people added stay on this server.
+    pub people_enabled: bool,
 }
 
 // Extract basic auth credentials from Authorization header
@@ -411,7 +415,12 @@ pub async fn get_self_service_status(
     State(state): State<AppState>,
 ) -> Result<Json<SelfServiceStatusResponse>, AppError> {
     let status = state.db_pool.get_self_service_status().await?;
-    
+
+    // A demo signs visitors up through "Try the demo", and never offers to create the admin.
+    if state.config.demo.enabled {
+        return Ok(Json(SelfServiceStatusResponse { status: false, first_admin_created: true }));
+    }
+
     Ok(Json(SelfServiceStatusResponse {
         status: status.status,
         first_admin_created: status.admin_exists,
@@ -537,8 +546,8 @@ pub async fn get_config(
     let proxy_port = std::env::var("PINEPODS_PORT").unwrap_or_else(|_| "8040".to_string());
     let proxy_protocol = std::env::var("PROXY_PROTOCOL").unwrap_or_else(|_| "http".to_string());
     let reverse_proxy = std::env::var("REVERSE_PROXY").unwrap_or_else(|_| "False".to_string());
-    let api_url = std::env::var("SEARCH_API_URL").unwrap_or_else(|_| "https://search.pinepods.online/api/search".to_string());
-    let people_url = std::env::var("PEOPLE_API_URL").unwrap_or_else(|_| "https://people.pinepods.online".to_string());
+    let api_url = crate::config::search_api_url();
+    let people_url = crate::config::people_api_url();
     
     // Build proxy URL based on reverse proxy setting
     let proxy_url = if reverse_proxy == "True" {
@@ -555,6 +564,8 @@ pub async fn get_config(
         proxy_protocol,
         reverse_proxy,
         people_url,
+        search_enabled: state.config.api.search_enabled,
+        people_enabled: state.config.api.people_enabled,
     }))
 }
 

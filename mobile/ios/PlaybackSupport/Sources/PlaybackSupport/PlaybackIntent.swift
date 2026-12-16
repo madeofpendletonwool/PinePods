@@ -4,6 +4,12 @@ struct PlaybackIntent {
     /// Seconds after which an episode load that never finished counts as stuck.
     static let loadTimeout: TimeInterval = 30
 
+    static let remotePlaybackRates: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
+
+    var nextRemotePlaybackRate: Float {
+        Self.remotePlaybackRates.first { $0 > rate } ?? Self.remotePlaybackRates[0]
+    }
+
     private(set) var rate: Float = 1
     private(set) var generation: UInt64 = 0
     private var requested = false
@@ -36,6 +42,19 @@ struct PlaybackIntent {
         interrupted = false
     }
     mutating func pause() { requested = false }
+
+    // An output sink disappeared (AirPods docked, CarPlay unplugged): pause and
+    // clear any dangling interruption so the next play resumes cleanly.
+    mutating func routeBecameUnavailable() {
+        requested = false
+        interrupted = false
+    }
+
+    /// Invariant: once the initial start-seek has completed (`isLoaded`),
+    /// `PlaybackIntent` must never report `canPlay == true` while `AVPlayer` is `.paused`.
+    func isConsistent(playerPaused: Bool) -> Bool {
+        !(playerPaused && isLoaded && canPlay)
+    }
 
     mutating func stop() {
         requested = false

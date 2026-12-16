@@ -14,6 +14,7 @@ use std::collections::HashSet;
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlElement, HtmlInputElement};
 use yew::prelude::*;
+use crate::components::modal::{ConfirmModal, Modal};
 use yew_router::history::{BrowserHistory, History};
 use yewdux::prelude::*;
 
@@ -767,24 +768,6 @@ pub fn playlists() -> Html {
         })
     };
 
-    let on_modal_background_click = {
-        let on_modal_close = on_modal_close.clone();
-        Callback::from(move |e: MouseEvent| {
-            let target = e.target().unwrap();
-            let element = target.dyn_into::<web_sys::Element>().unwrap();
-            // Check for DIV tag name instead of specific ID
-            if element.tag_name() == "DIV" {
-                e.prevent_default();
-                on_modal_close.emit(e);
-            }
-        })
-    };
-
-    let stop_propagation = Callback::from(|e: MouseEvent| {
-        e.prevent_default();
-        e.stop_propagation();
-    });
-
     // Single playlist delete handler
     let on_delete_confirm = {
         let selected_playlist_id = selected_playlist_id.clone();
@@ -1073,33 +1056,31 @@ pub fn playlists() -> Html {
     };
 
     let create_modal = html! {
-        <div
-            id="create-playlist-modal"
-            tabindex="-1"
-            aria-hidden="true"
-            class="fixed inset-0 z-50 overflow-y-auto bg-black bg-opacity-25"
-            onclick={on_modal_background_click.clone()}
+        <Modal
+            title={i18n.t("playlists.create_new_playlist")}
+            icon={Some(AttrValue::Static("ph-playlist"))}
+            on_close={on_modal_close.reform(|_: ()| MouseEvent::new("click").unwrap())}
+            footer={html! {
+                <>
+                    <button type="button" class="pm-btn pm-btn--ghost" onclick={on_modal_close.clone()}>{&i18n.t("playlists.cancel")}</button>
+                    <button type="submit" form="create-playlist-form" onclick={on_create_submit} class="pm-btn pm-btn--primary" disabled={*loading}>
+                        if *loading {
+                            <span class="pm-spinner"></span>
+                            {&i18n.t("playlists.creating")}
+                        } else {
+                            <i class="ph ph-plus"></i>
+                            {&i18n.t("playlists.create_playlist")}
+                        }
+                    </button>
+                </>
+            }}
         >
-            <div class="flex min-h-full items-center justify-center p-4">
-                <div class="modal-container relative w-full max-w-md rounded-lg shadow" onclick={stop_propagation.clone()}>
-                    <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t">
-                        <h3 class="text-xl font-semibold">
-                            {&i18n.t("playlists.create_new_playlist")}
-                        </h3>
-                        <button onclick={on_modal_close.clone()} class="end-2.5 text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ms-auto inline-flex justify-center items-center dark:hover:bg-gray-600 dark:hover:text-white">
-                            <svg class="w-3 h-3" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 14 14">
-                                <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m1 1 6 6m0 0 6 6M7 7l6-6M7 7l-6 6"/>
-                            </svg>
-                            <span class="sr-only">{&i18n.t("playlists.close_modal")}</span>
-                        </button>
-                    </div>
-                    <div class="p-4 md:p-5">
-                        <form class="space-y-4" action="#">
-                            <div>
-                                <label class="block mb-2 text-sm font-medium">{&i18n.t("playlists.name")}</label>
+            <form id="create-playlist-form" class="pm-body-form" action="#">
+                            <div class="pm-field">
+                                <label class="pm-label">{&i18n.t("playlists.name")}</label>
                                 <input
                                     type="text"
-                                    class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                                    class="input"
                                     value={(*name).clone()}
                                     oninput={let name = name.clone(); Callback::from(move |e: InputEvent| {
                                         let input: HtmlInputElement = e.target_unchecked_into();
@@ -1108,10 +1089,10 @@ pub fn playlists() -> Html {
                                 />
                             </div>
 
-                            <div>
-                                <label class="block mb-2 text-sm font-medium">{&i18n.t("playlists.description")}</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{&i18n.t("playlists.description")}</label>
                                 <textarea
-                                    class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                                    class="input"
                                     value={(*description).clone()}
                                     oninput={let description = description.clone(); Callback::from(move |e: InputEvent| {
                                         let input: HtmlInputElement = e.target_unchecked_into();
@@ -1120,8 +1101,8 @@ pub fn playlists() -> Html {
                                 />
                             </div>
 
-                            <div>
-                                <label class="block mb-2 text-sm font-medium">{&i18n.t("playlists.icon")}</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{&i18n.t("playlists.icon")}</label>
                                 <IconSelector
                                     selected_icon={(*icon_name).clone()}
                                     on_select={let icon_name = icon_name.clone(); Callback::from(move |new_icon| {
@@ -1130,16 +1111,16 @@ pub fn playlists() -> Html {
                                 />
                             </div>
 
-                            <div>
-                                <label class="block mb-2 text-sm font-medium">{&i18n.t("labels.playlist_filter")}</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{&i18n.t("labels.playlist_filter")}</label>
                                 <LabelSelector
                                     selected={(*selected_labels).clone()}
                                     on_change={let selected_labels = selected_labels.clone(); Callback::from(move |v| selected_labels.set(v))}
                                 />
                             </div>
 
-                            <div>
-                                <label class="block mb-2 text-sm font-medium">{&i18n.t("playlists.filter_by_podcasts")}</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{&i18n.t("playlists.filter_by_podcasts")}</label>
                                 {
                                     if *loading_podcasts {
                                         html! { <Loading/> }
@@ -1162,13 +1143,13 @@ pub fn playlists() -> Html {
 
                             // Episode Filters
                             // Fix the Episode Filters section
-                            <div>
-                                <label class="block mb-2 text-sm font-medium">{&i18n.t("playlists.episode_filters")}</label>
-                                <div class="space-y-2">
-                                    <div class="flex items-center">
+                            <div class="pm-field">
+                                <label class="pm-label">{&i18n.t("playlists.episode_filters")}</label>
+                                <div class="pm-stack pm-stack--tight">
+                                    <label class="pm-check">
                                         <input
                                             type="checkbox"
-                                            class="mr-2"
+                                            
                                             checked={*include_unplayed}
                                             onchange={let include_unplayed = include_unplayed.clone(); Callback::from(move |e: Event| {
                                                 if let Some(input) = e.target_dyn_into::<web_sys::HtmlInputElement>() {
@@ -1180,11 +1161,11 @@ pub fn playlists() -> Html {
                                             })}
                                         />
                                         <span>{&i18n.t("playlists.include_unplayed")}</span>
-                                    </div>
-                                    <div class="flex items-center">
+                                    </label>
+                                    <label class="pm-check">
                                         <input
                                             type="checkbox"
-                                            class="mr-2"
+                                            
                                             checked={*include_partially_played}
                                             onchange={let include_partially_played = include_partially_played.clone(); Callback::from(move |e: Event| {
                                                 if let Some(input) = e.target_dyn_into::<web_sys::HtmlInputElement>() {
@@ -1196,11 +1177,11 @@ pub fn playlists() -> Html {
                                             })}
                                         />
                                         <span>{&i18n.t("playlists.include_partially_played")}</span>
-                                    </div>
-                                    <div class="flex items-center">
+                                    </label>
+                                    <label class="pm-check">
                                         <input
                                             type="checkbox"
-                                            class="mr-2"
+                                            
                                             checked={*include_played}
                                             onchange={let include_played = include_played.clone(); Callback::from(move |e: Event| {
                                                 if let Some(input) = e.target_dyn_into::<web_sys::HtmlInputElement>() {
@@ -1212,18 +1193,18 @@ pub fn playlists() -> Html {
                                             })}
                                         />
                                         <span>{&i18n.t("playlists.include_played")}</span>
-                                    </div>
+                                    </label>
                                 </div>
                             </div>
 
                             // Duration Range
-                            <div>
-                                <label class="block mb-2 text-sm font-medium">{&i18n.t("playlists.duration_range_minutes")}</label>
-                                <div class="grid grid-cols-2 gap-4">
+                            <div class="pm-field">
+                                <label class="pm-label">{&i18n.t("playlists.duration_range_minutes")}</label>
+                                <div class="pm-form-grid">
                                     <input
                                         type="number"
                                         placeholder={i18n.t("playlists.min")}
-                                        class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                                        class="input"
                                         value={(*min_duration).clone()}
                                         oninput={let min_duration = min_duration.clone(); Callback::from(move |e: InputEvent| {
                                             let input: HtmlInputElement = e.target_unchecked_into();
@@ -1233,7 +1214,7 @@ pub fn playlists() -> Html {
                                     <input
                                         type="number"
                                         placeholder={i18n.t("playlists.max")}
-                                        class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                                        class="input"
                                         value={(*max_duration).clone()}
                                         oninput={let max_duration = max_duration.clone(); Callback::from(move |e: InputEvent| {
                                             let input: HtmlInputElement = e.target_unchecked_into();
@@ -1244,9 +1225,9 @@ pub fn playlists() -> Html {
                             </div>
 
 
-                            <div>
-                                <label class="block mb-2 text-sm font-medium">{&i18n.t("playlists.play_progress_range_percent")}</label>
-                                <div class="grid grid-cols-2 gap-4">
+                            <div class="pm-field">
+                                <label class="pm-label">{&i18n.t("playlists.play_progress_range_percent")}</label>
+                                <div class="pm-form-grid">
                                     <input
                                         type="number"
                                         min="0"
@@ -1254,13 +1235,7 @@ pub fn playlists() -> Html {
                                         placeholder={i18n.t("playlists.min_percent")}
                                         disabled={!*include_partially_played}
                                         class={classes!(
-                                            "search-bar-input",
-                                            "border",
-                                            "text-sm",
-                                            "rounded-lg",
-                                            "block",
-                                            "w-full",
-                                            "p-2.5",
+                                            "input",
                                             if !*include_partially_played { "opacity-50 cursor-not-allowed" } else { "" }
                                         )}
                                         value={(*play_progress_min).clone()}
@@ -1278,13 +1253,7 @@ pub fn playlists() -> Html {
                                         placeholder={i18n.t("playlists.max_percent")}
                                         disabled={!*include_partially_played}
                                         class={classes!(
-                                            "search-bar-input",
-                                            "border",
-                                            "text-sm",
-                                            "rounded-lg",
-                                            "block",
-                                            "w-full",
-                                            "p-2.5",
+                                            "input",
                                             if !*include_partially_played { "opacity-50 cursor-not-allowed" } else { "" }
                                         )}
                                         value={(*play_progress_max).clone()}
@@ -1296,13 +1265,13 @@ pub fn playlists() -> Html {
                                 </div>
                             </div>
 
-                            <div>
-                                <label class="block mb-2 text-sm font-medium">{&i18n.t("playlists.time_filter_hours")}</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{&i18n.t("playlists.time_filter_hours")}</label>
                                 <input
                                     type="number"
                                     min="0"
                                     placeholder={i18n.t("playlists.hours")}
-                                    class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                                    class="input"
                                     value={(*time_filter_hours).clone()}
                                     oninput={let time_filter_hours = time_filter_hours.clone(); Callback::from(move |e: InputEvent| {
                                         let input: HtmlInputElement = e.target_unchecked_into();
@@ -1312,10 +1281,10 @@ pub fn playlists() -> Html {
                             </div>
 
                             // Sort Order
-                            <div>
-                                <label class="block mb-2 text-sm font-medium">{&i18n.t("playlists.sort_order")}</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{&i18n.t("playlists.sort_order")}</label>
                                 <select
-                                    class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                                    class="input"
                                     onchange={let sort_order = sort_order.clone(); Callback::from(move |e: Event| {
                                         let select: HtmlInputElement = e.target_unchecked_into();
                                         sort_order.set(select.value());
@@ -1329,11 +1298,11 @@ pub fn playlists() -> Html {
                             </div>
 
                             // Max Episodes
-                            <div>
-                                <label class="block mb-2 text-sm font-medium">{&i18n.t("playlists.max_episodes")}</label>
+                            <div class="pm-field">
+                                <label class="pm-label">{&i18n.t("playlists.max_episodes")}</label>
                                 <input
                                     type="number"
-                                    class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                                    class="input"
                                     value={(*max_episodes).clone()}
                                     oninput={let max_episodes = max_episodes.clone(); Callback::from(move |e: InputEvent| {
                                         let input: HtmlInputElement = e.target_unchecked_into();
@@ -1342,10 +1311,10 @@ pub fn playlists() -> Html {
                                 />
                             </div>
 
-                            <div class="flex items-center">
+                            <label class="pm-check">
                                 <input
                                     type="checkbox"
-                                    class="mr-2"
+                                    
                                     checked={*group_by_podcast}
                                     onchange={let group_by_podcast = group_by_podcast.clone(); Callback::from(move |e: Event| {
                                         if let Some(input) = e.target_dyn_into::<web_sys::HtmlInputElement>() {
@@ -1357,107 +1326,43 @@ pub fn playlists() -> Html {
                                     })}
                                 />
                                 <span>{&i18n.t("playlists.group_by_podcast")}</span>
-                            </div>
+                            </label>
 
-                            <button
-                                type="submit"
-                                onclick={on_create_submit}
-                                class="download-button w-full focus:ring-4 focus:outline-none font-medium rounded-lg text-sm px-5 py-2.5 text-center"
-                                disabled={*loading}
-                            >
-                                {
-                                    if *loading {
-                                        html! {
-                                            <div class="flex items-center justify-center">
-                                                <i class="ph ph-circle-notch animate-spin mr-2"></i>
-                                                {&i18n.t("playlists.creating")}
-                                            </div>
-                                        }
-                                    } else {
-                                        html! { &i18n.t("playlists.create_playlist") }
-                                    }
-                                }
-                            </button>
-                        </form>
-                    </div>
-                </div>
-            </div>
-        </div>
+            </form>
+        </Modal>
     };
 
     // Define modals
     let delete_modal = html! {
-        <div class="modal-background fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50" onclick={on_modal_background_click.clone()}>
-            <div class="modal-container relative rounded-lg shadow-lg max-w-md w-full mx-4" onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}>
-                <div class="item-container rounded-lg p-6">
-                    <h2 class="text-2xl font-bold mb-4 item_container-text">{&i18n.t("playlists.delete_playlist")}</h2>
-                    <p class="item_container-text mb-6">{&i18n.t("playlists.delete_confirmation")}</p>
-                    <div class="flex justify-end space-x-4">
-                        <button
-                            class="item-container-button py-2 px-4 rounded"
-                            onclick={on_modal_close.clone()}
-                        >
-                            {&i18n.t("playlists.cancel")}
-                        </button>
-                        <button
-                            class="item-container-button py-2 px-4 rounded"
-                            onclick={on_delete_confirm.clone()}
-                        >
-                            {&i18n.t("playlists.delete")}
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </div>
+        <ConfirmModal
+            title={i18n.t("playlists.delete_playlist")}
+            message={Some(AttrValue::from(i18n.t("playlists.delete_confirmation")))}
+            confirm_label={i18n.t("playlists.delete")}
+            cancel_label={Some(AttrValue::from(i18n.t("playlists.cancel")))}
+            icon={Some(AttrValue::Static("ph-trash"))}
+            danger=true
+            on_confirm={on_delete_confirm.reform(|_: ()| MouseEvent::new("click").unwrap())}
+            on_close={on_modal_close.reform(|_: ()| MouseEvent::new("click").unwrap())}
+        />
     };
 
     let bulk_delete_modal = html! {
-        <div class="modal-background fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50" onclick={on_modal_background_click.clone()}>
-            <div class="modal-container relative rounded-lg shadow-lg max-w-md w-full mx-4" onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}>
-                <div class="item-container rounded-lg p-6">
-                    <div class="flex flex-col space-y-4">
-                        <h2 class="text-2xl font-bold item_container-text">{&i18n.t("playlists.delete_playlists")}</h2>
-
-                        <p class="item_container-text">
-                            {format!("{} {} {} {}?",
-                                &i18n.t("playlists.are_you_sure_delete"),
-                                selected_playlists.len(),
-                                &i18n.t("playlists.selected"),
-                                if selected_playlists.len() == 1 { i18n.t("playlists.playlist") } else { i18n.t("playlists.playlists") }
-                            )}
-                        </p>
-
-                        <div class="flex justify-end space-x-4 mt-4">
-                            <button
-                                class="item-container-button py-2 px-4 rounded"
-                                onclick={on_modal_close.clone()}
-                                disabled={*is_loading_delete}
-                            >
-                                {&i18n.t("playlists.cancel")}
-                            </button>
-                            <button
-                                class="item-container-button py-2 px-4 rounded"
-                                onclick={on_bulk_delete_confirm.clone()}
-                                disabled={*is_loading_delete}
-                            >
-                                {
-                                    if *is_loading_delete {
-                                        html! {
-                                            <div class="flex items-center justify-center">
-                                                <i class="ph ph-circle-notch animate-spin mr-2"></i>
-                                                {&i18n.t("playlists.deleting")}
-                                            </div>
-                                        }
-                                    } else {
-                                        html! { &i18n.t("playlists.delete") }
-                                    }
-                                }
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
+        <ConfirmModal
+            title={i18n.t("playlists.delete_playlists")}
+            message={Some(AttrValue::from(format!("{} {} {} {}?",
+                &i18n.t("playlists.are_you_sure_delete"),
+                selected_playlists.len(),
+                &i18n.t("playlists.selected"),
+                if selected_playlists.len() == 1 { i18n.t("playlists.playlist") } else { i18n.t("playlists.playlists") }
+            )))}
+            confirm_label={if *is_loading_delete { i18n.t("playlists.deleting") } else { i18n.t("playlists.delete") }}
+            cancel_label={Some(AttrValue::from(i18n.t("playlists.cancel")))}
+            icon={Some(AttrValue::Static("ph-trash"))}
+            danger=true
+            busy={*is_loading_delete}
+            on_confirm={on_bulk_delete_confirm.reform(|_: ()| MouseEvent::new("click").unwrap())}
+            on_close={on_modal_close.reform(|_: ()| MouseEvent::new("click").unwrap())}
+        />
     };
 
     let history = BrowserHistory::new();

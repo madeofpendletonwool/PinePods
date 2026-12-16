@@ -226,14 +226,15 @@ pub fn discover() -> Html {
     let show_all_categories = use_state(|| false);
     let recommendations = use_state(|| None::<Vec<RecommendedPodcast>>);
     let hosts = use_state(Vec::<DiscoverHost>::new);
+    let search_on = crate::components::context::use_server_features().search;
 
     // Things that don't depend on the filter: categories, picks, hosts, and which shows
     // the user follows (so the tiles don't each ask).
     {
         let (api_key, server_name) = (api_key.clone(), server_name.clone());
         let (categories, recommendations, hosts) = (categories.clone(), recommendations.clone(), hosts.clone());
-        use_effect_with((server_name.clone(), user_id), move |_| {
-            if let (Some(server), Some(key), Some(uid)) = (server_name, api_key, user_id) {
+        use_effect_with((server_name.clone(), user_id, search_on), move |_| {
+            if let (Some(server), Some(key), Some(uid), true) = (server_name, api_key, user_id, search_on) {
                 spawn_local(async move {
                     let key_opt = Some(key.clone());
                     let (cats, recs, top, followed) = futures::join!(
@@ -268,9 +269,9 @@ pub fn discover() -> Html {
         let (api_key, server_name) = (api_key.clone(), server_name.clone());
         let (feed, episodes_failed) = (feed.clone(), episodes_failed.clone());
         use_effect_with(
-            ((*category).clone(), (*language).clone(), server_name.clone()),
-            move |(cat, lang, _)| {
-                if let (Some(server), Some(key), Some(uid)) = (server_name, api_key, user_id) {
+            ((*category).clone(), (*language).clone(), server_name.clone(), search_on),
+            move |(cat, lang, _, _)| {
+                if let (Some(server), Some(key), Some(uid), true) = (server_name, api_key, user_id, search_on) {
                     let cache_key = page_cache::key(
                         &format!("discover:{}:{}", cat.clone().unwrap_or_default(), lang),
                         &server,
@@ -371,6 +372,26 @@ pub fn discover() -> Html {
             </button>
         }
     };
+
+    if !search_on {
+        return html! {
+            <>
+            <div class="main-container dsc-page">
+                <Search_nav />
+                <div class="dsc-empty">
+                    <i class="ph ph-compass"></i>
+                    <h3>{ i18n.t("discover.search_off_title") }</h3>
+                    <p>{ i18n.t("discover.search_off_message") }</p>
+                    <button class="dsc-chip" onclick={Callback::from(|_: MouseEvent| BrowserHistory::new().push("/podcasts"))}>
+                        <i class="ph ph-rss"></i>{ i18n.t("discover.add_by_feed_url") }
+                    </button>
+                </div>
+                <AudioPlayerBar />
+            </div>
+            <App_drawer />
+            </>
+        };
+    }
 
     html! {
         <>
