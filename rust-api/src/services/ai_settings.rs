@@ -1,10 +1,11 @@
 //! Global AI configuration (the `AISettings` singleton row) and helpers that resolve it into
 //! the per-request specs sent to the stateless `pinepods-ai` sidecar (#790).
 //!
-//! Admins pick the transcription (whisper) model and the LLM backend used for ad detection —
-//! either the bundled local GGUF or a remote OpenAI-compatible endpoint — from the AI Settings
-//! page. The remote API key is stored encrypted (Fernet, same as other secrets) and never
-//! returned to clients.
+//! Admins pick where transcription runs — the sidecar's whisper model, or any OpenAI-compatible
+//! `/audio/transcriptions` endpoint (no sidecar needed) — and the LLM backend used for ad
+//! detection — either the sidecar's bundled local GGUF or a remote OpenAI-compatible / Anthropic
+//! endpoint that the API calls itself (`ad_detection_llm`) — from the AI Settings page. API keys
+//! are stored encrypted (Fernet, same as other secrets) and never returned to clients.
 
 use crate::database::DatabasePool;
 use crate::services::ai_client::LlmSpec;
@@ -12,7 +13,29 @@ use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use crate::database::dialect::dialect_match;
 
-/// AI config as shown to (and updated from) the AI Settings page. Never carries the API key —
+/// `TranscriptionBackend` values: the sidecar's whisper (default) or an OpenAI-compatible server.
+pub const ASR_SIDECAR: &str = "sidecar";
+pub const ASR_OPENAI: &str = "openai";
+/// Audio sent per `/audio/transcriptions` request. 780 s of 16 kHz mono WAV stays under OpenAI's
+/// 25 MiB upload limit.
+pub const DEFAULT_CHUNK_SECONDS: i32 = 600;
+const CHUNK_SECONDS: std::ops::RangeInclusive<i32> = 10..=780;
+/// Sent as `model` when the admin left the remote model blank (the API requires one).
+const DEFAULT_REMOTE_MODEL: &str = "whisper-1";
+
+fn default_asr_backend() -> String {
+    ASR_SIDECAR.to_string()
+}
+
+fn default_chunk_seconds() -> i32 {
+    DEFAULT_CHUNK_SECONDS
+}
+
+fn clamp_chunk_seconds(seconds: i32) -> i32 {
+    seconds.clamp(*CHUNK_SECONDS.start(), *CHUNK_SECONDS.end())
+}
+
+/// AI config as shown to (and updated from) the AI Settings page. Never carries the API keys —
 /// only whether one is set.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct AiSettings {
@@ -23,10 +46,24 @@ pub struct AiSettings {
     pub has_api_key: bool,
     pub whisper_device: String,
     pub whisper_compute_type: String,
+    #[serde(default = "default_asr_backend")]
+    pub transcription_backend: String, // "sidecar" | "openai"
+    #[serde(default)]
+    pub transcription_url: Option<String>,
+    #[serde(default)]
+    pub has_transcription_api_key: bool,
+    #[serde(default)]
+    pub transcription_remote_model: Option<String>,
+    #[serde(default)]
+    pub transcription_language: Option<String>,
+    #[serde(default = "default_chunk_seconds")]
+    pub transcription_chunk_seconds: i32,
 }
 
-/// Update payload from the settings page. `llm_api_key` is only written when `Some(non-empty)`,
-/// so leaving the field blank preserves the stored key; `clear_api_key` removes it.
+/// Update payload from the settings page. An API key is only written when `Some(non-empty)`,
+/// so leaving the field blank preserves the stored key; `clear_api_key` /
+/// `clear_transcription_api_key` remove it. The `transcription_*` fields keep their stored value
+/// when absent, so older clients don't reset them; `Some("")` clears one.
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 pub struct AiSettingsUpdate {
     pub transcription_model: String,
@@ -38,9 +75,24 @@ pub struct AiSettingsUpdate {
     pub clear_api_key: bool,
     pub whisper_device: Option<String>,
     pub whisper_compute_type: Option<String>,
+    #[serde(default)]
+    pub transcription_backend: Option<String>,
+    #[serde(default)]
+    pub transcription_url: Option<String>,
+    #[serde(default)]
+    pub transcription_api_key: Option<String>,
+    #[serde(default)]
+    pub clear_transcription_api_key: bool,
+    #[serde(default)]
+    pub transcription_remote_model: Option<String>,
+    #[serde(default)]
+    pub transcription_language: Option<String>,
+    #[serde(default)]
+    pub transcription_chunk_seconds: Option<i32>,
 }
 
-/// Raw row incl. the still-encrypted API key (internal only).
+/// Raw row incl. the still-encrypted API keys (internal only).
+#[derive(Default)]
 struct RawAiSettings {
     transcription_model: String,
     llm_backend: String,
@@ -49,20 +101,65 @@ struct RawAiSettings {
     llm_api_key: Option<String>,
     whisper_device: String,
     whisper_compute_type: String,
+    transcription_backend: Option<String>,
+    transcription_url: Option<String>,
+    transcription_api_key: Option<String>,
+    transcription_remote_model: Option<String>,
+    transcription_language: Option<String>,
+    transcription_chunk_seconds: Option<i32>,
 }
 
-impl Default for RawAiSettings {
-    fn default() -> Self {
+impl RawAiSettings {
+    fn defaults() -> Self {
         Self {
             transcription_model: "base".to_string(),
             llm_backend: "local".to_string(),
-            llm_model: None,
-            llm_url: None,
-            llm_api_key: None,
             whisper_device: "cpu".to_string(),
             whisper_compute_type: "int8".to_string(),
+            ..Default::default()
         }
     }
+
+    fn uses_remote_asr(&self) -> bool {
+        self.transcription_backend.as_deref() == Some(ASR_OPENAI)
+    }
+
+    fn chunk_seconds(&self) -> i32 {
+        clamp_chunk_seconds(self.transcription_chunk_seconds.unwrap_or(DEFAULT_CHUNK_SECONDS))
+    }
+}
+
+/// Map a selected row; written once for the Postgres/SQLite and MySQL row types.
+macro_rules! raw_from_row {
+    ($r:expr) => {{
+        let r = $r;
+        RawAiSettings {
+            transcription_model: r.try_get("transcription_model").unwrap_or_else(|_| "base".into()),
+            llm_backend: r.try_get("llm_backend").unwrap_or_else(|_| "local".into()),
+            llm_model: r.try_get("llm_model").ok().flatten(),
+            llm_url: r.try_get("llm_url").ok().flatten(),
+            llm_api_key: r.try_get("llm_api_key").ok().flatten(),
+            whisper_device: r.try_get("whisper_device").unwrap_or_else(|_| "cpu".into()),
+            whisper_compute_type: r.try_get("whisper_compute_type").unwrap_or_else(|_| "int8".into()),
+            transcription_backend: r.try_get("transcription_backend").ok().flatten(),
+            transcription_url: r.try_get("transcription_url").ok().flatten(),
+            transcription_api_key: r.try_get("transcription_api_key").ok().flatten(),
+            transcription_remote_model: r.try_get("transcription_remote_model").ok().flatten(),
+            transcription_language: r.try_get("transcription_language").ok().flatten(),
+            transcription_chunk_seconds: r.try_get("transcription_chunk_seconds").ok().flatten(),
+        }
+    }};
+}
+
+macro_rules! select_columns {
+    () => {
+        "TranscriptionModel AS transcription_model, LlmBackend AS llm_backend,
+        LlmModel AS llm_model, LlmUrl AS llm_url, LlmApiKey AS llm_api_key,
+        WhisperDevice AS whisper_device, WhisperComputeType AS whisper_compute_type,
+        TranscriptionBackend AS transcription_backend, TranscriptionUrl AS transcription_url,
+        TranscriptionApiKey AS transcription_api_key, TranscriptionRemoteModel AS transcription_remote_model,
+        TranscriptionLanguage AS transcription_language, TranscriptionChunkSeconds AS transcription_chunk_seconds"
+    };
 }
 
 async fn read_row(db_pool: &DatabasePool) -> Result<RawAiSettings, String> {
@@ -70,61 +167,120 @@ async fn read_row(db_pool: &DatabasePool) -> Result<RawAiSettings, String> {
     // Postgres and MySQL row types are distinct.
     dialect_match!(db_pool, {
         pg(pool) => {
-            let row = q::query(r#"
-                SELECT TranscriptionModel AS transcription_model, LlmBackend AS llm_backend,
-                       LlmModel AS llm_model, LlmUrl AS llm_url, LlmApiKey AS llm_api_key,
-                       WhisperDevice AS whisper_device, WhisperComputeType AS whisper_compute_type
-                FROM "AISettings" WHERE AISettingsID = 1
-            "#)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| e.to_string())?;
-            let Some(r) = row else { return Ok(RawAiSettings::default()) };
-            Ok(RawAiSettings {
-                transcription_model: r.try_get("transcription_model").unwrap_or_else(|_| "base".into()),
-                llm_backend: r.try_get("llm_backend").unwrap_or_else(|_| "local".into()),
-                llm_model: r.try_get("llm_model").ok().flatten(),
-                llm_url: r.try_get("llm_url").ok().flatten(),
-                llm_api_key: r.try_get("llm_api_key").ok().flatten(),
-                whisper_device: r.try_get("whisper_device").unwrap_or_else(|_| "cpu".into()),
-                whisper_compute_type: r.try_get("whisper_compute_type").unwrap_or_else(|_| "int8".into()),
-            })
+            let row = q::query(concat!("SELECT ", select_columns!(), r#" FROM "AISettings" WHERE AISettingsID = 1"#))
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(row.map_or_else(RawAiSettings::defaults, |r| raw_from_row!(r)))
         },
         mysql(pool) => {
-            let row = sqlx::query(r#"
-                SELECT TranscriptionModel AS transcription_model, LlmBackend AS llm_backend,
-                       LlmModel AS llm_model, LlmUrl AS llm_url, LlmApiKey AS llm_api_key,
-                       WhisperDevice AS whisper_device, WhisperComputeType AS whisper_compute_type
-                FROM AISettings WHERE AISettingsID = 1
-            "#)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| e.to_string())?;
-            let Some(r) = row else { return Ok(RawAiSettings::default()) };
-            Ok(RawAiSettings {
-                transcription_model: r.try_get("transcription_model").unwrap_or_else(|_| "base".into()),
-                llm_backend: r.try_get("llm_backend").unwrap_or_else(|_| "local".into()),
-                llm_model: r.try_get("llm_model").ok().flatten(),
-                llm_url: r.try_get("llm_url").ok().flatten(),
-                llm_api_key: r.try_get("llm_api_key").ok().flatten(),
-                whisper_device: r.try_get("whisper_device").unwrap_or_else(|_| "cpu".into()),
-                whisper_compute_type: r.try_get("whisper_compute_type").unwrap_or_else(|_| "int8".into()),
-            })
+            let row = sqlx::query(concat!("SELECT ", select_columns!(), " FROM AISettings WHERE AISettingsID = 1"))
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(row.map_or_else(RawAiSettings::defaults, |r| raw_from_row!(r)))
         },
     })
 }
 
-/// AI config for the settings page (API key redacted).
+/// AI config for the settings page (API keys redacted).
 pub async fn get_ai_settings(db_pool: &DatabasePool) -> Result<AiSettings, String> {
     let raw = read_row(db_pool).await?;
+    let is_set = |k: &Option<String>| k.as_deref().is_some_and(|k| !k.is_empty());
     Ok(AiSettings {
+        has_api_key: is_set(&raw.llm_api_key),
+        has_transcription_api_key: is_set(&raw.transcription_api_key),
+        transcription_backend: if raw.uses_remote_asr() { ASR_OPENAI } else { ASR_SIDECAR }.to_string(),
+        transcription_chunk_seconds: raw.chunk_seconds(),
         transcription_model: raw.transcription_model,
         llm_backend: raw.llm_backend,
         llm_model: raw.llm_model,
         llm_url: raw.llm_url,
-        has_api_key: raw.llm_api_key.as_deref().map(|k| !k.is_empty()).unwrap_or(false),
         whisper_device: raw.whisper_device,
         whisper_compute_type: raw.whisper_compute_type,
+        transcription_url: raw.transcription_url,
+        transcription_remote_model: raw.transcription_remote_model,
+        transcription_language: raw.transcription_language,
+    })
+}
+
+/// Where an AI capability runs: transcription per `AISettings.TranscriptionBackend`, ad detection
+/// per `AISettings.LlmBackend`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiRoute {
+    /// The `pinepods-ai` sidecar (its whisper, or its bundled GGUF LLM).
+    Sidecar,
+    /// A remote server with a URL set, called by the API itself.
+    Remote,
+    /// A remote backend is chosen but has no URL yet.
+    Unconfigured,
+}
+
+fn remote_route(url: Option<&str>) -> AiRoute {
+    if url.is_some_and(|u| !u.trim().is_empty()) {
+        AiRoute::Remote
+    } else {
+        AiRoute::Unconfigured
+    }
+}
+
+/// The configured transcription route; a settings read error counts as the sidecar (the default).
+pub async fn asr_route(db_pool: &DatabasePool) -> AiRoute {
+    match read_row(db_pool).await {
+        Ok(raw) if raw.uses_remote_asr() => remote_route(raw.transcription_url.as_deref()),
+        _ => AiRoute::Sidecar,
+    }
+}
+
+/// Where ad detection runs: `remote`/`anthropic` LLM backends are called directly, `local` needs
+/// the sidecar. A settings read error counts as the sidecar (the default).
+pub async fn ad_route(db_pool: &DatabasePool) -> AiRoute {
+    match read_row(db_pool).await {
+        Ok(raw) if is_remote_llm(&raw.llm_backend) => remote_route(raw.llm_url.as_deref()),
+        _ => AiRoute::Sidecar,
+    }
+}
+
+/// LLM backends the API calls itself (OpenAI-compatible or Anthropic Messages); `local` runs in
+/// the sidecar.
+pub fn is_remote_llm(backend: &str) -> bool {
+    matches!(backend, "remote" | "anthropic")
+}
+
+/// An OpenAI-compatible transcription endpoint, resolved with its decrypted key.
+#[derive(Debug, Clone)]
+pub struct RemoteAsr {
+    /// Base URL incl. the API version, e.g. `http://host:8000/v1`; no trailing slash.
+    pub url: String,
+    pub api_key: Option<String>,
+    pub model: String,
+    /// Sent as `language` when set; otherwise the server detects it.
+    pub language: Option<String>,
+    pub chunk_seconds: u32,
+}
+
+/// Resolve the OpenAI-compatible transcription settings, decrypting the API key.
+pub async fn remote_asr(db_pool: &DatabasePool) -> Result<RemoteAsr, String> {
+    let raw = read_row(db_pool).await?;
+    let non_empty = |v: Option<String>| v.map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    let url = non_empty(raw.transcription_url.clone())
+        .ok_or_else(|| "No transcription URL is configured".to_string())?;
+    let api_key = match non_empty(raw.transcription_api_key.clone()) {
+        Some(enc) => Some(
+            db_pool
+                .decrypt_password(&enc)
+                .await
+                .map_err(|e| format!("Could not decrypt the transcription API key: {}", e))?,
+        ),
+        None => None,
+    };
+    Ok(RemoteAsr {
+        url: url.trim_end_matches('/').to_string(),
+        api_key,
+        model: non_empty(raw.transcription_remote_model.clone())
+            .unwrap_or_else(|| DEFAULT_REMOTE_MODEL.to_string()),
+        language: non_empty(raw.transcription_language.clone()),
+        chunk_seconds: raw.chunk_seconds() as u32,
     })
 }
 
@@ -148,68 +304,80 @@ pub async fn resolve_llm_spec(db_pool: &DatabasePool) -> Result<LlmSpec, String>
     })
 }
 
-/// Persist AI settings from the settings page. Encrypts the API key when a new one is supplied.
+/// The API key to store: `stored` unless the update clears it or supplies a new (encrypted) one.
+async fn next_key(
+    db_pool: &DatabasePool,
+    stored: Option<String>,
+    new: Option<&str>,
+    clear: bool,
+) -> Result<Option<String>, String> {
+    if clear {
+        return Ok(None);
+    }
+    match new.filter(|k| !k.is_empty()) {
+        Some(k) => Ok(Some(db_pool.encrypt_password(k).await.map_err(|e| e.to_string())?)),
+        None => Ok(stored),
+    }
+}
+
+/// Persist AI settings from the settings page. Encrypts an API key when a new one is supplied.
 pub async fn set_ai_settings(db_pool: &DatabasePool, update: AiSettingsUpdate) -> Result<(), String> {
-    // Decide the API-key value to store: new (encrypted) / cleared / unchanged.
-    let new_key: Option<Option<String>> = if update.clear_api_key {
-        Some(None)
-    } else if let Some(k) = update.llm_api_key.as_deref().filter(|k| !k.is_empty()) {
-        Some(Some(db_pool.encrypt_password(k).await.map_err(|e| e.to_string())?))
-    } else {
-        None // leave existing key untouched
+    let stored = read_row(db_pool).await?;
+    let llm_key = next_key(db_pool, stored.llm_api_key, update.llm_api_key.as_deref(), update.clear_api_key).await?;
+    let asr_key = next_key(
+        db_pool,
+        stored.transcription_api_key,
+        update.transcription_api_key.as_deref(),
+        update.clear_transcription_api_key,
+    )
+    .await?;
+    // Absent keeps the stored value; an empty string clears it.
+    let keep = |new: Option<String>, old: Option<String>| match new {
+        Some(v) => Some(v.trim().to_string()).filter(|v| !v.is_empty()),
+        None => old,
     };
+    let asr_backend = match update.transcription_backend.as_deref() {
+        Some(ASR_OPENAI) => Some(ASR_OPENAI.to_string()),
+        Some(_) => Some(ASR_SIDECAR.to_string()),
+        None => stored.transcription_backend,
+    };
+    let asr_url = keep(update.transcription_url, stored.transcription_url);
+    let asr_model = keep(update.transcription_remote_model, stored.transcription_remote_model);
+    let asr_language = keep(update.transcription_language, stored.transcription_language);
+    let chunk_seconds =
+        update.transcription_chunk_seconds.map(clamp_chunk_seconds).or(stored.transcription_chunk_seconds);
 
     let device = update.whisper_device.unwrap_or_else(|| "cpu".to_string());
     let compute = update.whisper_compute_type.unwrap_or_else(|| "int8".to_string());
 
     dialect_match!(db_pool, {
         pg(pool) => {
-            match &new_key {
-                Some(key) => {
-                    q::query(r#"
-                        UPDATE "AISettings" SET TranscriptionModel=$1, LlmBackend=$2, LlmModel=$3,
-                            LlmUrl=$4, LlmApiKey=$5, WhisperDevice=$6, WhisperComputeType=$7,
-                            UpdatedAt=CURRENT_TIMESTAMP WHERE AISettingsID = 1
-                    "#)
-                    .bind(&update.transcription_model).bind(&update.llm_backend).bind(&update.llm_model)
-                    .bind(&update.llm_url).bind(key).bind(&device).bind(&compute)
-                    .execute(pool).await.map_err(|e| e.to_string())?;
-                }
-                None => {
-                    q::query(r#"
-                        UPDATE "AISettings" SET TranscriptionModel=$1, LlmBackend=$2, LlmModel=$3,
-                            LlmUrl=$4, WhisperDevice=$5, WhisperComputeType=$6,
-                            UpdatedAt=CURRENT_TIMESTAMP WHERE AISettingsID = 1
-                    "#)
-                    .bind(&update.transcription_model).bind(&update.llm_backend).bind(&update.llm_model)
-                    .bind(&update.llm_url).bind(&device).bind(&compute)
-                    .execute(pool).await.map_err(|e| e.to_string())?;
-                }
-            }
+            q::query(r#"
+                UPDATE "AISettings" SET TranscriptionModel=$1, LlmBackend=$2, LlmModel=$3,
+                    LlmUrl=$4, LlmApiKey=$5, WhisperDevice=$6, WhisperComputeType=$7,
+                    TranscriptionBackend=$8, TranscriptionUrl=$9, TranscriptionApiKey=$10,
+                    TranscriptionRemoteModel=$11, TranscriptionLanguage=$12, TranscriptionChunkSeconds=$13,
+                    UpdatedAt=CURRENT_TIMESTAMP WHERE AISettingsID = 1
+            "#)
+            .bind(&update.transcription_model).bind(&update.llm_backend).bind(&update.llm_model)
+            .bind(&update.llm_url).bind(&llm_key).bind(&device).bind(&compute)
+            .bind(&asr_backend).bind(&asr_url).bind(&asr_key)
+            .bind(&asr_model).bind(&asr_language).bind(chunk_seconds)
+            .execute(pool).await.map_err(|e| e.to_string())?;
         },
         mysql(pool) => {
-            match &new_key {
-                Some(key) => {
-                    sqlx::query(r#"
-                        UPDATE AISettings SET TranscriptionModel=?, LlmBackend=?, LlmModel=?,
-                            LlmUrl=?, LlmApiKey=?, WhisperDevice=?, WhisperComputeType=?,
-                            UpdatedAt=CURRENT_TIMESTAMP WHERE AISettingsID = 1
-                    "#)
-                    .bind(&update.transcription_model).bind(&update.llm_backend).bind(&update.llm_model)
-                    .bind(&update.llm_url).bind(key).bind(&device).bind(&compute)
-                    .execute(pool).await.map_err(|e| e.to_string())?;
-                }
-                None => {
-                    sqlx::query(r#"
-                        UPDATE AISettings SET TranscriptionModel=?, LlmBackend=?, LlmModel=?,
-                            LlmUrl=?, WhisperDevice=?, WhisperComputeType=?,
-                            UpdatedAt=CURRENT_TIMESTAMP WHERE AISettingsID = 1
-                    "#)
-                    .bind(&update.transcription_model).bind(&update.llm_backend).bind(&update.llm_model)
-                    .bind(&update.llm_url).bind(&device).bind(&compute)
-                    .execute(pool).await.map_err(|e| e.to_string())?;
-                }
-            }
+            sqlx::query(r#"
+                UPDATE AISettings SET TranscriptionModel=?, LlmBackend=?, LlmModel=?,
+                    LlmUrl=?, LlmApiKey=?, WhisperDevice=?, WhisperComputeType=?,
+                    TranscriptionBackend=?, TranscriptionUrl=?, TranscriptionApiKey=?,
+                    TranscriptionRemoteModel=?, TranscriptionLanguage=?, TranscriptionChunkSeconds=?,
+                    UpdatedAt=CURRENT_TIMESTAMP WHERE AISettingsID = 1
+            "#)
+            .bind(&update.transcription_model).bind(&update.llm_backend).bind(&update.llm_model)
+            .bind(&update.llm_url).bind(&llm_key).bind(&device).bind(&compute)
+            .bind(&asr_backend).bind(&asr_url).bind(&asr_key)
+            .bind(&asr_model).bind(&asr_language).bind(chunk_seconds)
+            .execute(pool).await.map_err(|e| e.to_string())?;
         },
     });
     Ok(())
@@ -249,4 +417,66 @@ pub async fn set_ai_enabled(db_pool: &DatabasePool, enabled: bool) -> Result<(),
         },
     });
     Ok(())
+}
+
+/// Server-wide switches, OR'd with each podcast's own opt-ins (`Podcasts.AutoTranscribe` /
+/// `AutoAdDetect`). Ad detection still runs only once a transcript exists.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct AutoDefaults {
+    pub auto_transcribe_all: bool,
+    pub auto_detect_ads_all: bool,
+}
+
+/// The server-wide auto switches; a read error counts as both off.
+pub async fn auto_defaults(db_pool: &DatabasePool) -> AutoDefaults {
+    let row: Option<(bool, bool)> = dialect_match!(db_pool, {
+        pg(pool) => q::query(
+            r#"SELECT autotranscribeall AS t, autoaddetectall AS a FROM "AISettings" WHERE aisettingsid = 1"#,
+        )
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .map(|r| (r.try_get::<bool, _>("t").unwrap_or(false), r.try_get::<bool, _>("a").unwrap_or(false))),
+        mysql(pool) => sqlx::query(
+            "SELECT AutoTranscribeAll AS t, AutoAdDetectAll AS a FROM AISettings WHERE AISettingsID = 1",
+        )
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .map(|r| (
+            r.try_get::<i8, _>("t").is_ok_and(|v| v != 0),
+            r.try_get::<i8, _>("a").is_ok_and(|v| v != 0),
+        )),
+    });
+    let (auto_transcribe_all, auto_detect_ads_all) = row.unwrap_or_default();
+    AutoDefaults { auto_transcribe_all, auto_detect_ads_all }
+}
+
+/// Set either server-wide auto switch; `None` keeps it.
+pub async fn set_auto_defaults(
+    db_pool: &DatabasePool,
+    transcribe: Option<bool>,
+    detect_ads: Option<bool>,
+) -> Result<AutoDefaults, String> {
+    dialect_match!(db_pool, {
+        pg(pool) => {
+            q::query(r#"
+                UPDATE "AISettings" SET autotranscribeall = COALESCE($1, autotranscribeall),
+                    autoaddetectall = COALESCE($2, autoaddetectall), updatedat = CURRENT_TIMESTAMP
+                WHERE aisettingsid = 1
+            "#)
+            .bind(transcribe).bind(detect_ads).execute(pool).await.map_err(|e| e.to_string())?;
+        },
+        mysql(pool) => {
+            sqlx::query("
+                UPDATE AISettings SET AutoTranscribeAll = COALESCE(?, AutoTranscribeAll),
+                    AutoAdDetectAll = COALESCE(?, AutoAdDetectAll), UpdatedAt = CURRENT_TIMESTAMP
+                WHERE AISettingsID = 1
+            ")
+            .bind(transcribe).bind(detect_ads).execute(pool).await.map_err(|e| e.to_string())?;
+        },
+    });
+    Ok(auto_defaults(db_pool).await)
 }

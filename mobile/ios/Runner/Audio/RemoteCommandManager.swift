@@ -108,7 +108,7 @@ class RemoteCommandManager {
 
         // Playback rate change (for podcast speed control)
         commandCenter.changePlaybackRateCommand.isEnabled = true
-        commandCenter.changePlaybackRateCommand.supportedPlaybackRates = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+        commandCenter.changePlaybackRateCommand.supportedPlaybackRates = PlaybackIntent.remotePlaybackRates.map { NSNumber(value: $0) }
         commandCenter.changePlaybackRateCommand.addTarget { [weak self] event in
             if let rateEvent = event as? MPChangePlaybackRateCommandEvent {
                 NSLog("[RemoteCommandManager] Remote command: change playback rate to \(rateEvent.playbackRate)")

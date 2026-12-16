@@ -726,6 +726,48 @@
         ]
       }
     },
+    "/api/data/ai_auto_defaults": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Auto-transcribe / auto-detect ads on every podcast, on top of per-podcast opt-ins (admin)",
+        "operationId": "set_ai_auto_defaults",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiAutoDefaultsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoDefaults"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Admin access required"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/ai_enabled": {
       "post": {
         "tags": [
@@ -928,7 +970,7 @@
         "tags": [
           "settings"
         ],
-        "summary": "Whether the optional AI sidecar is available",
+        "summary": "Which AI features (sidecar, transcription and ad-detection backends) are available",
         "operationId": "ai_status",
         "responses": {
           "200": {
@@ -1257,7 +1299,7 @@
         "tags": [
           "settings"
         ],
-        "summary": "Queue transcriptions for several episodes (AI sidecar)",
+        "summary": "Queue transcriptions for several episodes",
         "operationId": "bulk_transcribe_episodes",
         "requestBody": {
           "content": {
@@ -2581,12 +2623,90 @@
         ]
       }
     },
+    "/api/data/demo_session": {
+      "get": {
+        "tags": [
+          "demo"
+        ],
+        "summary": "Get my demo session",
+        "operationId": "get_demo_session",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoSessionInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "demo"
+        ],
+        "summary": "Start a demo session",
+        "operationId": "start_demo_session",
+        "responses": {
+          "200": {
+            "description": "A new demo account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoSession"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This server isn't a demo"
+          },
+          "429": {
+            "description": "Too many demos started from this address"
+          },
+          "503": {
+            "description": "The demo is full"
+          }
+        }
+      }
+    },
+    "/api/data/demo_status": {
+      "get": {
+        "tags": [
+          "demo"
+        ],
+        "summary": "Demo status",
+        "operationId": "demo_status",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/data/detect_ads": {
       "post": {
         "tags": [
           "settings"
         ],
-        "summary": "Detect ads for an episode (AI sidecar)",
+        "summary": "Detect ads for an episode (remote LLM or AI sidecar)",
         "operationId": "detect_ads",
         "requestBody": {
           "content": {
@@ -7508,6 +7628,95 @@
         ]
       }
     },
+    "/api/data/people/podcast/{podcast_id}/contribution_target": {
+      "get": {
+        "tags": [
+          "people"
+        ],
+        "summary": "Where added people go",
+        "operationId": "contribution_target",
+        "parameters": [
+          {
+            "name": "podcast_id",
+            "in": "path",
+            "description": "Your podcast id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContributionTarget"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "Not one of your podcasts"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/people/remove_local": {
+      "post": {
+        "tags": [
+          "people"
+        ],
+        "summary": "Remove a person added on this server",
+        "operationId": "remove_local_person",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveLocalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Everyone on the podcast or episode afterwards",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CreditedPerson"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "Not one of your podcasts"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/people/search": {
       "get": {
         "tags": [
@@ -10948,6 +11157,73 @@
         ]
       }
     },
+    "/api/data/stream_transcript/{episode_id}": {
+      "get": {
+        "tags": [
+          "podcasts"
+        ],
+        "summary": "Generated transcript as SRT, authorised by an RSS or API key",
+        "operationId": "stream_transcript",
+        "parameters": [
+          {
+            "name": "api_key",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "episode_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The transcript",
+            "content": {
+              "application/x-subrip": {}
+            }
+          },
+          "401": {
+            "description": "Invalid or missing key"
+          },
+          "404": {
+            "description": "No finished transcript for this episode"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/toggle_rss_feeds": {
       "post": {
         "tags": [
@@ -10980,7 +11256,7 @@
         "tags": [
           "settings"
         ],
-        "summary": "Transcribe an episode (AI sidecar)",
+        "summary": "Transcribe an episode (AI sidecar or OpenAI-compatible server)",
         "operationId": "transcribe_episode",
         "requestBody": {
           "content": {
@@ -14774,6 +15050,23 @@
           }
         }
       },
+      "AiAutoDefaultsRequest": {
+        "type": "object",
+        "properties": {
+          "auto_transcribe_all": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "auto_detect_ads_all": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
       "AiEnabledRequest": {
         "type": "object",
         "required": [
@@ -14820,7 +15113,7 @@
       },
       "AiSettingsUpdate": {
         "type": "object",
-        "description": "Update payload from the settings page. `llm_api_key` is only written when `Some(non-empty)`,\nso leaving the field blank preserves the stored key; `clear_api_key` removes it.",
+        "description": "Update payload from the settings page. An API key is only written when `Some(non-empty)`,\nso leaving the field blank preserves the stored key; `clear_api_key` /\n`clear_transcription_api_key` remove it. The `transcription_*` fields keep their stored value\nwhen absent, so older clients don't reset them; `Some(\"\")` clears one.",
         "required": [
           "transcription_model",
           "llm_backend"
@@ -14864,6 +15157,46 @@
               "string",
               "null"
             ]
+          },
+          "transcription_backend": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transcription_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transcription_api_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clear_transcription_api_key": {
+            "type": "boolean"
+          },
+          "transcription_remote_model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transcription_language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transcription_chunk_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -14915,6 +15248,22 @@
             "format": "int32"
           },
           "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AutoDefaults": {
+        "type": "object",
+        "description": "Server-wide switches, OR'd with each podcast's own opt-ins (`Podcasts.AutoTranscribe` /\n`AutoAdDetect`). Ad detection still runs only once a transcript exists.",
+        "required": [
+          "auto_transcribe_all",
+          "auto_detect_ads_all"
+        ],
+        "properties": {
+          "auto_transcribe_all": {
+            "type": "boolean"
+          },
+          "auto_detect_ads_all": {
             "type": "boolean"
           }
         }
@@ -15617,7 +15966,9 @@
           "proxy_port",
           "proxy_protocol",
           "reverse_proxy",
-          "people_url"
+          "people_url",
+          "search_enabled",
+          "people_enabled"
         ],
         "properties": {
           "api_url": {
@@ -15640,6 +15991,14 @@
           },
           "people_url": {
             "type": "string"
+          },
+          "search_enabled": {
+            "type": "boolean",
+            "description": "False with `SEARCH_ENABLED=false`: hide search and Discover; podcasts are added by feed URL."
+          },
+          "people_enabled": {
+            "type": "boolean",
+            "description": "False with `PEOPLE_ENABLED=false`: PodPeopleDB is off; people added stay on this server."
           }
         }
       },
@@ -15702,6 +16061,18 @@
             "items": {
               "$ref": "#/components/schemas/ContributePerson"
             }
+          }
+        }
+      },
+      "ContributionTarget": {
+        "type": "object",
+        "required": [
+          "shared"
+        ],
+        "properties": {
+          "shared": {
+            "type": "boolean",
+            "description": "True: people added go to PodPeopleDB. False: they stay on this server."
           }
         }
       },
@@ -16179,7 +16550,7 @@
             "items": {
               "type": "string"
             },
-            "description": "\"feed\" and/or \"podpeople\"."
+            "description": "\"feed\", \"podpeople\" and/or \"local\"."
           },
           "verified": {
             "type": "boolean",
@@ -16346,6 +16717,64 @@
         "properties": {
           "share_code": {
             "type": "string"
+          }
+        }
+      },
+      "DemoSession": {
+        "type": "object",
+        "description": "A new demo account, as the login page receives it.",
+        "required": [
+          "user_id",
+          "username",
+          "api_key",
+          "expires_at"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "username": {
+            "type": "string"
+          },
+          "api_key": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the account is deleted, in seconds since 1970."
+          }
+        }
+      },
+      "DemoSessionInfo": {
+        "type": "object",
+        "properties": {
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the caller's demo account is deleted, in seconds since 1970; null for a normal account."
+          }
+        }
+      },
+      "DemoStatusResponse": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "session_minutes"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether this server is a public demo."
+          },
+          "session_minutes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long a demo account lives, in minutes."
           }
         }
       },
@@ -19334,7 +19763,7 @@
           },
           "relay_url": {
             "type": "string",
-            "description": "Where announcements are read from (`PINEPODS_PODPING_URL`, else the search service)."
+            "description": "Where announcements are read from (`PINEPODS_PODPING_URL`, else the search service).\nEmpty when search is turned off and there's no relay of its own."
           },
           "relay": {
             "type": [
@@ -19952,6 +20381,31 @@
           },
           "category": {
             "type": "string"
+          }
+        }
+      },
+      "RemoveLocalRequest": {
+        "type": "object",
+        "required": [
+          "podcast_id",
+          "person_id"
+        ],
+        "properties": {
+          "podcast_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "episode_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Remove the person from this episode instead of the whole show."
+          },
+          "person_id": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -20701,10 +21155,15 @@
       "SearchServiceStatus": {
         "type": "object",
         "required": [
+          "enabled",
           "url",
           "reachable"
         ],
         "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "False with `SEARCH_ENABLED=false`: the service is never called."
+          },
           "url": {
             "type": "string",
             "description": "The search service's address (`SEARCH_API_URL` without its path)."

@@ -797,7 +797,10 @@ pub async fn process_youtube_channel(
 
     // Audio of the listed videos a subscriber keeps (so never past the longest cutoff).
     let keep: Vec<&str> = listed.iter().map(|v| v.id.as_str()).filter(|id| stored.contains(*id)).collect();
-    download_missing_audio(state, &keep).await;
+    // A public demo never writes YouTube audio to the server.
+    if !state.config.demo.enabled {
+        download_missing_audio(state, &keep).await;
+    }
 
     Ok(new_episodes)
 }

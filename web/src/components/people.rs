@@ -16,8 +16,8 @@ use yewdux::prelude::*;
 use crate::components::context::{AppState, NotificationState};
 use crate::requests::notify;
 use crate::requests::people_req::{
-    call_contribute_people, call_search_people, call_set_following, ContributePerson,
-    ContributeRequest, CreditedPerson, PersonHit,
+    call_contribute_people, call_contribution_target, call_remove_local_person, call_search_people,
+    call_set_following, ContributePerson, ContributeRequest, CreditedPerson, PersonHit,
 };
 
 /// Server name and API key of the signed-in user.
@@ -410,6 +410,9 @@ pub struct AddPeopleSheetProps {
     pub on_close: Callback<()>,
     /// Everyone on the podcast or episode after the contribution.
     pub on_added: Callback<Vec<CreditedPerson>>,
+    /// Who's on the podcast or episode now; people added on this server can be removed here.
+    #[prop_or_default]
+    pub current: Rc<Vec<CreditedPerson>>,
 }
 
 const ROLES: [&str; 3] = ["host", "co-host", "guest"];
@@ -428,6 +431,53 @@ pub fn add_people_sheet(props: &AddPeopleSheetProps) -> Html {
     let submitting = use_state(|| false);
     let error = use_state(|| None::<String>);
     let search_seq = use_mut_ref(|| Cell::new(0u32));
+    // Some(false): people added here stay on this server.
+    let shared = use_state(|| None::<bool>);
+    let current = use_state(|| props.current.clone());
+
+    {
+        let shared = shared.clone();
+        let auth = auth.clone();
+        use_effect_with(props.podcast_id, move |podcast_id| {
+            if let Some((server, key)) = auth {
+                let podcast_id = *podcast_id;
+                spawn_local(async move {
+                    shared.set(Some(call_contribution_target(&server, &key, podcast_id).await.unwrap_or(true)));
+                });
+            }
+            || ()
+        });
+    }
+
+    let remove_local = {
+        let auth = auth.clone();
+        let current = current.clone();
+        let error = error.clone();
+        let on_added = props.on_added.clone();
+        let podcast_id = props.podcast_id;
+        let episode_id = props.episode_id;
+        Callback::from(move |person_id: i32| {
+            let Some((server, key)) = auth.clone() else { return };
+            let current = current.clone();
+            let error = error.clone();
+            let on_added = on_added.clone();
+            spawn_local(async move {
+                match call_remove_local_person(&server, &key, podcast_id, episode_id, person_id).await {
+                    Ok(people) => {
+                        current.set(Rc::new(people.clone()));
+                        on_added.emit(people);
+                    }
+                    Err(e) => error.set(Some(e.to_string())),
+                }
+            });
+        })
+    };
+    let scope = if props.episode_id.is_some() { "episode" } else { "podcast" };
+    let added_here: Vec<CreditedPerson> = current
+        .iter()
+        .filter(|p| p.scope == scope && p.sources.iter().any(|s| s == "local"))
+        .cloned()
+        .collect();
 
     {
         let input_ref = input_ref.clone();
@@ -824,7 +874,29 @@ pub fn add_people_sheet(props: &AddPeopleSheetProps) -> Html {
                     None => html! {},
                 } }
 
-                <p class="pp-note">{ i18n.t("people.shared_note") }</p>
+                { if added_here.is_empty() { html! {} } else { html! {
+                    <div class="pp-local-list">
+                        <span class="pp-role-label">{ i18n.t("people.added_here") }</span>
+                        { for added_here.iter().map(|p| {
+                            let remove_local = remove_local.clone();
+                            let id = p.id;
+                            html! {
+                                <span class="pp-token is-known">
+                                    <span>{ &p.name }</span>
+                                    <button type="button" aria-label={i18n.t("people.remove")}
+                                            onclick={Callback::from(move |_: MouseEvent| remove_local.emit(id))}>
+                                        <i class="ph ph-x"></i>
+                                    </button>
+                                </span>
+                            }
+                        }) }
+                    </div>
+                } } }
+
+                <p class="pp-note">{ match *shared {
+                    Some(false) => i18n.t("people.local_note"),
+                    _ => i18n.t("people.shared_note"),
+                } }</p>
 
                 <div class="pp-sheet-actions">
                     <button type="button" class="pp-btn" onclick={close}>{ i18n.t("people.cancel") }</button>
