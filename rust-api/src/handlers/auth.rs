@@ -1412,7 +1412,7 @@ pub async fn oidc_callback(
     };
 
     // Unpack provider details - EXACT match to Python unpacking
-    let (_provider_id, _client_id, client_secret, token_url, userinfo_url, name_claim, email_claim, username_claim, roles_claim, user_role, admin_role) = provider_tuple;
+    let (provider_id, _client_id, client_secret, token_url, userinfo_url, name_claim, email_claim, username_claim, roles_claim, user_role, admin_role) = provider_tuple;
 
     // Exchange authorization code for access token - EXACT match to Python
     let client = reqwest::Client::new();
@@ -1546,26 +1546,50 @@ pub async fn oidc_callback(
         }
     }
 
-    // Check if user exists - EXACT match to Python
-    let existing_user = state.db_pool.get_user_by_email(&email).await?;
+    // The provider's own ID for this person. GitHub's user API has `id` instead of `sub`.
+    let subject = ["sub", "id"].iter().find_map(|claim| match userinfo_response.get(*claim) {
+        Some(serde_json::Value::String(s)) if !s.is_empty() => Some(s.clone()),
+        Some(serde_json::Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    });
 
-    // An address the provider says it never checked doesn't prove ownership of a local
-    // account that shares it. Accounts OIDC created keep signing in, so providers that
-    // send false by default lock nobody out.
-    if let Some((user_id, ..)) = &existing_user {
-        let unverified = match userinfo_response.get("email_verified") {
-            Some(serde_json::Value::Bool(verified)) => !verified,
-            Some(serde_json::Value::String(verified)) => verified.eq_ignore_ascii_case("false"),
+    // GitHub only shows and returns addresses it has verified.
+    let email_verified = userinfo_url.contains("api.github.com")
+        || match userinfo_response.get("email_verified") {
+            Some(serde_json::Value::Bool(verified)) => *verified,
+            Some(serde_json::Value::String(verified)) => verified.eq_ignore_ascii_case("true"),
             _ => false,
         };
-        if unverified && !state.db_pool.is_oidc_account(*user_id).await? {
-            tracing::warn!(
-                "OIDC: refused login for user {}: the provider reports the email as unverified and the account has a password",
-                user_id
-            );
-            return Ok(create_oidc_response(&frontend_base, "error=email_not_verified"));
-        }
-    }
+
+    let linked_user = match subject.as_deref() {
+        Some(sub) => state.db_pool.get_user_by_oidc_subject(provider_id, sub).await?,
+        None => None,
+    };
+
+    let existing_user = match linked_user {
+        Some(user) => Some(user),
+        None => match state.db_pool.get_user_by_email(&email).await? {
+            None => None,
+            Some(user) => {
+                let user_id = user.0;
+                // An account already linked to an identity only signs in as that identity.
+                if state.db_pool.has_oidc_link(user_id).await? {
+                    tracing::warn!("OIDC: refused login for user {}: the account is linked to another identity", user_id);
+                    return Ok(create_oidc_response(&frontend_base, "error=email_not_verified"));
+                }
+                // An email match only proves ownership when the provider checked the address.
+                // Accounts OIDC created before subjects were recorded link on their next login.
+                if !email_verified && !state.db_pool.is_oidc_account(user_id).await? {
+                    tracing::warn!("OIDC: refused login for user {}: the provider doesn't report the email as verified", user_id);
+                    return Ok(create_oidc_response(&frontend_base, "error=email_not_verified"));
+                }
+                if let Some(sub) = subject.as_deref() {
+                    state.db_pool.link_oidc_subject(user_id, provider_id, sub).await?;
+                }
+                Some(user)
+            }
+        },
+    };
     
     let name_field = name_claim
         .as_deref()
@@ -1698,6 +1722,9 @@ pub async fn oidc_callback(
         // Create user - EXACT match to Python
         match state.db_pool.create_oidc_user(&email, &fullname, &final_username).await {
             Ok(user_id) => {
+                if let Some(sub) = subject.as_deref() {
+                    state.db_pool.link_oidc_subject(user_id, provider_id, sub).await?;
+                }
                 let _api_key = state.db_pool.create_api_key(user_id).await?;
                 
                 // Set admin role for new user - EXACT match to Python

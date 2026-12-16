@@ -326,3 +326,88 @@ async fn the_app_link_page_runs_only_its_own_script() {
     assert!(csp.contains(&format!("script-src 'sha256-{hash}'")), "{csp}");
     assert!(csp.contains("default-src 'none'"), "{csp}");
 }
+
+/// Serves new userinfo for the app's provider (the next login sees it).
+fn set_userinfo(app: &TestApp, userinfo: Value) {
+    app.fixtures().serve("idp/userinfo", Fixture::new("application/json", userinfo.to_string()));
+}
+
+async fn user_id_for(app: &TestApp, location: &str) -> i64 {
+    let key = location.split("api_key=").nth(1).and_then(|rest| rest.split('&').next()).expect("api_key in redirect");
+    int(app, &format!(r#"SELECT userid FROM "APIKeys" WHERE apikey = '{key}'"#)).await.expect("key's user")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_identity_signs_in_as_itself_whatever_email_it_claims() {
+    let app = TestApp::new().await;
+    let victim = app.user("victim").await;
+    let own_email = format!("eve-{}@example.test", app.fixtures().namespace);
+    let client = add_provider_with(&app, json!({ "sub": "eve", "email": own_email, "name": "Eve" })).await;
+    let eve = user_id_for(&app, &oidc_login(&app, &client).await).await;
+
+    // Eve changes her provider email to the victim's. Verified or not, she stays herself.
+    for verified in [json!(false), json!(true)] {
+        set_userinfo(&app, json!({ "sub": "eve", "email": victim.email, "name": "Eve", "email_verified": verified }));
+        let location = oidc_login(&app, &client).await;
+        assert_eq!(user_id_for(&app, &location).await, eve, "{location}");
+    }
+    let name = text(&app, &format!(r#"SELECT fullname FROM "Users" WHERE email = '{}'"#, victim.email)).await;
+    assert_ne!(name.as_deref(), Some("Eve"), "the victim's account was not touched");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_identity_needs_a_verified_email_to_claim_a_password_account() {
+    let app = TestApp::new().await;
+    let victim = app.user("victim").await;
+    let client = add_provider_with(&app, json!({ "sub": "intruder", "email": victim.email, "name": "Intruder" })).await;
+
+    // Unverified, or the provider doesn't say: refused.
+    for userinfo in [
+        json!({ "sub": "intruder", "email": victim.email, "name": "Intruder" }),
+        json!({ "sub": "intruder", "email": victim.email, "name": "Intruder", "email_verified": false }),
+    ] {
+        set_userinfo(&app, userinfo);
+        let location = oidc_login(&app, &client).await;
+        assert!(location.contains("error=email_not_verified"), "{location}");
+    }
+
+    // Verified: the account is linked to that identity, which keeps it after an email change.
+    set_userinfo(&app, json!({ "sub": "owner", "email": victim.email, "name": "Owner", "email_verified": true }));
+    let owner = user_id_for(&app, &oidc_login(&app, &client).await).await;
+    set_userinfo(&app, json!({ "sub": "owner", "email": "moved@example.test", "name": "Owner" }));
+    assert_eq!(user_id_for(&app, &oidc_login(&app, &client).await).await, owner);
+
+    // Now linked, another identity can't take it even with a verified email.
+    set_userinfo(&app, json!({ "sub": "other", "email": victim.email, "name": "Other", "email_verified": true }));
+    let location = oidc_login(&app, &client).await;
+    assert!(location.contains("error=email_not_verified"), "{location}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn accounts_created_before_subjects_were_kept_link_on_their_next_login() {
+    let app = TestApp::new().await;
+    let email = format!("legacy-{}@example.test", app.fixtures().namespace);
+    let client = add_provider_with(&app, json!({ "sub": "legacy", "email": email, "name": "Legacy", "email_verified": false })).await;
+    let legacy = user_id_for(&app, &oidc_login(&app, &client).await).await;
+    exec(&app, &format!(r#"UPDATE "Users" SET oidc_provider_id = NULL, oidc_subject = NULL WHERE userid = {legacy}"#)).await;
+
+    // The provider still says unverified; the account signs in and is linked again.
+    assert_eq!(user_id_for(&app, &oidc_login(&app, &client).await).await, legacy);
+    set_userinfo(&app, json!({ "sub": "someone-else", "email": email, "name": "X", "email_verified": true }));
+    let location = oidc_login(&app, &client).await;
+    assert!(location.contains("error=email_not_verified"), "{location}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_provider_unlinks_its_accounts() {
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let email = format!("linked-{}@example.test", app.fixtures().namespace);
+    let client = add_provider_with(&app, json!({ "sub": "linked", "email": email, "name": "Linked" })).await;
+    let user = user_id_for(&app, &oidc_login(&app, &client).await).await;
+    let provider = int(&app, &format!(r#"SELECT providerid FROM "OIDCProviders" WHERE clientid = '{client}'"#)).await.unwrap();
+
+    app.post("/api/data/remove_oidc_provider").key(admin).json(&json!(provider)).send().await.assert_ok();
+    let linked = int(&app, &format!(r#"SELECT COUNT(*) FROM "Users" WHERE userid = {user} AND oidc_subject IS NOT NULL"#)).await;
+    assert_eq!(linked, Some(0));
+}
