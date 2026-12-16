@@ -1019,7 +1019,7 @@
     "password": "Password",
     "password_hint": "Sign in with an app password. Your Pinepods password doesn't work in apps.",
     "pinepods_feeds_toggle": "Sync all podcasts to gPodder apps through Pinepods feeds",
-    "pinepods_feeds_desc": "Transcripts and server copies reach your apps too. Apps swap each podcast's address once.",
+    "pinepods_feeds_desc": "Transcripts and server copies reach your apps too. Needs RSS feeds on. Switching this on or off makes your apps unsubscribe from every podcast and subscribe again at its new address, which can delete episodes downloaded on those devices. Listening progress carries over.",
     "password_keep": "Leave empty to keep the saved password",
     "recent_actions": "Recent episode actions",
     "reenter_notice": "Your external sync server needs to be set up again: its settings couldn't be carried over in this update.",

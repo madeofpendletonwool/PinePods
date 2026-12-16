@@ -177,8 +177,14 @@ pub async fn desired(db: &DatabasePool, user_id: i32) -> AppResult<Vec<PinepodsF
 /// Returns the desired feeds.
 pub async fn reconcile(db: &DatabasePool, user_id: i32) -> AppResult<Vec<PinepodsFeed>> {
     let (feeds, originals) = plan(db, user_id).await?;
+    // Own addresses only matter while some podcast moves to its feed; else the feed rows will do.
+    let log = if feeds.iter().any(|f| f.original.is_some()) {
+        db.sync_subscription_log(user_id).await?
+    } else {
+        db.sync_pinepods_feed_log(user_id).await?
+    };
     let mut last: HashMap<String, bool> = HashMap::new();
-    for (url, action) in db.sync_subscription_log(user_id).await? {
+    for (url, action) in log {
         last.insert(url, action.eq_ignore_ascii_case("add"));
     }
     let wanted: HashSet<&str> = feeds.iter().map(|f| f.url.as_str()).collect();
@@ -420,6 +426,29 @@ impl DatabasePool {
                 "SELECT PodcastURL, Action FROM GpodderSyncSubscriptions WHERE UserID = ? ORDER BY SubscriptionID",
             )
             .bind(user_id)
+            .fetch_all(pool)
+            .await?,
+        }))
+    }
+
+    /// The user's subscription log rows that may name a Pinepods feed, oldest first.
+    async fn sync_pinepods_feed_log(&self, user_id: i32) -> AppResult<Vec<(String, String)>> {
+        let pattern = format!("%/rss/{user_id}?%podcast_id=%");
+        Ok(dialect_match!(self, {
+            pg(pool) => q::query_as(
+                r#"SELECT podcasturl, action FROM "GpodderSyncSubscriptions"
+                   WHERE userid = $1 AND podcasturl LIKE $2 ORDER BY subscriptionid"#,
+            )
+            .bind(user_id)
+            .bind(&pattern)
+            .fetch_all(pool)
+            .await?,
+            mysql(pool) => sqlx::query_as(
+                "SELECT PodcastURL, Action FROM GpodderSyncSubscriptions
+                 WHERE UserID = ? AND PodcastURL LIKE ? ORDER BY SubscriptionID",
+            )
+            .bind(user_id)
+            .bind(&pattern)
             .fetch_all(pool)
             .await?,
         }))
