@@ -1,8 +1,10 @@
 //! HTTP client + availability gating for the optional `pinepods-ai` sidecar (#726).
 //!
-//! The sidecar is optional: when `PINEPODS_AI_URL` is unset, or the service is unreachable, AI
-//! features (transcription now; ad-detection/RAG later) are disabled. `AiAvailability` holds a
-//! shared flag that a periodic health check updates, so handlers can cheaply gate on it.
+//! The sidecar is optional: when `PINEPODS_AI_URL` is unset, or the service is unreachable, its
+//! features (ad detection, model pulls, sidecar transcription) are disabled. Transcription can
+//! instead go to an OpenAI-compatible server (`services::transcription_openai`), which needs no
+//! sidecar; [`transcription_active`] / [`transcription_available`] gate it. `AiAvailability` holds
+//! a shared flag that a periodic health check updates, so handlers can cheaply gate on it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -53,9 +55,37 @@ impl Default for AiAvailability {
     }
 }
 
-/// A sidecar URL is configured and an admin hasn't turned AI off. Background work gates on this.
+/// A sidecar URL is configured and an admin hasn't turned AI off. Background sidecar work (ad
+/// detection) gates on this; transcription uses [`transcription_active`].
 pub async fn ai_active(db_pool: &crate::database::DatabasePool) -> bool {
     ai_base_url().is_some() && crate::services::ai_settings::ai_enabled(db_pool).await.unwrap_or(true)
+}
+
+/// Transcription can run: an admin hasn't turned AI off, and either the OpenAI-compatible backend
+/// has a URL or the sidecar is configured. Background transcription gates on this.
+pub async fn transcription_active(db_pool: &crate::database::DatabasePool) -> bool {
+    use crate::services::ai_settings::{asr_route, AsrRoute};
+    let configured = match asr_route(db_pool).await {
+        AsrRoute::Remote => true,
+        AsrRoute::Sidecar => ai_base_url().is_some(),
+        AsrRoute::Unconfigured => false,
+    };
+    configured && crate::services::ai_settings::ai_enabled(db_pool).await.unwrap_or(true)
+}
+
+/// Transcription requests can be accepted now: AI is on, and either the OpenAI-compatible backend
+/// has a URL or the sidecar answers its health check.
+pub async fn transcription_available(
+    availability: &AiAvailability,
+    db_pool: &crate::database::DatabasePool,
+) -> bool {
+    use crate::services::ai_settings::{asr_route, AsrRoute};
+    availability.is_enabled()
+        && match asr_route(db_pool).await {
+            AsrRoute::Remote => true,
+            AsrRoute::Sidecar => availability.is_connected(),
+            AsrRoute::Unconfigured => false,
+        }
 }
 
 /// The configured base URL of the sidecar, or `None` if the feature is off.
