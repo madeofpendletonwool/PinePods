@@ -2292,7 +2292,8 @@ pub struct InitiateNextcloudLoginRequest {
     request_body = InitiateNextcloudLoginRequest,
     security(("api_key" = [])),
     responses(
-        (status = 200, description = "Success", body = serde_json::Value),
+        (status = 200, description = "Where to sign in and where to poll for the result", body = crate::database::NextcloudLoginFlow),
+        (status = 400, description = "The address didn't answer like a Nextcloud server"),
         (status = 401, description = "Invalid or missing API key"),
     ),
 )]
@@ -2300,7 +2301,7 @@ pub async fn initiate_nextcloud_login(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(request): Json<InitiateNextcloudLoginRequest>,
-) -> Result<Json<serde_json::Value>, AppError> {
+) -> Result<Json<crate::database::NextcloudLoginFlow>, AppError> {
     let api_key = extract_api_key(&headers)?;
     require_valid_api_key(&state, &api_key).await?;
 
@@ -2311,9 +2312,8 @@ pub async fn initiate_nextcloud_login(
         return Err(AppError::forbidden("You are not authorized to initiate this action."));
     }
 
-    let login_data = state.db_pool.initiate_nextcloud_login(request.user_id, &request.nextcloud_url).await?;
-    
-    Ok(Json(login_data.raw_response))
+    let flow = state.db_pool.initiate_nextcloud_login(request.user_id, &request.nextcloud_url).await?;
+    Ok(Json(flow))
 }
 
 // Request struct for add_nextcloud_server

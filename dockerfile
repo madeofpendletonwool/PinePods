@@ -162,6 +162,7 @@ LABEL org.opencontainers.image.title="PinePods" \
       org.opencontainers.image.licenses="GPL-3.0-or-later"
 # Configure Nginx
 COPY startup/nginx.conf /etc/nginx/nginx.conf
+RUN sh /pinepods/startup/csp-header.sh /var/www/html/index.html > /etc/nginx/csp.conf && cat /etc/nginx/csp.conf
 
 RUN cp /usr/share/zoneinfo/UTC /etc/localtime && \
     echo "UTC" > /etc/timezone

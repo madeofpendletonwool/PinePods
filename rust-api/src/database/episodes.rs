@@ -1219,9 +1219,8 @@ impl DatabasePool {
             warn!("Refusing to fetch chapters from unsafe URL {}: {}", chapters_url, reason);
             return Err(AppError::bad_request(format!("Refused to fetch chapters URL: {}", reason)));
         }
-        let client = reqwest::Client::builder()
+        let client = crate::services::url_guard::guarded_client()
             .timeout(std::time::Duration::from_secs(5))
-            .redirect(crate::services::url_guard::guarded_redirect_policy())
             .build()?;
         
         let mut request = client.get(chapters_url)
@@ -1230,11 +1229,8 @@ impl DatabasePool {
             .header("Accept-Language", "en-US,en;q=0.9")
             .header("Referer", feed_url);
         
-        // Use same auth for chapters if it's from the same domain
-        if chapters_url.starts_with(feed_url) {
-            if let Some((user, pass)) = crate::services::http::feed_credentials(username, password) {
-                request = request.basic_auth(user, Some(pass));
-            }
+        if let Some((user, pass)) = crate::services::http::feed_credentials_for(chapters_url, feed_url, username, password) {
+            request = request.basic_auth(user, Some(pass));
         }
         
         let response = request.send().await?;

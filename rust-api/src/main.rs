@@ -109,6 +109,11 @@ async fn main() -> AppResult<()> {
         Ok(on) => app_state.ai_available.set_enabled(on),
         Err(e) => tracing::warn!("Could not read the AI on/off setting, leaving AI on: {}", e),
     }
+    // Private networks the admin lets feeds be fetched from; loaded before anything fetches.
+    if let Err(e) = services::trusted_networks::reload(&app_state.db_pool).await {
+        tracing::warn!("Loading trusted networks failed: {}", e);
+    }
+    services::trusted_networks::spawn_reloader(app_state.db_pool.clone());
 
     // Start the AI sidecar health monitor (no-op if PINEPODS_AI_URL is unset).
     services::ai_client::spawn_health_monitor(app_state.ai_available.clone());

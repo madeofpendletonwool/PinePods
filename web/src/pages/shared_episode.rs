@@ -190,8 +190,11 @@ pub fn shared_episode(_props: &SharedProps) -> Html {
                         let format_release = format!("{}", format_datetime(&datetime, &prefs_state.hour_preference, date_format));
 
                         let open_in_new_tab = Callback::from(move |url: String| {
-                            let window = web_sys::window().unwrap();
-                            window.open_with_url_and_target(&url, "_blank").unwrap();
+                            // Feed-supplied, so it could be a javascript: URL.
+                            if url.starts_with("http://") || url.starts_with("https://") {
+                                let window = web_sys::window().unwrap();
+                                window.open_with_url_and_target(&url, "_blank").unwrap();
+                            }
                         });
                         // let format_duration = format!("Duration: {} minutes", e / 60); // Assuming duration is in seconds
                         // let format_release = format!("Released on: {}", &episode.episode.EpisodePubDate);

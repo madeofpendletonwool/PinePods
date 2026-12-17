@@ -410,7 +410,7 @@ pub fn oauth_callback() -> Html {
                         "username_conflict" => i18n_username_conflict.clone(),
                         "authentication_failed" => i18n_authentication_failed.clone(),
                         "invalid_provider" => i18n_invalid_provider.clone(),
-                        "no_access" => i18n_no_access.clone(),
+                        "no_access" | "email_not_verified" => i18n_no_access.clone(),
                         _ => i18n_unexpected_error.clone(),
                     };
                     page_state.set(PageState::Error(error_message));

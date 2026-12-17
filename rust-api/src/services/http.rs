@@ -21,10 +21,9 @@ static BROWSER_FEED_CLIENT: LazyLock<reqwest::Client> =
     LazyLock::new(|| feed_builder(BROWSER_USER_AGENT).build().expect("browser feed HTTP client"));
 
 static PROBE_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
-    reqwest::Client::builder()
+    crate::services::url_guard::guarded_client()
         .user_agent(BROWSER_USER_AGENT)
         .timeout(PROBE_TIMEOUT)
-        .redirect(crate::services::url_guard::guarded_redirect_policy())
         // HEAD probes read Content-Length, which reqwest drops when it decodes a compressed body.
         .no_gzip()
         .no_brotli()
@@ -45,10 +44,9 @@ static SERVICE_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
 fn feed_builder(user_agent: &str) -> reqwest::ClientBuilder {
     // gzip/brotli/deflate/zstd are enabled crate-wide, so Accept-Encoding is sent and bodies are
     // decoded transparently.
-    reqwest::Client::builder()
+    crate::services::url_guard::guarded_client()
         .user_agent(user_agent)
         .timeout(FEED_TIMEOUT)
-        .redirect(crate::services::url_guard::guarded_redirect_policy())
 }
 
 /// A podcast's stored feed login, or None when there isn't one. Blank fields count as absent:
@@ -57,6 +55,32 @@ pub fn feed_credentials<'a>(username: Option<&'a str>, password: Option<&'a str>
     let username = username.unwrap_or_default();
     let password = password.unwrap_or_default();
     (!username.trim().is_empty() || !password.is_empty()).then_some((username, password))
+}
+
+/// The feed login for a request to `target_url`, only when that address is on the feed's own site,
+/// so a feed can't point an enclosure elsewhere and collect the login.
+pub fn feed_credentials_for<'a>(
+    target_url: &str,
+    feed_url: &str,
+    username: Option<&'a str>,
+    password: Option<&'a str>,
+) -> Option<(&'a str, &'a str)> {
+    let creds = feed_credentials(username, password)?;
+    (site_of(target_url)? == site_of(feed_url)?).then_some(creds)
+}
+
+/// Host with only its last two labels kept (feeds.example.com and media.example.com match);
+/// IP addresses and single-label hosts as they are.
+fn site_of(raw_url: &str) -> Option<String> {
+    let url = url::Url::parse(raw_url).ok()?;
+    match url.host()? {
+        url::Host::Domain(d) => {
+            let d = d.trim_end_matches('.').to_ascii_lowercase();
+            let labels: Vec<&str> = d.split('.').collect();
+            Some(labels[labels.len().saturating_sub(2)..].join("."))
+        }
+        other => Some(other.to_string()),
+    }
 }
 
 /// RSS feed fetches: PinePods UA, 30s timeout, redirects re-checked by the SSRF guard.
@@ -112,6 +136,19 @@ pub fn content_hash(body: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn feed_login_only_goes_to_the_feeds_site() {
+        let creds = (Some("user"), Some("pass"));
+        let feed = "https://feeds.example.com/private.xml";
+        assert_eq!(feed_credentials_for("https://media.example.com/a.mp3", feed, creds.0, creds.1), Some(("user", "pass")));
+        assert_eq!(feed_credentials_for("https://FEEDS.example.com/a.mp3", feed, creds.0, creds.1), Some(("user", "pass")));
+        assert_eq!(feed_credentials_for("https://example.net/a.mp3", feed, creds.0, creds.1), None);
+        assert_eq!(feed_credentials_for("https://example.com.evil.test/a.mp3", feed, creds.0, creds.1), None);
+        assert_eq!(feed_credentials_for("http://10.0.0.5/a.mp3", "http://10.0.0.5:8080/feed", creds.0, creds.1), Some(("user", "pass")));
+        assert_eq!(feed_credentials_for("http://10.0.0.6/a.mp3", "http://10.0.0.5/feed", creds.0, creds.1), None);
+        assert_eq!(feed_credentials_for("not a url", feed, creds.0, creds.1), None);
+    }
 
     #[test]
     fn blank_feed_credentials_are_none() {

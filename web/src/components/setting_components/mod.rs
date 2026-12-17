@@ -28,3 +28,4 @@ pub mod user_settings;
 pub mod shared_links;
 pub mod update_services;
 pub mod desktop_settings;
+pub mod trusted_networks;

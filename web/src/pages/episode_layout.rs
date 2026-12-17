@@ -1410,8 +1410,11 @@ pub fn episode_layout() -> Html {
     }
 
     let open_in_new_tab = Callback::from(move |url: String| {
-        let window = web_sys::window().unwrap();
-        window.open_with_url_and_target(&url, "_blank").unwrap();
+        // Feed-supplied, so it could be a javascript: URL.
+        if url.starts_with("http://") || url.starts_with("https://") {
+            let window = web_sys::window().unwrap();
+            window.open_with_url_and_target(&url, "_blank").unwrap();
+        }
     });
 
     // Function to handle link clicks

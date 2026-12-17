@@ -3724,3 +3724,81 @@ pub async fn call_set_podping(server_name: &str, api_key: &str, enabled: bool) -
     let url = format!("{}/api/data/update_services/podping", server_name);
     sync_send(Request::put(&url).header("Api-Key", api_key).header("Content-Type", "application/json").json(&serde_json::json!({ "enabled": enabled }))).await
 }
+
+// Admin: private networks and host names the server may fetch from.
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct TrustedNetwork {
+    pub id: i32,
+    pub value: String,
+    pub label: Option<String>,
+    /// "network", "host" or "host_suffix".
+    pub kind: String,
+    pub address_kind: Option<String>,
+    pub first: Option<String>,
+    pub last: Option<String>,
+    pub prefix_len: Option<u8>,
+    pub max_prefix_len: Option<u8>,
+    pub address_count: Option<u64>,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct TrustedNetworks {
+    pub entries: Vec<TrustedNetwork>,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct AddTrustedNetworkResult {
+    pub entry: Option<TrustedNetwork>,
+    pub error: Option<String>,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct AddressReport {
+    pub ip: String,
+    pub kind: String,
+    pub block: Option<String>,
+    /// "public", "trusted", "blocked" or "never".
+    pub verdict: String,
+    pub trusted_by: Option<String>,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct UrlReport {
+    pub host: Option<String>,
+    pub allowed: bool,
+    pub error: Option<String>,
+    pub addresses: Vec<AddressReport>,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct TrustSuggestion {
+    /// "host", "address" or "block".
+    pub kind: String,
+    pub value: String,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct CheckUrlResult {
+    pub report: UrlReport,
+    pub suggestions: Vec<TrustSuggestion>,
+}
+
+pub async fn call_get_trusted_networks(server_name: &str, api_key: &str) -> Result<TrustedNetworks, Error> {
+    let url = format!("{}/api/data/trusted_networks", server_name);
+    sync_send(Request::get(&url).header("Api-Key", api_key).build()).await
+}
+
+pub async fn call_add_trusted_network(server_name: &str, api_key: &str, value: &str, label: Option<&str>) -> Result<AddTrustedNetworkResult, Error> {
+    let url = format!("{}/api/data/trusted_networks", server_name);
+    sync_send(Request::post(&url).header("Api-Key", api_key).header("Content-Type", "application/json").json(&serde_json::json!({ "value": value, "label": label }))).await
+}
+
+pub async fn call_remove_trusted_network(server_name: &str, api_key: &str, id: i32) -> Result<serde_json::Value, Error> {
+    let url = format!("{}/api/data/trusted_networks/{}", server_name, id);
+    sync_send(Request::delete(&url).header("Api-Key", api_key).build()).await
+}
+
+pub async fn call_check_trusted_url(server_name: &str, api_key: &str, target: &str) -> Result<CheckUrlResult, Error> {
+    let url = format!("{}/api/data/trusted_networks/check", server_name);
+    sync_send(Request::post(&url).header("Api-Key", api_key).header("Content-Type", "application/json").json(&serde_json::json!({ "url": target }))).await
+}

@@ -65,6 +65,7 @@ fernet = "0.2.2"
 # Pinned: 3.0.0 drops an item's <enclosure> whenever it also has <media:content>, losing the audio URL.
 feed-rs = "=2.3.1"
 url = "2.5.9"
+ipnet = "2.12.3"
 regex = "1.13.2"
 
 # Audio metadata tagging
@@ -80,7 +81,7 @@ lettre = { version = "0.11.26", default-features = false, features = ["tokio1-ru
 
 # Background Tasks and Task Management
 tokio-cron-scheduler = "0.15.1"
-croner = "5.0.2"
+croner = "5.1.0"
 futures = "0.3.34"
 
 # WebSocket Support (already in axum features)

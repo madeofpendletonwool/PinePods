@@ -9055,3 +9055,91 @@ def migration_122_gpodder_pinepods_feeds(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "123",
+    "trusted_networks",
+    "TrustedNetworks: private networks and host names an admin lets the server fetch feeds, audio and images from",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_123_trusted_networks(conn, db_type: str) -> None:
+    """Server-side fetches refuse private, loopback and other non-public addresses. Each row is
+    a network (CIDR) or a host name (exact, or *.suffix) the admin trusts anyway. Empty means
+    nothing private is reachable."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "TrustedNetworks" (
+                    EntryID SERIAL PRIMARY KEY,
+                    Pattern VARCHAR(255) NOT NULL UNIQUE,
+                    Label VARCHAR(255),
+                    CreatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "TrustedNetworks" (
+                    entryid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    pattern TEXT NOT NULL UNIQUE,
+                    label TEXT,
+                    createdat TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS TrustedNetworks (
+                    EntryID INT AUTO_INCREMENT PRIMARY KEY,
+                    Pattern VARCHAR(255) NOT NULL UNIQUE,
+                    Label VARCHAR(255),
+                    CreatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "124",
+    "users_oidc_subject",
+    "Users.oidc_provider_id/oidc_subject: OIDC logins find the account by the provider's subject, not by email",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_124_users_oidc_subject(conn, db_type: str) -> None:
+    """The columns are in 001's CREATE TABLE, which older installs ran before they were added.
+    One account per provider subject."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Users")')
+            columns = {row[1].lower() for row in cursor.fetchall()}
+            if "oidc_provider_id" not in columns:
+                cursor.execute('ALTER TABLE "Users" ADD COLUMN oidc_provider_id INTEGER')
+            if "oidc_subject" not in columns:
+                cursor.execute('ALTER TABLE "Users" ADD COLUMN oidc_subject TEXT')
+            cursor.execute(
+                'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_oidc_subject ON "Users"(oidc_provider_id, oidc_subject)'
+            )
+        else:
+            table = '"Users"' if db_type == "postgresql" else "Users"
+            if not _column_exists(cursor, db_type, "Users", "oidc_provider_id"):
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN oidc_provider_id INT")
+            if not _column_exists(cursor, db_type, "Users", "oidc_subject"):
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN oidc_subject VARCHAR(255)")
+            if not check_index_exists(cursor, db_type, "idx_users_oidc_subject"):
+                cursor.execute(
+                    f"CREATE UNIQUE INDEX idx_users_oidc_subject ON {table}(oidc_provider_id, oidc_subject)"
+                )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

@@ -48,6 +48,7 @@ pub use transcripts::{TranscriptMatch, TranscriptSearchEpisode};
 mod youtube;
 mod rss;
 mod gpodder;
+pub use gpodder::{NextcloudLoginFlow, NextcloudLoginPoll};
 mod backup;
 mod sqlite_backup;
 mod shared_episodes;

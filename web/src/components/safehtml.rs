@@ -1,5 +1,6 @@
 use crate::components::audio::AudioPlayerProps;
 use crate::components::context::{AppState, NotificationState, UIState};
+use crate::components::gen_funcs::sanitize_html_with_blank_target;
 use crate::requests::episode::Episode;
 use crate::components::i18n::use_translation;
 use regex::Regex;
@@ -773,7 +774,8 @@ fn process_node(
     }
 }
 
-// Hook-free HTML renderer for the common "just display this sanitized HTML" case.
+// Hook-free HTML renderer for the common "just display this sanitized HTML" case. Does not sanitize:
+// the caller must have already.
 // Use this instead of `SafeHtml` when you do NOT need timecode processing — it skips the
 // four hook registrations (use_translation / use_store / use_selector / use_dispatch) that
 // SafeHtml installs unconditionally. Critical for hot lists (EpisodeListItem renders ~50+
@@ -801,6 +803,8 @@ pub fn raw_html(props: &RawHtmlProps) -> Html {
 pub fn safe_html(props: &Props) -> Html {
     let (i18n, _) = use_translation();
     let (state, _dispatch) = use_store::<AppState>();
+    // Descriptions come straight from feeds and search results.
+    let clean_html = use_memo(props.html.clone(), |html| sanitize_html_with_blank_target(html));
     let api_key = state.auth_details.as_ref().map(|ud| ud.api_key.clone());
     let user_id = state.user_details.as_ref().map(|ud| ud.UserID.clone());
     let server_name = state.auth_details.as_ref().map(|ud| ud.server_name.clone());
@@ -819,7 +823,7 @@ pub fn safe_html(props: &Props) -> Html {
     // Only get the audio_dispatch when timecode processing is enabled
     let processed_html = if props.process_timecodes && server_name.is_some() && api_key.is_some() && user_id.is_some() {
         process_timecodes(
-            &props.html,
+            &clean_html,
             audio_dispatch,
             props,
             server_name.unwrap(),
@@ -832,7 +836,7 @@ pub fn safe_html(props: &Props) -> Html {
         )
     } else {
         log_debug("Timecode processing disabled, returning original HTML");
-        props.html.clone()
+        (*clean_html).clone()
     };
 
     // Create the div just like the original implementation

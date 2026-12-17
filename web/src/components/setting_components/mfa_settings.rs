@@ -1,6 +1,6 @@
 use crate::components::context::{AppState, NotificationState};
 use crate::components::gen_funcs::format_error_message;
-use crate::components::safehtml::SafeHtml;
+use crate::components::safehtml::RawHtml;
 use crate::requests::setting_reqs::{
     call_disable_mfa, call_generate_mfa_secret, call_mfa_settings, call_verify_temp_mfa,
 };
@@ -313,7 +313,7 @@ pub fn mfa_options() -> Html {
                     <span class="pm-step-num">{"1"}</span>
                     <div class="pm-step-body">
                         <p class="pm-step-title">{i18n.t("mfa_settings.step_scan")}</p>
-                        <div class="pm-qr"><SafeHtml html={qr_code_svg} /></div>
+                        <div class="pm-qr"><RawHtml html={qr_code_svg} /></div>
                         <details class="pm-disclosure">
                             <summary>{i18n.t("mfa_settings.step_manual")}</summary>
                             <CopyField value={(*mfa_secret).clone()} />

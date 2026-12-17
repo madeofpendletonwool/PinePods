@@ -224,10 +224,10 @@ async fn fail_row(db_pool: &DatabasePool, transcript_id: i64) {
 /// works even when the user hasn't downloaded the episode. Returns the temp path; caller deletes it.
 async fn fetch_episode_audio_temp(db_pool: &DatabasePool, episode_id: i32) -> Result<String, String> {
     // Episode URL + optional feed auth.
-    let (url, username, password) = dialect_match!(db_pool, {
+    let (url, feed_url, username, password) = dialect_match!(db_pool, {
         pg(pool) => {
             let row = q::query(r#"
-                SELECT e.episodeurl, p.username, p.password
+                SELECT e.episodeurl, p.feedurl, p.username, p.password
                 FROM "Episodes" e JOIN "Podcasts" p ON e.feedid = p.feedid
                 WHERE e.episodeid = $1 LIMIT 1
             "#)
@@ -237,13 +237,14 @@ async fn fetch_episode_audio_temp(db_pool: &DatabasePool, episode_id: i32) -> Re
             .map_err(|e| e.to_string())?;
             (
                 row.try_get::<String, _>("episodeurl").map_err(|e| e.to_string())?,
+                row.try_get::<String, _>("feedurl").map_err(|e| e.to_string())?,
                 row.try_get::<Option<String>, _>("username").ok().flatten(),
                 row.try_get::<Option<String>, _>("password").ok().flatten(),
             )
         },
         mysql(pool) => {
             let row = sqlx::query("
-                SELECT e.EpisodeURL, p.Username, p.Password
+                SELECT e.EpisodeURL, p.FeedURL, p.Username, p.Password
                 FROM Episodes e JOIN Podcasts p ON e.FeedID = p.FeedID
                 WHERE e.EpisodeID = ? LIMIT 1
             ")
@@ -253,6 +254,7 @@ async fn fetch_episode_audio_temp(db_pool: &DatabasePool, episode_id: i32) -> Re
             .map_err(|e| e.to_string())?;
             (
                 row.try_get::<String, _>("EpisodeURL").map_err(|e| e.to_string())?,
+                row.try_get::<String, _>("FeedURL").map_err(|e| e.to_string())?,
                 row.try_get::<Option<String>, _>("Username").ok().flatten(),
                 row.try_get::<Option<String>, _>("Password").ok().flatten(),
             )
@@ -268,20 +270,14 @@ async fn fetch_episode_audio_temp(db_pool: &DatabasePool, episode_id: i32) -> Re
         .map_err(|e| format!("failed to create temp dir: {}", e))?;
     let tmp_path = format!("{}/{}.mp3", crate::paths::transcribe_tmp_dir(), episode_id);
 
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            match crate::services::url_guard::ensure_safe_public_url(attempt.url().as_str()) {
-                Ok(()) => attempt.follow(),
-                Err(_) => attempt.stop(),
-            }
-        }))
+    let client = crate::services::url_guard::guarded_client()
         .build()
         .map_err(|e| e.to_string())?;
     let mut req = client
         .get(&url)
         .header("User-Agent", "PinePods/1.0")
         .header("Accept", "*/*");
-    if let Some((u, p)) = crate::services::http::feed_credentials(username.as_deref(), password.as_deref()) {
+    if let Some((u, p)) = crate::services::http::feed_credentials_for(&url, &feed_url, username.as_deref(), password.as_deref()) {
         req = req.basic_auth(u, Some(p));
     }
     let mut resp = req.send().await.map_err(|e| format!("download failed: {}", e))?;

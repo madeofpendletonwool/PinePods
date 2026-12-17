@@ -183,6 +183,15 @@ const PAGES: &[PageDef] = &[
         ],
     },
     PageDef {
+        id: "network",
+        icon: "ph-shield-check",
+        title: "trusted_networks.title",
+        group: Group::Server,
+        sections: &[
+            sec("trusted_networks", "ph-shield-check", "trusted_networks.title", Some("trusted_networks.description"), "trusted private network lan local address ip host fetch blocked"),
+        ],
+    },
+    PageDef {
         id: "email",
         icon: "ph-envelope",
         title: "settings.email_settings",
@@ -283,6 +292,7 @@ fn section_body(id: &str, themes_trigger: &UseStateHandle<u32>) -> Html {
         "custom_feed" => html! { <custom_feed::CustomFeed /> },
         "local_podcast" => html! { <local_podcast::LocalPodcast /> },
         "feed_problems" => html! { <feed_problems::FeedProblemsSection /> },
+        "trusted_networks" => html! { <trusted_networks::TrustedNetworksSection /> },
         "podcast_index" => html! { <PodcastIndexSection /> },
         "podcast_sync" => html! { <nextcloud_options::SyncOptions /> },
         "import" => html! { <import_options::ImportOptions /> },

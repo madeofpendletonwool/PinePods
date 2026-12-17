@@ -114,7 +114,8 @@ pub fn create_app(state: AppState) -> Router {
         // Routes/services that intentionally stay out of the API spec
         .route("/api/placeholder/{width}/{height}", get(handlers::proxy::placeholder_image))
         .merge(gpodder::router())
-        .nest_service("/api/local-media", ServeDir::new(paths::local_media_dir()))
+        // Artwork only: images can't send a key, but audio goes through the authenticated stream.
+        .nest_service("/api/local-media/_artwork", ServeDir::new(format!("{}/_artwork", paths::local_media_dir())))
         // Raw spec for tooling/docs builds, plus the interactive Scalar UI at /api/docs
         .route("/api/openapi.json", get(move || {
             let spec = spec.clone();
@@ -125,6 +126,7 @@ pub fn create_app(state: AppState) -> Router {
         .layer(axum::middleware::from_fn_with_state(state.clone(), services::demo::guard))
         // Episode ids of merged copies point at the episode they became.
         .layer(axum::middleware::from_fn_with_state(state.clone(), services::episode_aliases::follow_merged_episodes))
+        .layer(axum::middleware::from_fn(contain_api_responses))
         // Middleware stack
         .layer(
             ServiceBuilder::new()
@@ -147,6 +149,25 @@ pub fn create_app(state: AppState) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024 * 1024)) // 2GB limit for massive backup files
         )
         .with_state(state)
+}
+
+/// The API shares an origin with the web app, whose API key lives in localStorage. Nothing served
+/// from here (proxied images, media, artwork) may run script if a browser opens it directly.
+async fn contain_api_responses(request: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    use axum::http::{header, HeaderValue};
+    // The only two routes that are pages with their own scripts.
+    let path = request.uri().path();
+    let is_page = path.starts_with("/api/docs") || path == "/api/auth/callback";
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    if !is_page {
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("sandbox allow-downloads; script-src 'none'; object-src 'none'"),
+        );
+    }
+    response
 }
 
 /// The request URI for logs, with the values of credential-like query parameters (websockets
@@ -187,6 +208,10 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         // Search service and Podping (admin)
         .routes(routes!(handlers::update_services::get_update_services))
         .routes(routes!(handlers::update_services::set_podping))
+        // Private networks and host names the server may fetch from (admin)
+        .routes(routes!(handlers::trusted_networks::list_trusted_networks, handlers::trusted_networks::add_trusted_network))
+        .routes(routes!(handlers::trusted_networks::remove_trusted_network))
+        .routes(routes!(handlers::trusted_networks::check_trusted_url))
         // Durable in-app notifications (Activity center messages)
         .routes(routes!(handlers::notifications::list_notifications))
         .routes(routes!(handlers::notifications::mark_notification_read))
