@@ -8,7 +8,7 @@ use crate::database::dialect::dialect_fn;
 use sqlx::{Connection, MySql, MySqlConnection, MySqlPool, Transaction};
 
 use super::db;
-use super::{push, sync_enabled, SyncOrigin};
+use super::{push, sync_enabled, youtube, SyncOrigin};
 use crate::database::DatabasePool;
 use crate::error::AppResult;
 
@@ -72,16 +72,23 @@ fn event_name(event: EpisodeEvent) -> &'static str {
     }
 }
 
-// Episode event, skipped for episodes of feeds that aren't shared (YouTube; private or local ones
-// while they aren't shared as a Pinepods feed).
+// Episode or video (`video`) event, skipped for episodes of feeds that aren't shared (private,
+// local or YouTube ones while they aren't shared as a Pinepods feed).
 dialect_fn!([episode_pg, episode_lite]
-    pub async fn(pool: &DatabasePool, conn: &mut q::Conn, user_id: i32, episode_id: i32, event: EpisodeEvent)  {
+    pub async fn(
+        pool: &DatabasePool, conn: &mut q::Conn, user_id: i32, episode_id: i32, video: bool, event: EpisodeEvent,
+    ) {
     let result: AppResult<bool> = async {
         let mut sp = conn.begin().await?;
         let mut push = false;
-        let ep = q::pick(db::pg_episode_for_event, db::lite_episode_for_event)(&mut sp, user_id, episode_id).await?;
+        let ep = if video {
+            q::pick(youtube::pg_video_for_event, youtube::lite_video_for_event)(&mut sp, user_id, episode_id).await?
+        } else {
+            q::pick(db::pg_episode_for_event, db::lite_episode_for_event)(&mut sp, user_id, episode_id).await?
+        };
         if let Some(ep) = ep.filter(|e| e.shared) {
-            push = q::pick(db::pg_log_episode, db::lite_log_episode)(&mut sp, user_id, episode_id, &ep, event).await?;
+            let id = (!video).then_some(episode_id);
+            push = q::pick(db::pg_log_episode, db::lite_log_episode)(&mut sp, user_id, id, &ep, event).await?;
         }
         sp.commit().await?;
         Ok(push)
@@ -90,12 +97,24 @@ dialect_fn!([episode_pg, episode_lite]
     settle(pool, user_id, event_name(event), result);
 });
 
-pub async fn episode_mysql(pool: &DatabasePool, conn: &mut MySqlConnection, user_id: i32, episode_id: i32, event: EpisodeEvent) {
+pub async fn episode_mysql(
+    pool: &DatabasePool,
+    conn: &mut MySqlConnection,
+    user_id: i32,
+    episode_id: i32,
+    video: bool,
+    event: EpisodeEvent,
+) {
     let result: AppResult<bool> = async {
         let mut sp = conn.begin().await?;
         let mut push = false;
-        if let Some(ep) = db::mysql_episode_for_event(&mut sp, user_id, episode_id).await?.filter(|e| e.shared) {
-            push = db::mysql_log_episode(&mut sp, user_id, episode_id, &ep, event).await?;
+        let ep = if video {
+            youtube::mysql_video_for_event(&mut sp, user_id, episode_id).await?
+        } else {
+            db::mysql_episode_for_event(&mut sp, user_id, episode_id).await?
+        };
+        if let Some(ep) = ep.filter(|e| e.shared) {
+            push = db::mysql_log_episode(&mut sp, user_id, (!video).then_some(episode_id), &ep, event).await?;
         }
         sp.commit().await?;
         Ok(push)

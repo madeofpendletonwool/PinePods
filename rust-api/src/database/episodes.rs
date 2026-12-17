@@ -594,7 +594,7 @@ impl DatabasePool {
 
     // Mark episode as uncompleted - matches Python mark_episode_uncompleted function
     pub async fn mark_episode_uncompleted(&self, episode_id: i32, user_id: i32, is_youtube: bool, origin: crate::services::sync::SyncOrigin) -> AppResult<()> {
-        let log = !is_youtube && crate::services::sync::events::should_log(self, user_id, origin).await;
+        let log = crate::services::sync::events::should_log(self, user_id, origin).await;
         dialect_match!(self, {
             pg(pool) => {
                 let mut transaction = q::begin(pool).await?;
@@ -622,7 +622,11 @@ impl DatabasePool {
                         .await?;
                 }
                 if log {
-                    q::pick(crate::services::sync::events::episode_pg, crate::services::sync::events::episode_lite)(self, &mut transaction, user_id, episode_id, crate::services::sync::events::EpisodeEvent::New).await;
+                    use crate::services::sync::events;
+                    q::pick(events::episode_pg, events::episode_lite)(
+                        self, &mut transaction, user_id, episode_id, is_youtube, events::EpisodeEvent::New,
+                    )
+                    .await;
                 }
                 
                 transaction.commit().await?;
@@ -654,7 +658,9 @@ impl DatabasePool {
                         .await?;
                 }
                 if log {
-                    crate::services::sync::events::episode_mysql(self, &mut transaction, user_id, episode_id, crate::services::sync::events::EpisodeEvent::New).await;
+                    use crate::services::sync::events;
+                    let event = events::EpisodeEvent::New;
+                    events::episode_mysql(self, &mut transaction, user_id, episode_id, is_youtube, event).await;
                 }
                 
                 transaction.commit().await?;

@@ -194,7 +194,7 @@ impl DatabasePool {
         let write = ProgressWrite { position: write.position.max(0), listened: write.listened.clamp(0, 86_400), saved: write.saved.clamped(), ..write };
         let logged = write.listened > 0 || write.saved.any();
         let yt = write.is_youtube;
-        let log = !yt && events::should_log(self, user_id, origin).await;
+        let log = events::should_log(self, user_id, origin).await;
 
         let stored: Stored;
         let at: NaiveDateTime;
@@ -356,7 +356,8 @@ impl DatabasePool {
                 }
                 if log && applied && stored.position != Some(write.position) {
                     let event = EpisodeEvent::Progress { position: write.position, age: age(write.observed) };
-                    q::pick(events::episode_pg, events::episode_lite)(self, &mut tx, user_id, write.episode_id, event).await;
+                    let episode = q::pick(events::episode_pg, events::episode_lite);
+                    episode(self, &mut tx, user_id, write.episode_id, yt, event).await;
                 }
                 tx.commit().await?;
             },
@@ -516,7 +517,7 @@ impl DatabasePool {
                 }
                 if log && applied && stored.position != Some(write.position) {
                     let event = EpisodeEvent::Progress { position: write.position, age: age(write.observed) };
-                    events::episode_mysql(self, &mut tx, user_id, write.episode_id, event).await;
+                    events::episode_mysql(self, &mut tx, user_id, write.episode_id, yt, event).await;
                 }
                 tx.commit().await?;
             },
@@ -560,7 +561,7 @@ impl DatabasePool {
     /// episode whose length is NULL is left alone.
     pub async fn complete_episode(&self, episode_id: i32, user_id: i32, is_youtube: bool, origin: SyncOrigin, observed: Observed) -> AppResult<()> {
         self.remove_queued_episode(episode_id, user_id, is_youtube).await?;
-        let log = !is_youtube && events::should_log(self, user_id, origin).await;
+        let log = events::should_log(self, user_id, origin).await;
         let ago = age(observed);
         let at = |now: NaiveDateTime| match observed {
             Observed::Ago(secs) => now - chrono::Duration::seconds(secs.max(0)),
@@ -608,7 +609,9 @@ impl DatabasePool {
                         .await?;
                 }
                 if log {
-                    q::pick(events::episode_pg, events::episode_lite)(self, &mut tx, user_id, episode_id, EpisodeEvent::Completed { age: ago }).await;
+                    let event = EpisodeEvent::Completed { age: ago };
+                    let episode = q::pick(events::episode_pg, events::episode_lite);
+                    episode(self, &mut tx, user_id, episode_id, is_youtube, event).await;
                 }
                 tx.commit().await?;
             },
@@ -654,7 +657,8 @@ impl DatabasePool {
                     .await?;
                 }
                 if log {
-                    events::episode_mysql(self, &mut tx, user_id, episode_id, EpisodeEvent::Completed { age: ago }).await;
+                    let event = EpisodeEvent::Completed { age: ago };
+                    events::episode_mysql(self, &mut tx, user_id, episode_id, is_youtube, event).await;
                 }
                 tx.commit().await?;
             },

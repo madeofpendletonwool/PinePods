@@ -9,6 +9,7 @@
 //      stored URL whose base matches, within that feed's podcast only (a scan, so kept narrow).
 // Ties (the same URL in two of the user's podcasts) go to the lowest EpisodeID.
 
+use super::pinepods_feed::parse_video_url;
 use crate::database::DatabasePool;
 use crate::error::AppResult;
 
@@ -39,7 +40,10 @@ pub async fn resolve(db: &DatabasePool, user_id: i32, keys: &[ResolveKey<'_>]) -
     // feed's address stands for the podcast's own in the per-feed rules.
     let streamed = super::pinepods_feed::stream_episodes(db, user_id, keys).await?;
     let own_feeds = super::pinepods_feed::feed_addresses(db, user_id, keys).await?;
-    let rest: Vec<usize> = (0..keys.len()).filter(|&i| streamed[i].is_none()).collect();
+    // A YouTube video's stream link is no episode's (see `youtube`).
+    let video =
+        |k: &ResolveKey| [Some(k.episode_url), k.guid].into_iter().flatten().any(|u| parse_video_url(u).is_some());
+    let rest: Vec<usize> = (0..keys.len()).filter(|&i| streamed[i].is_none() && !video(&keys[i])).collect();
     if rest.is_empty() {
         return Ok(streamed);
     }
