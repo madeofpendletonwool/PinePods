@@ -140,10 +140,19 @@ where
     let (started, position, total): (Option<i32>, Option<i32>, Option<i32>) = (r.try_get("started")?, r.try_get("position")?, r.try_get("total")?);
     let fingerprint = action_fingerprint(&purl, &eurl, &action, ts, started, position, total);
     let guid = r.try_get::<Option<String>, _>("guid")?.filter(|g| !g.is_empty());
+    let mut kind = ActionKind::parse(&action);
     // A Pinepods feed's actions (or stream link's, whatever podcast a client filed it under) only
-    // mean something to this server and carry a key; the row still counts as sent.
+    // mean something to this server and carry a key: they go under the podcast's own addresses
+    // when it can be shared as it is, else nowhere; the row still counts as sent.
     let ours = super::pinepods_feed::is_feed_url(&purl) || super::pinepods_feed::is_stream_url(&eurl);
-    let kind = ActionKind::parse(&action).filter(|_| !ours);
+    let (purl, eurl, guid) = match ours.then(|| own_addresses(r, &purl, &eurl)).transpose()?.flatten() {
+        Some(own) => own,
+        None if ours => {
+            kind = None;
+            (purl, eurl, guid)
+        }
+        None => (purl, eurl, guid),
+    };
     let action = kind.map(|kind| EpisodeAction {
         podcast_url: purl,
         episode_url: eurl,
@@ -156,6 +165,31 @@ where
         device: None,
     });
     Ok(PendingAction { id: i64::from(id), action, duration: r.try_get("duration")?, fingerprint })
+}
+
+/// `(podcast URL, episode URL, GUID)` of the episode a Pinepods feed's action row names, when
+/// its podcast can be shared as it is.
+fn own_addresses<R: Row>(r: &R, purl: &str, eurl: &str) -> AppResult<Option<(String, String, Option<String>)>>
+where
+    for<'a> &'a str: sqlx::ColumnIndex<R>,
+    i32: for<'a> sqlx::Decode<'a, R::Database> + sqlx::Type<R::Database>,
+    i64: for<'a> sqlx::Decode<'a, R::Database> + sqlx::Type<R::Database>,
+    String: for<'a> sqlx::Decode<'a, R::Database> + sqlx::Type<R::Database>,
+{
+    use super::pinepods_feed::{parse_feed_url, parse_video_url};
+    let Some(podcast) = r.try_get::<Option<i32>, _>("opodcast")? else { return Ok(None) };
+    if parse_video_url(eurl).is_some() || parse_feed_url(purl).is_some_and(|(_, id)| id != podcast) {
+        return Ok(None);
+    }
+    let feed: String = r.try_get::<Option<String>, _>("ofeed")?.unwrap_or_default();
+    let (user, pass): (Option<String>, Option<String>) = (r.try_get("ouser")?, r.try_get("opass")?);
+    let episode: String = r.try_get::<Option<String>, _>("oeurl")?.unwrap_or_default();
+    let youtube = r.try_get::<i64, _>("oyt")? != 0;
+    if episode.is_empty() || !super::shareable_feed(&feed, user.as_deref(), pass.as_deref(), youtube) {
+        return Ok(None);
+    }
+    let guid = r.try_get::<Option<String>, _>("oguid")?.filter(|g| !g.is_empty());
+    Ok(Some((feed, episode, guid)))
 }
 
 /// Where a cursor may advance to: the highest sent id, unless a row at or below it is new
@@ -396,8 +430,13 @@ impl DatabasePool {
             pg(pool) => q::query(
                 r#"SELECT a.actionid AS id, a.podcasturl AS purl, a.episodeurl AS eurl, a.action, a.timestamp AS ts,
                           a.started, a.position, a.total, COALESCE(NULLIF(a.guid, ''), NULLIF(e.episodeguid, '')) AS guid,
-                          e.episodeduration AS duration
+                          e.episodeduration AS duration, p.podcastid AS opodcast, p.feedurl AS ofeed,
+                          p.username AS ouser, p.password AS opass,
+                          (CASE WHEN COALESCE(p.isyoutubechannel, FALSE) THEN 1 ELSE 0 END)::BIGINT AS oyt,
+                          e.episodeurl AS oeurl, e.episodeguid AS oguid
                    FROM "GpodderSyncEpisodeActions" a LEFT JOIN "Episodes" e ON e.episodeid = a.episodeid
+                   LEFT JOIN "Podcasts" p ON p.podcastid = (SELECT MIN(p2.podcastid) FROM "Podcasts" p2
+                                                            WHERE p2.feedid = e.feedid AND p2.userid = a.userid)
                    WHERE a.userid = $1 AND a.actionid > $2 AND a.origin <> $3
                    ORDER BY a.actionid LIMIT $4"#,
             )
@@ -413,8 +452,13 @@ impl DatabasePool {
             mysql(pool) => sqlx::query(
                 "SELECT a.ActionID AS id, a.PodcastURL AS purl, a.EpisodeURL AS eurl, a.Action AS action, a.Timestamp AS ts,
                         a.Started AS started, a.Position AS position, a.Total AS total,
-                        COALESCE(NULLIF(a.Guid, ''), NULLIF(e.EpisodeGUID, '')) AS guid, e.EpisodeDuration AS duration
+                        COALESCE(NULLIF(a.Guid, ''), NULLIF(e.EpisodeGUID, '')) AS guid, e.EpisodeDuration AS duration,
+                        p.PodcastID AS opodcast, p.FeedURL AS ofeed, p.Username AS ouser, p.Password AS opass,
+                        CAST(COALESCE(p.IsYouTubeChannel, 0) AS SIGNED) AS oyt, e.EpisodeURL AS oeurl,
+                        e.EpisodeGUID AS oguid
                  FROM GpodderSyncEpisodeActions a LEFT JOIN Episodes e ON e.EpisodeID = a.EpisodeID
+                 LEFT JOIN Podcasts p ON p.PodcastID = (SELECT MIN(p2.PodcastID) FROM Podcasts p2
+                                                        WHERE p2.FeedID = e.FeedID AND p2.UserID = a.UserID)
                  WHERE a.UserID = ? AND a.ActionID > ? AND a.Origin <> ?
                  ORDER BY a.ActionID LIMIT ?",
             )
@@ -871,6 +915,43 @@ impl DatabasePool {
                 .await?
                 .unwrap_or(false),
         }))
+    }
+
+    /// Users.GpodderPinepodsFeeds: share every podcast with gpodder apps under its Pinepods feed.
+    pub async fn sync_pinepods_feeds_setting(&self, user_id: i32) -> AppResult<bool> {
+        Ok(dialect_match!(self, {
+            pg(pool) => q::query_scalar(r#"SELECT gpodderpinepodsfeeds FROM "Users" WHERE userid = $1"#)
+                .bind(user_id)
+                .fetch_optional(pool)
+                .await?
+                .unwrap_or(false),
+            mysql(pool) => sqlx::query_scalar("SELECT GpodderPinepodsFeeds FROM Users WHERE UserID = ?")
+                .bind(user_id)
+                .fetch_optional(pool)
+                .await?
+                .unwrap_or(false),
+        }))
+    }
+
+    pub async fn sync_set_pinepods_feeds_setting(&self, user_id: i32, enabled: bool) -> AppResult<()> {
+        dialect_match!(self, {
+            pg(pool) => {
+                q::query(r#"UPDATE "Users" SET gpodderpinepodsfeeds = $1 WHERE userid = $2"#)
+                    .bind(enabled)
+                    .bind(user_id)
+                    .execute(pool)
+                    .await?;
+            },
+            mysql(pool) => {
+                sqlx::query("UPDATE Users SET GpodderPinepodsFeeds = ? WHERE UserID = ?")
+                    .bind(enabled)
+                    .bind(user_id)
+                    .execute(pool)
+                    .await?;
+            },
+        });
+        super::invalidate_sync_enabled(user_id);
+        Ok(())
     }
 
     /// Users.SyncNotice (e.g. 'reenter_external': the external server must be entered again).

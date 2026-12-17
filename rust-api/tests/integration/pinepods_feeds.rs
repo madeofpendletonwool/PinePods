@@ -10,7 +10,7 @@ use crate::harness::youtube::Channel;
 use crate::harness::gpodder::*;
 use crate::harness::*;
 
-const BASE: &str = "https://pinepods-feeds.example.test";
+pub(crate) const BASE: &str = "https://pinepods-feeds.example.test";
 
 fn add_track(dir: &std::path::Path, file: &str, title: &str) {
     use id3::TagLike;
@@ -22,7 +22,7 @@ fn add_track(dir: &std::path::Path, file: &str, title: &str) {
 }
 
 /// A local podcast of one track, "Track One"; returns its podcast id.
-async fn local_podcast(app: &TestApp, user: &TestUser, label: &str) -> i32 {
+pub(crate) async fn local_podcast(app: &TestApp, user: &TestUser, label: &str) -> i32 {
     let name = format!("{label}-{}", app.tag);
     add_track(&local_media_folder(&name), "one.mp3", "Track One");
     let body = app
@@ -35,12 +35,12 @@ async fn local_podcast(app: &TestApp, user: &TestUser, label: &str) -> i32 {
     body["data"]["podcastid"].as_i64().unwrap_or_else(|| panic!("no podcast id in {body}")) as i32
 }
 
-async fn enable_rss(app: &TestApp, user: &TestUser) {
+pub(crate) async fn enable_rss(app: &TestApp, user: &TestUser) {
     let body = app.post("/api/data/toggle_rss_feeds").key(user).send().await.ok_json();
     assert_eq!(body["enabled"], true, "{body}");
 }
 
-async fn scene(name: &str) -> GpodderScene {
+pub(crate) async fn scene(name: &str) -> GpodderScene {
     let app = TestApp::new().await;
     let user = app.user(name).await;
     let server = app.rust_gpodder_server().await;
@@ -49,23 +49,23 @@ async fn scene(name: &str) -> GpodderScene {
 }
 
 /// The feed address advertised for `pod` among `urls`.
-fn feed_for(urls: &[String], user_id: i32, pod: i32) -> Option<String> {
+pub(crate) fn feed_for(urls: &[String], user_id: i32, pod: i32) -> Option<String> {
     let prefix = format!("{BASE}/rss/{user_id}?api_key=");
     let suffix = format!("&podcast_id={pod}");
     urls.iter().find(|u| u.starts_with(&prefix) && u.ends_with(&suffix)).cloned()
 }
 
 /// The stream link the feed gives `episode`.
-fn stream_for(feed: &str, user_id: i32, episode: i32) -> String {
+pub(crate) fn stream_for(feed: &str, user_id: i32, episode: i32) -> String {
     let key = feed.split("api_key=").nth(1).unwrap().split('&').next().unwrap();
     format!("{BASE}/api/data/stream/{episode}?api_key={key}&user_id={user_id}")
 }
 
-async fn podcast_count(s: &GpodderScene) -> Option<i64> {
+pub(crate) async fn podcast_count(s: &GpodderScene) -> Option<i64> {
     int(&s.app, &format!(r#"SELECT COUNT(*) FROM "Podcasts" WHERE UserID = {}"#, s.user.id)).await
 }
 
-async fn position(s: &GpodderScene, ep: i32) -> Option<i64> {
+pub(crate) async fn position(s: &GpodderScene, ep: i32) -> Option<i64> {
     let sql = format!(
         r#"SELECT ListenDuration FROM "UserEpisodeHistory" WHERE UserID = {} AND EpisodeID = {ep}"#,
         s.user.id
@@ -73,7 +73,7 @@ async fn position(s: &GpodderScene, ep: i32) -> Option<i64> {
     int(&s.app, &sql).await
 }
 
-async fn record(s: &GpodderScene, ep: i32, secs: f64) {
+pub(crate) async fn record(s: &GpodderScene, ep: i32, secs: f64) {
     s.app
         .post("/api/data/record_listen_duration")
         .key(&s.user)
