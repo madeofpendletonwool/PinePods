@@ -9,7 +9,7 @@ use sqlx::{MySqlConnection, Row};
 
 use crate::database::DatabasePool;
 use crate::error::{AppError, AppResult};
-use crate::services::sync::{shareable_feed, ActionKind, EpisodeAction};
+use crate::services::sync::{pinepods_feed, shareable_feed, ActionKind, EpisodeAction};
 use crate::database::dialect::{dialect_fn, dialect_match};
 
 const PG_NOW: &str = "SELECT FLOOR(EXTRACT(EPOCH FROM CLOCK_TIMESTAMP()))::BIGINT";
@@ -542,11 +542,22 @@ impl DatabasePool {
 
     // ---- subscriptions ------------------------------------------------------------------------
 
-    /// The library as clients see it: the user's shareable podcasts, then feeds a device or
-    /// target subscribed to that aren't imported yet (latest log action is `add`). Log rows
-    /// older than the old internal sync's last run (`Users.LastSyncTime`) were already handled
-    /// by it, so they don't count.
+    /// The library as clients see it: the user's shareable podcasts, the others under their
+    /// Pinepods feed (logging any change to those first), then feeds a device or target
+    /// subscribed to that aren't imported yet (latest log action is `add`). Log rows older than
+    /// the old internal sync's last run (`Users.LastSyncTime`) were already handled by it, so they
+    /// don't count.
     pub(crate) async fn gpodder_library(&self, user_id: i32) -> AppResult<Vec<String>> {
+        let pinepods_feeds = pinepods_feed::reconcile(self, user_id).await?;
+        self.gpodder_library_with(user_id, pinepods_feeds).await
+    }
+
+    /// `gpodder_library` for a caller that has just reconciled the Pinepods feeds.
+    pub(crate) async fn gpodder_library_with(
+        &self,
+        user_id: i32,
+        pinepods_feeds: Vec<pinepods_feed::PinepodsFeed>,
+    ) -> AppResult<Vec<String>> {
         let (podcasts, log): (Vec<(Option<String>, Option<String>, Option<String>, bool)>, Vec<(String, String)>) = dialect_match!(self, {
             pg(pool) => (
                 q::query_as(
@@ -599,10 +610,19 @@ impl DatabasePool {
                 out.push(url);
             }
         }
+        for feed in pinepods_feeds {
+            if seen.insert(feed.url.clone()) {
+                out.push(feed.url);
+            }
+        }
         let pending = fold_changes(log).into_iter().filter(|(_, add)| *add).map(|(u, _)| u);
         let in_flight = crate::services::sync::apply::in_flight_adds(user_id);
         for url in pending.chain(in_flight) {
-            if !all_feeds.contains(&url) && super::is_http(&url) && seen.insert(url.clone()) {
+            if !all_feeds.contains(&url)
+                && !pinepods_feed::is_own_feed_url(user_id, &url)
+                && super::is_http(&url)
+                && seen.insert(url.clone())
+            {
                 out.push(url);
             }
         }
@@ -1171,6 +1191,7 @@ impl DatabasePool {
     /// clients connecting to the server get it on their first sync. Skips episodes whose state is
     /// already logged (a Pinepods action at or after the history row's time). Returns the count.
     pub async fn gpodder_publish_episode_state(&self, user_id: i32) -> AppResult<u64> {
+        let pinepods_feeds = pinepods_feed::reconcile(self, user_id).await?;
         // Position: the episode's duration if completed, else the saved position.
         let inserted = dialect_match!(self, {
             pg(pool) => {
@@ -1245,7 +1266,7 @@ impl DatabasePool {
                 n
             },
         });
-        Ok(inserted)
+        Ok(inserted + pinepods_feed::publish_state(self, user_id, &pinepods_feeds).await?)
     }
 
     /// Devices, library and recent actions of the user's internal server, for the statistics view.

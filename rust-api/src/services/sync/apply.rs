@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use super::model::{ActionKind, EpisodeAction};
 use super::resolver::{resolve, ResolveKey};
@@ -261,6 +261,17 @@ pub async fn apply_subscription_changes(
         urls.iter().map(|u| u.trim().to_string()).filter(|u| !u.is_empty() && seen.insert(u.clone())).collect()
     };
     let (add, remove) = (clean(add), clean(remove));
+    // The user's own Pinepods feeds: never imported as a new podcast, and a device dropping one
+    // doesn't delete the podcast behind it (Pinepods decides what it shares).
+    let own = |urls: Vec<String>, what: &str| -> Vec<String> {
+        let (own, rest): (Vec<String>, Vec<String>) =
+            urls.into_iter().partition(|u| super::pinepods_feed::is_own_feed_url(user_id, u));
+        if !own.is_empty() {
+            info!("Ignoring {} {} of user {}'s own Pinepods feeds", own.len(), what, user_id);
+        }
+        rest
+    };
+    let (add, remove) = (own(add, "adds"), own(remove, "removes"));
     let both: HashSet<&String> = add.iter().filter(|u| remove.contains(u)).collect();
     if !both.is_empty() {
         warn!("Ignoring {} subscription changes for user {} that both add and remove the same feed", both.len(), user_id);

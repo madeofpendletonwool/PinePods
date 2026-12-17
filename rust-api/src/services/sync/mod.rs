@@ -16,6 +16,7 @@ pub mod events;
 pub mod feeds;
 pub mod imports;
 pub mod model;
+pub mod pinepods_feed;
 pub mod push;
 pub mod resolver;
 pub mod targets;

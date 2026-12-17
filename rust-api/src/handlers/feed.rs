@@ -149,12 +149,8 @@ pub struct RssKeyInfo {
 }
 
 fn extract_domain_from_request(request: &Request<axum::body::Body>) -> String {
-    // SERVER_URL holds the HOSTNAME the user set (Docker replaces HOSTNAME itself with the
-    // container id). Unset, startup copies that container id in, so only a URL counts.
-    if let Some(server_url) = crate::config::env_value("SERVER_URL")
-        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
-    {
-        return server_url.trim_end_matches('/').to_string();
+    if let Some(server_url) = crate::config::server_url() {
+        return server_url;
     }
 
     // Otherwise the address this request came in on.

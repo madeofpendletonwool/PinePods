@@ -72,13 +72,15 @@ fn event_name(event: EpisodeEvent) -> &'static str {
     }
 }
 
-// Episode event, skipped for episodes of feeds that aren't shared (private, local, YouTube).
+// Episode event, skipped for episodes of feeds that aren't shared (YouTube; private or local ones
+// while they aren't shared as a Pinepods feed).
 dialect_fn!([episode_pg, episode_lite]
     pub async fn(pool: &DatabasePool, conn: &mut q::Conn, user_id: i32, episode_id: i32, event: EpisodeEvent)  {
     let result: AppResult<bool> = async {
         let mut sp = conn.begin().await?;
         let mut push = false;
-        if let Some(ep) = q::pick(db::pg_episode_for_event, db::lite_episode_for_event)(&mut sp, user_id, episode_id).await?.filter(|e| e.shareable) {
+        let ep = q::pick(db::pg_episode_for_event, db::lite_episode_for_event)(&mut sp, user_id, episode_id).await?;
+        if let Some(ep) = ep.filter(|e| e.shared) {
             push = q::pick(db::pg_log_episode, db::lite_log_episode)(&mut sp, user_id, episode_id, &ep, event).await?;
         }
         sp.commit().await?;
@@ -92,7 +94,7 @@ pub async fn episode_mysql(pool: &DatabasePool, conn: &mut MySqlConnection, user
     let result: AppResult<bool> = async {
         let mut sp = conn.begin().await?;
         let mut push = false;
-        if let Some(ep) = db::mysql_episode_for_event(&mut sp, user_id, episode_id).await?.filter(|e| e.shareable) {
+        if let Some(ep) = db::mysql_episode_for_event(&mut sp, user_id, episode_id).await?.filter(|e| e.shared) {
             push = db::mysql_log_episode(&mut sp, user_id, episode_id, &ep, event).await?;
         }
         sp.commit().await?;

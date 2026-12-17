@@ -1,6 +1,7 @@
 // EpisodeResolver: the one place sync matches a gpodder action to a local episode. Episodes
 // are shared by everyone subscribed to their feed; matching is scoped to the feeds the user
 // subscribes to. Match order, first hit wins:
+//   0. a Pinepods stream link (episode URL or GUID) for one of the user's episodes;
 //   1. GUID, within the user's podcast whose FeedURL is the action's podcast URL;
 //   2. exact EpisodeURL, any of the user's podcasts;
 //   3. URL without its query string (tracking parameters differ between clients/redirectors):
@@ -34,7 +35,24 @@ pub async fn resolve(db: &DatabasePool, user_id: i32, keys: &[ResolveKey<'_>]) -
     if keys.is_empty() {
         return Ok(Vec::new());
     }
-    db.sync_resolve(user_id, keys).await
+    // Podcasts shared as a Pinepods feed: a stream link names its episode outright, and the
+    // feed's address stands for the podcast's own in the per-feed rules.
+    let streamed = super::pinepods_feed::stream_episodes(db, user_id, keys).await?;
+    let own_feeds = super::pinepods_feed::feed_addresses(db, user_id, keys).await?;
+    let rest: Vec<usize> = (0..keys.len()).filter(|&i| streamed[i].is_none()).collect();
+    if rest.is_empty() {
+        return Ok(streamed);
+    }
+    let rest_keys: Vec<ResolveKey> = rest
+        .iter()
+        .map(|&i| ResolveKey { podcast_url: own_feeds[i].as_deref().unwrap_or(keys[i].podcast_url), ..keys[i] })
+        .collect();
+    let found = db.sync_resolve(user_id, &rest_keys).await?;
+    let mut out = streamed;
+    for (i, id) in rest.into_iter().zip(found) {
+        out[i] = id;
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

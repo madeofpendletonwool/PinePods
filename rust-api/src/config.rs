@@ -77,6 +77,15 @@ pub fn env_value(name: &str) -> Option<String> {
     env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
+/// The server's public address from SERVER_URL, without a trailing slash. SERVER_URL holds the
+/// HOSTNAME the user set (Docker replaces HOSTNAME itself with the container id); unset, startup
+/// copies that container id in, so only an http(s) URL counts.
+pub fn server_url() -> Option<String> {
+    env_value("SERVER_URL")
+        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+        .map(|u| u.trim_end_matches('/').to_string())
+}
+
 /// A switch that is on unless set to false, 0, no or off.
 pub fn env_switch(name: &str) -> bool {
     !matches!(env_value(name).map(|v| v.to_ascii_lowercase()).as_deref(), Some("false" | "0" | "no" | "off"))
