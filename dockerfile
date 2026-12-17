@@ -34,7 +34,7 @@ RUN find dist -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.css' -o -nam
     -size +1k -exec gzip -9 -k {} \;
 
 # uv, mounted into the Python builder stage
-FROM ghcr.io/astral-sh/uv:0.13.6 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.17 AS uv
 
 # Python builder stage for database setup
 FROM alpine AS python-builder
