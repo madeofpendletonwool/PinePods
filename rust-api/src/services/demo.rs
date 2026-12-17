@@ -124,6 +124,8 @@ const BLOCKED_WRITES: &[&str] = &[
     "ytdlp_update",
     // Server-wide services
     "update_services",
+    // Which private addresses the server may fetch from (the check resolves any host)
+    "trusted_networks",
 ];
 
 /// Whether a demo refuses `method path`.
@@ -345,6 +347,8 @@ mod tests {
             "/api/data/create_first",
             "/api/data/update_services/podping",
             "/api/sync/server/app-passwords",
+            "/api/data/trusted_networks",
+            "/api/data/trusted_networks/check",
         ] {
             assert!(is_blocked(&Method::POST, path), "{path} should be blocked");
         }
