@@ -9106,13 +9106,13 @@ def migration_123_trusted_networks(conn, db_type: str) -> None:
 
 
 @register_migration(
-    "121",
+    "124",
     "users_oidc_subject",
     "Users.oidc_provider_id/oidc_subject: OIDC logins find the account by the provider's subject, not by email",
     requires=["001"],
     sqlite=True,
 )
-def migration_121_users_oidc_subject(conn, db_type: str) -> None:
+def migration_124_users_oidc_subject(conn, db_type: str) -> None:
     """The columns are in 001's CREATE TABLE, which older installs ran before they were added.
     One account per provider subject."""
     cursor = conn.cursor()

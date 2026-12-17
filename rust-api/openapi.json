@@ -6550,12 +6550,17 @@
         },
         "responses": {
           "200": {
-            "description": "Success",
+            "description": "Where to sign in and where to poll for the result",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/NextcloudLoginFlow"
+                }
               }
             }
+          },
+          "400": {
+            "description": "The address didn't answer like a Nextcloud server"
           },
           "401": {
             "description": "Invalid or missing API key"
@@ -11356,6 +11361,168 @@
         ]
       }
     },
+    "/api/data/trusted_networks": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "List trusted networks",
+        "description": "Admin only. Private networks and host names the server fetches feeds, audio and images from although they aren't public.",
+        "operationId": "list_trusted_networks",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustedNetworks"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not an admin"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Trust a network or host name",
+        "description": "Admin only. Only non-public space can be trusted (public addresses are always allowed), and never link-local addresses such as cloud metadata services.",
+        "operationId": "add_trusted_network",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddTrustedNetwork"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The stored entry, or why it wasn't added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddTrustedNetworkResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not an admin"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/trusted_networks/check": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Check whether the server may fetch a URL",
+        "description": "Admin only. Resolves the URL's host and says, for each address, whether the server would fetch from it and why. Nothing is fetched.",
+        "operationId": "check_trusted_url",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckUrl"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckUrlResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not an admin"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/trusted_networks/{id}": {
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Stop trusting a network or host name",
+        "operationId": "remove_trusted_network",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Entry ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not an admin"
+          },
+          "404": {
+            "description": "No such entry"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/update_auto_complete_seconds": {
       "put": {
         "tags": [
@@ -15066,6 +15233,46 @@
           }
         }
       },
+      "AddTrustedNetwork": {
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "A network (\"192.168.1.0/24\"), an address, a host name (\"nas.lan\"), a wildcard\n(\"*.home.lan\"), or a URL whose host is used."
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AddTrustedNetworkResult": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TrustedNetwork"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it wasn't added: empty, invalid, public, not_trustable, too_wide or exists."
+          }
+        }
+      },
       "AddUserRequest": {
         "type": "object",
         "required": [
@@ -15086,6 +15293,57 @@
           },
           "hash_pw": {
             "type": "string"
+          }
+        }
+      },
+      "AddressKind": {
+        "type": "string",
+        "description": "What kind of address an IP is, as far as fetching from it goes.",
+        "enum": [
+          "public",
+          "loopback",
+          "private",
+          "shared",
+          "benchmarking",
+          "unique_local",
+          "link_local",
+          "unspecified",
+          "multicast",
+          "documentation",
+          "reserved"
+        ]
+      },
+      "AddressReport": {
+        "type": "object",
+        "description": "One address a checked URL resolved to.",
+        "required": [
+          "ip",
+          "kind",
+          "verdict"
+        ],
+        "properties": {
+          "ip": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AddressKind"
+          },
+          "block": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The trustable block it's in, e.g. \"192.168.0.0/16\"."
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/Verdict"
+          },
+          "trusted_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The trusted entry that allows it."
           }
         }
       },
@@ -15682,6 +15940,37 @@
         "properties": {
           "exists": {
             "type": "boolean"
+          }
+        }
+      },
+      "CheckUrl": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "A feed or media URL, or a bare host name or address."
+          }
+        }
+      },
+      "CheckUrlResult": {
+        "type": "object",
+        "required": [
+          "report",
+          "suggestions"
+        ],
+        "properties": {
+          "report": {
+            "$ref": "#/components/schemas/UrlReport"
+          },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Suggestion"
+            },
+            "description": "What could be trusted to allow it."
           }
         }
       },
@@ -17592,6 +17881,7 @@
           "unreachable",
           "server",
           "throttled",
+          "blocked",
           "other"
         ]
       },
@@ -18619,6 +18909,37 @@
           "user_id": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "NextcloudLoginFlow": {
+        "type": "object",
+        "description": "Nextcloud login flow v2: the page the user signs in on and where to poll for the result.",
+        "required": [
+          "poll",
+          "login"
+        ],
+        "properties": {
+          "poll": {
+            "$ref": "#/components/schemas/NextcloudLoginPoll"
+          },
+          "login": {
+            "type": "string"
+          }
+        }
+      },
+      "NextcloudLoginPoll": {
+        "type": "object",
+        "required": [
+          "token",
+          "endpoint"
+        ],
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
           }
         }
       },
@@ -21806,6 +22127,23 @@
           }
         }
       },
+      "Suggestion": {
+        "type": "object",
+        "description": "The entries the settings page offers for a refused address: the address alone, its whole\nblock, and the host name it was reached under.",
+        "required": [
+          "kind",
+          "value"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "\"host\", \"address\" or \"block\"."
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
       "SyncActionEntry": {
         "type": "object",
         "required": [
@@ -22552,6 +22890,95 @@
           }
         }
       },
+      "TrustedNetwork": {
+        "type": "object",
+        "description": "One trusted entry, with what it covers spelled out for the settings page.",
+        "required": [
+          "id",
+          "value",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "value": {
+            "type": "string"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "description": "\"network\", \"host\" or \"host_suffix\"."
+          },
+          "address_kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AddressKind",
+                "description": "Networks: the kind of space, its first and last address and how many addresses\n(None when too many to count, i.e. IPv6 wider than /65)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "first": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prefix_len": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "max_prefix_len": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "address_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "TrustedNetworks": {
+        "type": "object",
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrustedNetwork"
+            }
+          }
+        }
+      },
       "UnmergePodcastResponse": {
         "type": "object",
         "required": [
@@ -23020,6 +23447,38 @@
           }
         }
       },
+      "UrlReport": {
+        "type": "object",
+        "description": "What the guard would do with a URL, without fetching it.",
+        "required": [
+          "allowed",
+          "addresses"
+        ],
+        "properties": {
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "allowed": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it couldn't be checked: bad URL or scheme, or the name doesn't resolve."
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AddressReport"
+            }
+          }
+        }
+      },
       "UserCategoriesResponse": {
         "type": "object",
         "required": [
@@ -23121,6 +23580,16 @@
             "type": "string"
           }
         }
+      },
+      "Verdict": {
+        "type": "string",
+        "description": "How the guard treats one address.",
+        "enum": [
+          "public",
+          "trusted",
+          "blocked",
+          "never"
+        ]
       },
       "VerifyAndResetPasswordRequest": {
         "type": "object",
