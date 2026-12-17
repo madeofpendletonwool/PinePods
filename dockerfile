@@ -5,7 +5,7 @@ RUN apk update && apk upgrade && \
     apk add --no-cache musl-dev libffi-dev zlib-dev jpeg-dev curl
 # Install trunk from GitHub releases (musl binary, arch-aware) and wasm target
 RUN ARCH=$(uname -m) && \
-    curl -sSL "https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-${ARCH}-unknown-linux-musl.tar.gz" \
+    curl -sSL "https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-${ARCH}-unknown-linux-musl.tar.gz" \
     | tar -xz -C /usr/local/bin && \
     rustup target add wasm32-unknown-unknown
 # Copy Cargo.lock early so we can read the wasm-bindgen version before the full build
@@ -34,7 +34,7 @@ RUN find dist -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.css' -o -nam
     -size +1k -exec gzip -9 -k {} \;
 
 # uv, mounted into the Python builder stage
-FROM ghcr.io/astral-sh/uv:0.13.6 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.17 AS uv
 
 # Python builder stage for database setup
 FROM alpine AS python-builder

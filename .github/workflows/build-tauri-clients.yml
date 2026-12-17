@@ -76,7 +76,7 @@ jobs:
 
       - uses: hecrj/setup-rust-action@v2
         with:
-          rust-version: 1.99
+          rust-version: "1.100"
           targets: wasm32-unknown-unknown
 
       # Install cargo-binstall for Linux/Windows
@@ -98,7 +98,7 @@ jobs:
       # Same trunk as the dockerfile: newer trunk pulls a different Tailwind and changes the CSS.
       - name: Install Trunk
         run: |
-          cargo binstall trunk@0.21.14 -y
+          cargo binstall trunk@0.22.2 -y
 
       - name: Install Tauri
         run: |
