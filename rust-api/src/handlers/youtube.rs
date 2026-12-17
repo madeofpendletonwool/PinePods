@@ -383,6 +383,12 @@ async fn run_ytdlp(args: &[&str]) -> Result<std::process::Output, AppError> {
     })
 }
 
+/// yt-dlp's output shows YouTube refusing this server (its bot check, or rate limiting).
+fn ytdlp_blocked(stderr: &str) -> bool {
+    let lower = stderr.to_lowercase();
+    lower.contains("not a bot") || lower.contains("sign in to confirm") || lower.contains("http error 429")
+}
+
 /// A yt-dlp failure as an error the user can act on. YouTube's bot check is called out,
 /// since it means the server's IP is blocked rather than anything wrong in Pinepods.
 fn ytdlp_failure(context: &str, stderr: &str) -> AppError {
@@ -394,8 +400,7 @@ fn ytdlp_failure(context: &str, stderr: &str) -> AppError {
         .or_else(|| stderr.lines().map(str::trim).filter(|l| !l.is_empty()).last())
         .unwrap_or("yt-dlp gave no reason")
         .to_string();
-    let lower = stderr.to_lowercase();
-    if lower.contains("not a bot") || lower.contains("sign in to confirm") || lower.contains("http error 429") {
+    if ytdlp_blocked(stderr) {
         AppError::service_unavailable(format!(
             "{context}: YouTube is blocking requests from this server's IP address, which is common behind a VPN or on a datacenter connection. yt-dlp said: {reason}"
         ))
@@ -671,7 +676,12 @@ async fn fetch_video_details(ids: &[String]) -> Result<HashMap<String, VideoDeta
     let fetched: Vec<VideoDetails> = json_lines(&output.stdout).iter().filter_map(VideoDetails::from_json).collect();
     let stderr = String::from_utf8_lossy(&output.stderr);
     // A failing video makes yt-dlp exit non-zero; only a run with no per-video errors to show for
-    // it is a broken yt-dlp.
+    // it is a broken yt-dlp. Nothing read because YouTube is blocking this server fails too, so the
+    // refresh is retried instead of caching a feed that added nothing. Members-only videos and
+    // premieres alone are skipped.
+    if fetched.is_empty() && ytdlp_blocked(&stderr) {
+        return Err(ytdlp_failure("Couldn't read the channel's new videos", &stderr));
+    }
     if !output.status.success() && fetched.is_empty() && !stderr.contains("ERROR: [youtube]") {
         return Err(AppError::external_error(&format!("yt-dlp video fetch failed: {}", stderr.trim())));
     }
