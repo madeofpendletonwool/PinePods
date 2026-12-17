@@ -3138,6 +3138,7 @@ pub fn episode_layout() -> Html {
                         <span class="toggle-track"><span class="toggle-thumb"></span></span>
                     </span>
                 </label>
+                <crate::components::setting_components::desktop_settings::PodcastAutoDownload podcast_id={*podcast_id} />
                 <label class="pm-setting">
                     <span class="pm-setting-text">
                         <span class="pm-setting-title">{ label_text(&i18n_auto_queue_new_episodes) }</span>
