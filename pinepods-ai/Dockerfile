@@ -1,6 +1,6 @@
 # Optional PinePods AI sidecar (transcription #726 + ad detection #790).
 # Build/run only if you want the AI-based features.
-FROM ghcr.io/astral-sh/uv:0.13.6 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.17 AS uv
 
 FROM debian:trixie-slim
 
