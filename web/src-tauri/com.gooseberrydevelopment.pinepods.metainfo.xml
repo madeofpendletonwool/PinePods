@@ -13,11 +13,18 @@
 
   <description>
     <p>
-      PinePods is a Rust based podcast management system that manages podcasts with multi-user support and relies on a central database with clients to connect to it. It's browser based and your podcasts and settings follow you from device to device due to everything being stored on the server. You can subscribe to podcasts and even hosts for podcasts with the help of the PodPeopleDB. It works on mobile devices and can also sync with a Nextcloud server or gpodder compatible sync server so you can use external apps like Antennapod as well! NOTE: This is the client edition of Pinepods. You must have a server to connect to in order to use this app.
+      Pinepods is a self-hosted podcast manager. This is the desktop app for it: you need your own Pinepods server, or an account on one, to sign in.
     </p>
     <p>
-      Instructions for setting up your own self-hosted server can be found on the main repo
+      Your subscriptions, queue, listening history and progress live on the server and follow you between the web, mobile and desktop apps.
     </p>
+    <ul>
+      <li>Subscribe to podcasts and YouTube channels, with an inbox for new episodes</li>
+      <li>Download episodes for offline listening, with automatic downloads per podcast</li>
+      <li>A mini player, tray controls and media keys</li>
+      <li>Transcripts, search inside transcripts and ad skipping when the server has them</li>
+      <li>Sign in with your server's password or single sign-on</li>
+    </ul>
   </description>
   <launchable type="desktop-id">com.gooseberrydevelopment.pinepods.desktop</launchable>
 
@@ -32,13 +39,22 @@
   <url type="donation">https://github.com/sponsors/madeofpendletonwool</url>
 
   <releases>
-    <release version="0.7.6" date="2025-03-23">
+    <release version="0.9.3" date="2026-12-18">
+      <url type="details">https://github.com/madeofpendletonwool/PinePods/releases/tag/0.9.3</url>
       <description>
-        <p>I'm excited to announce PinePods 0.7.6, fully showing the power of the new notification system, things like episode downloads will now display percentages as they download in a brand new alert component that's been added. A worker system for background tasks that can be easily monitored on a per user basis so we can now get status of tasks as they execute was added back in version 0.7.4. Now we're starting to see what can be done with it. At this point I am confident Pinepods is the ultimate podcast archival tool. In the near future I will continue to migrate tasks over to this new system which will allow for even greater visibility into exactly what the server is doing. Think monitoring status of Nextcloud sync tasks etc.
-
-In addition this update further improves some findings after the previous 0.7.4 update as it was a big one!</p>
+        <p>A rebuilt desktop app and a big server release.</p>
+        <ul>
+          <li>Offline downloads rebuilt, with automatic downloads per podcast and offline listening when the server can't be reached</li>
+          <li>Tray menu, an always-on-top mini player, start with your computer and media keys</li>
+          <li>Single sign-on in your browser, with your sign-in kept in the system keychain</li>
+          <li>podcast:// and itpc:// links open the podcast page; drop an OPML file to import</li>
+          <li>New home, stats, discover, sign-in, player and dialog designs</li>
+          <li>Security fixes; please upgrade your server to 0.9.3 too</li>
+        </ul>
       </description>
     </release>
+    <release version="0.7.9" date="2025-07-10"/>
+    <release version="0.7.6" date="2025-03-23"/>
   </releases>
   <requires>
     <display_length compare="ge">360</display_length>
