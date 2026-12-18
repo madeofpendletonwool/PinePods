@@ -33,7 +33,7 @@ class Environment {
   static const _applicationUrl =
       'https://github.com/madeofpendletonwool/pinepods';
   static const _projectVersion = '0.9.3';
-  static const _build = '20253069';
+  static const _build = '20253072';
 
   static var _agentString = userAgentAppString;
 
