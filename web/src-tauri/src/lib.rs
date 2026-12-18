@@ -152,8 +152,12 @@ fn follow_links<R: Runtime>(app: &tauri::App<R>) {
     // Installers register all the schemes. An AppImage or a dev build registers its own ones
     // here; podcast:// and itpc:// are left alone so another podcast app the listener chose
     // keeps them.
+    #[cfg(windows)]
+    let register = true;
+    #[cfg(target_os = "linux")]
+    let register = app.env().appimage.is_some();
     #[cfg(any(windows, target_os = "linux"))]
-    if cfg!(windows) || app.env().appimage.is_some() {
+    if register {
         for scheme in links::OWN_SCHEMES {
             if let Err(e) = app.deep_link().register(scheme) {
                 log::warn!("could not register {scheme}:// links: {e}");
