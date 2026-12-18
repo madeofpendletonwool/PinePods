@@ -2,7 +2,7 @@
 FROM rust:alpine AS builder
 # Install build dependencies
 RUN apk update && apk upgrade && \
-    apk add --no-cache musl-dev libffi-dev zlib-dev jpeg-dev curl
+    apk add --no-cache musl-dev libffi-dev zlib-dev jpeg-dev curl deno
 # Install trunk from GitHub releases (musl binary, arch-aware) and wasm target
 RUN ARCH=$(uname -m) && \
     curl -sSL "https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-${ARCH}-unknown-linux-musl.tar.gz" \
