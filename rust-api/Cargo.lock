@@ -2208,7 +2208,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pinepods-api"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "argon2",
  "async-trait",
