@@ -1,7 +1,7 @@
 //! AI features against a stand-in for the `pinepods-ai` sidecar: transcripts, ad detection and
 //! per-user review, silence detection, automatic runs on new episodes, and model management.
 
-use crate::harness::files::{assert_gone, mp3_bytes, wav_with_gap};
+use crate::harness::files::{mp3_bytes, wav_with_gap};
 use crate::harness::mock_ai::{AUDIO_CRASH, AUDIO_ERROR, MODEL_WHOLE_EPISODE, SPONSOR_LINE};
 use crate::harness::*;
 
@@ -211,21 +211,23 @@ async fn a_transcript_is_made_from_the_episode_audio_and_stored() {
     let segments: Value = serde_json::from_str(t["segments"].as_str().unwrap()).unwrap();
     assert_eq!(segments.as_array().unwrap().len(), 3, "{segments}");
 
-    let suffix = format!("/{}.mp3", s.episode);
+    let suffix = format!("_{}.mp3", s.episode);
     let request = s.app.env.ai.requests("/transcribe")
         .into_iter()
         .find(|r| r.body["file_path"].as_str().is_some_and(|p| p.ends_with(&suffix)))
         .expect("the sidecar was asked");
     assert_eq!(request.audio.as_deref(), Some(mp3_bytes().as_slice()), "it could read the episode's audio");
     assert_eq!(request.body["model"], format!("whisper-{}", s.app.tag), "the chosen model is used");
-    assert_gone(std::path::Path::new(request.body["file_path"].as_str().unwrap()));
+    // Auto-downloaded into server downloads so playback and transcription share the exact same
+    // audio bytes (preventing DAI drift).
+    assert!(std::path::Path::new(request.body["file_path"].as_str().unwrap()).exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_finished_transcript_is_not_made_again_unless_forced() {
     let s = show().await;
     use_llm(&s.app, "unused").await;
-    let suffix = format!("/{}.mp3", s.episode);
+    let suffix = format!("_{}.mp3", s.episode);
     let asked = |app: &TestApp| {
         app.env.ai.requests("/transcribe")
             .iter()

@@ -3647,6 +3647,8 @@ pub struct SkipSegmentsInfo {
     pub segments: Vec<SkipSegment>,
     #[serde(default)]
     pub ad_audio: Option<AdAudio>,
+    #[serde(default)]
+    pub server_audio: bool,
 }
 
 pub async fn call_get_episode_skip_segments(
