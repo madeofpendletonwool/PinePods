@@ -495,7 +495,8 @@ class PinepodsAudioService {
 
       Future<void> loadTranscript() async {
         try {
-          final transcript = await _pinepodsService.getEpisodeTranscript(episodeId, userId);
+          final transcript = await _pinepodsService.getEpisodeTranscript(episodeId, userId,
+              isYoutube: pinepodsEpisode.isYoutube);
           if (transcript != null && stillPlaying()) transcriptCues.value = transcript.cues;
         } catch (e) {
           log.fine('Could not load transcript (continuing): $e');
@@ -515,7 +516,7 @@ class PinepodsAudioService {
         // Silence (#727) + ad-skip (#790): fetch and apply the server-detected
         // skip ranges for this episode. Decoupled from the silence toggle so
         // ads skip even when silence-trim is off.
-        refreshSkipSegments(episodeId, userId, podcastId),
+        refreshSkipSegments(episodeId, userId, podcastId, isYoutube: pinepodsEpisode.isYoutube),
         episodeDetails(),
         anchorInQueue(),
         loadTranscript(),
@@ -599,10 +600,11 @@ class PinepodsAudioService {
   /// inserted ads differ between fetches), so ads are held back unless the
   /// playing copy is the user's matching server download or has the same length
   /// as the analyzed one.
-  Future<void> refreshSkipSegments(int episodeId, int userId, int podcastId) async {
+  Future<void> refreshSkipSegments(int episodeId, int userId, int podcastId,
+      {bool isYoutube = false}) async {
     try {
       final trimSettings = await _pinepodsService.getSilenceTrim(userId, podcastId);
-      final info = await _pinepodsService.getEpisodeSkipInfo(episodeId, userId);
+      final info = await _pinepodsService.getEpisodeSkipInfo(episodeId, userId, isYoutube: isYoutube);
       final fetched = info.segments;
 
       final silenceRanges = trimSettings.enabled

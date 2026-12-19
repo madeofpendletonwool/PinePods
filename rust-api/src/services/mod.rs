@@ -14,6 +14,7 @@ pub mod feed_metadata;
 pub mod feed_transcripts;
 pub mod feeds;
 pub mod http;
+pub mod media;
 pub mod oidc;
 pub mod people;
 pub mod podcasting2;

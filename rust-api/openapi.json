@@ -3339,6 +3339,15 @@
               "type": "integer",
               "format": "int32"
             }
+          },
+          {
+            "name": "is_youtube",
+            "in": "query",
+            "description": "The id is a YouTube video's.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -3386,6 +3395,15 @@
               "type": "integer",
               "format": "int32"
             }
+          },
+          {
+            "name": "is_youtube",
+            "in": "query",
+            "description": "The id is a YouTube video's.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -3432,6 +3450,15 @@
             "schema": {
               "type": "integer",
               "format": "int32"
+            }
+          },
+          {
+            "name": "is_youtube",
+            "in": "query",
+            "description": "The id is a YouTube video's.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -15083,6 +15110,10 @@
           },
           "status": {
             "type": "string"
+          },
+          "is_youtube": {
+            "type": "boolean",
+            "description": "The segment is on a YouTube video."
           }
         }
       },
@@ -17127,6 +17158,10 @@
           "download_first": {
             "type": "boolean",
             "description": "Download the episode to the server first (when it isn't) and detect ads on that copy, so\nad times match what the user plays."
+          },
+          "is_youtube": {
+            "type": "boolean",
+            "description": "The id is a YouTube video's."
           }
         }
       },
@@ -22733,6 +22768,10 @@
           },
           "force": {
             "type": "boolean"
+          },
+          "is_youtube": {
+            "type": "boolean",
+            "description": "The id is a YouTube video's."
           }
         }
       },

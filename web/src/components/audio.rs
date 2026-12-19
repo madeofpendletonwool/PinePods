@@ -352,7 +352,8 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                         state.skip_segments = None;
                         state.ad_audio = None;
                     });
-                    if episode_id != 0 && !is_youtube_vid {
+                    if episode_id != 0 {
+                        let seg_is_youtube = *is_youtube_vid;
                         let seg_dispatch = dispatch.clone();
                         let seg_api_key = api_key.clone();
                         let seg_server_name = server_name.clone();
@@ -362,6 +363,7 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                                 &seg_api_key,
                                 user_id,
                                 episode_id,
+                                seg_is_youtube,
                             )
                             .await
                             {
