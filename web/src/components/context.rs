@@ -351,6 +351,11 @@ impl DownloadedEpisodeRecords {
         self.local_ids.insert(id);
     }
 
+    /// Record that an episode has a server-side audio copy available via `/api/data/stream/{id}`.
+    pub fn mark_server_downloaded(&mut self, id: i32) {
+        self.server_ids.insert(id);
+    }
+
     /// Add a record of an Episode downloaded to the server
     pub fn push_server(&mut self, episode: Episode) {
         let id = episode.episodeid;

@@ -971,7 +971,16 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
             let episode_id = *episode_id;
             if let Some(user_id) = *user_id {
                 wasm_bindgen_futures::spawn_local(async move {
-                    if let Ok(info) = call_get_episode_skip_segments(&server_name, &Some(api_key), user_id, episode_id).await {
+                    if let Ok(info) = call_get_episode_skip_segments(&server_name, &Some(api_key.clone()), user_id, episode_id).await {
+                        if info.server_audio {
+                            crate::components::audio::sync_player_to_server_stream(
+                                episode_id,
+                                &server_name,
+                                &api_key,
+                                user_id,
+                                &Dispatch::<UIState>::global(),
+                            );
+                        }
                         ad_segments.set(info.segments.into_iter().filter(|s| s.kind == "ad").collect());
                         ad_audio.set(info.ad_audio);
                     }
@@ -998,14 +1007,22 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
             || ()
         });
     }
-    let (episode_status, _) = use_store::<EpisodeStatusState>();
-    // The store is only filled from the downloads page, so also trust the episode's own flag.
-    let on_server = props.downloaded || episode_status.downloaded_episodes.is_server_download(episode_id);
     let ad_ranges: Vec<(f64, f64)> = ad_segments.iter().map(|s| (s.start_time, s.end_time)).collect();
 
     let status = ai_transcript.as_ref().map(|t| t.status.clone());
     let ai_complete = status.as_deref() == Some("complete");
     let is_running = matches!(status.as_deref(), Some("running") | Some("pending"));
+
+    // Refresh skip segments and server-audio sync state whenever an AI transcript finishes.
+    {
+        let ad_refresh = ad_refresh.clone();
+        use_effect_with(ai_complete, move |complete| {
+            if *complete {
+                ad_refresh.set(*ad_refresh + 1);
+            }
+            || ()
+        });
+    }
 
     // Assemble selectable sources: built-in feed transcript(s) + the AI one (if complete).
     let mut sources: Vec<(String, Transcript)> = Vec::new();
@@ -1126,16 +1143,12 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
             }
         })
     };
-    let offer_download = !on_server && *downloads_enabled;
     let on_detect_ads = {
         let start_detect = start_detect.clone();
-        let detect_choice = detect_choice.clone();
         Callback::from(move |_: MouseEvent| {
-            if offer_download {
-                detect_choice.set(true);
-            } else {
-                start_detect.emit(false);
-            }
+            // Transcription/ad detection auto-downloads into DownloadedEpisodes when enabled,
+            // keeping audio, transcript, and ad skip segments aligned without a manual prompt.
+            start_detect.emit(false);
         })
     };
 

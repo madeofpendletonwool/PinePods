@@ -54,6 +54,82 @@ pub struct AudioPlayerProps {
     pub is_video: bool,
 }
 
+/// Seamlessly switch the active audio player from a remote DAI feed URL to the server's
+/// downloaded/analyzed copy of `episode_id`, preserving playback position, rate, and play state.
+pub fn sync_player_to_server_stream(
+    episode_id: i32,
+    server_name: &str,
+    api_key: &str,
+    user_id: i32,
+    dispatch: &Dispatch<UIState>,
+) {
+    if episode_id == 0 || server_name.is_empty() || api_key.is_empty() {
+        return;
+    }
+    Dispatch::<EpisodeStatusState>::global().reduce_mut(|s| {
+        s.downloaded_episodes.mark_server_downloaded(episode_id);
+    });
+    let ui = dispatch.get();
+    let Some(props) = ui.currently_playing.as_ref() else {
+        return;
+    };
+    if props.episode_id != episode_id
+        || props.offline
+        || props.is_youtube
+        || props.src.contains("/api/data/stream/")
+        || props.src.starts_with("blob:")
+    {
+        return;
+    }
+    let stream_url = format!(
+        "{}/api/data/stream/{}?api_key={}&user_id={}",
+        server_name, episode_id, api_key, user_id
+    );
+    let media: Option<web_sys::HtmlMediaElement> = ui
+        .media_element
+        .as_ref()
+        .map(|m| m.as_media_element().clone())
+        .or_else(|| ui.audio_element.as_ref().map(|a| a.clone().into()));
+    if let Some(media) = media {
+        let current_src = media.current_src();
+        if current_src.contains("/api/data/stream/") || current_src.starts_with("blob:") {
+            return;
+        }
+        let was_playing = !media.paused();
+        let saved_time = media.current_time();
+        let saved_rate = media.playback_rate();
+        let media_for_cb = media.clone();
+        let listener = gloo::events::EventListener::once(&media, "loadedmetadata", move |_| {
+            let dur = media_for_cb.duration();
+            if saved_rate.is_finite() && saved_rate > 0.0 {
+                media_for_cb.set_playback_rate(saved_rate);
+            }
+            if saved_time.is_finite() && saved_time > 0.0 {
+                let target = if dur.is_finite() && dur > 0.0 {
+                    saved_time.min((dur - 0.5).max(0.0))
+                } else {
+                    saved_time
+                };
+                media_for_cb.set_current_time(target);
+            }
+            if was_playing {
+                let _ = media_for_cb.play();
+            }
+        });
+        listener.forget();
+        media.set_src(&stream_url);
+        media.load();
+    }
+    dispatch.reduce_mut(move |state| {
+        if let Some(props) = state.currently_playing.as_mut() {
+            if props.episode_id == episode_id {
+                props.src = stream_url;
+                props.episode.downloaded = true;
+            }
+        }
+    });
+}
+
 #[function_component(AudioPlayer)]
 pub fn audio_player(props: &AudioPlayerProps) -> Html {
     let (i18n, _) = use_translation();
@@ -366,10 +442,22 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                             .await
                             {
                                 Ok(info) => {
+                                    let has_server_audio = info.server_audio;
                                     seg_dispatch.reduce_mut(|state| {
                                         state.skip_segments = Some(info.segments);
                                         state.ad_audio = info.ad_audio;
                                     });
+                                    if has_server_audio {
+                                        if let Some(key) = seg_api_key.as_deref() {
+                                            sync_player_to_server_stream(
+                                                episode_id,
+                                                &seg_server_name,
+                                                key,
+                                                user_id,
+                                                &seg_dispatch,
+                                            );
+                                        }
+                                    }
                                 }
                                 Err(e) => {
                                     web_sys::console::log_1(

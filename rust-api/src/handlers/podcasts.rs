@@ -3536,6 +3536,31 @@ pub async fn stream_episode(
         state.db_pool.get_download_location(episode_id, query.user_id).await?
     };
 
+    // If this user has no personal download row yet, serve an existing server download of the
+    // episode (preferring the analyzed transcript copy) so DAI episodes stay aligned across
+    // playback, transcript, and ad skip segments.
+    if file_path.is_none()
+        && !is_youtube
+        && state.db_pool.episode_belongs_to_user(episode_id, query.user_id, false).await?
+    {
+        if let Ok(downloads) = crate::services::audio_processing::episode_downloads(&state.db_pool, episode_id).await {
+            let analyzed_fp = crate::services::transcription::analyzed_audio(&state.db_pool, episode_id)
+                .await
+                .and_then(|a| a.fingerprint);
+            let preferred = analyzed_fp
+                .as_deref()
+                .and_then(|fp| {
+                    downloads
+                        .iter()
+                        .find(|d| d.fingerprint.as_deref() == Some(fp) && std::path::Path::new(&d.path).exists())
+                })
+                .or_else(|| downloads.iter().find(|d| std::path::Path::new(&d.path).exists()));
+            if let Some(d) = preferred {
+                file_path = Some(d.path.clone());
+            }
+        }
+    }
+
     // Fall back to local-media episodes, which are not recorded in DownloadedEpisodes.
     // Their episode URL is a local:// pseudo-URL pointing under /opt/pinepods/local-media.
     if file_path.is_none() && !is_youtube {
