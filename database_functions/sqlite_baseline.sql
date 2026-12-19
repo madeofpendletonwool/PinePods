@@ -588,6 +588,17 @@ CREATE TABLE "PodcastPeople" (
     FOREIGN KEY (personid) REFERENCES "Persons"(personid) ON DELETE CASCADE,
     FOREIGN KEY (podcastid) REFERENCES "Podcasts"(podcastid) ON DELETE CASCADE
 );
+CREATE TABLE "PodcastVoiceprints" (
+    voiceprintid INTEGER PRIMARY KEY AUTOINCREMENT,
+    scopekey TEXT NOT NULL,
+    speakername TEXT NOT NULL,
+    namenormalized TEXT NOT NULL,
+    embedding TEXT NOT NULL,
+    samplecount INTEGER NOT NULL DEFAULT 1,
+    speakingseconds REAL NOT NULL DEFAULT 0,
+    updatedat TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (scopekey, namenormalized)
+);
 CREATE TABLE "Podcasts" (
     podcastid INTEGER PRIMARY KEY AUTOINCREMENT,
     podcastindexid INTEGER,
@@ -967,6 +978,7 @@ CREATE INDEX idx_playlist_contents_playlistid ON "PlaylistContents" (playlistid)
 CREATE INDEX idx_playlist_contents_videoid ON "PlaylistContents" (videoid);
 CREATE INDEX idx_playlists_userid ON "Playlists" (userid);
 CREATE INDEX idx_podcast_feed_aliases_podcast ON "PodcastFeedAliases" (podcastid);
+CREATE INDEX idx_podcast_voiceprints_scope ON "PodcastVoiceprints" (scopekey);
 CREATE INDEX idx_podcastpeople_person ON "PodcastPeople" (personid);
 CREATE INDEX idx_podcasts_displaypodcast ON "Podcasts" (displaypodcast);
 CREATE INDEX idx_podcasts_feedid ON "Podcasts" (feedid);

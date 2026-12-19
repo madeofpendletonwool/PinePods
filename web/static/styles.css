@@ -10101,6 +10101,31 @@ body.search-takeover-open .drawer-icon { display: none; }
 .ep-transcript-cue-ts:hover { text-decoration: underline; }
 .ep-transcript-cue-text { flex: 1; min-width: 0; color: var(--text-color); }
 
+/* Speaker turn headers in transcripts */
+.ep-transcript-speaker {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 10px 0 2px 60px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: var(--speaker-color, var(--accent-color));
+}
+.ep-transcript-speaker-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--speaker-color, var(--accent-color));
+    flex-shrink: 0;
+}
+.ep-speaker-c0 { --speaker-color: var(--accent-color); }
+.ep-speaker-c1 { --speaker-color: #38bdf8; }
+.ep-speaker-c2 { --speaker-color: #34d399; }
+.ep-speaker-c3 { --speaker-color: #f59e0b; }
+.ep-speaker-c4 { --speaker-color: #f472b6; }
+.ep-speaker-c5 { --speaker-color: #a78bfa; }
+
 /* Inline ad review (#790) */
 .ep-ad-review { margin-top: 14px; }
 .ep-ad-review-title {

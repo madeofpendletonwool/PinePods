@@ -133,7 +133,7 @@ fn parse_response(body: &str) -> ChunkTranscript {
 fn place_segments(chunk: ChunkTranscript, start: f64, end: f64) -> Vec<AiSegment> {
     let segment = |s: f64, e: f64, text: &str| {
         let text = text.trim();
-        (!text.is_empty()).then(|| AiSegment { start: s, end: e, text: text.to_string() })
+        (!text.is_empty()).then(|| AiSegment { start: s, end: e, text: text.to_string(), speaker: None })
     };
     if chunk.segments.is_empty() {
         return segment(start, end, &chunk.text).into_iter().collect();
