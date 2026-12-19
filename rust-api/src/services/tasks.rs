@@ -843,11 +843,17 @@ impl TaskSpawner {
     }
 
     /// Queue transcriptions for several episodes. Each gets its own task (shown as queued), and
-    /// they run one at a time so a batch doesn't load the AI sidecar with parallel Whisper jobs.
-    /// Batches wait behind each other.
+    /// batches dispatch in FIFO order up to `PINEPODS_BULK_TRANSCRIBE_CONCURRENCY` concurrent
+    /// jobs (default `1`, clamped to `1..=8`).
     pub async fn spawn_bulk_transcribe(&self, episode_ids: Vec<i32>, user_id: i32, force: bool) -> AppResult<Vec<String>> {
         self.refuse_on_demo()?;
-        static BULK_TRANSCRIBE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        static BULK_TRANSCRIBE_ORDER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        static BULK_TRANSCRIBE_PERMITS: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> =
+            std::sync::LazyLock::new(|| {
+                let limit = bulk_transcribe_concurrency();
+                tracing::info!("Bulk transcription concurrency limit: {}", limit);
+                Arc::new(tokio::sync::Semaphore::new(limit))
+            });
 
         let mut jobs = Vec::with_capacity(episode_ids.len());
         for episode_id in episode_ids {
@@ -864,12 +870,24 @@ impl TaskSpawner {
         let task_ids = jobs.iter().map(|(id, _)| id.clone()).collect();
         let (db_pool, task_manager) = (self.db_pool.clone(), self.task_manager.clone());
         tokio::spawn(async move {
-            let _turn = BULK_TRANSCRIBE.lock().await;
+            let _batch_turn = BULK_TRANSCRIBE_ORDER.lock().await;
             for (task_id, episode_id) in jobs {
                 if !task_manager.still_queued(&task_id).await {
                     continue;
                 }
-                run_transcribe_task(&db_pool, task_manager.clone(), task_id, episode_id, user_id, force).await;
+                let Ok(permit) = BULK_TRANSCRIBE_PERMITS.clone().acquire_owned().await else {
+                    break;
+                };
+                if !task_manager.still_queued(&task_id).await {
+                    drop(permit);
+                    continue;
+                }
+                let db = db_pool.clone();
+                let tm = task_manager.clone();
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    run_transcribe_task(&db, tm, task_id, episode_id, user_id, force).await;
+                });
             }
         });
         Ok(task_ids)
@@ -1481,9 +1499,19 @@ fn ensure_not_web_page(response: &reqwest::Response) -> Result<(), crate::error:
     Ok(())
 }
 
+fn parse_bulk_transcribe_concurrency(raw: Option<&str>) -> usize {
+    raw.and_then(|v| v.trim().parse::<usize>().ok())
+        .map(|n| n.clamp(1, 8))
+        .unwrap_or(1)
+}
+
+fn bulk_transcribe_concurrency() -> usize {
+    parse_bulk_transcribe_concurrency(std::env::var("PINEPODS_BULK_TRANSCRIBE_CONCURRENCY").ok().as_deref())
+}
+
 #[cfg(test)]
 mod web_page_tests {
-    use super::is_web_page;
+    use super::{is_web_page, parse_bulk_transcribe_concurrency};
 
     #[test]
     fn recognises_web_pages_only() {
@@ -1493,5 +1521,16 @@ mod web_page_tests {
         assert!(!is_web_page("audio/mpeg"));
         assert!(!is_web_page("application/octet-stream"));
         assert!(!is_web_page("text/plain"));
+    }
+
+    #[test]
+    fn parses_bulk_transcribe_concurrency() {
+        assert_eq!(parse_bulk_transcribe_concurrency(None), 1);
+        assert_eq!(parse_bulk_transcribe_concurrency(Some("")), 1);
+        assert_eq!(parse_bulk_transcribe_concurrency(Some("abc")), 1);
+        assert_eq!(parse_bulk_transcribe_concurrency(Some("0")), 1);
+        assert_eq!(parse_bulk_transcribe_concurrency(Some("3")), 3);
+        assert_eq!(parse_bulk_transcribe_concurrency(Some(" 4 ")), 4);
+        assert_eq!(parse_bulk_transcribe_concurrency(Some("99")), 8);
     }
 }
