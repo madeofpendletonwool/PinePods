@@ -24,9 +24,10 @@ use crate::database::dialect::dialect_match;
 const MAX_REWRITTEN_BODY: usize = 1024 * 1024;
 const ID_KEYS: [&str; 3] = ["episode_id", "episodeid", "episode_ids"];
 // Routes that take an episode id in the path: (prefix, segments after the prefix, index of the id).
-const PATH_IDS: [(&str, usize, usize); 6] = [
+const PATH_IDS: [(&str, usize, usize); 7] = [
     ("/api/data/stream/", 1, 0),
     ("/api/data/stream_transcript/", 1, 0),
+    ("/api/data/stream_chapters/", 1, 0),
     ("/api/data/share_episode/", 1, 0),
     ("/api/data/people/episode/", 1, 0),
     ("/api/data/episode_collections/", 2, 1),

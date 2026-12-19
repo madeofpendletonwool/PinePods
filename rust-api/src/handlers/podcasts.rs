@@ -3669,6 +3669,48 @@ pub async fn stream_transcript(
         .map_err(|e| AppError::internal(&format!("Failed to build response: {}", e)))
 }
 
+/// Podcasting 2.0 JSON chapters for an episode, authorised by an RSS or API key so
+/// podcast apps reading a PinePods RSS feed can load embedded and AI-generated chapters.
+#[utoipa::path(
+    get,
+    path = "/stream_chapters/{episode_id}",
+    tag = "podcasts",
+    summary = "Stored episode chapters as Podcasting 2.0 JSON, authorised by an RSS or API key",
+    params(StreamQuery, ("episode_id" = i32, Path)),
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Podcasting 2.0 JSON chapters", content_type = "application/json+chapters"),
+        (status = 401, description = "Invalid or missing key"),
+        (status = 404, description = "No stored chapters for this episode"),
+    ),
+)]
+pub async fn stream_chapters(
+    State(state): State<crate::AppState>,
+    Path(episode_id): Path<i32>,
+    Query(query): Query<StreamQuery>,
+) -> Result<axum::response::Response, AppError> {
+    authorize_stream_key(&state, &query, episode_id).await?;
+    if query.source_type.as_deref() == Some("youtube") {
+        return Err(AppError::not_found("This episode has no stored chapters."));
+    }
+    crate::handlers::require_episode_owner(&state, query.user_id, episode_id, false).await?;
+    let chapters = crate::services::chapters::get_stored_chapters(&state.db_pool, episode_id)
+        .await
+        .map_err(|e| AppError::internal(&e))?
+        .map(|(_, c)| c)
+        .filter(|c| !c.is_empty())
+        .ok_or_else(|| AppError::not_found("This episode has no stored chapters."))?;
+    let body = serde_json::json!({
+        "version": "1.2.0",
+        "chapters": chapters,
+    })
+    .to_string();
+    axum::response::Response::builder()
+        .header(axum::http::header::CONTENT_TYPE, "application/json+chapters; charset=utf-8")
+        .body(axum::body::Body::from(body))
+        .map_err(|e| AppError::internal(&format!("Failed to build response: {}", e)))
+}
+
 // Get RSS key endpoint - get or create RSS key for user
 #[utoipa::path(
     get,

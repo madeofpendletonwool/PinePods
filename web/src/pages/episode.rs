@@ -19,7 +19,7 @@ use crate::requests::pod_req::{
     call_fetch_podcasting_2_data, call_get_episode_id, call_get_episode_metadata,
     call_mark_episode_completed, call_mark_episode_uncompleted, call_queue_episode,
     call_remove_downloaded_episode, call_remove_queued_episode, call_remove_saved_episode,
-    call_save_episode, DownloadEpisodeRequest, EpisodeRequest, FetchPodcasting2DataRequest,
+    call_save_episode, Chapter, DownloadEpisodeRequest, EpisodeRequest, FetchPodcasting2DataRequest,
     MarkEpisodeCompletedRequest, QueuePodcastRequest, SavePodcastRequest, Transcript,
     call_get_episode_transcript, call_transcribe_episode, StoredTranscript,
     call_export_episode_transcript,
@@ -219,6 +219,9 @@ pub struct TranscriptInlineProps {
     /// Start with this text in the find box.
     #[prop_or_default]
     pub initial_query: Option<String>,
+    /// Show chapters (feed, embedded, or AI-generated) rendered inline as dividers.
+    #[prop_or_default]
+    pub chapters: Vec<Chapter>,
 }
 
 /// One timed transcript cue parsed from SRT/VTT.
@@ -561,33 +564,80 @@ pub fn transcript_inline(props: &TranscriptInlineProps) -> Html {
             } else if let Some(content) = &*transcript_content {
                 {{
                     if !cues.is_empty() {
-                        // Timecoded, clickable transcript with ad ranges highlighted (#790).
+                        // Timecoded, clickable transcript with inline chapters and ad ranges
+                        // highlighted (#790).
+                        let mut sorted_chapters = props.chapters.clone();
+                        sorted_chapters.sort_by_key(|c| c.startTime.unwrap_or(0));
+                        let mut next_chapter = 0usize;
+                        let cur_time = ui_state.current_time_seconds;
+                        let mut rows: Vec<Html> = Vec::with_capacity(cues.len() + sorted_chapters.len());
+
+                        for (i, cue) in cues.iter().enumerate() {
+                            // Insert any chapters whose startTime precedes or matches this cue.
+                            while next_chapter < sorted_chapters.len() {
+                                let ch = &sorted_chapters[next_chapter];
+                                let ch_start = ch.startTime.unwrap_or(0);
+                                let emit = if i == 0 && ch_start <= (cue.start.ceil() as i32).max(5) {
+                                    true
+                                } else {
+                                    (ch_start as f64) <= cue.start + 0.5
+                                };
+                                if !emit {
+                                    break;
+                                }
+                                let ch_end = sorted_chapters
+                                    .get(next_chapter + 1)
+                                    .and_then(|c| c.startTime)
+                                    .unwrap_or(i32::MAX);
+                                let is_cur_ch = playing_here
+                                    && cur_time >= ch_start as f64
+                                    && cur_time < ch_end as f64;
+                                let seek_ch = seek.clone();
+                                let on_ch_click = Callback::from(move |e: MouseEvent| {
+                                    seek_ch.emit((ch_start as f64, e));
+                                });
+                                let ch_num = next_chapter + 1;
+                                rows.push(html! {
+                                    <button
+                                        class={classes!("ep-transcript-chapter", is_cur_ch.then_some("is-current"))}
+                                        onclick={on_ch_click}
+                                        key={format!("ch-{ch_num}")}
+                                    >
+                                        <span class="ep-transcript-chapter-num">{ format!("{:02}", ch_num) }</span>
+                                        <span class="ep-transcript-chapter-title">{ &ch.title }</span>
+                                        <span class="ep-transcript-chapter-ts">{ format_time(ch_start) }</span>
+                                    </button>
+                                });
+                                next_chapter += 1;
+                            }
+
+                            let is_ad = ad_ranges.iter().any(|(s, e)| cue.start < *e && cue.end > *s);
+                            let start = cue.start;
+                            let seek = seek.clone();
+                            let onclick = Callback::from(move |e: MouseEvent| seek.emit((start, e)));
+                            let cls = classes!(
+                                "ep-transcript-cue",
+                                is_ad.then_some("is-ad"),
+                                (current_cue == Some(i)).then_some("is-current"),
+                                (focus_cue == Some(i)).then_some("is-focus"),
+                                (found_cue == Some(i)).then_some("is-found"),
+                            );
+                            rows.push(html! {
+                                <div class={cls} id={format!("ep-cue-{i}")} key={format!("cue-{i}")}>
+                                    <button class="ep-transcript-cue-ts" {onclick} title={i18n.t("episode.transcript_jump_here")}>
+                                        { format_time(start as i32) }
+                                    </button>
+                                    <span class="ep-transcript-cue-text">{ highlight_terms(&cue.text, &find_terms) }</span>
+                                </div>
+                            });
+                        }
+
                         html! {
                             <>
                             { jump_banner }
                             { find_bar }
                             <div class="ep-transcript-cues">
-                                { for cues.iter().enumerate().map(|(i, cue)| {
-                                    let is_ad = ad_ranges.iter().any(|(s, e)| cue.start < *e && cue.end > *s);
-                                    let start = cue.start;
-                                    let seek = seek.clone();
-                                    let onclick = Callback::from(move |e: MouseEvent| seek.emit((start, e)));
-                                    let cls = classes!(
-                                        "ep-transcript-cue",
-                                        is_ad.then_some("is-ad"),
-                                        (current_cue == Some(i)).then_some("is-current"),
-                                        (focus_cue == Some(i)).then_some("is-focus"),
-                                        (found_cue == Some(i)).then_some("is-found"),
-                                    );
-                                    html! {
-                                        <div class={cls} id={format!("ep-cue-{i}")} key={i}>
-                                            <button class="ep-transcript-cue-ts" {onclick} title={i18n.t("episode.transcript_jump_here")}>
-                                                { format_time(start as i32) }
-                                            </button>
-                                            <span class="ep-transcript-cue-text">{ highlight_terms(&cue.text, &find_terms) }</span>
-                                        </div>
-                                    }
-                                }) }
+                                { for rows }
                             </div>
                             </>
                         }
@@ -921,6 +971,8 @@ pub struct TranscriptTabProps {
     pub prefer_source: Option<String>,
     #[prop_or_default]
     pub episode_title: String,
+    #[prop_or_default]
+    pub chapters: Vec<Chapter>,
 }
 
 /// Unified transcript view for the episode's Transcript tab (#726): shows the built-in transcript
@@ -1007,6 +1059,40 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
     let ai_complete = status.as_deref() == Some("complete");
     let is_running = matches!(status.as_deref(), Some("running") | Some("pending"));
 
+    // Refresh chapters (embedded/AI) whenever an AI transcript finishes.
+    {
+        let server_name = props.server_name.clone();
+        let api_key = props.api_key.clone();
+        let has_chapters = !props.chapters.is_empty();
+        use_effect_with(ai_complete, move |complete| {
+            if *complete && !has_chapters {
+                if let Some(uid) = user_id {
+                    let server_name = server_name.clone();
+                    let api_key = Some(api_key.clone());
+                    wasm_bindgen_futures::spawn_local(async move {
+                        // Try immediately (embedded chapters), then retry once after 6s for
+                        // background AI chapter generation.
+                        for delay_ms in [0u32, 6000] {
+                            if delay_ms > 0 {
+                                gloo_timers::future::TimeoutFuture::new(delay_ms).await;
+                            }
+                            let req = FetchPodcasting2DataRequest { episode_id, user_id: uid };
+                            if let Ok(resp) = call_fetch_podcasting_2_data(&server_name, &api_key, &req).await {
+                                if !resp.chapters.is_empty() {
+                                    Dispatch::<UIState>::global().reduce_mut(|state| {
+                                        state.episode_page_chapters = Some(resp.chapters);
+                                    });
+                                    break;
+                                }
+                            }
+                        }
+                    });
+                }
+            }
+            || ()
+        });
+    }
+
     // Assemble selectable sources: built-in feed transcript(s) + the AI one (if complete).
     let mut sources: Vec<(String, Transcript)> = Vec::new();
     for t in &props.feed_transcripts {
@@ -1069,6 +1155,7 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
                 on_seek={props.on_seek.clone()}
                 focus_time={props.focus_time}
                 initial_query={props.initial_query.clone()}
+                chapters={props.chapters.clone()}
             />
         }
     } else {
@@ -3101,6 +3188,7 @@ pub fn epsiode() -> Html {
                                                         initial_query={transcript_link.1.clone()}
                                                         prefer_source={transcript_link.2.clone()}
                                                         episode_title={episode.episodetitle.clone()}
+                                                        chapters={audio_state.episode_page_chapters.clone().unwrap_or_default()}
                                                     />
                                                 },
                                                 EpisodeTab::People => html! {

@@ -10101,6 +10101,52 @@ body.search-takeover-open .drawer-icon { display: none; }
 .ep-transcript-cue-ts:hover { text-decoration: underline; }
 .ep-transcript-cue-text { flex: 1; min-width: 0; color: var(--text-color); }
 
+/* Inline chapter dividers in transcripts */
+.ep-transcript-chapter {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    margin: 14px 0 4px;
+    padding: 8px 10px;
+    border: 1px solid color-mix(in srgb, var(--accent-color) 28%, transparent);
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--accent-color) 8%, transparent);
+    color: var(--text-color);
+    cursor: pointer;
+    text-align: left;
+    transition: background-color 150ms, border-color 150ms;
+}
+.ep-transcript-chapter:first-child { margin-top: 0; }
+.ep-transcript-chapter:hover {
+    background: color-mix(in srgb, var(--accent-color) 15%, transparent);
+    border-color: color-mix(in srgb, var(--accent-color) 50%, transparent);
+}
+.ep-transcript-chapter.is-current {
+    border-color: var(--accent-color);
+    background: color-mix(in srgb, var(--accent-color) 16%, transparent);
+}
+.ep-transcript-chapter-num {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--accent-color);
+    flex-shrink: 0;
+}
+.ep-transcript-chapter-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-color);
+}
+.ep-transcript-chapter-ts {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-secondary-color);
+    flex-shrink: 0;
+}
+
 /* Inline ad review (#790) */
 .ep-ad-review { margin-top: 14px; }
 .ep-ad-review-title {

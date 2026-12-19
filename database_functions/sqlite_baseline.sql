@@ -183,6 +183,17 @@ CREATE TABLE "EpisodeQueue" (
     is_youtube BOOLEAN DEFAULT 0,
     FOREIGN KEY (userid) REFERENCES "Users"(userid)
 );
+CREATE TABLE "EpisodeChapters" (
+    chaptersetid INTEGER PRIMARY KEY AUTOINCREMENT,
+    episodeid INTEGER,
+    videoid INTEGER,
+    source TEXT NOT NULL DEFAULT 'ai',
+    chapters TEXT NOT NULL,
+    createdat TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CHECK ((((episodeid IS NOT NULL) AND (videoid IS NULL)) OR ((episodeid IS NULL) AND (videoid IS NOT NULL)))),
+    FOREIGN KEY (episodeid) REFERENCES "Episodes"(episodeid) ON DELETE CASCADE,
+    FOREIGN KEY (videoid) REFERENCES "YouTubeVideos"(videoid) ON DELETE CASCADE
+);
 CREATE TABLE "EpisodeSkipSegments" (
     segmentid INTEGER PRIMARY KEY AUTOINCREMENT,
     episodeid INTEGER,
@@ -919,6 +930,8 @@ CREATE INDEX idx_episodequeue_userid ON "EpisodeQueue" (userid);
 CREATE INDEX idx_episodequeue_userid_queueposition ON "EpisodeQueue" (userid, queueposition);
 CREATE INDEX idx_skip_segments_episodeid ON "EpisodeSkipSegments" (episodeid);
 CREATE INDEX idx_skip_segments_videoid ON "EpisodeSkipSegments" (videoid);
+CREATE INDEX idx_episode_chapters_episodeid ON "EpisodeChapters" (episodeid);
+CREATE INDEX idx_episode_chapters_videoid ON "EpisodeChapters" (videoid);
 CREATE INDEX idx_episode_transcripts_episodeid ON "EpisodeTranscripts" (episodeid);
 CREATE INDEX idx_episode_transcripts_videoid ON "EpisodeTranscripts" (videoid);
 CREATE INDEX idx_episodes_completed ON "Episodes" (completed);
