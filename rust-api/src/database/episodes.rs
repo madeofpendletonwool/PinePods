@@ -1177,6 +1177,16 @@ impl DatabasePool {
                 Err(e) => debug!("Couldn't load chapters for episode {}: {}", episode_id, e),
             }
         }
+        let chapters_empty = chapters.as_array().is_none_or(|a| a.is_empty());
+        if chapters_empty {
+            if let Ok(Some((_, stored))) =
+                crate::services::chapters::get_stored_chapters(self, episode_id).await
+            {
+                if let Ok(val) = serde_json::to_value(stored) {
+                    chapters = val;
+                }
+            }
+        }
 
         Ok(serde_json::json!({
             "chapters": chapters,

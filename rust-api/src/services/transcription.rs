@@ -409,11 +409,15 @@ pub async fn transcribe_episode(
             Err(e) => Err(e),
         },
     };
-    if is_temp {
-        let _ = std::fs::remove_file(&file_path); // best-effort cleanup
-    }
     match result {
         Ok(result) => {
+            // Extract embedded ID3/MP4 chapters while the audio file is still on disk.
+            let found_embedded_chapters =
+                crate::services::chapters::extract_and_store_embedded(db_pool, episode_id, &file_path).await;
+            if is_temp {
+                let _ = std::fs::remove_file(&file_path); // best-effort cleanup
+            }
+
             let segments_json = serde_json::to_string(
                 &result
                     .segments
@@ -439,9 +443,22 @@ pub async fn transcribe_episode(
             // Chain ad detection if a subscriber opted in, or ads had been found before (safe
             // against the ad path's own transcription trigger via an in-flight guard).
             crate::services::ad_detection::maybe_detect_ads_after_transcript(db_pool.clone(), episode_id, redetect);
+            // Auto-generate show chapters when neither feed nor embedded chapters exist.
+            if !found_embedded_chapters {
+                crate::services::chapters::maybe_generate_chapters_after_transcript(
+                    db_pool.clone(),
+                    episode_id,
+                    result.segments,
+                    result.duration,
+                    false,
+                );
+            }
             Ok(())
         }
         Err(e) => {
+            if is_temp {
+                let _ = std::fs::remove_file(&file_path); // best-effort cleanup
+            }
             drop(guard);
             fail_row(db_pool, transcript_id).await;
             Err(e)
@@ -724,6 +741,13 @@ pub fn maybe_transcribe_new_episode(db_pool: DatabasePool, episode_id: i32) {
 /// came from a copy that no longer exists on the server, e.g. a one-off stream with other ads.
 pub fn after_download(db_pool: DatabasePool, episode_id: i32, user_id: i32) {
     tokio::spawn(async move {
+        // Extract any embedded ID3/MP4 chapters from the downloaded file right away, even when
+        // AI transcription is off or this feed doesn't auto-transcribe.
+        if let Ok(downloads) = audio_processing::episode_downloads(&db_pool, episode_id).await {
+            if let Some(dl) = downloads.iter().find(|d| d.user_id == user_id).or_else(|| downloads.first()) {
+                let _ = crate::services::chapters::extract_and_store_embedded(&db_pool, episode_id, &dl.path).await;
+            }
+        }
         if !ai_client::transcription_active(&db_pool).await {
             return;
         }

@@ -37,6 +37,14 @@ fn transcript_paths(xml: &str) -> Vec<String> {
         .collect()
 }
 
+/// The `<podcast:chapters>` URLs in `xml` (unescaped).
+fn chapters_urls(xml: &str) -> Vec<String> {
+    xml.split("<podcast:chapters url=\"")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap().replace("&amp;", "&"))
+        .collect()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn feeds_link_finished_transcripts_that_the_feed_key_can_fetch() {
     let app = TestApp::new().await;
@@ -109,4 +117,76 @@ async fn transcript_links_only_open_for_the_keys_owner() {
     fetch(&other_key, owner.id).send().await.assert_status(403);
     // Their own user id with their own key: the episode simply isn't theirs.
     fetch(&other_key, other.id).send().await.assert_status(404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn feeds_link_stored_and_feed_chapters_that_the_feed_key_can_fetch() {
+    let app = TestApp::new().await;
+    let owner = app.user("owner").await;
+    let other = app.user("other").await;
+    let url = app.feed("chapters.xml", &Feed::with_episodes("Chapter Show", 3));
+    let pod = app.subscribe(&owner, &url, 3).await;
+    let with_stored = app.episode_id(&owner, pod, "Episode 1").await;
+    let with_feed = app.episode_id(&owner, pod, "Episode 2").await;
+    let without = app.episode_id(&owner, pod, "Episode 3").await;
+
+    let chapters_json = if app.backend() == Backend::MariaDb {
+        "JSON_ARRAY(JSON_OBJECT('startTime', 0, 'title', 'Intro'), JSON_OBJECT('startTime', 90, 'title', 'Deep Dive'))"
+            .to_string()
+    } else {
+        r#"'[{"startTime": 0, "title": "Intro"}, {"startTime": 90, "title": "Deep Dive"}]'"#.to_string()
+    };
+    exec(&app, &format!(
+        r#"INSERT INTO "EpisodeChapters" (EpisodeID, Source, Chapters) VALUES ({with_stored}, 'ai', {chapters_json})"#
+    ))
+    .await;
+    exec(&app, &format!(
+        r#"UPDATE "Episodes" SET ChaptersURL = 'https://cdn.example.com/ep2-chapters.json' WHERE EpisodeID = {with_feed}"#
+    ))
+    .await;
+
+    enable_rss(&app, &owner).await;
+    let key = rss_key(&app, &owner).await;
+    let xml = app.get(&format!("/api/feed/{}", owner.id))
+        .query("api_key", &key)
+        .query("source", "subscriptions")
+        .send()
+        .await
+        .text();
+
+    let urls = chapters_urls(&xml);
+    let stored_suffix = format!("/api/data/stream_chapters/{with_stored}?api_key={key}&user_id={}", owner.id);
+    assert_eq!(urls.len(), 2, "expected feed + stored chapters:\n{xml}");
+    assert!(urls.iter().any(|u| u.ends_with(&stored_suffix)), "{urls:?}");
+    assert!(urls.iter().any(|u| u == "https://cdn.example.com/ep2-chapters.json"), "{urls:?}");
+    assert!(xml.contains(r#"type="application/json+chapters""#), "{xml}");
+
+    let resp = app.get(&stored_suffix).send().await;
+    resp.assert_ok();
+    let json = resp.json();
+    assert_eq!(json["version"], "1.2.0", "{json}");
+    assert_eq!(json["chapters"].as_array().unwrap().len(), 2, "{json}");
+    assert_eq!(json["chapters"][0]["title"], "Intro");
+    assert_eq!(json["chapters"][1]["startTime"], 90);
+
+    // Auth & missing-chapters checks.
+    app.get(&format!("/api/data/stream_chapters/{without}"))
+        .query("api_key", &key)
+        .query("user_id", owner.id)
+        .send()
+        .await
+        .assert_status(404);
+    app.get(&format!("/api/data/stream_chapters/{with_stored}"))
+        .query("api_key", "not-a-key")
+        .query("user_id", owner.id)
+        .send()
+        .await
+        .assert_status(401);
+    let other_key = rss_key(&app, &other).await;
+    app.get(&format!("/api/data/stream_chapters/{with_stored}"))
+        .query("api_key", &other_key)
+        .query("user_id", owner.id)
+        .send()
+        .await
+        .assert_status(403);
 }
