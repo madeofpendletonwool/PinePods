@@ -255,6 +255,8 @@ jobs:
           tag_name: ${{ github.event.release.tag_name }}
           files: |
             ./web/src-tauri/target/release/bundle/dmg/${{ env.ARTIFACT_NAME1 }}
+            ./web/src-tauri/target/release/bundle/macos/Pinepods_${{ env.IMAGE_TAG }}_aarch64.app.tar.gz
+            ./web/src-tauri/target/release/bundle/macos/Pinepods_${{ env.IMAGE_TAG }}_aarch64.app.tar.gz.sig
 
       - name: Upload release assets (Windows)
         if: github.event_name == 'release' && matrix.os == 'windows-latest'
