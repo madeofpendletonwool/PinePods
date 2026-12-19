@@ -132,12 +132,14 @@ fn client() -> reqwest::Client {
         .unwrap_or_default()
 }
 
-/// One transcript segment as returned by the sidecar.
-#[derive(Debug, Deserialize)]
+/// One transcript segment as returned by the sidecar or OpenAI-compatible ASR.
+#[derive(Debug, Clone, serde::Serialize, Deserialize)]
 pub struct AiSegment {
     pub start: f64,
     pub end: f64,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
 }
 
 /// The sidecar's `/transcribe` response.

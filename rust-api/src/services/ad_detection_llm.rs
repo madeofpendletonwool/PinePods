@@ -114,7 +114,7 @@ fn window_prompt(segments: &[AiSegment], lo: usize, hi: usize) -> String {
 
 /// Best-effort parse of an LLM reply into JSON, tolerating prose around it and a leading
 /// `<think>…</think>` block from reasoning models.
-fn extract_json(text: &str) -> Option<Value> {
+pub fn extract_json(text: &str) -> Option<Value> {
     let mut text = text.trim();
     if let Some(end) = text.find("</think>") {
         text = text[end + "</think>".len()..].trim();
@@ -254,6 +254,16 @@ fn reply_text(backend: &str, data: &Value) -> Result<String, String> {
         .and_then(Value::as_str)
         .map(str::to_string)
         .ok_or_else(|| format!("LLM response has no choices[0].message.content: {}", truncate(&data.to_string())))
+}
+
+/// Run a single chat completion against a configured remote/Anthropic LLM backend.
+pub async fn chat(llm: &LlmSpec, system: &str, user: &str) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .map_err(|e| e.to_string())?;
+    llm_chat(&client, llm, system, user).await
 }
 
 async fn llm_chat(client: &reqwest::Client, llm: &LlmSpec, system: &str, user: &str) -> Result<String, String> {
@@ -415,7 +425,7 @@ mod tests {
     use super::*;
 
     fn seg(start: f64, end: f64, text: &str) -> AiSegment {
-        AiSegment { start, end, text: text.to_string() }
+        AiSegment { start, end, text: text.to_string(), speaker: None }
     }
 
     fn segs(n: usize, text: &str) -> Vec<AiSegment> {

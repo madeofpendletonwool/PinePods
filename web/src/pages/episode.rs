@@ -226,6 +226,7 @@ struct TranscriptCue {
     start: f64,
     end: f64,
     text: String,
+    speaker: Option<String>,
 }
 
 /// Parse an SRT/VTT timestamp (`HH:MM:SS,mmm`, `MM:SS.mmm`, …) into seconds.
@@ -240,11 +241,11 @@ fn parse_ts(s: &str) -> Option<f64> {
     Some(h * 3600.0 + m * 60.0 + sec)
 }
 
-/// Parse SRT/VTT content into timed cues, so we can render the transcript as timestamped,
-/// clickable segments instead of an undifferentiated text blob (#790). Returns empty for content
-/// that has no cue timings (e.g. plain text / HTML), so callers can fall back to paragraphs.
+/// Parse SRT/VTT content into timed cues, preserving WebVTT `<v Speaker>` voice tags so we can
+/// render speaker turns alongside clickable timestamps (#790). Returns empty for content that has
+/// no cue timings (e.g. plain text / HTML), so callers can fall back to paragraphs.
 fn parse_transcript_cues(content: &str) -> Vec<TranscriptCue> {
-    let speaker_re = Regex::new(r"<v\s+[^>]*>").unwrap();
+    let speaker_re = Regex::new(r"<v(?:\.[^\s>]+)*\s+([^>]+)>").unwrap();
     let mut cues = Vec::new();
     let mut lines = content.lines().peekable();
     while let Some(line) = lines.next() {
@@ -253,11 +254,20 @@ fn parse_transcript_cues(content: &str) -> Vec<TranscriptCue> {
         let end = parse_ts(line[idx + 3..].split_whitespace().next().unwrap_or(""));
         let (Some(start), Some(end)) = (start, end) else { continue };
         let mut text_parts: Vec<String> = Vec::new();
+        let mut speaker: Option<String> = None;
         while let Some(peek) = lines.peek() {
             if peek.trim().is_empty() || peek.contains("-->") {
                 break;
             }
             let l = lines.next().unwrap();
+            if speaker.is_none() {
+                if let Some(cap) = speaker_re.captures(l) {
+                    let s = cap.get(1).map(|m| m.as_str().trim()).unwrap_or("");
+                    if !s.is_empty() {
+                        speaker = Some(s.to_string());
+                    }
+                }
+            }
             let l = speaker_re.replace_all(l, "");
             let l = l.replace("</v>", "");
             let t = l.trim();
@@ -267,7 +277,7 @@ fn parse_transcript_cues(content: &str) -> Vec<TranscriptCue> {
         }
         let text = text_parts.join(" ");
         if !text.is_empty() {
-            cues.push(TranscriptCue { start, end, text });
+            cues.push(TranscriptCue { start, end, text, speaker });
         }
     }
     cues
@@ -422,7 +432,14 @@ pub fn transcript_inline(props: &TranscriptInlineProps) -> Html {
     let found: Vec<usize> = if needle.is_empty() {
         vec![]
     } else {
-        cues.iter().enumerate().filter(|(_, c)| c.text.to_lowercase().contains(&needle)).map(|(i, _)| i).collect()
+        cues.iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                c.text.to_lowercase().contains(&needle)
+                    || c.speaker.as_deref().is_some_and(|s| s.to_lowercase().contains(&needle))
+            })
+            .map(|(i, _)| i)
+            .collect()
     };
     let found_pos = if found.is_empty() { 0 } else { (*find_pos).min(found.len() - 1) };
     let found_cue = found.get(found_pos).copied();
@@ -561,33 +578,64 @@ pub fn transcript_inline(props: &TranscriptInlineProps) -> Html {
             } else if let Some(content) = &*transcript_content {
                 {{
                     if !cues.is_empty() {
-                        // Timecoded, clickable transcript with ad ranges highlighted (#790).
+                        // Timecoded, clickable transcript with speaker turns and ad ranges
+                        // highlighted (#790).
+                        let mut speaker_palette: Vec<String> = Vec::new();
+                        let mut speaker_idx = |name: &str| -> usize {
+                            if let Some(pos) = speaker_palette.iter().position(|s| s == name) {
+                                pos % 6
+                            } else {
+                                let pos = speaker_palette.len();
+                                speaker_palette.push(name.to_string());
+                                pos % 6
+                            }
+                        };
+                        let mut last_speaker: Option<&str> = None;
+                        let mut rows: Vec<Html> = Vec::with_capacity(cues.len());
+
+                        for (i, cue) in cues.iter().enumerate() {
+                            if let Some(spk) = cue.speaker.as_deref() {
+                                if last_speaker != Some(spk) {
+                                    let color_cls = format!("ep-speaker-c{}", speaker_idx(spk));
+                                    rows.push(html! {
+                                        <div class={classes!("ep-transcript-speaker", color_cls)} key={format!("spk-{i}")}>
+                                            <span class="ep-transcript-speaker-dot"></span>
+                                            <span>{ spk }</span>
+                                        </div>
+                                    });
+                                    last_speaker = Some(spk);
+                                }
+                            } else {
+                                last_speaker = None;
+                            }
+
+                            let is_ad = ad_ranges.iter().any(|(s, e)| cue.start < *e && cue.end > *s);
+                            let start = cue.start;
+                            let seek = seek.clone();
+                            let onclick = Callback::from(move |e: MouseEvent| seek.emit((start, e)));
+                            let cls = classes!(
+                                "ep-transcript-cue",
+                                is_ad.then_some("is-ad"),
+                                (current_cue == Some(i)).then_some("is-current"),
+                                (focus_cue == Some(i)).then_some("is-focus"),
+                                (found_cue == Some(i)).then_some("is-found"),
+                            );
+                            rows.push(html! {
+                                <div class={cls} id={format!("ep-cue-{i}")} key={format!("cue-{i}")}>
+                                    <button class="ep-transcript-cue-ts" {onclick} title={i18n.t("episode.transcript_jump_here")}>
+                                        { format_time(start as i32) }
+                                    </button>
+                                    <span class="ep-transcript-cue-text">{ highlight_terms(&cue.text, &find_terms) }</span>
+                                </div>
+                            });
+                        }
+
                         html! {
                             <>
                             { jump_banner }
                             { find_bar }
                             <div class="ep-transcript-cues">
-                                { for cues.iter().enumerate().map(|(i, cue)| {
-                                    let is_ad = ad_ranges.iter().any(|(s, e)| cue.start < *e && cue.end > *s);
-                                    let start = cue.start;
-                                    let seek = seek.clone();
-                                    let onclick = Callback::from(move |e: MouseEvent| seek.emit((start, e)));
-                                    let cls = classes!(
-                                        "ep-transcript-cue",
-                                        is_ad.then_some("is-ad"),
-                                        (current_cue == Some(i)).then_some("is-current"),
-                                        (focus_cue == Some(i)).then_some("is-focus"),
-                                        (found_cue == Some(i)).then_some("is-found"),
-                                    );
-                                    html! {
-                                        <div class={cls} id={format!("ep-cue-{i}")} key={i}>
-                                            <button class="ep-transcript-cue-ts" {onclick} title={i18n.t("episode.transcript_jump_here")}>
-                                                { format_time(start as i32) }
-                                            </button>
-                                            <span class="ep-transcript-cue-text">{ highlight_terms(&cue.text, &find_terms) }</span>
-                                        </div>
-                                    }
-                                }) }
+                                { for rows }
                             </div>
                             </>
                         }
@@ -848,11 +896,11 @@ enum EpisodeTab {
 }
 
 /// Build the internal `Transcript` entry that renders a stored AI transcript through the same
-/// pipeline as feed transcripts (the backend resolves this URL to SRT).
+/// pipeline as feed transcripts (the backend resolves this URL to WebVTT with `<v Speaker>` tags).
 fn ai_transcript_entry(episode_id: i32) -> Transcript {
     Transcript {
         url: format!("pinepods-internal://transcript/{}", episode_id),
-        mime_type: "application/srt".to_string(),
+        mime_type: "text/vtt".to_string(),
         language: Some("AI".to_string()),
         rel: Some("ai".to_string()),
     }
@@ -3195,15 +3243,17 @@ mod transcript_tests {
     use wasm_bindgen_test::wasm_bindgen_test;
 
     #[wasm_bindgen_test]
-    fn srt_and_vtt_cues_are_timed_and_speakers_removed() {
+    fn srt_and_vtt_cues_are_timed_and_speakers_extracted() {
         let vtt = "WEBVTT\n\n00:00:01.500 --> 00:00:04.000\n<v Host>Welcome</v> back\nto the show\n\n1\n01:02:03,000 --> 01:02:05,000\nLater on\n";
         let cues = parse_transcript_cues(vtt);
         assert_eq!(cues.len(), 2);
         assert_eq!(cues[0].start, 1.5);
         assert_eq!(cues[0].end, 4.0);
         assert_eq!(cues[0].text, "Welcome back to the show");
+        assert_eq!(cues[0].speaker.as_deref(), Some("Host"));
         assert_eq!(cues[1].start, 3723.0);
         assert_eq!(cues[1].text, "Later on");
+        assert_eq!(cues[1].speaker, None);
     }
 
     #[wasm_bindgen_test]

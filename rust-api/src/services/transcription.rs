@@ -398,6 +398,16 @@ pub async fn transcribe_episode(
     clear_generated(db_pool, episode_id).await?;
     let transcript_id = insert_running(db_pool, episode_id).await?;
 
+    // Start diarization concurrently with ASR so GPU transcription and CPU diarization overlap.
+    // Best-effort: aborted on ASR failure and ignored if unconfigured or unavailable.
+    let diarize_handle = {
+        let db = db_pool.clone();
+        let path = file_path.clone();
+        tokio::spawn(async move {
+            crate::services::diarization::fetch_diarization(&db, episode_id, &path).await
+        })
+    };
+
     let result = match ai_settings::asr_route(db_pool).await {
         ai_settings::AiRoute::Sidecar => {
             // Use the admin-configured whisper model (AISettings), falling back to the sidecar default.
@@ -409,19 +419,23 @@ pub async fn transcribe_episode(
             Err(e) => Err(e),
         },
     };
-    if is_temp {
-        let _ = std::fs::remove_file(&file_path); // best-effort cleanup
-    }
     match result {
-        Ok(result) => {
-            let segments_json = serde_json::to_string(
-                &result
-                    .segments
-                    .iter()
-                    .map(|s| serde_json::json!({ "start": s.start, "end": s.end, "text": s.text }))
-                    .collect::<Vec<_>>(),
-            )
-            .unwrap_or_else(|_| "[]".to_string());
+        Ok(mut result) => {
+            // Apply diarization + name speakers while the audio file is still on disk.
+            // Best-effort and never fails transcription.
+            if let Ok(Some(diarize_resp)) = diarize_handle.await {
+                crate::services::diarization::apply_diarization(
+                    db_pool,
+                    episode_id,
+                    diarize_resp,
+                    &mut result.segments,
+                )
+                .await;
+            }
+            if is_temp {
+                let _ = std::fs::remove_file(&file_path); // best-effort cleanup
+            }
+            let segments_json = serde_json::to_string(&result.segments).unwrap_or_else(|_| "[]".to_string());
             let audio = AudioCopy {
                 fingerprint,
                 duration: (result.duration > 0.0).then_some(result.duration),
@@ -442,6 +456,10 @@ pub async fn transcribe_episode(
             Ok(())
         }
         Err(e) => {
+            diarize_handle.abort();
+            if is_temp {
+                let _ = std::fs::remove_file(&file_path); // best-effort cleanup
+            }
             drop(guard);
             fail_row(db_pool, transcript_id).await;
             Err(e)
@@ -554,43 +572,102 @@ pub async fn export_episode_transcript(
         Some(json) => serde_json::from_str(json).map_err(|e| e.to_string())?,
         None => Vec::new(),
     };
-    let cues = segments.iter().map(|seg| {
-        let start = seg.get("start").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let end = seg.get("end").and_then(|v| v.as_f64()).unwrap_or(start);
-        let text = seg.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
-        (start, end, text)
-    });
+    let cues: Vec<(f64, f64, &str, Option<&str>)> = segments
+        .iter()
+        .map(|seg| {
+            let start = seg.get("start").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let end = seg.get("end").and_then(|v| v.as_f64()).unwrap_or(start);
+            let text = seg.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let speaker = seg
+                .get("speaker")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            (start, end, text, speaker)
+        })
+        .collect();
 
     Ok(Some(match format {
         TranscriptFormat::Srt => {
-            if segments.is_empty() {
+            if cues.is_empty() {
                 return Ok(None);
             }
-            cues.enumerate()
-                .map(|(i, (start, end, text))| {
-                    format!("{}\n{} --> {}\n{}\n\n", i + 1, cue_timestamp(start, ','), cue_timestamp(end, ','), text)
+            cues.iter()
+                .enumerate()
+                .map(|(i, (start, end, text, speaker))| {
+                    let body = match speaker {
+                        Some(spk) => format!("{}: {}", spk, text),
+                        None => (*text).to_string(),
+                    };
+                    format!("{}\n{} --> {}\n{}\n\n", i + 1, cue_timestamp(*start, ','), cue_timestamp(*end, ','), body)
                 })
                 .collect()
         }
         TranscriptFormat::Vtt => {
-            if segments.is_empty() {
+            if cues.is_empty() {
                 return Ok(None);
             }
             let mut vtt = String::from("WEBVTT\n\n");
-            for (start, end, text) in cues {
-                vtt.push_str(&format!("{} --> {}\n{}\n\n", cue_timestamp(start, '.'), cue_timestamp(end, '.'), text));
+            for (start, end, text, speaker) in &cues {
+                let body = match speaker {
+                    Some(spk) => format!("<v {}>{}</v>", spk.replace(['<', '>'], ""), text),
+                    None => (*text).to_string(),
+                };
+                vtt.push_str(&format!("{} --> {}\n{}\n\n", cue_timestamp(*start, '.'), cue_timestamp(*end, '.'), body));
             }
             vtt
         }
-        TranscriptFormat::Txt => match stored.full_text.filter(|t| !t.trim().is_empty()) {
-            Some(text) => format!("{}\n", text.trim()),
-            None if !segments.is_empty() => cues.map(|(_, _, text)| text).collect::<Vec<_>>().join("\n") + "\n",
-            None => return Ok(None),
-        },
+        TranscriptFormat::Txt => {
+            let has_speakers = cues.iter().any(|(_, _, _, spk)| spk.is_some());
+            if has_speakers {
+                let mut out = String::new();
+                let mut cur_speaker: Option<&str> = None;
+                for (_, _, text, speaker) in &cues {
+                    if text.is_empty() {
+                        continue;
+                    }
+                    if *speaker != cur_speaker {
+                        if !out.is_empty() {
+                            out.push_str("\n\n");
+                        }
+                        if let Some(spk) = speaker {
+                            out.push_str(spk);
+                            out.push_str(": ");
+                        }
+                        cur_speaker = *speaker;
+                    } else if !out.is_empty() {
+                        out.push(' ');
+                    }
+                    out.push_str(text);
+                }
+                if out.is_empty() {
+                    return Ok(None);
+                }
+                out.push('\n');
+                out
+            } else {
+                match stored.full_text.filter(|t| !t.trim().is_empty()) {
+                    Some(text) => format!("{}\n", text.trim()),
+                    None if !cues.is_empty() => {
+                        cues.iter().map(|(_, _, text, _)| *text).collect::<Vec<_>>().join("\n") + "\n"
+                    }
+                    None => return Ok(None),
+                }
+            }
+        }
     }))
 }
 
-/// The finished generated transcript for an episode as SRT, for the in-app transcript view.
+/// The finished generated transcript for an episode as WebVTT (preserving `<v Speaker>` tags),
+/// for the in-app transcript view.
+pub async fn get_episode_transcript_vtt(
+    db_pool: &DatabasePool,
+    episode_id: i32,
+) -> Result<Option<String>, String> {
+    export_episode_transcript(db_pool, episode_id, TranscriptFormat::Vtt).await
+}
+
+/// The finished generated transcript for an episode as SRT.
 pub async fn get_episode_transcript_srt(
     db_pool: &DatabasePool,
     episode_id: i32,

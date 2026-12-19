@@ -9143,3 +9143,74 @@ def migration_124_users_oidc_subject(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "127",
+    "podcast_voiceprints",
+    "PodcastVoiceprints for cross-episode speaker recognition",
+    requires=["005", "051"],
+    sqlite=True,
+)
+def migration_127_podcast_voiceprints(conn, db_type: str) -> None:
+    """Create PodcastVoiceprints (per-feed/podcast speaker embeddings for automatic speaker naming)."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "PodcastVoiceprints" (
+                    voiceprintid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    scopekey TEXT NOT NULL,
+                    speakername TEXT NOT NULL,
+                    namenormalized TEXT NOT NULL,
+                    embedding TEXT NOT NULL,
+                    samplecount INTEGER NOT NULL DEFAULT 1,
+                    speakingseconds REAL NOT NULL DEFAULT 0,
+                    updatedat TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE (scopekey, namenormalized)
+                )
+            """)
+            cursor.execute(
+                'CREATE INDEX IF NOT EXISTS idx_podcast_voiceprints_scope ON "PodcastVoiceprints" (scopekey)'
+            )
+        elif db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "PodcastVoiceprints" (
+                    voiceprintid SERIAL PRIMARY KEY,
+                    scopekey VARCHAR(64) NOT NULL,
+                    speakername VARCHAR(255) NOT NULL,
+                    namenormalized VARCHAR(255) NOT NULL,
+                    embedding TEXT NOT NULL,
+                    samplecount INT NOT NULL DEFAULT 1,
+                    speakingseconds DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    updatedat TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE (scopekey, namenormalized)
+                )
+            """)
+            cursor.execute(
+                'CREATE INDEX IF NOT EXISTS idx_podcast_voiceprints_scope ON "PodcastVoiceprints" (scopekey)'
+            )
+        else:  # MySQL / MariaDB
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS PodcastVoiceprints (
+                    VoiceprintID INT AUTO_INCREMENT PRIMARY KEY,
+                    ScopeKey VARCHAR(64) NOT NULL,
+                    SpeakerName VARCHAR(255) NOT NULL,
+                    NameNormalized VARCHAR(255) NOT NULL,
+                    Embedding LONGTEXT NOT NULL,
+                    SampleCount INT NOT NULL DEFAULT 1,
+                    SpeakingSeconds DOUBLE NOT NULL DEFAULT 0,
+                    UpdatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE KEY uq_podcast_voiceprints_scope_name (ScopeKey, NameNormalized)
+                )
+            """)
+            try:
+                cursor.execute("CREATE INDEX idx_podcast_voiceprints_scope ON PodcastVoiceprints(ScopeKey)")
+            except Exception:
+                pass
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
