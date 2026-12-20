@@ -126,6 +126,10 @@ const BLOCKED_WRITES: &[&str] = &[
     "update_services",
     // Which private addresses the server may fetch from (the check resolves any host)
     "trusted_networks",
+    // Music Assistant reaches a server the visitor names.
+    "music_assistant/settings",
+    "music_assistant/test",
+    "music_assistant/command",
 ];
 
 /// Whether a demo refuses `method path`.
@@ -349,6 +353,9 @@ mod tests {
             "/api/sync/server/app-passwords",
             "/api/data/trusted_networks",
             "/api/data/trusted_networks/check",
+            "/api/data/music_assistant/settings",
+            "/api/data/music_assistant/test",
+            "/api/data/music_assistant/command",
         ] {
             assert!(is_blocked(&Method::POST, path), "{path} should be blocked");
         }
