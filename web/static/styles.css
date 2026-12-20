@@ -6388,6 +6388,13 @@ input:checked + .notification-toggle-slider:before {
 .rd-play-here:hover { background: color-mix(in srgb, var(--accent-color) 26%, transparent); }
 .rd-play-here i { font-size: 15px; }
 .rd-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+
+/* Music Assistant: settings card, speaker drawer and the speaker bar. */
+.ma-field { width: 100%; margin-top: 8px; }
+.ma-note { font-size: 12px; color: var(--text-secondary-color); margin-top: 6px; line-height: 1.4; }
+.ma-note.is-error { color: var(--error-color, #e11d48); }
+.ma-note.is-ok { color: var(--success-color); }
+.ma-check { display: inline-flex; align-items: center; gap: 8px; margin-top: 8px; }
 .player-fs-topbar-right { display: flex; align-items: center; gap: 4px; }
 
 @keyframes spinner-rotate {
