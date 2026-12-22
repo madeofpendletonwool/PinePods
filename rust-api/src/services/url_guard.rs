@@ -529,6 +529,24 @@ async fn resolve_guarded(host: String) -> Result<reqwest::dns::Addrs, Box<dyn st
     Ok(Box::new(ok.into_iter()))
 }
 
+/// Open a TCP connection to the host of an http/https URL, only ever to an address the guard
+/// allows. For clients other than reqwest (WebSockets), which would otherwise look the name up
+/// again after the up-front check.
+pub async fn guarded_connect(raw_url: &str) -> Result<tokio::net::TcpStream, String> {
+    let (parsed, host) = split_host(raw_url)?;
+    let port = parsed.port_or_known_default().unwrap_or(80);
+    let addrs: Vec<SocketAddr> = match host.parse::<IpAddr>() {
+        Ok(ip) if allowed(None, ip, &trust_list()) => vec![SocketAddr::new(ip, port)],
+        Ok(ip) => return Err(refusal(None, ip)),
+        Err(_) => resolve_guarded(host)
+            .await
+            .map_err(|e| e.to_string())?
+            .map(|sa| SocketAddr::new(sa.ip(), port))
+            .collect(),
+    };
+    tokio::net::TcpStream::connect(addrs.as_slice()).await.map_err(|e| e.to_string())
+}
+
 /// Redirects: scheme and IP-literal hosts are checked here; host names are checked by the
 /// resolver when the hop connects. Caps at 10 hops.
 fn guarded_redirect_policy() -> reqwest::redirect::Policy {
@@ -565,6 +583,18 @@ pub fn guarded_client() -> reqwest::ClientBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn guarded_connect_judges_the_address_it_connects_to() {
+        // Something is listening, so only the guard keeps the connection from opening.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        for host in ["127.0.0.1", "localhost"] {
+            let refused = guarded_connect(&format!("http://{host}:{port}")).await.unwrap_err();
+            assert!(refused.contains("trusted networks"), "{host}: {refused}");
+        }
+        assert!(guarded_connect("ws://127.0.0.1/").await.is_err(), "http and https only");
+    }
 
     #[test]
     fn blocks_loopback_and_metadata_and_private() {
