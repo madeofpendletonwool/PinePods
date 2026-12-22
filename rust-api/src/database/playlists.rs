@@ -1500,7 +1500,7 @@ impl DatabasePool {
                 let row = playlist_row.unwrap();
                 let playlist_name: String = row.try_get("name")?;
                 let playlist_description: String = row.try_get("description").unwrap_or_default();
-                let episode_count: i64 = row.try_get("episodecount")?;
+                let episode_count: i64 = row.try_get("episode_count")?;
                 let icon_name: String = row.try_get("iconname").unwrap_or_default();
                 let is_system_playlist: bool = row.try_get("issystemplaylist")?;
 
