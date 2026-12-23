@@ -3118,7 +3118,10 @@ class PinepodsService {
   }
 
   // Get user theme
-  Future<String?> getUserTheme(int userId) async {
+  Future<String?> getUserTheme(int userId) async => (await getThemeSettings(userId))?.theme;
+
+  /// The fixed theme and the match-system settings, or null when they can't be read.
+  Future<ServerThemeSettings?> getThemeSettings(int userId) async {
     if (_server == null || _apiKey == null) {
       throw Exception('Not authenticated');
     }
@@ -3132,17 +3135,42 @@ class PinepodsService {
         headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
       );
 
-      // Theme API response received
-
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return data['theme'] as String?;
+        return ServerThemeSettings.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
       } else {
         throw Exception('Failed to get user theme: ${response.statusCode}');
       }
     } catch (e) {
       _devLog('Error getting user theme: $e');
       return null;
+    }
+  }
+
+  /// Update the match-system settings that are given. False when the server didn't take them,
+  /// as servers that predate them don't.
+  Future<bool> updateThemeSettings(int userId, {bool? matchSystem, String? lightTheme, String? darkTheme}) async {
+    if (_server == null || _apiKey == null) {
+      throw Exception('Not authenticated');
+    }
+
+    final url = Uri.parse('$_server/api/data/user/theme_settings');
+    _devLog('Making API call to: $url');
+
+    try {
+      final response = await _put(
+        url,
+        headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'user_id': userId,
+          'match_system': ?matchSystem,
+          'light_theme': ?lightTheme,
+          'dark_theme': ?darkTheme,
+        }),
+      );
+      return response.statusCode == 200;
+    } catch (e) {
+      _devLog('Error updating theme settings: $e');
+      return false;
     }
   }
 
@@ -4467,4 +4495,22 @@ class DownloadTask {
 class ProgressUnsupportedException implements Exception {
   @override
   String toString() => 'The server does not support progress reports'; // i18n-ignore
+}
+
+/// A user's theme choice as the server has it. [matchSystem] is null on servers that only know
+/// a single theme.
+class ServerThemeSettings {
+  final String? theme;
+  final bool? matchSystem;
+  final String? lightTheme;
+  final String? darkTheme;
+
+  const ServerThemeSettings({this.theme, this.matchSystem, this.lightTheme, this.darkTheme});
+
+  factory ServerThemeSettings.fromJson(Map<String, dynamic> json) => ServerThemeSettings(
+        theme: json['theme'] as String?,
+        matchSystem: json['match_system'] as bool?,
+        lightTheme: json['light_theme'] as String?,
+        darkTheme: json['dark_theme'] as String?,
+      );
 }

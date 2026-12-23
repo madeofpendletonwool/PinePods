@@ -244,6 +244,15 @@ void main() {
       expect(await service.getUserTheme(_userId), 'Nordic');
     });
 
+    test('match-system settings round-trip and leave the fixed theme alone', () async {
+      expect(await service.updateThemeSettings(_userId, matchSystem: true, lightTheme: 'Light', darkTheme: 'Abyss'), isTrue);
+      final saved = (await service.getThemeSettings(_userId))!;
+      expect(saved.theme, 'Nordic');
+      expect((saved.matchSystem, saved.lightTheme, saved.darkTheme), (true, 'Light', 'Abyss'));
+      expect(await service.updateThemeSettings(_userId, matchSystem: false), isTrue);
+      expect((await service.getThemeSettings(_userId))!.darkTheme, 'Abyss');
+    });
+
     test('AI status reads as off without a sidecar', () async {
       final status = await service.getAiStatus();
       expect(status.available, isFalse);

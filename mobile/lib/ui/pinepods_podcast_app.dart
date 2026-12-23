@@ -189,7 +189,7 @@ class PinepodsPodcastApp extends StatefulWidget {
 }
 
 class PinepodsPodcastAppState extends State<PinepodsPodcastApp> {
-  ThemeData? theme;
+  late AppSettings _themeSettings;
 
   /// Explicit UI language code, or empty to follow the device.
   String _language = '';
@@ -204,12 +204,7 @@ class PinepodsPodcastAppState extends State<PinepodsPodcastApp> {
     /// Listen to theme change events from settings.
     widget.settingsBloc!.settings.listen((event) {
       setState(() {
-        var newTheme = ThemeRegistry.getThemeData(event.theme);
-
-        /// Only update the theme if it has changed.
-        if (newTheme != theme) {
-          theme = newTheme;
-        }
+        _themeSettings = event;
         _language = event.language;
       });
       _syncAccountLanguage(event);
@@ -222,8 +217,7 @@ class PinepodsPodcastAppState extends State<PinepodsPodcastApp> {
       _syncNowPlayingConnection(event);
     });
 
-    // Initialize theme from current settings
-    theme = ThemeRegistry.getThemeData(widget.mobileSettingsService.theme);
+    _themeSettings = widget.settingsBloc!.currentSettings;
     _language = widget.settingsBloc!.currentSettings.language;
     // Services built before the first frame (CarPlay) read L.current.
     L.current = lookupAppLocalizations(
@@ -352,7 +346,13 @@ class PinepodsPodcastAppState extends State<PinepodsPodcastApp> {
         supportedLocales: AppLocalizations.supportedLocales,
         locale: _language.isEmpty ? null : localeForLanguageCode(_language),
         localeListResolutionCallback: (locales, supported) => resolveAppLocale(null, locales),
-        theme: theme,
+        // With both themes given, Flutter follows the device's light/dark mode live.
+        theme: ThemeRegistry.getThemeData(
+            _themeSettings.matchSystemTheme ? ThemeRegistry.lightKey(_themeSettings) : _themeSettings.theme),
+        darkTheme: _themeSettings.matchSystemTheme
+            ? ThemeRegistry.getThemeData(ThemeRegistry.darkKey(_themeSettings))
+            : null,
+        themeMode: _themeSettings.matchSystemTheme ? ThemeMode.system : ThemeMode.light,
         builder: (context, child) {
           _applyLocale(context);
           // Wrap with AccessibilityTools(child: ...) to enable the accessibility checker.
