@@ -9,9 +9,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
 import 'package:pinepods_mobile/services/audio/native_audio_player_service.dart';
+import 'package:pinepods_mobile/services/network/server_connection.dart';
+import 'package:pinepods_mobile/services/network/server_identity.dart';
 import 'package:pinepods_mobile/services/settings/settings_service.dart';
 
 import '../../support/factories.dart';
+import '../../support/http_servers.dart';
 import '../../support/in_memory_repository.dart';
 
 class _MockSettings extends Mock implements SettingsService {}
@@ -111,5 +114,58 @@ void main() {
     nativeEvents.add(PlatformException(code: '-3', message: 'Failed to load audio'));
     await pumpEventQueue();
     expect(service.playingState.value, AudioState.error);
+  });
+
+  group('with a second server address', () {
+    const server = 'https://pods.example.com';
+    const stream = '$server/api/data/stream/5?api_key=k';
+    final original = ServerConnection.instance;
+    late Set<String> alive;
+
+    setUp(() async {
+      alive = {server, 'http://10.0.0.2'};
+      ServerConnection.instance = await testConnection(
+        server: server,
+        alternate: 'http://10.0.0.2',
+        checker: (address, {proof, headers = const [], confirmed = false}) async =>
+            alive.contains(address) ? AddressCheck.ok : AddressCheck.unreachable,
+      );
+      await ServerConnection.instance.recheck();
+    });
+
+    tearDown(() {
+      ServerConnection.instance.dispose();
+      ServerConnection.instance = original;
+    });
+
+    Future<void> playThenFail(String url) async {
+      await service.playEpisode(episode: buildEpisode()..contentUrl = url, resume: false);
+      nativeEvents.add({'type': 'playbackState', 'state': 'playing', 'position': 61000, 'duration': 600000});
+      await pumpEventQueue();
+      calls.clear();
+      nativeEvents.add({'type': 'error', 'code': 2001, 'message': 'network'});
+      await pumpEventQueue(times: 200);
+    }
+
+    test('a stream from the server restarts on the address that works', () async {
+      alive = {'http://10.0.0.2'};
+      await playThenFail(stream);
+      expect(calls, contains('playEpisode'));
+      expect(service.playingState.value, isNot(AudioState.error));
+      expect(service.nowPlaying!.position, 61000);
+    });
+
+    test('with neither address working it is an error', () async {
+      alive = {};
+      await playThenFail(stream);
+      expect(calls, isNot(contains('playEpisode')));
+      expect(service.playingState.value, AudioState.error);
+    });
+
+    test('a stream from a podcast host is left alone', () async {
+      await playThenFail('https://cdn.example/ep.mp3');
+      expect(calls, isNot(contains('playEpisode')));
+      expect(service.playingState.value, AudioState.error);
+    });
   });
 }
