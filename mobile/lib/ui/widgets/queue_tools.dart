@@ -98,6 +98,7 @@ class QueueSortButton extends StatelessWidget {
         item(QueueOrder.longestFirst, l.sort_longest_first),
         const PopupMenuDivider(),
         item(QueueOrder.byPodcast, l.group_by_podcast),
+        item(QueueOrder.byPriority, l.sort_by_priority),
       ],
     );
   }

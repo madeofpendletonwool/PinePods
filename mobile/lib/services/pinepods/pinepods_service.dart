@@ -3742,6 +3742,44 @@ class PinepodsService {
     }
   }
 
+  /// Where the podcast's auto-queued episodes go, from -2 (lowest) to 2 (highest). Null when the
+  /// request fails or the server is too old to have priorities.
+  Future<int?> getPodcastPriority(int podcastId, int userId) async {
+    if (_server == null || _apiKey == null) {
+      throw Exception('Not authenticated');
+    }
+    try {
+      final response = await _post(
+        Uri.parse('$_server/api/data/get_auto_queue_status'),
+        headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
+        body: jsonEncode({'podcast_id': podcastId, 'user_id': userId}),
+      );
+      if (response.statusCode != 200) return null;
+      return jsonDecode(response.body)['priority'] as int?;
+    } catch (e) {
+      _devLog('Error getting podcast priority: $e');
+      return null;
+    }
+  }
+
+  /// True when the server saved it.
+  Future<bool> setPodcastPriority(int podcastId, int userId, int priority) async {
+    if (_server == null || _apiKey == null) {
+      throw Exception('Not authenticated');
+    }
+    try {
+      final response = await _post(
+        Uri.parse('$_server/api/data/set_podcast_priority'),
+        headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
+        body: jsonEncode({'podcast_id': podcastId, 'user_id': userId, 'priority': priority}),
+      );
+      return response.statusCode == 200;
+    } catch (e) {
+      _devLog('Error setting podcast priority: $e');
+      return false;
+    }
+  }
+
   /// Turns adding new episodes to the queue on or off for a podcast (#648). True when the server
   /// saved it.
   Future<bool> setAutoQueue(int podcastId, int userId, bool enabled) async {
@@ -4100,6 +4138,9 @@ class PlaylistData {
   final int? episodeCount;
   final String? iconName;
 
+  /// Whether the server can arrange a playlist's podcasts (see [CreatePlaylistRequest.podcastOrder]).
+  final bool supportsPodcastOrder;
+
   PlaylistData({
     required this.playlistId,
     required this.userId,
@@ -4119,6 +4160,7 @@ class PlaylistData {
     required this.created,
     this.episodeCount,
     this.iconName,
+    this.supportsPodcastOrder = false,
   });
 
   factory PlaylistData.fromJson(Map<String, dynamic> json) {
@@ -4143,6 +4185,7 @@ class PlaylistData {
       created: json['created'] ?? '',
       episodeCount: json['episode_count'],
       iconName: json['icon_name'],
+      supportsPodcastOrder: json.containsKey('podcast_order'),
     );
   }
 }
@@ -4167,6 +4210,9 @@ class CreatePlaylistRequest {
   /// Only episodes with any of these labels.
   final List<int>? labelIds;
 
+  /// 'alternate' takes turns between podcasts, 'priority' puts high priority podcasts first.
+  final String? podcastOrder;
+
   CreatePlaylistRequest({
     required this.userId,
     required this.name,
@@ -4185,6 +4231,7 @@ class CreatePlaylistRequest {
     this.playProgressMax,
     this.timeFilterHours,
     this.labelIds,
+    this.podcastOrder,
   });
 
   Map<String, dynamic> toJson() {
@@ -4206,6 +4253,7 @@ class CreatePlaylistRequest {
       'play_progress_max': playProgressMax,
       'time_filter_hours': timeFilterHours,
       if (labelIds != null && labelIds!.isNotEmpty) 'label_ids': labelIds,
+      if (podcastOrder != null) 'podcast_order': podcastOrder,
     };
   }
 }
