@@ -44,6 +44,7 @@ pub fn app_drawer() -> Html {
     let i18n_home = i18n.t("navigation.home").to_string();
     let i18n_feed = i18n.t("app_drawer.feed").to_string();
     let i18n_inbox = i18n.t("app_drawer.inbox").to_string();
+    let i18n_notes = i18n.t("app_drawer.notes").to_string();
     let i18n_search = i18n.t("navigation.search").to_string();
     let i18n_collections = i18n.t("navigation.collections").to_string();
     let i18n_playlists = i18n.t("navigation.playlists").to_string();
@@ -210,6 +211,7 @@ pub fn app_drawer() -> Html {
         "/people_subs",
         "/feed",
         "/inbox",
+        "/notes",
         "/playlists",
     ]
     .iter()
@@ -295,6 +297,7 @@ pub fn app_drawer() -> Html {
                     { inbox_item }
                     { nav_item(Route::Collections, "ph-bookmark-simple", &i18n_collections) }
                     { nav_item(Route::Playlists, "ph-list-checks", &i18n_playlists) }
+                    { nav_item(Route::Notes, "ph-note-pencil", &i18n_notes) }
                     { nav_item(Route::PodHistory, "ph-clock-counter-clockwise", &i18n_history) }
                     { nav_item(Route::Downloads, "ph-download-simple", &i18n_server_downloads) }
                     { local_download_link }

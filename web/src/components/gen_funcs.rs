@@ -272,6 +272,29 @@ pub fn parse_opml(opml_content: &str) -> Vec<(String, String)> {
     podcasts
 }
 
+/// Hand `content` to the browser as a download named `file_name`.
+pub fn save_bytes(file_name: &str, mime_type: &str, content: &[u8]) {
+    let parts = js_sys::Array::new();
+    parts.push(&js_sys::Uint8Array::from(content));
+    let options = web_sys::BlobPropertyBag::new();
+    options.set_type(mime_type);
+    let Ok(blob) = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options) else { return };
+    let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else { return };
+    if let Some(document) = web_sys::window().and_then(|w| w.document()) {
+        if let Ok(a) = document.create_element("a") {
+            let a: web_sys::HtmlAnchorElement = a.unchecked_into();
+            a.set_href(&url);
+            a.set_download(file_name);
+            a.click();
+        }
+    }
+    // Firefox cancels the download if the URL goes away in the same tick.
+    Timeout::new(1_000, move || {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    })
+    .forget();
+}
+
 /// Format time in seconds to HH:MM:SS
 pub fn format_time(time_in_seconds: i32) -> String {
     // regular integer division rounds toward zero

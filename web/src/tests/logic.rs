@@ -434,3 +434,58 @@ fn an_automatic_completion_is_read_from_the_progress_answer() {
     .unwrap();
     assert_eq!(answer.completed(), vec![4]);
 }
+
+mod listening_notes {
+    use super::*;
+    use crate::components::listening_notes::{new_client_id, parse_time, span_text, spans, time_text};
+    use crate::pages::notes::{group_link, group_notes};
+    use crate::requests::notes_req::{Note, NoteTarget};
+
+    fn note(item: &str, id: i32, start: Option<f64>, end: Option<f64>) -> Note {
+        Note { item: item.into(), episode_id: Some(id), start, end, available: true, ..Default::default() }
+    }
+
+    #[wasm_bindgen_test]
+    fn typed_times_are_understood() {
+        for (typed, seconds) in [("1:23", 83.0), ("1:02:03", 3723.0), ("62:03", 3723.0), (" 90 ", 90.0), ("0:01.5", 1.5)] {
+            assert_eq!(parse_time(typed), Some(seconds), "{typed}");
+        }
+        for typed in ["", "abc", "1:", "-1:00", "1:2:3:4", "inf", "nan"] {
+            assert_eq!(parse_time(typed), None, "{typed}");
+        }
+    }
+
+    #[wasm_bindgen_test]
+    fn an_untouched_time_field_keeps_its_time() {
+        for seconds in [0.0, 5.0, 83.4, 3723.9, 7199.0] {
+            assert_eq!(parse_time(&time_text(seconds)), Some(seconds));
+        }
+    }
+
+    #[wasm_bindgen_test]
+    fn marks_and_highlights_show_their_span() {
+        assert_eq!(span_text(&note("episode", 1, Some(65.7), None)).as_deref(), Some("1:05"));
+        assert_eq!(span_text(&note("episode", 1, Some(65.0), Some(130.0))).as_deref(), Some("1:05 – 2:10"));
+        assert_eq!(span_text(&note("episode", 1, None, None)), None);
+        let notes = [note("episode", 1, None, None), note("episode", 1, Some(1.0), Some(2.0))];
+        assert_eq!(spans(&notes), vec![(1.0, Some(2.0))], "whole-episode notes aren't on the bar");
+    }
+
+    #[wasm_bindgen_test]
+    fn an_episode_and_a_video_with_one_id_stay_apart() {
+        let notes = [note("episode", 1, None, None), note("episode", 1, Some(3.0), None), note("video", 1, Some(3.0), None)];
+        let groups = group_notes(&notes);
+        assert_eq!(groups.iter().map(Vec::len).collect::<Vec<_>>(), [2, 1]);
+        assert_eq!(groups[1][0].target(), Some(NoteTarget::Video(1)));
+        assert_eq!(group_link(&groups[1][0]).as_deref(), Some("/episode?episode_id=1&youtube=true"));
+        let gone = Note { available: false, ..note("episode", 1, None, None) };
+        assert_eq!(group_link(&gone), None);
+    }
+
+    #[wasm_bindgen_test]
+    fn client_ids_fit_what_the_server_takes() {
+        let id = new_client_id();
+        assert!(id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_ne!(id, new_client_id());
+    }
+}

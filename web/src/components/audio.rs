@@ -2,7 +2,9 @@ use crate::components::context::{AppState, EpisodeDetailState, EpisodeNavigation
 use crate::components::context::NotificationState;
 use crate::components::gen_components::{EpisodeModal, FallbackImage};
 use crate::components::gen_funcs::format_time_rm_hour;
+use crate::components::listening_notes::{spans, use_item_notes, MarkButton};
 use crate::components::people::{PeopleLayout, PeopleStrip};
+use crate::requests::notes_req::NoteTarget;
 use crate::components::player_ui::{ProgressLine, SeekBar, SpeedControl, VolumeControl};
 use crate::requests::people_req::call_get_episode_people;
 use crate::requests::episode::Episode;
@@ -218,6 +220,10 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
         .unwrap_or(false);
     let history = BrowserHistory::new();
     let episode_in_db = audio_state.episode_in_db.unwrap_or_default();
+    let item_notes = use_item_notes(
+        episode_id.filter(|id| episode_in_db && *id > 0).map(|id| NoteTarget::of_episode(id, is_youtube_vid)),
+    );
+    let marks = use_memo(item_notes, |notes| notes.as_ref().map(|n| spans(n)).unwrap_or_default());
     let progress: UseStateHandle<f64> = use_state(|| 0.0);
     let offline_status = audio_state
         .currently_playing
@@ -1438,7 +1444,7 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                             } }
                         </div>
 
-                        <SeekBar duration={audio_props.duration_sec} chapters={chapters.clone()}
+                        <SeekBar duration={audio_props.duration_sec} chapters={chapters.clone()} marks={marks.clone()}
                             stacked={true} class={classes!("player-fs-seek")} />
 
                         // Transport controls
@@ -1478,6 +1484,7 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                                 if episode_in_db {
                                     html! {
                                         <>
+                                        <MarkButton />
                                         <button onclick={Callback::from(move |e: MouseEvent| {
                                             on_shownotes_click.emit(e);
                                         })} class="player-btn" title="Show notes">
@@ -1540,7 +1547,7 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                                 <i class="ph ph-skip-forward"></i>
                             </button>
                         </div>
-                        <SeekBar duration={audio_props.duration_sec} chapters={chapters.clone()}
+                        <SeekBar duration={audio_props.duration_sec} chapters={chapters.clone()} marks={marks.clone()}
                             class={classes!("player-bar-seek")} />
                     </div>
                     // Right: volume (pointer devices), play on phones, expand
@@ -1550,6 +1557,9 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                             on_change={update_volume_closure}
                             class={classes!("pp-hover-only", "pp-bar-volume")}
                         />
+                        if episode_in_db {
+                            <span class="ln-bar-mark"><MarkButton /></span>
+                        }
                         <button onclick={toggle_playback.clone()} class="player-btn pp-play pp-play--sm pp-phone-only" title={play_label.clone()} aria-label={play_label.clone()}>
                             { play_icon(playing) }
                         </button>

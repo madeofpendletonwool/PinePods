@@ -57,7 +57,7 @@ pub fn highlight_terms(text: &str, terms: &[String]) -> Html {
 /// Play `episode` from `seconds`: seek when it's already loaded, otherwise start it there.
 pub fn play_from(episode: Episode, seconds: f64, e: MouseEvent) {
     let ui = Dispatch::<UIState>::global();
-    let loaded = ui.get().currently_playing.as_ref().is_some_and(|c| c.episode_id == episode.episodeid);
+    let loaded = ui.get().currently_playing.as_ref().is_some_and(|c| c.episode_id == episode.episodeid && c.is_youtube == episode.is_youtube);
     if loaded {
         ui.reduce_mut(|state| {
             if let Some(media) = state.media_element.as_ref() {

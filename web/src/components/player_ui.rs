@@ -196,6 +196,9 @@ pub struct SeekBarProps {
     /// Chapter starts (seconds) and titles, drawn as notches on the track.
     #[prop_or_default]
     pub chapters: Rc<Vec<(f64, String)>>,
+    /// The user's marks and highlights: start and, for a highlight, end (seconds).
+    #[prop_or_default]
+    pub marks: Rc<Vec<(f64, Option<f64>)>>,
     /// Times under the track instead of either side of it.
     #[prop_or_default]
     pub stacked: bool,
@@ -389,6 +392,25 @@ pub fn seek_bar(props: &SeekBarProps) -> Html {
     } else {
         html! {}
     };
+    let marks = if duration > 0.0 {
+        props
+            .marks
+            .iter()
+            .filter(|(start, _)| *start < duration)
+            .map(|(start, end)| {
+                let left = start / duration * 100.0;
+                match end {
+                    Some(end) => {
+                        let width = (end.min(duration) - start) / duration * 100.0;
+                        html! { <span class="pp-seek-range" style={format!("left: {left:.3}%; width: {width:.3}%")} /> }
+                    }
+                    None => html! { <span class="pp-seek-mark" style={format!("left: {left:.3}%")} /> },
+                }
+            })
+            .collect::<Html>()
+    } else {
+        html! {}
+    };
 
     let end_button = html! {
         <button type="button" class="pp-seek-time pp-seek-time--end" onclick={toggle_remaining}
@@ -423,6 +445,7 @@ pub fn seek_bar(props: &SeekBarProps) -> Html {
                     }
                     <div class="pp-seek-fill" />
                     { ticks }
+                    { marks }
                 </div>
                 <div class="pp-seek-thumb-rail"><div class="pp-seek-thumb" /></div>
                 { bubble_html.unwrap_or_default() }

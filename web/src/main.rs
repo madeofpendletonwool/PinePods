@@ -16,6 +16,7 @@ use crate::pages::feed::Feed;
 use crate::pages::history::PodHistory;
 use crate::pages::home::Home;
 use crate::pages::inbox::Inbox;
+use crate::pages::notes::Notes;
 use crate::components::labels::LabelPickerModal;
 use crate::pages::internal_error::InternalError;
 use crate::pages::not_found::NotFound;
@@ -61,6 +62,7 @@ fn switch(route: Route) -> Html {
         Route::EpisodeLayout => html! { <EpisodeLayout /> },
         Route::Feed => html! { <Feed /> },
         Route::Inbox => html! { <Inbox /> },
+        Route::Notes => html! { <Notes /> },
         Route::Home => html! { <Home /> },
         Route::Login => html! { <Login /> },
         Route::LogOut => html! { <LogOut /> },
@@ -174,6 +176,7 @@ fn language_manager() -> Html {
             <DesktopBridge />
             <CollectionPickerModal />
             <LabelPickerModal />
+            <crate::components::listening_notes::NoteEditorOverlay />
         </BrowserRouter>
     }
 }

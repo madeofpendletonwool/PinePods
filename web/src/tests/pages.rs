@@ -12,12 +12,15 @@ use yew_router::prelude::*;
 use yewdux::prelude::*;
 
 use crate::components::context::AppState;
+use crate::components::listening_notes::{open_new, NoteEditorOverlay};
+use crate::requests::notes_req::NoteTarget;
 use crate::pages::discover::Discover;
 use crate::pages::downloads::Downloads;
 use crate::pages::feed::Feed;
 use crate::pages::history::PodHistory;
 use crate::pages::home::Home;
 use crate::pages::login::Login;
+use crate::pages::notes::Notes;
 use crate::pages::not_found::NotFound;
 use crate::pages::playlists::Playlists;
 use crate::pages::podcasts::Podcasts;
@@ -39,6 +42,7 @@ enum Page {
     Home,
     Login,
     NotFound,
+    Notes,
     Playlists,
     Podcasts,
     Queue,
@@ -62,6 +66,7 @@ fn harness(props: &HarnessProps) -> Html {
         Page::History => html! { <PodHistory /> },
         Page::Home => html! { <Home /> },
         Page::Login => html! { <Login /> },
+        Page::Notes => html! { <><Notes /><NoteEditorOverlay /></> },
         Page::NotFound => html! { <NotFound /> },
         Page::Playlists => html! { <Playlists /> },
         Page::Podcasts => html! { <Podcasts /> },
@@ -531,4 +536,59 @@ async fn a_timecode_in_a_description_can_be_clicked_without_eval() {
     app.destroy();
     root.remove();
     sign_out();
+}
+
+// Listening notes.
+
+#[wasm_bindgen_test]
+async fn the_notes_page_explains_how_to_make_one() {
+    shows_when_signed_in(
+        Page::Notes,
+        json!({ "/api/data/notes": { "notes": [], "total": 0 } }),
+        &["No notes yet", "Export Markdown"],
+    )
+    .await;
+}
+
+#[wasm_bindgen_test]
+async fn notes_are_listed_under_their_episode_with_the_words_said() {
+    let note = |id: i32, start: Option<f64>, end: Option<f64>, text: &str| json!({
+        "note_id": id, "client_id": format!("c{id}"), "item": "episode", "episode_id": 11, "podcast_id": 3,
+        "start": start, "end": end, "text": text, "episode_title": "An Episode With Notes",
+        "podcast_name": "Noted Show", "artwork": null, "pub_date": null, "created_at": 1, "updated_at": 1,
+        "available": true, "transcript": end.map(|_| "the words that were said")
+    });
+    let gone = json!({
+        "note_id": 9, "client_id": "c9", "item": "video", "episode_id": 4, "podcast_id": 8,
+        "start": 5.0, "end": null, "text": "", "episode_title": "A Lost Video", "podcast_name": "Old Channel",
+        "artwork": null, "pub_date": null, "created_at": 1, "updated_at": 1, "available": false, "transcript": null
+    });
+    let shown = shows_when_signed_in(
+        Page::Notes,
+        json!({ "/api/data/notes": { "notes": [
+            note(1, None, None, "All of it"),
+            note(2, Some(65.0), None, "A moment"),
+            note(3, Some(3700.0), Some(3725.5), ""),
+            gone
+        ], "total": 4 } }),
+        &["An Episode With Notes", "Noted Show", "Whole episode", "All of it", "1:05", "1:01:40 – 1:02:05",
+          "the words that were said", "A Lost Video", "No longer on this server"],
+    )
+    .await;
+    assert_eq!(shown.matches("An Episode With Notes").count(), 1, "one heading for the episode: {shown}");
+}
+
+#[wasm_bindgen_test]
+async fn a_note_on_a_whole_podcast_needs_words() {
+    answer_api_with(json!({ "/api/data/notes": { "notes": [], "total": 0 } }));
+    sign_in();
+    let (root, app) = render(Page::Notes).await;
+    open_new(NoteTarget::Podcast(3), None, None);
+    text_once_shown(&root, &["Note on this podcast"]).await;
+    let save = root.query_selector(".ln-editor .pm-btn--primary").unwrap().expect("a save button");
+    save.dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    let shown = text_once_shown(&root, &["Write something first"]).await;
+    close(root, app);
+    sign_out();
+    assert_shows(&shown, "Write something first");
 }

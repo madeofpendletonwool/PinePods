@@ -6,6 +6,7 @@ pub(crate) mod feed;
 pub(crate) mod history;
 pub(crate) mod home;
 pub(crate) mod inbox;
+pub(crate) mod notes;
 pub(crate) mod internal_error;
 pub(crate) mod local_downloads;
 pub(crate) mod login;

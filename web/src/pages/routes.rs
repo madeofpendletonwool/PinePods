@@ -10,6 +10,8 @@ pub enum Route {
     Feed,
     #[at("/inbox")]
     Inbox,
+    #[at("/notes")]
+    Notes,
     #[not_found]
     #[at("/404")]
     NotFound,
