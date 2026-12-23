@@ -9143,3 +9143,35 @@ def migration_124_users_oidc_subject(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "130",
+    "user_auto_play_queue",
+    "UserSettings.AutoPlayQueue: start the next queued episode when one ends",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_130_user_auto_play_queue(conn, db_type: str) -> None:
+    """When off, playback stops at the end of an episode instead of moving on to the queue.
+    Playlists and a podcast's own AutoPlayNext still carry on. On by default."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("UserSettings")')
+            exists = any(row[1].lower() == "autoplayqueue" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "UserSettings", "AutoPlayQueue")
+        if not exists:
+            # SQLite reports a column by its declared name, and its schema is all lowercase.
+            table, column, default = {
+                "postgresql": ('"UserSettings"', "AutoPlayQueue", "TRUE"),
+                "sqlite": ('"UserSettings"', "autoplayqueue", "1"),
+            }.get(db_type, ("UserSettings", "AutoPlayQueue", "TRUE"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} BOOLEAN NOT NULL DEFAULT {default}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

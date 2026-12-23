@@ -1016,6 +1016,49 @@ pub async fn reorder_queue(
     }))
 }
 
+/// Shuffle, sort or group the queue. The playing episode keeps its place.
+#[utoipa::path(
+    post,
+    path = "/sort_queue",
+    tag = "podcasts",
+    summary = "Shuffle or sort the queue",
+    request_body = crate::models::SortQueueRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "The queue in its new order", body = crate::models::QueuedEpisodesResponse),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Another user's queue"),
+    ),
+)]
+pub async fn sort_queue(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(request): Json<crate::models::SortQueueRequest>,
+) -> Result<Json<crate::models::QueuedEpisodesResponse>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    if !state.db_pool.verify_api_key(&api_key).await? {
+        return Err(AppError::unauthorized("Invalid API key"));
+    }
+    if !check_user_access(&state, &api_key, request.user_id).await? {
+        return Err(AppError::forbidden("You can only sort your own queue!"));
+    }
+
+    let playing = match request.playing_episode_id {
+        Some(id) => Some((id, request.playing_is_youtube.unwrap_or(false))),
+        None => state.redis_client.active_session_anchor(request.user_id).await.ok().flatten(),
+    };
+    let queue = state.db_pool.get_queued_episodes(request.user_id).await?;
+    let mut data = crate::services::queue_order::arrange(queue, request.order, request.group_by_podcast, playing);
+    if !request.preview {
+        let items = data.iter().map(|e| (e.episodeid, Some(e.is_youtube))).collect();
+        state.db_pool.reorder_queue(request.user_id, items).await?;
+    }
+    for (index, episode) in data.iter_mut().enumerate() {
+        episode.queueposition = Some(index as i32 + 1);
+    }
+    Ok(Json(crate::models::QueuedEpisodesResponse { data }))
+}
+
 // Save episode - matches call_save_episode from frontend
 #[utoipa::path(
     post,

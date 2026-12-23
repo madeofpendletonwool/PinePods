@@ -40,6 +40,7 @@ void main() {
     settings = AppSettings.sensibleDefaults()
         .copyWith(pinepodsUserId: 42, pinepodsServer: 'https://pods.example', pinepodsApiKey: 'key');
     when(() => settingsBloc.currentSettings).thenAnswer((_) => settings);
+    when(() => settingsBloc.syncAutoPlayQueue()).thenAnswer((_) async {});
     when(() => audio.playPosition).thenAnswer((_) => positions.stream);
     when(() => audio.findDownloadedEpisode(any())).thenAnswer((_) async => null);
     when(() => audio.playEpisode(
@@ -69,6 +70,12 @@ void main() {
   void queue(List<int> ids) => when(() => api.getQueuedEpisodes(any())).thenAnswer(
         (_) async => [for (final id in ids) buildPinepodsEpisode(episodeId: id, episodeTitle: 'Episode $id')],
       );
+
+  void nearEnd() => positions.add(PositionState(
+        position: const Duration(seconds: 550),
+        length: const Duration(seconds: 600),
+        percentage: 91,
+      ));
 
   test('the next episode is resolved near the end and started without asking again', () async {
     queue([101, 202]);
@@ -131,6 +138,73 @@ void main() {
 
     settings = settings.copyWith(autoPlayQueue: false);
     expect(await service.handleEpisodeCompleted(), isFalse);
+  });
+
+  test('queue auto-play turned off in another app is honoured', () async {
+    queue([101, 202]);
+    when(() => settingsBloc.syncAutoPlayQueue()).thenAnswer((_) async {
+      settings = settings.copyWith(autoPlayQueue: false);
+    });
+    expect(await service.handleEpisodeCompleted(), isFalse);
+  });
+
+  test('queue auto-play turned on after nothing was picked is honoured', () async {
+    queue([101, 202]);
+    settings = settings.copyWith(autoPlayQueue: false);
+    nearEnd();
+    service.prefetchNextIfNearEnd();
+    await pumpEventQueue();
+
+    settings = settings.copyWith(autoPlayQueue: true);
+    expect(await service.handleEpisodeCompleted(), isTrue);
+    expect(started().title, 'Episode 202');
+  });
+
+  group('the player only waits for a next episode when there is one', () {
+    List<bool> told() => verify(() => audio.expectNextEpisode(captureAny())).captured.cast<bool>();
+
+    Future<void> play({int? playlistId}) async {
+      await service.playPinepodsEpisode(
+          pinepodsEpisode: buildPinepodsEpisode(episodeId: 101), resume: false, playlistId: playlistId);
+      await pumpEventQueue();
+    }
+
+    test('with queue auto-play on', () async {
+      await play();
+      expect(told().last, isTrue);
+    });
+
+    test('with queue auto-play off', () async {
+      settings = settings.copyWith(autoPlayQueue: false);
+      await play();
+      expect(told().last, isFalse);
+      nearEnd();
+      service.prefetchNextIfNearEnd();
+      await pumpEventQueue();
+      expect(told(), [false]);
+    });
+
+    test('with queue auto-play off but a playlist playing', () async {
+      settings = settings.copyWith(autoPlayQueue: false);
+      await play(playlistId: 5);
+      expect(told().last, isTrue);
+    });
+
+    test('with queue auto-play off but auto-play next on for the podcast', () async {
+      settings = settings.copyWith(autoPlayQueue: false);
+      when(() => api.getAutoPlayNextStatus(any(), any())).thenAnswer((_) async => true);
+      await play();
+      expect(told().last, isTrue);
+    });
+
+    test('with an empty queue', () async {
+      queue([101]);
+      await play();
+      nearEnd();
+      service.prefetchNextIfNearEnd();
+      await pumpEventQueue();
+      expect(told().last, isFalse);
+    });
   });
 
   test('with queue auto-play off the podcast\'s auto-play next still works', () async {

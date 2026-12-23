@@ -4280,6 +4280,49 @@
         ]
       }
     },
+    "/api/data/get_auto_play_queue/{user_id}": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Get whether the queue plays automatically",
+        "operationId": "get_auto_play_queue",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoPlayQueueSetting"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Another user's setting"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/get_auto_queue_new_podcasts/{user_id}": {
       "get": {
         "tags": [
@@ -11013,6 +11056,48 @@
         ]
       }
     },
+    "/api/data/sort_queue": {
+      "post": {
+        "tags": [
+          "podcasts"
+        ],
+        "summary": "Shuffle or sort the queue",
+        "operationId": "sort_queue",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SortQueueRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The queue in its new order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueuedEpisodesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Another user's queue"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/startpage": {
       "get": {
         "tags": [
@@ -11551,6 +11636,48 @@
           },
           "401": {
             "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/update_auto_play_queue": {
+      "put": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Set whether the queue plays automatically",
+        "operationId": "update_auto_play_queue",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutoPlayQueueSetting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoPlayQueueSetting"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Another user's setting"
           }
         },
         "security": [
@@ -15659,6 +15786,23 @@
         ],
         "properties": {
           "auto_play_next": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AutoPlayQueueSetting": {
+        "type": "object",
+        "description": "Whether the next episode in the queue starts when one ends (#754).",
+        "required": [
+          "user_id",
+          "enabled"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "enabled": {
             "type": "boolean"
           }
         }
@@ -20384,6 +20528,19 @@
           }
         }
       },
+      "QueueOrder": {
+        "type": "string",
+        "description": "An order for the whole queue.",
+        "enum": [
+          "current",
+          "shuffle",
+          "smart_shuffle",
+          "date_asc",
+          "date_desc",
+          "duration_asc",
+          "duration_desc"
+        ]
+      },
       "QueuePodcastRequest": {
         "type": "object",
         "required": [
@@ -22080,6 +22237,43 @@
           "user_id": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "SortQueueRequest": {
+        "type": "object",
+        "required": [
+          "user_id"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "order": {
+            "$ref": "#/components/schemas/QueueOrder"
+          },
+          "group_by_podcast": {
+            "type": "boolean",
+            "description": "Put each podcast's episodes next to each other, keeping `order` within a podcast.\nIgnored for `smart_shuffle`."
+          },
+          "preview": {
+            "type": "boolean",
+            "description": "Return the new order without saving it."
+          },
+          "playing_episode_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The episode playing on the caller's device, which keeps its place. Without it the\nserver uses the user's active session."
+          },
+          "playing_is_youtube": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         }
       },

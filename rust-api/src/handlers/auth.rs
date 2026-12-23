@@ -2156,6 +2156,67 @@ pub async fn update_auto_queue_new_podcasts(
     Ok(Json(data))
 }
 
+/// Whether the next episode in the queue starts when one ends (#754).
+#[utoipa::path(
+    get,
+    path = "/get_auto_play_queue/{user_id}",
+    tag = "auth",
+    summary = "Get whether the queue plays automatically",
+    params(("user_id" = i32, Path)),
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = crate::models::AutoPlayQueueSetting),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Another user's setting"),
+    ),
+)]
+pub async fn get_auto_play_queue(
+    headers: HeaderMap,
+    Path(user_id): Path<i32>,
+    State(state): State<AppState>,
+) -> Result<Json<crate::models::AutoPlayQueueSetting>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    if !state.db_pool.verify_api_key(&api_key).await? {
+        return Err(AppError::forbidden("Your API key is either invalid or does not have correct permission"));
+    }
+    if user_id != state.db_pool.get_user_id_from_api_key(&api_key).await? {
+        return Err(AppError::forbidden("You can only view your own auto-play setting"));
+    }
+    let enabled = state.db_pool.get_auto_play_queue(user_id).await?;
+    Ok(Json(crate::models::AutoPlayQueueSetting { user_id, enabled }))
+}
+
+/// Set whether the next episode in the queue starts when one ends. Playlists and a podcast's
+/// own auto-play next aren't affected.
+#[utoipa::path(
+    put,
+    path = "/update_auto_play_queue",
+    tag = "auth",
+    summary = "Set whether the queue plays automatically",
+    request_body = crate::models::AutoPlayQueueSetting,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = crate::models::AutoPlayQueueSetting),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Another user's setting"),
+    ),
+)]
+pub async fn update_auto_play_queue(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(data): Json<crate::models::AutoPlayQueueSetting>,
+) -> Result<Json<crate::models::AutoPlayQueueSetting>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    if !state.db_pool.verify_api_key(&api_key).await? {
+        return Err(AppError::forbidden("Your API key is either invalid or does not have correct permission"));
+    }
+    if data.user_id != state.db_pool.get_user_id_from_api_key(&api_key).await? {
+        return Err(AppError::forbidden("You can only change your own auto-play setting"));
+    }
+    state.db_pool.set_auto_play_queue(data.user_id, data.enabled).await?;
+    Ok(Json(data))
+}
+
 // Password reset endpoint - Always returns success for security (prevents username enumeration)
 #[utoipa::path(
     post,

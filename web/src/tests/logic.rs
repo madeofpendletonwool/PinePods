@@ -434,3 +434,25 @@ fn an_automatic_completion_is_read_from_the_progress_answer() {
     .unwrap();
     assert_eq!(answer.completed(), vec![4]);
 }
+
+#[wasm_bindgen_test]
+fn time_left_in_the_queue_counts_what_is_still_unheard() {
+    use crate::components::queue_manage_modal::queue_seconds_left;
+    use crate::requests::episode::Episode;
+    let ep = |id: i32, duration: i32, heard: i32| Episode {
+        episodeid: id,
+        episodeduration: duration,
+        listenduration: heard,
+        ..Default::default()
+    };
+    let mut done = ep(3, 5000, 100);
+    done.completed = true;
+    // Past the end (a wrong feed duration) counts as nothing left, not less than nothing.
+    let mut queue = vec![ep(1, 1000, 0), ep(2, 600, 200), done, ep(4, 100, 150)];
+    assert_eq!(queue_seconds_left(&queue, None), 1400);
+    assert_eq!(queue_seconds_left(&queue, Some((1, false, 250.9))), 1150, "the live position counts");
+    assert_eq!(queue_seconds_left(&queue, Some((1, true, 250.0))), 1400, "a video sharing the id doesn't");
+    queue[0].is_youtube = true;
+    assert_eq!(queue_seconds_left(&queue, Some((1, true, 250.0))), 1150);
+    assert_eq!(queue_seconds_left(&[], None), 0);
+}

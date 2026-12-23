@@ -18,6 +18,7 @@ pub mod oidc;
 pub mod people;
 pub mod podcasting2;
 pub mod podping;
+pub mod queue_order;
 pub mod recommendations;
 pub mod refresh_schedule;
 pub mod scheduler;

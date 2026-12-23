@@ -1,25 +1,28 @@
-use crate::components::context::{EpisodeStatusState, NotificationState};
+use crate::components::context::{AppState, EpisodeStatusState, NotificationState, UIState};
 use crate::components::gen_components::FallbackImage;
 use crate::components::gen_funcs::format_time;
 use crate::requests::episode::Episode;
 use crate::requests::pod_req::{
-    call_get_queued_episodes, call_remove_queued_episode, call_reorder_queue, QueuePodcastRequest,
-    ReorderQueueItem,
-    QueuedEpisodesResponse,
+    call_get_queued_episodes, call_remove_queued_episode, call_reorder_queue, call_sort_queue,
+    QueueOrder, QueuePodcastRequest, QueuedEpisodesResponse, ReorderQueueItem, SortQueueRequest,
 };
 use crate::components::i18n::use_translation;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{HtmlInputElement, MouseEvent};
+use web_sys::{HtmlInputElement, HtmlSelectElement, MouseEvent};
 use yew::prelude::*;
 use yewdux::prelude::*;
 
-#[derive(Clone, Copy, PartialEq)]
-enum SortMode {
-    None,
-    DateAsc,
-    DateDesc,
-}
+/// The orders on offer, with the select's value and label key.
+const ORDERS: [(QueueOrder, &str, &str); 7] = [
+    (QueueOrder::Current, "current", "queue_panel.sort_none"),
+    (QueueOrder::Shuffle, "shuffle", "queue_panel.shuffle"),
+    (QueueOrder::SmartShuffle, "smart_shuffle", "queue_panel.smart_shuffle"),
+    (QueueOrder::DateDesc, "date_desc", "queue_panel.date_newest_first"),
+    (QueueOrder::DateAsc, "date_asc", "queue_panel.date_oldest_first"),
+    (QueueOrder::DurationAsc, "duration_asc", "queue_panel.shortest_first"),
+    (QueueOrder::DurationDesc, "duration_desc", "queue_panel.longest_first"),
+];
 
 /// Which destructive action the inline confirmation step is guarding.
 #[derive(Clone, Copy, PartialEq)]
@@ -28,74 +31,135 @@ enum ConfirmAction {
     Remove,
 }
 
-/// Parse a queue `episodepubdate` into a comparable key. The backend emits
-/// `"%Y-%m-%dT%H:%M:%S"` (optionally with fractional seconds); malformed/empty dates fall back
-/// to the Unix epoch so sorting never panics. Mirrors `gen_funcs::format_date`.
-fn pubdate_key(s: &str) -> chrono::NaiveDateTime {
-    chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S")
-        .or_else(|_| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f"))
-        .unwrap_or_else(|_| {
-            chrono::DateTime::<chrono::Utc>::from_timestamp(0, 0)
-                .map(|dt| dt.naive_utc())
-                .expect("epoch is a valid timestamp")
+/// Seconds of listening left in the queue at normal speed: finished episodes don't count and
+/// started ones count what's left. `playing` is the loaded episode (id, is_youtube, position),
+/// whose live position is newer than the server's.
+pub fn queue_seconds_left(episodes: &[Episode], playing: Option<(i32, bool, f64)>) -> i64 {
+    episodes
+        .iter()
+        .filter(|e| !e.completed)
+        .map(|e| {
+            let heard = match playing {
+                Some((id, yt, position)) if id == e.episodeid && yt == e.is_youtube => position as i64,
+                _ => e.listenduration as i64,
+            };
+            (e.episodeduration as i64 - heard).max(0)
         })
+        .sum()
+}
+
+#[derive(Properties, PartialEq)]
+pub struct QueueSummaryProps {
+    pub episodes: Vec<Episode>,
+}
+
+/// "12 episodes · 5h 20m left".
+#[function_component(QueueSummary)]
+pub fn queue_summary(props: &QueueSummaryProps) -> Html {
+    let (i18n, _) = use_translation();
+    let playing = use_selector(|s: &UIState| {
+        s.currently_playing.as_ref().map(|p| (p.episode_id, p.is_youtube, s.current_time_seconds.floor()))
+    });
+    let count = props.episodes.len();
+    let episodes = match count {
+        1 => i18n.t("queue_panel.one_episode"),
+        _ => i18n.t("queue_panel.episode_count").replace("{count}", &count.to_string()),
+    };
+    let minutes = (queue_seconds_left(&props.episodes, *playing) + 59) / 60;
+    let left = if minutes >= 60 {
+        i18n.t("queue_panel.time_left_hours")
+            .replace("{hours}", &(minutes / 60).to_string())
+            .replace("{minutes}", &(minutes % 60).to_string())
+    } else {
+        i18n.t("queue_panel.time_left_minutes").replace("{minutes}", &minutes.to_string())
+    };
+    html! {
+        <div class="queue-sub" title={i18n.t("queue_panel.time_left_hint")}>
+            { format!("{episodes} \u{00B7} {left}") }
+        </div>
+    }
+}
+
+/// An episode and a video can share an id.
+type QueueKey = (i32, bool);
+
+fn key_of(e: &Episode) -> QueueKey {
+    (e.episodeid, e.is_youtube)
 }
 
 #[derive(Properties, PartialEq)]
 pub struct QueueManageModalProps {
-    /// Snapshot of the current queue order, taken when the modal opens.
-    pub episodes: Vec<Episode>,
-    pub server: String,
-    pub api_key: Option<String>,
-    pub user_id: i32,
     pub on_close: Callback<()>,
 }
 
 #[function_component(QueueManageModal)]
 pub fn queue_manage_modal(props: &QueueManageModalProps) -> Html {
     let (i18n, _) = use_translation();
+    let queue = use_selector(|s: &EpisodeStatusState| s.queued_episodes.clone());
+    let queue: Vec<Episode> = queue.as_ref().as_ref().map(|r| r.episodes.clone()).unwrap_or_default();
+    let session = use_selector(|s: &AppState| {
+        s.auth_details.as_ref().zip(s.user_details.as_ref()).map(|(a, u)| (a.server_name.clone(), a.api_key.clone(), u.UserID))
+    });
+    let (server, api_key, user_id) = session.as_ref().clone().unwrap_or_default();
 
-    let sort_mode = use_state(|| SortMode::None);
+    let sort_order = use_state(|| QueueOrder::Current);
     let group_by_podcast = use_state(|| false);
+    // Bumped to draw another shuffle.
+    let shuffle_round = use_state(|| 0_u32);
     let search = use_state(String::new);
-    let selected = use_state(HashSet::<i32>::new);
+    let selected = use_state(HashSet::<QueueKey>::new);
     let confirm = use_state(|| Option::<ConfirmAction>::None);
     let applying = use_state(|| false);
 
-    // ── Derive the transformed ordering (this is what gets persisted). ────────────────────────
-    // Search only affects which rows are *displayed*, never the order we send to the server —
-    // filtering the persisted list would silently drop episodes from the queue.
-    let ordered: Vec<Episode> = {
-        let mut v = props.episodes.clone();
-        match *sort_mode {
-            SortMode::None => {}
-            SortMode::DateAsc => v.sort_by_key(|e| pubdate_key(&e.episodepubdate)),
-            SortMode::DateDesc => {
-                v.sort_by_key(|e| pubdate_key(&e.episodepubdate));
-                v.reverse();
-            }
-        }
-        if *group_by_podcast {
-            // Stable pass: group by podcast in first-seen order, preserving within-group order
-            // (which is the date order above when a sort is also active).
-            let mut order: Vec<i32> = Vec::new();
-            let mut groups: HashMap<i32, Vec<Episode>> = HashMap::new();
-            for ep in v.into_iter() {
-                if !groups.contains_key(&ep.podcastid) {
-                    order.push(ep.podcastid);
-                }
-                groups.entry(ep.podcastid).or_default().push(ep);
-            }
-            order
-                .into_iter()
-                .flat_map(|pid| groups.remove(&pid).unwrap_or_default())
-                .collect()
-        } else {
-            v
-        }
-    };
+    let grouping = *group_by_podcast && *sort_order != QueueOrder::SmartShuffle;
+    let wants_new_order = *sort_order != QueueOrder::Current || grouping;
 
-    let has_order_change = *sort_mode != SortMode::None || *group_by_podcast;
+    // The server works the order out, so every app sorts alike. It comes back as a preview
+    // here and is saved, exactly as shown, on Apply.
+    let sorted = use_state(|| None::<Vec<Episode>>);
+    let latest_request = use_mut_ref(|| 0_u32);
+    {
+        let sorted = sorted.clone();
+        let sort_order = sort_order.clone();
+        let (server, api_key) = (server.clone(), api_key.clone());
+        let keys: Vec<QueueKey> = queue.iter().map(key_of).collect();
+        use_effect_with((*sort_order, grouping, *shuffle_round, keys), move |&(order, group, _, _)| {
+            *latest_request.borrow_mut() += 1;
+            let this_request = *latest_request.borrow();
+            sorted.set(None);
+            if order != QueueOrder::Current || group {
+                let ui = Dispatch::<UIState>::global().get();
+                let playing = ui.currently_playing.as_ref();
+                let request = SortQueueRequest {
+                    user_id,
+                    order,
+                    group_by_podcast: group,
+                    preview: true,
+                    playing_episode_id: playing.map(|p| p.episode_id),
+                    playing_is_youtube: playing.map(|p| p.is_youtube),
+                };
+                spawn_local(async move {
+                    let result = call_sort_queue(&server, &api_key, &request).await;
+                    if *latest_request.borrow() != this_request {
+                        return;
+                    }
+                    match result {
+                        Ok(episodes) => sorted.set(Some(episodes)),
+                        Err(e) => {
+                            sort_order.set(QueueOrder::Current);
+                            Dispatch::<NotificationState>::global()
+                                .reduce_mut(|s| s.error_message = Some(e.to_string()));
+                        }
+                    }
+                });
+            }
+            || ()
+        });
+    }
+
+    // Search only affects which rows are shown, never the order that gets saved.
+    let ordered: Vec<Episode> = (*sorted).clone().unwrap_or_else(|| queue.clone());
+    let has_order_change = wants_new_order && sorted.is_some();
 
     let search_term = (*search).to_lowercase();
     let displayed: Vec<Episode> = ordered
@@ -111,9 +175,6 @@ pub fn queue_manage_modal(props: &QueueManageModalProps) -> Html {
     // ── i18n strings ─────────────────────────────────────────────────────────────────────────
     let i18n_title = i18n.t("queue_panel.manage_queue_title").to_string();
     let i18n_sort = i18n.t("queue_panel.sort").to_string();
-    let i18n_sort_none = i18n.t("queue_panel.sort_none").to_string();
-    let i18n_newest = i18n.t("queue_panel.date_newest_first").to_string();
-    let i18n_oldest = i18n.t("queue_panel.date_oldest_first").to_string();
     let i18n_group = i18n.t("queue_panel.group_by_podcast").to_string();
     let i18n_search = i18n.t("queue_panel.search_episodes").to_string();
     let i18n_preview = i18n.t("queue_panel.preview_new_order").to_string();
@@ -149,13 +210,19 @@ pub fn queue_manage_modal(props: &QueueManageModalProps) -> Html {
         })
     };
 
-    let make_sort = |mode: SortMode| {
-        let sort_mode = sort_mode.clone();
-        Callback::from(move |_: MouseEvent| sort_mode.set(mode))
+    let on_order = {
+        let sort_order = sort_order.clone();
+        Callback::from(move |e: Event| {
+            let value = e.target_unchecked_into::<HtmlSelectElement>().value();
+            if let Some((order, _, _)) = ORDERS.iter().find(|(_, v, _)| *v == value) {
+                sort_order.set(*order);
+            }
+        })
     };
-    let sort_none = make_sort(SortMode::None);
-    let sort_newest = make_sort(SortMode::DateDesc);
-    let sort_oldest = make_sort(SortMode::DateAsc);
+    let shuffle_again = {
+        let shuffle_round = shuffle_round.clone();
+        Callback::from(move |_: MouseEvent| shuffle_round.set(*shuffle_round + 1))
+    };
 
     let toggle_group = {
         let group_by_podcast = group_by_podcast.clone();
@@ -166,13 +233,13 @@ pub fn queue_manage_modal(props: &QueueManageModalProps) -> Html {
 
     let toggle_select = {
         let selected = selected.clone();
-        move |ep_id: i32| {
+        move |key: QueueKey| {
             let selected = selected.clone();
             Callback::from(move |e: MouseEvent| {
                 e.stop_propagation();
                 let mut set = (*selected).clone();
-                if !set.remove(&ep_id) {
-                    set.insert(ep_id);
+                if !set.remove(&key) {
+                    set.insert(key);
                 }
                 selected.set(set);
             })
@@ -194,9 +261,8 @@ pub fn queue_manage_modal(props: &QueueManageModalProps) -> Html {
 
     // Commit the reordered queue permanently, then close.
     let do_reorder = {
-        let server = props.server.clone();
-        let api_key = props.api_key.clone();
-        let user_id = props.user_id;
+        let server = server.clone();
+        let api_key = api_key.clone();
         let on_close = props.on_close.clone();
         let applying = applying.clone();
         let confirm = confirm.clone();
@@ -241,17 +307,16 @@ pub fn queue_manage_modal(props: &QueueManageModalProps) -> Html {
 
     // Remove all selected episodes, refetch the queue, keep the modal open (parent re-feeds props).
     let do_remove = {
-        let server = props.server.clone();
-        let api_key = props.api_key.clone();
-        let user_id = props.user_id;
-        let episodes = props.episodes.clone();
+        let server = server.clone();
+        let api_key = api_key.clone();
+        let episodes = queue.clone();
         let selected = selected.clone();
         let applying = applying.clone();
         let confirm = confirm.clone();
         Callback::from(move |_: MouseEvent| {
             let targets: Vec<(i32, bool)> = episodes
                 .iter()
-                .filter(|e| selected.contains(&e.episodeid))
+                .filter(|e| selected.contains(&key_of(e)))
                 .map(|e| (e.episodeid, e.is_youtube))
                 .collect();
             if targets.is_empty() {
@@ -305,28 +370,25 @@ pub fn queue_manage_modal(props: &QueueManageModalProps) -> Html {
 
                 <div class="queue-manage-toolbar">
                     <div class="queue-manage-sort">
-                        <span class="queue-manage-label">{ i18n_sort }</span>
-                        <div class="queue-manage-segmented">
-                            <button
-                                class={classes!("queue-manage-seg", (*sort_mode == SortMode::None).then_some("is-active"))}
-                                onclick={sort_none}
-                            >{ i18n_sort_none }</button>
-                            <button
-                                class={classes!("queue-manage-seg", (*sort_mode == SortMode::DateDesc).then_some("is-active"))}
-                                onclick={sort_newest}
-                            >{ i18n_newest }</button>
-                            <button
-                                class={classes!("queue-manage-seg", (*sort_mode == SortMode::DateAsc).then_some("is-active"))}
-                                onclick={sort_oldest}
-                            >{ i18n_oldest }</button>
-                        </div>
+                        <span class="queue-manage-label">{ i18n_sort.clone() }</span>
+                        <select class="select" onchange={on_order} aria-label={i18n_sort}>
+                            { for ORDERS.iter().map(|(order, value, label)| html! {
+                                <option value={*value} selected={*sort_order == *order}>{ i18n.t(label) }</option>
+                            }) }
+                        </select>
+                        if *sort_order == QueueOrder::Shuffle {
+                            <button class="player-btn" onclick={shuffle_again} title={i18n.t("queue_panel.shuffle_again")}>
+                                <i class="ph ph-shuffle"></i>
+                            </button>
+                        }
                     </div>
 
                     <button
-                        class={classes!("queue-manage-toggle", (*group_by_podcast).then_some("is-active"))}
+                        class={classes!("queue-manage-toggle", grouping.then_some("is-active"))}
                         onclick={toggle_group}
+                        disabled={*sort_order == QueueOrder::SmartShuffle}
                     >
-                        <i class={classes!("ph", if *group_by_podcast { "ph-check-square" } else { "ph-square" })}></i>
+                        <i class={classes!("ph", if grouping { "ph-check-square" } else { "ph-square" })}></i>
                         { i18n_group }
                     </button>
 
@@ -341,6 +403,10 @@ pub fn queue_manage_modal(props: &QueueManageModalProps) -> Html {
                     </div>
                 </div>
 
+                if *sort_order == QueueOrder::SmartShuffle {
+                    <div class="queue-manage-hint">{ i18n.t("queue_panel.smart_shuffle_hint") }</div>
+                }
+
                 if has_order_change {
                     <div class="queue-manage-warning">
                         <i class="ph ph-warning"></i>
@@ -354,15 +420,15 @@ pub fn queue_manage_modal(props: &QueueManageModalProps) -> Html {
                         <div class="queue-manage-empty">{ i18n_no_matches }</div>
                     } else {
                         { for displayed.iter().enumerate().map(|(idx, ep)| {
-                            let ep_id = ep.episodeid;
-                            let is_sel = selected.contains(&ep_id);
-                            let on_row_select = toggle_select(ep_id);
+                            let row_key = key_of(ep);
+                            let is_sel = selected.contains(&row_key);
+                            let on_row_select = toggle_select(row_key);
                             let date = crate::components::gen_funcs::format_date(&ep.episodepubdate);
                             let dur = format_time(ep.episodeduration);
                             html! {
                                 <div
                                     class={classes!("queue-manage-row", is_sel.then_some("is-selected"))}
-                                    key={ep_id}
+                                    key={format!("{row_key:?}")}
                                     onclick={on_row_select.clone()}
                                 >
                                     <button class="queue-manage-check" onclick={on_row_select}>

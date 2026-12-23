@@ -98,6 +98,10 @@ class PinepodsMediaService : MediaLibraryService() {
     // drop the foreground state, and Android 12+ then refuses to give it back with the
     // screen off. Held (with the CPU awake) while the app picks the next episode.
     private var awaitingNext = false
+
+    // False when nothing plays by itself after this episode (queue auto-play off, nothing
+    // queued), so there is nothing to stay awake for.
+    var nextEpisodeExpected = true
     private var nextEpisodeWakeLock: PowerManager.WakeLock? = null
     private val awaitNextTimeout = Runnable {
         logPlayer("No next episode started; leaving the foreground")
@@ -298,7 +302,7 @@ class PinepodsMediaService : MediaLibraryService() {
                 // Handle completion. An empty player (play pressed with nothing
                 // loaded) also ends at once; that finished nothing.
                 if (playbackState == Player.STATE_ENDED && player?.currentMediaItem != null) {
-                    beginAwaitNext()
+                    if (nextEpisodeExpected) beginAwaitNext()
                     sendEvent(mapOf(
                         "type" to "completed"
                     ))

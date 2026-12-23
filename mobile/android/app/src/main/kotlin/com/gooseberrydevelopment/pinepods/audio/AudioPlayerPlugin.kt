@@ -248,6 +248,11 @@ class AudioPlayerPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
                     result.success(null)
                 }
 
+                "setNextEpisodeExpected" -> {
+                    mediaService?.nextEpisodeExpected = call.argument<Boolean>("expected") ?: true
+                    result.success(null)
+                }
+
                 "setSkipIntervals" -> {
                     val forwardMs = (call.argument<Int>("forwardMs") ?: 30000).toLong()
                     val backwardMs = (call.argument<Int>("backwardMs") ?: 10000).toLong()

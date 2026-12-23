@@ -113,6 +113,11 @@ abstract class SettingsService {
   bool get autoPlayQueue;
   set autoPlayQueue(bool value);
 
+  /// Whether [autoPlayQueue] has been matched with the account's setting yet. It used to be
+  /// kept on the device only.
+  bool get autoPlayQueueSynced;
+  set autoPlayQueueSynced(bool value);
+
   /// Android: pause (rather than lower the volume) when another app plays a
   /// short sound such as a notification.
   bool get pauseForInterruptions;

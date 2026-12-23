@@ -285,7 +285,7 @@ class _SettingsState extends State<Settings> {
                   subtitle: Text(L.of(context)!.auto_play_queue_description),
                   trailing: Switch.adaptive(
                     value: snapshot.data!.autoPlayQueue,
-                    onChanged: (value) => settingsBloc.setAutoPlayQueue(value),
+                    onChanged: (value) => _setAutoPlayQueue(settingsBloc, value),
                   ),
                 ),
               ),
@@ -464,6 +464,12 @@ class _SettingsState extends State<Settings> {
     }
   }
 
+  Future<void> _setAutoPlayQueue(SettingsBloc settingsBloc, bool value) async {
+    if (await settingsBloc.setAutoPlayQueue(value) || !mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(L.of(context)!.failed_to_update_auto_play_queue)));
+  }
+
   Widget _buildIntervalDropdown({
     required BuildContext context,
     required int value,
@@ -589,6 +595,8 @@ class _SettingsState extends State<Settings> {
   @override
   void initState() {
     super.initState();
+    // It may have been changed in another app.
+    Provider.of<SettingsBloc>(context, listen: false).syncAutoPlayQueue();
 
     hasExternalStorage().then((value) {
       setState(() {

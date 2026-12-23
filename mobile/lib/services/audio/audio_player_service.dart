@@ -128,6 +128,10 @@ abstract class AudioPlayerService {
 
   void setPlaylistContext(int? playlistId);
 
+  /// Whether another episode is likely to start when the current one ends. Android then keeps
+  /// the app awake while the next one is found; otherwise it lets go at once.
+  void expectNextEpisode(bool expected);
+
   Episode? nowPlaying;
 
   /// Event listeners

@@ -776,6 +776,53 @@ impl DatabasePool {
         Ok(())
     }
 
+    /// Whether the next episode in the queue starts when one ends (#754). On unless turned off.
+    pub async fn get_auto_play_queue(&self, user_id: i32) -> AppResult<bool> {
+        let value: Option<bool> = dialect_match!(self, {
+            pg(pool) => {
+                q::query(r#"SELECT autoplayqueue FROM "UserSettings" WHERE userid = $1"#)
+                    .bind(user_id)
+                    .fetch_optional(pool)
+                    .await?
+                    .map(|row| row.try_get::<Option<bool>, _>("autoplayqueue"))
+                    .transpose()?
+                    .flatten()
+            },
+            mysql(pool) => {
+                sqlx::query("SELECT AutoPlayQueue FROM UserSettings WHERE UserID = ?")
+                    .bind(user_id)
+                    .fetch_optional(pool)
+                    .await?
+                    .map(|row| row.try_get::<Option<bool>, _>("AutoPlayQueue"))
+                    .transpose()?
+                    .flatten()
+            },
+        });
+        Ok(value.unwrap_or(true))
+    }
+
+    pub async fn set_auto_play_queue(&self, user_id: i32, enabled: bool) -> AppResult<()> {
+        dialect_match!(self, {
+            pg(pool) => {
+                q::query(r#"INSERT INTO "UserSettings" (userid, autoplayqueue, theme) VALUES ($1, $2, 'Nordic')
+                            ON CONFLICT (userid) DO UPDATE SET autoplayqueue = EXCLUDED.autoplayqueue"#)
+                    .bind(user_id)
+                    .bind(enabled)
+                    .execute(pool)
+                    .await?;
+            },
+            mysql(pool) => {
+                sqlx::query("INSERT INTO UserSettings (UserID, AutoPlayQueue, Theme) VALUES (?, ?, 'Nordic')
+                             ON DUPLICATE KEY UPDATE AutoPlayQueue = VALUES(AutoPlayQueue)")
+                    .bind(user_id)
+                    .bind(enabled)
+                    .execute(pool)
+                    .await?;
+            },
+        });
+        Ok(())
+    }
+
     // Get playback speed - matches Python get_playback_speed function exactly
     pub async fn get_playback_speed(&self, user_id: i32, _is_youtube: bool, podcast_id: Option<i32>) -> AppResult<f64> {
         dialect_match!(self, {
