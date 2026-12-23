@@ -44,6 +44,7 @@ mod podcasts;
 mod podping;
 mod progress;
 mod queue;
+mod queue_order;
 mod refresh;
 mod response_safety;
 mod refresh_schedule;

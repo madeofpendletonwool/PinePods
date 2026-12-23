@@ -23,6 +23,40 @@ pub enum QueuePlacement {
     },
 }
 
+struct QueueRow {
+    queue_id: i32,
+    episode_id: i32,
+    is_youtube: bool,
+    position: i32,
+}
+
+/// The `(queue_id, new position)` of every row that moves when `items` take, in order, the
+/// places those episodes hold now. `current` is the whole queue in play order; the result
+/// numbers it `1..=n`.
+fn moved_rows(current: Vec<QueueRow>, items: &[(i32, Option<bool>)]) -> Vec<(i32, i32)> {
+    let mut by_episode: std::collections::HashMap<i32, Vec<usize>> = std::collections::HashMap::new();
+    for (i, row) in current.iter().enumerate() {
+        by_episode.entry(row.episode_id).or_default().push(i);
+    }
+    let mut listed = vec![false; current.len()];
+    let mut order = Vec::with_capacity(items.len());
+    for (episode_id, is_youtube) in items {
+        for &i in by_episode.get(episode_id).into_iter().flatten() {
+            if !listed[i] && is_youtube.is_none_or(|yt| yt == current[i].is_youtube) {
+                listed[i] = true;
+                order.push(i);
+            }
+        }
+    }
+    let mut next = order.into_iter();
+    (0..current.len())
+        .map(|place| if listed[place] { next.next().unwrap_or(place) } else { place })
+        .zip(1..)
+        .filter(|&(i, position)| current[i].position != position)
+        .map(|(i, position)| (current[i].queue_id, position))
+        .collect()
+}
+
 impl DatabasePool {
     // Queue episode - matches Python queue_pod function
     /// Add an episode to a user's queue at the requested placement.
@@ -662,13 +696,12 @@ impl DatabasePool {
         })
     }
 
-    // Reorder queue - matches Python reorder_queued_episodes function
-    /// Rewrite a user's queue positions to `1..N` in the given order.
+    /// Put a user's queue in the given order.
     ///
     /// Each item is `(episode_id, is_youtube)`. `is_youtube` disambiguates a podcast
-    /// `EpisodeID` from a YouTube `VideoID` that share an integer, so only the
-    /// intended row is repositioned. `None` preserves the legacy id-only match for
-    /// older clients that don't send a type discriminator.
+    /// `EpisodeID` from a YouTube `VideoID` that share an integer; `None` is the legacy
+    /// id-only match for older clients. Queued episodes that aren't listed (added since the
+    /// client read the queue, or hidden by its filter) keep their place.
     pub async fn reorder_queue(
         &self,
         user_id: i32,
@@ -677,71 +710,57 @@ impl DatabasePool {
         dialect_match!(self, {
             pg(pool) => {
                 let mut tx = q::begin(pool).await?;
-
-                for (index, (episode_id, is_youtube)) in items.iter().enumerate() {
-                    let new_position = (index + 1) as i32;
-                    match is_youtube {
-                        Some(flag) => {
-                            q::query(
-                                r#"UPDATE "EpisodeQueue" SET queueposition = $1
-                                   WHERE episodeid = $2 AND userid = $3 AND is_youtube = $4"#
-                            )
-                            .bind(new_position)
-                            .bind(episode_id)
-                            .bind(user_id)
-                            .bind(flag)
-                            .execute(&mut *tx)
-                            .await?;
-                        }
-                        None => {
-                            q::query(
-                                r#"UPDATE "EpisodeQueue" SET queueposition = $1
-                                   WHERE episodeid = $2 AND userid = $3"#
-                            )
-                            .bind(new_position)
-                            .bind(episode_id)
-                            .bind(user_id)
-                            .execute(&mut *tx)
-                            .await?;
-                        }
-                    }
+                let rows = q::query(
+                    r#"SELECT queueid, episodeid, is_youtube, queueposition FROM "EpisodeQueue"
+                       WHERE userid = $1 ORDER BY queueposition, queueid"#
+                )
+                .bind(user_id)
+                .fetch_all(&mut *tx)
+                .await?;
+                let mut current = Vec::with_capacity(rows.len());
+                for row in &rows {
+                    current.push(QueueRow {
+                        queue_id: row.try_get("queueid")?,
+                        episode_id: row.try_get::<Option<i32>, _>("episodeid")?.unwrap_or(0),
+                        is_youtube: row.try_get::<Option<bool>, _>("is_youtube")?.unwrap_or(false),
+                        position: row.try_get("queueposition")?,
+                    });
                 }
-
+                for (queue_id, position) in moved_rows(current, &items) {
+                    q::query(r#"UPDATE "EpisodeQueue" SET queueposition = $1 WHERE queueid = $2"#)
+                        .bind(position)
+                        .bind(queue_id)
+                        .execute(&mut *tx)
+                        .await?;
+                }
                 tx.commit().await?;
                 Ok(())
             },
             mysql(pool) => {
                 let mut tx = pool.begin().await?;
-
-                for (index, (episode_id, is_youtube)) in items.iter().enumerate() {
-                    let new_position = (index + 1) as i32;
-                    match is_youtube {
-                        Some(flag) => {
-                            sqlx::query(
-                                "UPDATE EpisodeQueue SET QueuePosition = ?
-                                 WHERE EpisodeID = ? AND UserID = ? AND is_youtube = ?"
-                            )
-                            .bind(new_position)
-                            .bind(episode_id)
-                            .bind(user_id)
-                            .bind(flag)
-                            .execute(&mut *tx)
-                            .await?;
-                        }
-                        None => {
-                            sqlx::query(
-                                "UPDATE EpisodeQueue SET QueuePosition = ?
-                                 WHERE EpisodeID = ? AND UserID = ?"
-                            )
-                            .bind(new_position)
-                            .bind(episode_id)
-                            .bind(user_id)
-                            .execute(&mut *tx)
-                            .await?;
-                        }
-                    }
+                let rows = sqlx::query(
+                    "SELECT QueueID, EpisodeID, is_youtube, QueuePosition FROM EpisodeQueue
+                     WHERE UserID = ? ORDER BY QueuePosition, QueueID"
+                )
+                .bind(user_id)
+                .fetch_all(&mut *tx)
+                .await?;
+                let mut current = Vec::with_capacity(rows.len());
+                for row in &rows {
+                    current.push(QueueRow {
+                        queue_id: row.try_get("QueueID")?,
+                        episode_id: row.try_get::<Option<i32>, _>("EpisodeID")?.unwrap_or(0),
+                        is_youtube: row.try_get::<Option<bool>, _>("is_youtube")?.unwrap_or(false),
+                        position: row.try_get("QueuePosition")?,
+                    });
                 }
-
+                for (queue_id, position) in moved_rows(current, &items) {
+                    sqlx::query("UPDATE EpisodeQueue SET QueuePosition = ? WHERE QueueID = ?")
+                        .bind(position)
+                        .bind(queue_id)
+                        .execute(&mut *tx)
+                        .await?;
+                }
                 tx.commit().await?;
                 Ok(())
             },
@@ -907,5 +926,53 @@ impl DatabasePool {
         });
 
         Ok((processed, failed))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{moved_rows, QueueRow};
+
+    /// A queue of (episode, is_youtube) with the given positions; returns the order after
+    /// `items`, as indexes into `rows`.
+    fn reorder(rows: &[(i32, bool, i32)], items: &[(i32, Option<bool>)]) -> Vec<usize> {
+        let current = rows
+            .iter()
+            .enumerate()
+            .map(|(i, &(episode_id, is_youtube, position))| QueueRow { queue_id: i as i32, episode_id, is_youtube, position })
+            .collect();
+        let mut positions: Vec<i32> = rows.iter().map(|r| r.2).collect();
+        for (queue_id, position) in moved_rows(current, items) {
+            positions[queue_id as usize] = position;
+        }
+        let mut order: Vec<usize> = (0..rows.len()).collect();
+        order.sort_by_key(|&i| positions[i]);
+        let mut sorted = positions.clone();
+        sorted.sort();
+        assert_eq!(sorted, (1..=rows.len() as i32).collect::<Vec<_>>(), "numbered 1..=n");
+        order
+    }
+
+    #[test]
+    fn unlisted_episodes_keep_their_place() {
+        let rows = [(10, false, 1), (11, false, 2), (12, false, 3), (13, false, 4)];
+        let items = [(13, Some(false)), (11, Some(false))];
+        assert_eq!(reorder(&rows, &items), [0, 3, 2, 1]);
+    }
+
+    #[test]
+    fn a_video_sharing_an_episodes_id_is_told_apart() {
+        let rows = [(10, false, 1), (11, false, 2), (10, true, 3)];
+        let items = [(10, Some(true)), (11, Some(false)), (10, Some(false))];
+        assert_eq!(reorder(&rows, &items), [2, 1, 0]);
+        // Old clients don't say which: the two stay together.
+        assert_eq!(reorder(&rows, &[(11, None), (10, None)]), [1, 0, 2]);
+    }
+
+    #[test]
+    fn gaps_repeats_and_unknown_episodes_are_tolerated() {
+        let rows = [(10, false, 2), (11, false, 2), (12, false, 9)];
+        let items = [(12, Some(false)), (12, Some(false)), (99, Some(false)), (10, Some(false))];
+        assert_eq!(reorder(&rows, &items), [2, 1, 0]);
     }
 }
