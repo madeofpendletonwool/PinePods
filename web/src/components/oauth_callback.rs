@@ -3,7 +3,6 @@ use crate::requests::login_requests::{
     call_first_login_done, call_get_api_config, call_get_time_info, call_get_user_details,
     call_get_user_id, call_setup_timezone_info, call_verify_key, LoginServerRequest, TimeZoneInfo,
 };
-use crate::requests::setting_reqs::call_get_theme;
 use chrono_tz::{Tz, TZ_VARIANTS};
 use gloo::utils::window;
 use crate::components::i18n::use_translation;
@@ -323,31 +322,12 @@ pub fn oauth_callback() -> Html {
 
                                                                 // Regular login flow - get preferences and redirect
                                                                 spawn_local(async move {
-                                                                    if let Ok(theme) =
-                                                                        call_get_theme(
-                                                                            server_name.clone(),
-                                                                            api_key.clone(),
-                                                                            &user_id,
-                                                                        )
-                                                                        .await
-                                                                    {
-                                                                        crate::components::setting_components::theme_options::changeTheme(&theme);
-                                                                        if let Some(window) =
-                                                                            web_sys::window()
-                                                                        {
-                                                                            if let Ok(Some(
-                                                                                local_storage,
-                                                                            )) = window
-                                                                                .local_storage()
-                                                                            {
-                                                                                let _ = local_storage
-                                                                                    .set_item(
-                                                                                        "selected_theme",
-                                                                                        &theme,
-                                                                                    );
-                                                                            }
-                                                                        }
-                                                                    }
+                                                                    crate::components::theme::sync(
+                                                                        server_name.clone(),
+                                                                        api_key.clone(),
+                                                                        user_id,
+                                                                    )
+                                                                    .await;
 
                                                                     if let Ok(tz_response) =
                                                                         call_get_time_info(

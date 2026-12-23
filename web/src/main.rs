@@ -193,6 +193,7 @@ fn main() {
         web_sys::console::error_1(&message.clone().into());
         desktop::log_now(&message);
     }));
+    crate::components::theme::start();
     wasm_bindgen_futures::spawn_local(async {
         futures::join!(
             crate::components::context::AppState::load_tauri_credentials(),

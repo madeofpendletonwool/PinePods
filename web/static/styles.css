@@ -268,26 +268,11 @@ body.audio-player-active .main-container {
     margin-top: 1.5em;
 }
 
-/* CSS Variables for theming */
+/* Surfaces inside descriptions, tinted from the theme's text so they suit light and dark ones */
 :root {
-    --text-color: #333;
-    --link-color: #0066cc;
-    --border-color: #ddd;
-    --blockquote-bg: #f8f8f8;
-    --code-bg: #f5f5f5;
-    --table-header-bg: #f5f5f5;
-}
-
-/* Dark mode support */
-@media (prefers-color-scheme: dark) {
-    :root {
-        --text-color: #e0e0e0;
-        --link-color: #66b3ff;
-        --border-color: #444;
-        --blockquote-bg: #2a2a2a;
-        --code-bg: #2a2a2a;
-        --table-header-bg: #2a2a2a;
-    }
+    --blockquote-bg: color-mix(in srgb, var(--text-color) 7%, transparent);
+    --code-bg: color-mix(in srgb, var(--text-color) 9%, transparent);
+    --table-header-bg: color-mix(in srgb, var(--text-color) 9%, transparent);
 }
 
 .item_container-text.episode-description-container a {
@@ -5390,15 +5375,6 @@ input:checked + .notification-toggle-slider:before {
     border-color: var(--accent-color);
 }
 
-@media (prefers-color-scheme: dark) {
-    .person-avatar {
-        border-color: var(--border-color-dark);
-    }
-    .person-avatar:hover {
-        border-color: var(--accent-color-dark);
-    }
-}
-
 .buffering-indicator {
     background: rgba(0, 0, 0, 0.7);
     color: white;
@@ -8751,6 +8727,17 @@ body.search-takeover-open .drawer-icon { display: none; }
     to   { opacity: 1; transform: translateY(0); }
 }
 
+/* Heading over the light and the dark picker */
+.theme-mode-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 16px 24px 0;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text-color);
+}
+
 /* Custom themes divider */
 .custom-themes-divider {
     display: flex;
@@ -9919,7 +9906,7 @@ body.search-takeover-open .drawer-icon { display: none; }
 .ep-hero-meta > span { display: inline-flex; align-items: center; gap: 6px; }
 .ep-hero-meta i { font-size: 15px; opacity: .85; }
 .ep-meta-dot { opacity: .4; }
-.ep-meta-played { color: var(--success-color); }
+.ep-meta-played { color: var(--success-color); font-weight: 600; }
 .ep-meta-played i { color: var(--success-color); opacity: 1; }
 
 .ep-hero-actions {

@@ -161,12 +161,6 @@ pub fn mini_player() -> Html {
         let state = state.clone();
         let received = received.clone();
         use_effect_with((), move |_| {
-            if let Some(theme) = web_sys::window()
-                .and_then(|w| w.local_storage().ok().flatten())
-                .and_then(|s| s.get_item("selected_theme").ok().flatten())
-            {
-                crate::components::setting_components::theme_options::changeTheme(&theme);
-            }
             wasm_bindgen_futures::spawn_local(async move {
                 listen(PLAYER_STATE, move |payload| {
                     let next = serde_wasm_bindgen::from_value::<Option<PlayerState>>(payload).ok().flatten();
