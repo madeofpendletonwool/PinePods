@@ -348,10 +348,10 @@ async fn video_filter_endpoints() {
     let get = |who: &TestUser, user_id: i32| app.get(&format!("/api/data/youtube_video_filter?podcast_id={pod}&user_id={user_id}")).key(who).send();
     let resp = get(&user, user.id).await;
     resp.assert_ok();
-    assert_eq!(resp.json(), json!({ "min_minutes": null, "max_minutes": null, "title_contains": null }));
+    assert_eq!(resp.json(), json!({ "min_minutes": null, "max_minutes": null, "title_contains": null, "exclude_shorts": false }));
 
     let stored = set_filter(&app, &user, pod, json!({ "min_minutes": 0, "max_minutes": 120, "title_contains": "  The Standup " })).await;
-    assert_eq!(stored, json!({ "min_minutes": null, "max_minutes": 120, "title_contains": "The Standup" }));
+    assert_eq!(stored, json!({ "min_minutes": null, "max_minutes": 120, "title_contains": "The Standup", "exclude_shorts": false }));
     assert_eq!(get(&user, user.id).await.json(), stored);
 
     let bad = |body: Value| {
@@ -479,4 +479,76 @@ async fn downloading_a_video_lists_it_and_deleting_it_keeps_the_shared_audio() {
     assert_eq!(int(&app, &rows).await, Some(0));
     assert_eq!(int(&app, &counted).await, Some(0));
     assert!(audio.exists(), "the audio other subscribers stream from stays");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn excluded_shorts_are_neither_added_nor_fetched() {
+    let app = TestApp::new().await;
+    let picky = app.user("picky").await;
+    let all = app.user("all").await;
+    let channel = app.youtube_channel("noshorts").video(1, 5);
+    app.publish_channel(&channel);
+    let picky_pod = app.subscribe_channel(&picky, &channel, 30).await;
+    set_filter(&app, &picky, picky_pod, json!({ "exclude_shorts": true })).await;
+
+    let channel = channel.short(2, 2).video(3, 1);
+    app.publish_channel(&channel);
+    app.refresh().await;
+    assert_eq!(app.video_ids(picky_pod).await, vec![channel.video_id(1), channel.video_id(3)]);
+    assert!(app.ytdlp_calls(&channel).iter().all(|c| !c.contains(&channel.video_id(2))), "yt-dlp is never run for the Short");
+
+    let all_pod = app.subscribe_channel(&all, &channel, 30).await;
+    assert_eq!(app.video_ids(all_pod).await.len(), 3, "someone else still gets it");
+    assert_eq!(app.video_ids(picky_pod).await.len(), 2);
+
+    // Turned off again, the Short the feed still lists is added.
+    set_filter(&app, &picky, picky_pod, json!({ "exclude_shorts": false })).await;
+    app.refresh().await;
+    assert_eq!(app.video_ids(picky_pod).await.len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn excluding_shorts_removes_only_untouched_ones() {
+    let app = TestApp::new().await;
+    let user = app.user("tidy").await;
+    let channel = app.youtube_channel("tidy").video(1, 9);
+    let channel = (2..=7).fold(channel, |c, n| c.short(n, 9 - i64::from(n)));
+    app.publish_channel(&channel);
+    let pod = app.subscribe_channel(&user, &channel, 30).await;
+    assert_eq!(app.video_ids(pod).await.len(), 7);
+
+    let id_of = |n: u32| {
+        let sql = format!(r#"SELECT VideoID FROM "YouTubeVideos" WHERE PodcastID = {pod} AND YouTubeVideoID = '{}'"#, channel.video_id(n));
+        let app = &app;
+        async move { int(app, &sql).await.unwrap() }
+    };
+    let u = user.id;
+    exec(&app, &format!(r#"INSERT INTO "SavedVideos" (UserID, VideoID) VALUES ({u}, {})"#, id_of(2).await)).await;
+    exec(&app, &format!(r#"INSERT INTO "EpisodeQueue" (UserID, EpisodeID, QueuePosition, is_youtube) VALUES ({u}, {}, 1, TRUE)"#, id_of(3).await)).await;
+    exec(&app, &format!(r#"INSERT INTO "DownloadedVideos" (UserID, VideoID, DownloadedSize, DownloadedLocation) VALUES ({u}, {}, 1, '/tmp/x.mp3')"#, id_of(4).await)).await;
+    exec(&app, &format!(r#"UPDATE "YouTubeVideos" SET ListenPosition = 5 WHERE VideoID = {}"#, id_of(5).await)).await;
+    // Stored before Shorts were marked: the next refresh finds out from the feed.
+    exec(&app, &format!(r#"UPDATE "YouTubeVideos" SET IsShort = FALSE WHERE VideoID = {}"#, id_of(6).await)).await;
+
+    let stored = set_filter(&app, &user, pod, json!({ "exclude_shorts": true })).await;
+    assert_eq!(stored["exclude_shorts"], true);
+    let ids = |ns: &[u32]| ns.iter().map(|n| channel.video_id(*n)).collect::<Vec<_>>();
+    assert_eq!(app.video_ids(pod).await, ids(&[1, 2, 3, 4, 5, 6]), "the untouched Short goes at once");
+    let count = int(&app, &format!(r#"SELECT EpisodeCount FROM "Podcasts" WHERE PodcastID = {pod}"#)).await;
+    assert_eq!(count, Some(6));
+
+    app.refresh().await;
+    assert_eq!(app.video_ids(pod).await, ids(&[1, 2, 3, 4, 5]), "saved, queued, downloaded and started ones stay");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn older_apps_leave_the_shorts_choice_alone() {
+    let app = TestApp::new().await;
+    let user = app.user("owner").await;
+    let channel = app.youtube_channel("oldapp").video(1, 1);
+    app.publish_channel(&channel);
+    let pod = app.subscribe_channel(&user, &channel, 30).await;
+    set_filter(&app, &user, pod, json!({ "exclude_shorts": true })).await;
+    let stored = set_filter(&app, &user, pod, json!({ "max_minutes": 90 })).await;
+    assert_eq!(stored, json!({ "min_minutes": null, "max_minutes": 90, "title_contains": null, "exclude_shorts": true }));
 }

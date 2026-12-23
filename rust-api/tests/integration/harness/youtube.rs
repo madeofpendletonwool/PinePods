@@ -60,6 +60,8 @@ pub struct Video {
     pub title: String,
     pub published: DateTime<Utc>,
     pub duration: u32,
+    /// What the channel's feed links it as.
+    pub short: bool,
 }
 
 #[derive(Clone)]
@@ -80,6 +82,7 @@ impl Channel {
             title: format!("Video {n}"),
             published: Utc::now() - Duration::days(days_ago) - Duration::minutes(n as i64),
             duration: 600 + n,
+            short: false,
             id,
         });
         self.videos.sort_by(|a, b| b.published.cmp(&a.published));
@@ -92,6 +95,15 @@ impl Channel {
         let v = self.videos.iter_mut().find(|v| v.id.ends_with(&format!("v{n}"))).unwrap();
         v.title = title.to_string();
         v.duration = minutes * 60;
+        self
+    }
+
+    /// Add a Short (linked as `/shorts/<id>` in the feed).
+    pub fn short(mut self, n: u32, days_ago: i64) -> Self {
+        self = self.video(n, days_ago);
+        let v = self.videos.iter_mut().find(|v| v.id.ends_with(&format!("v{n}"))).unwrap();
+        v.short = true;
+        v.duration = 45;
         self
     }
 
@@ -110,13 +122,14 @@ impl Channel {
             .map(|v| {
                 format!(
                     r#"<entry><id>yt:video:{id}</id><yt:videoId>{id}</yt:videoId><yt:channelId>{ch}</yt:channelId>
-<title>{title}</title><link rel="alternate" href="https://www.youtube.com/watch?v={id}"/>
+<title>{title}</title><link rel="alternate" href="https://www.youtube.com/{page}{id}"/>
 <author><name>{name}</name></author><published>{date}</published><updated>{date}</updated>
 <media:group><media:title>{title}</media:title><media:thumbnail url="https://i.ytimg.com/vi/{id}/hqdefault.jpg" width="480" height="360"/>
 <media:description>About {title}</media:description>
 <media:community><media:starRating count="3" average="5.00" min="1" max="5"/><media:statistics views="{views}"/></media:community></media:group></entry>
 "#,
                     id = v.id,
+                    page = if v.short { "shorts/" } else { "watch?v=" },
                     ch = self.id,
                     title = v.title,
                     name = self.name,

@@ -55,6 +55,7 @@ mod settings;
 mod shared_episodes;
 mod shared_feeds;
 mod smoke;
+mod sponsorblock;
 mod sqlite_export;
 mod trusted_networks;
 mod sync_core;

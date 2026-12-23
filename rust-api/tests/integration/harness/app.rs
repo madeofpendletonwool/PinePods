@@ -141,6 +141,8 @@ impl TestApp {
                 search_enabled: true,
                 people_enabled: true,
                 youtube_feed_url: fixtures.url("youtube/{channel_id}.xml"),
+                sponsorblock_enabled: true,
+                sponsorblock_api_url: fixtures.url("sponsorblock"),
             },
             demo: Default::default(),
         };
