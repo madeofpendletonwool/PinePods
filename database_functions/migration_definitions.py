@@ -9143,3 +9143,73 @@ def migration_124_users_oidc_subject(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+def _add_missing_columns(conn, db_type: str, columns) -> None:
+    """Add each (table, column, {db_type: declaration}) that isn't there yet."""
+    cursor = conn.cursor()
+    try:
+        for table, column, ddl in columns:
+            if db_type == "sqlite":
+                cursor.execute(f'PRAGMA table_info("{table}")')
+                exists = any(row[1].lower() == column.lower() for row in cursor.fetchall())
+            else:
+                exists = _column_exists(cursor, db_type, table, column)
+            if exists:
+                continue
+            # SQLite reports a column by its declared name, and its schema is all lowercase.
+            name = column.lower() if db_type == "sqlite" else column
+            quoted = table if db_type == "mysql" else f'"{table}"'
+            cursor.execute(f"ALTER TABLE {quoted} ADD COLUMN {name} {ddl[db_type]}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "135",
+    "sponsorblock",
+    "SponsorBlock for YouTube videos: per-user opt-in and categories, and when each video was last checked",
+    requires=["001", "050"],
+    sqlite=True,
+)
+def migration_135_sponsorblock(conn, db_type: str) -> None:
+    """Segments go in EpisodeSkipSegments (VideoID, Source 'sponsorblock', Kind = the category).
+    UserSettings.SponsorBlockCategories is a comma-separated list; NULL means the defaults.
+    A video with a check but no next check won't be asked about again. Off by default."""
+    timestamp = {"postgresql": "TIMESTAMP", "sqlite": "TIMESTAMP", "mysql": "DATETIME NULL"}
+    _add_missing_columns(conn, db_type, [
+        ("UserSettings", "SponsorBlockEnabled", {
+            "postgresql": "BOOLEAN NOT NULL DEFAULT FALSE",
+            "sqlite": "BOOLEAN NOT NULL DEFAULT 0",
+            "mysql": "BOOLEAN NOT NULL DEFAULT FALSE",
+        }),
+        ("UserSettings", "SponsorBlockCategories", {
+            "postgresql": "VARCHAR(255)", "sqlite": "TEXT", "mysql": "VARCHAR(255) NULL",
+        }),
+        ("YouTubeVideos", "SponsorBlockCheckedAt", timestamp),
+        ("YouTubeVideos", "SponsorBlockNextCheck", timestamp),
+    ])
+
+
+@register_migration(
+    "136",
+    "youtube_exclude_shorts",
+    "Podcasts.VideoExcludeShorts leaves Shorts out of a YouTube channel; YouTubeVideos.IsShort marks them",
+    requires=["001", "076"],
+    sqlite=True,
+)
+def migration_136_youtube_exclude_shorts(conn, db_type: str) -> None:
+    """Videos stored before this are marked when their channel's feed still lists them. Off by default."""
+    flag = {
+        "postgresql": "BOOLEAN NOT NULL DEFAULT FALSE",
+        "sqlite": "BOOLEAN NOT NULL DEFAULT 0",
+        "mysql": "BOOLEAN NOT NULL DEFAULT FALSE",
+    }
+    _add_missing_columns(conn, db_type, [
+        ("Podcasts", "VideoExcludeShorts", flag),
+        ("YouTubeVideos", "IsShort", flag),
+    ])
