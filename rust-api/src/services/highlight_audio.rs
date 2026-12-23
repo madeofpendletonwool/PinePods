@@ -204,7 +204,7 @@ async fn run_ffmpeg(path: &Path, start: f64, seconds: f64, title: &str, show: &s
         .args(["-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1"])
         .args(["-metadata", &format!("title={title}"), "-metadata", &format!("artist={show}")])
         // A constant bit rate without the Xing header, which can't be filled in on a pipe.
-        .args(["-c:a", "libmp3lame", "-b:a", "128k", "-ac", "2", "-write_xing", "0", "-f", "mp3", "pipe:1"])
+        .args(["-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", "-ac", "2", "-write_xing", "0", "-f", "mp3", "pipe:1"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
