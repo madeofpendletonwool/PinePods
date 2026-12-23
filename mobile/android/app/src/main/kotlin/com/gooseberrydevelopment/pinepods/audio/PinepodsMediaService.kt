@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.SystemClock
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.media3.common.AudioAttributes
@@ -84,6 +85,17 @@ class PinepodsMediaService : MediaLibraryService() {
         if (!p.isPlaying) {
             logPlayer("Ad-skip: not playing 5s after seek - ${describePlayer(p)}")
         }
+    }
+
+    // Between one episode ending and the next starting nothing is playing, so Media3 would
+    // drop the foreground state, and Android 12+ then refuses to give it back with the
+    // screen off. Held (with the CPU awake) while the app picks the next episode.
+    private var awaitingNext = false
+    private var nextEpisodeWakeLock: PowerManager.WakeLock? = null
+    private val awaitNextTimeout = Runnable {
+        logPlayer("No next episode started; leaving the foreground")
+        endAwaitNext()
+        mediaSession?.let { onUpdateNotification(it, false) }
     }
 
     inner class LocalBinder : Binder() {
@@ -268,6 +280,7 @@ class PinepodsMediaService : MediaLibraryService() {
                 // Handle completion. An empty player (play pressed with nothing
                 // loaded) also ends at once; that finished nothing.
                 if (playbackState == Player.STATE_ENDED && player?.currentMediaItem != null) {
+                    beginAwaitNext()
                     sendEvent(mapOf(
                         "type" to "completed"
                     ))
@@ -282,7 +295,8 @@ class PinepodsMediaService : MediaLibraryService() {
                 // Start/stop position updates and foreground service
                 if (isPlaying) {
                     startPositionUpdates()
-                    startForeground(NOTIFICATION_ID, createNotification())
+                    enterForeground()
+                    endAwaitNext()
                 } else {
                     stopPositionUpdates()
                 }
@@ -475,6 +489,7 @@ class PinepodsMediaService : MediaLibraryService() {
         AudioPlayerPlugin.logToFlutter("INFO", TAG, "PinepodsMediaService onDestroy - service shutting down")
 
         stopPositionUpdates()
+        endAwaitNext()
         PlayerWidget.update(this, PlayerWidget.State(null, null, null, isPlaying = false))
         mediaSession?.run {
             player.release()
@@ -498,6 +513,37 @@ class PinepodsMediaService : MediaLibraryService() {
 
     private fun sendEvent(event: Map<String, Any>) {
         eventStreamHandler?.sendEvent(event)
+    }
+
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        super.onUpdateNotification(session, startInForegroundRequired || awaitingNext)
+    }
+
+    private fun beginAwaitNext() {
+        awaitingNext = true
+        handler.removeCallbacks(awaitNextTimeout)
+        handler.postDelayed(awaitNextTimeout, AWAIT_NEXT_MS)
+        val lock = nextEpisodeWakeLock ?: (getSystemService(POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pinepods:next-episode")
+            .apply { setReferenceCounted(false) }
+            .also { nextEpisodeWakeLock = it }
+        lock.acquire(AWAIT_NEXT_MS)
+    }
+
+    private fun endAwaitNext() {
+        awaitingNext = false
+        handler.removeCallbacks(awaitNextTimeout)
+        nextEpisodeWakeLock?.let { if (it.isHeld) it.release() }
+    }
+
+    /** Android can refuse this in the background; playback carries on without it. */
+    private fun enterForeground() {
+        try {
+            startForeground(NOTIFICATION_ID, createNotification())
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "Not allowed to enter the foreground", e)
+            AudioPlayerPlugin.logToFlutter("WARN", TAG, "Not allowed to enter the foreground: ${e.message}")
+        }
     }
 
     /** Shows what's playing on the home-screen widget. */
@@ -641,6 +687,7 @@ class PinepodsMediaService : MediaLibraryService() {
 
     fun stop() {
         Log.d(TAG, "stop")
+        endAwaitNext()
         player?.stop()
         player?.clearMediaItems()
         resetAdSkips(emptyList())
@@ -946,6 +993,7 @@ class PinepodsMediaService : MediaLibraryService() {
         private const val TAG = "PinepodsMediaService"
         private const val NOTIFICATION_CHANNEL_ID = "pinepods_playback"
         private const val NOTIFICATION_ID = 1
+        private const val AWAIT_NEXT_MS = 60_000L
         private const val STREAM_CACHE_BYTES = 256L * 1024 * 1024
 
         // Set once the app has signed in and loaded its services. Per process,
