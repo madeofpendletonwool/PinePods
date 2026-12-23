@@ -9143,3 +9143,64 @@ def migration_124_users_oidc_subject(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+def _add_flag_column(cursor, db_type: str, table: str, column: str, default: bool) -> None:
+    """Add a NOT NULL boolean column unless it's there already."""
+    if db_type == "sqlite":
+        cursor.execute(f'PRAGMA table_info("{table}")')
+        exists = any(row[1].lower() == column.lower() for row in cursor.fetchall())
+    else:
+        exists = _column_exists(cursor, db_type, table, column)
+    if exists:
+        return
+    # SQLite reports a column by its declared name, and its schema is all lowercase.
+    name = column.lower() if db_type == "sqlite" else column
+    quoted = f'"{table}"' if db_type in ("postgresql", "sqlite") else table
+    value = ("1" if default else "0") if db_type == "sqlite" else ("TRUE" if default else "FALSE")
+    cursor.execute(f"ALTER TABLE {quoted} ADD COLUMN {name} BOOLEAN NOT NULL DEFAULT {value}")
+
+
+@register_migration(
+    "137",
+    "hidden_episodes",
+    "UserEpisodeState.Hidden and YouTubeVideos.Hidden: episodes the user won't listen to; UserEpisodeState.NotListened: marked as completed in bulk",
+    requires=["005", "081"],
+    sqlite=True,
+)
+def migration_137_hidden_episodes(conn, db_type: str) -> None:
+    """A hidden episode stays out of the feed, the inbox, smart playlists and unplayed counts
+    without being completed. NotListened marks episodes completed in bulk (a back catalogue), which
+    statistics and Rewind don't count as finished."""
+    cursor = conn.cursor()
+    try:
+        _add_flag_column(cursor, db_type, "UserEpisodeState", "Hidden", False)
+        _add_flag_column(cursor, db_type, "UserEpisodeState", "NotListened", False)
+        _add_flag_column(cursor, db_type, "YouTubeVideos", "Hidden", False)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "138",
+    "podcast_feed_enabled",
+    "Podcasts.FeedEnabled: whether a podcast's episodes show in the main feed",
+    requires=["005"],
+    sqlite=True,
+)
+def migration_138_podcast_feed_enabled(conn, db_type: str) -> None:
+    """Off keeps a podcast out of the feed, the home page's recent episodes, smart playlists that
+    cover every podcast and the all-podcasts RSS feed. It is still refreshed. On by default."""
+    cursor = conn.cursor()
+    try:
+        _add_flag_column(cursor, db_type, "Podcasts", "FeedEnabled", True)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

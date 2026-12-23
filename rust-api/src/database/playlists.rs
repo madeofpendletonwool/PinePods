@@ -851,6 +851,7 @@ impl DatabasePool {
             WHERE e.EpisodeDuration >= 1
             AND e.EpisodeDuration <= 900
             AND COALESCE((SELECT ues.Completed FROM UserEpisodeState ues WHERE ues.EpisodeID = e.EpisodeID AND ues.UserID = p.UserID), 0) = FALSE
+            AND NOT EXISTS (SELECT 1 FROM UserEpisodeState hs WHERE hs.EpisodeID = e.EpisodeID AND hs.UserID = p.UserID AND hs.Hidden = 1) AND p.FeedEnabled = 1
             ORDER BY e.EpisodeDuration ASC
             LIMIT 1000
         ")
@@ -908,6 +909,7 @@ impl DatabasePool {
                 JOIN Podcasts p ON e.FeedID = p.FeedID AND p.UserID = ? AND (p.Subscribed = 1 OR EXISTS (SELECT 1 FROM UserEpisodeHistory hx WHERE hx.EpisodeID = e.EpisodeID AND hx.UserID = p.UserID))
                 WHERE CONVERT_TZ(e.EpisodePubDate, 'UTC', ?) >
                       DATE_SUB(CONVERT_TZ(NOW(), 'UTC', ?), INTERVAL 24 HOUR)
+                  AND NOT EXISTS (SELECT 1 FROM UserEpisodeState hs WHERE hs.EpisodeID = e.EpisodeID AND hs.UserID = p.UserID AND hs.Hidden = 1) AND p.FeedEnabled = 1
                 ORDER BY e.EpisodePubDate DESC
             ")
                 .bind(user_id)
@@ -970,6 +972,7 @@ impl DatabasePool {
                 JOIN UserEpisodeHistory h ON e.EpisodeID = h.EpisodeID AND h.UserID = ?
                 JOIN Podcasts p ON e.FeedID = p.FeedID AND p.UserID = h.UserID
                 WHERE h.ListenDuration > 0 AND h.ListenDuration < e.EpisodeDuration
+                  AND NOT EXISTS (SELECT 1 FROM UserEpisodeState hs WHERE hs.EpisodeID = e.EpisodeID AND hs.UserID = p.UserID AND (hs.Completed = 1 OR hs.Hidden = 1))
                 ORDER BY h.ListenDate DESC
             ")
                 .bind(user_id)
@@ -1032,6 +1035,7 @@ impl DatabasePool {
                 WHERE h.ListenDuration > 0 
                   AND h.ListenDuration < e.EpisodeDuration 
                   AND (h.ListenDuration / NULLIF(e.EpisodeDuration, 0)) >= 0.75
+                  AND NOT EXISTS (SELECT 1 FROM UserEpisodeState hs WHERE hs.EpisodeID = e.EpisodeID AND hs.UserID = p.UserID AND (hs.Completed = 1 OR hs.Hidden = 1))
                 ORDER BY h.ListenDate DESC
             ")
                 .bind(user_id)
@@ -1145,6 +1149,7 @@ impl DatabasePool {
             AND COALESCE((SELECT ues.Completed FROM UserEpisodeState ues WHERE ues.EpisodeID = e.EpisodeID AND ues.UserID = p.UserID), 0) = FALSE
             AND e.EpisodeDuration > 0
             AND h.UserID = ?
+            AND NOT EXISTS (SELECT 1 FROM UserEpisodeState hs WHERE hs.EpisodeID = e.EpisodeID AND hs.UserID = p.UserID AND hs.Hidden = 1)
         ", sort_order);
         
         // For simplicity, execute basic version - full implementation would add all filters
@@ -1206,6 +1211,9 @@ impl DatabasePool {
         }
         if let Some(labels) = super::inbox::playlist_label_condition(&config.label_ids, false) {
             select_query.push_str(&format!(" AND {labels}"));
+        }
+        for condition in super::triage::playlist_conditions(config.podcast_ids.as_deref(), &config.label_ids, false) {
+            select_query.push_str(&format!(" AND {condition}"));
         }
         
         // Add duration filters
@@ -1352,6 +1360,9 @@ impl DatabasePool {
         if let Some(labels) = super::inbox::playlist_label_condition(&config.label_ids, true) {
             select_query.push_str(&format!(" AND {labels}"));
         }
+        for condition in super::triage::playlist_conditions(config.podcast_ids.as_deref(), &config.label_ids, true) {
+            select_query.push_str(&format!(" AND {condition}"));
+        }
         
         // Add duration filters
         if let Some(min_duration) = config.min_duration {
@@ -1460,383 +1471,6 @@ impl DatabasePool {
             .await?;
         
         Ok(result.rows_affected() as i32)
-    }
-
-    // Get playlist episodes - matches Python get_playlist_episodes function exactly
-    pub async fn get_playlist_episodes(&self, user_id: i32, playlist_id: i32) -> AppResult<serde_json::Value> {
-        dialect_match!(self, {
-            pg(pool) => {
-                // Get playlist info with episode count - matches Python exactly
-                let playlist_row = q::query(r#"
-                    SELECT
-                        p.name,
-                        p.description,
-                        (SELECT COUNT(*)
-                            FROM "PlaylistContents" pc
-                            JOIN "Episodes" e ON pc.episodeid = e.episodeid
-                            JOIN "Podcasts" pod ON e.feedid = pod.feedid
-                            LEFT JOIN "UserEpisodeHistory" h ON e.episodeid = h.episodeid AND h.userid = $1
-                            WHERE pc.playlistid = p.playlistid
-                            AND (p.issystemplaylist = FALSE OR
-                                (p.issystemplaylist = TRUE AND
-                                (h.episodeid IS NOT NULL OR pod.userid = $2)))
-                        ) as episode_count,
-                        p.iconname,
-                        p.issystemplaylist
-                    FROM "Playlists" p
-                    WHERE p.playlistid = $3 AND (p.userid = $4 OR p.issystemplaylist = TRUE)
-                "#)
-                    .bind(user_id)
-                    .bind(user_id)
-                    .bind(playlist_id)
-                    .bind(user_id)
-                    .fetch_optional(pool)
-                    .await?;
-
-                if playlist_row.is_none() {
-                    return Err(AppError::not_found("Playlist not found"));
-                }
-
-                let row = playlist_row.unwrap();
-                let playlist_name: String = row.try_get("name")?;
-                let playlist_description: String = row.try_get("description").unwrap_or_default();
-                let episode_count: i64 = row.try_get("episodecount")?;
-                let icon_name: String = row.try_get("iconname").unwrap_or_default();
-                let is_system_playlist: bool = row.try_get("issystemplaylist")?;
-
-                let episodes_rows = if is_system_playlist {
-                    // For system playlists, update playlist first to get current episodes, then filter to user's podcasts
-                    self.update_playlist_contents(playlist_id).await?;
-                    
-                    // Same query as user playlists but with additional filter for user's podcasts
-                    q::query(r#"
-                        SELECT DISTINCT
-                            "Episodes".episodeid,
-                            "Episodes".episodetitle,
-                            "Episodes".episodepubdate,
-                            "Episodes".episodedescription,
-                            CASE 
-                                WHEN "Podcasts".usepodcastcoverscustomized = TRUE AND "Podcasts".usepodcastcovers = TRUE THEN "Podcasts".artworkurl
-                                WHEN "Users".usepodcastcovers = TRUE THEN "Podcasts".artworkurl
-                                ELSE "Episodes".episodeartwork
-                            END as episodeartwork,
-                            "Episodes".episodeurl,
-                            "Episodes".episodeduration,
-                            COALESCE((SELECT ues.completed FROM "UserEpisodeState" ues WHERE ues.episodeid = "Episodes".episodeid AND ues.userid = "Podcasts".userid), FALSE) AS completed,
-                            "Podcasts".podcastname,
-                            "Podcasts".podcastid,
-                            "Podcasts".isyoutubechannel as is_youtube,
-                            "UserEpisodeHistory".listenduration,
-                            CASE WHEN "SavedEpisodes".episodeid IS NOT NULL THEN TRUE ELSE FALSE END AS saved,
-                            CASE WHEN "EpisodeQueue".episodeid IS NOT NULL THEN TRUE ELSE FALSE END AS queued,
-                            CASE WHEN "DownloadedEpisodes".episodeid IS NOT NULL THEN TRUE ELSE FALSE END AS downloaded,
-                            "PlaylistContents".dateadded
-                        FROM "PlaylistContents"
-                        JOIN "Episodes" ON "PlaylistContents".episodeid = "Episodes".episodeid
-                        JOIN "Podcasts" ON "Episodes".feedid = "Podcasts".feedid
-                        LEFT JOIN "Users" ON "Podcasts".userid = "Users".userid
-                        LEFT JOIN "UserEpisodeHistory" ON "Episodes".episodeid = "UserEpisodeHistory".episodeid
-                            AND "UserEpisodeHistory".userid = $1
-                        LEFT JOIN "SavedEpisodes" ON "Episodes".episodeid = "SavedEpisodes".episodeid
-                            AND "SavedEpisodes".userid = $1
-                        LEFT JOIN "EpisodeQueue" ON "Episodes".episodeid = "EpisodeQueue".episodeid
-                            AND "EpisodeQueue".userid = $1
-                            AND "EpisodeQueue".is_youtube = FALSE
-                        LEFT JOIN "DownloadedEpisodes" ON "Episodes".episodeid = "DownloadedEpisodes".episodeid
-                            AND "DownloadedEpisodes".userid = $1
-                        WHERE "PlaylistContents".playlistid = $2 
-                            AND "Podcasts".userid = $1
-                        ORDER BY "PlaylistContents".dateadded DESC
-                    "#)
-                        .bind(user_id)
-                        .bind(playlist_id)
-                        .fetch_all(pool)
-                        .await?
-                } else {
-                    // For user playlists, use existing PlaylistContents logic
-                    q::query(r#"
-                        SELECT DISTINCT
-                            "Episodes".episodeid,
-                            "Episodes".episodetitle,
-                            "Episodes".episodepubdate,
-                            "Episodes".episodedescription,
-                            CASE 
-                                WHEN "Podcasts".usepodcastcoverscustomized = TRUE AND "Podcasts".usepodcastcovers = TRUE THEN "Podcasts".artworkurl
-                                WHEN "Users".usepodcastcovers = TRUE THEN "Podcasts".artworkurl
-                                ELSE "Episodes".episodeartwork
-                            END as episodeartwork,
-                            "Episodes".episodeurl,
-                            "Episodes".episodeduration,
-                            COALESCE((SELECT ues.completed FROM "UserEpisodeState" ues WHERE ues.episodeid = "Episodes".episodeid AND ues.userid = "Podcasts".userid), FALSE) AS completed,
-                            "Podcasts".podcastname,
-                            "Podcasts".podcastid,
-                            "Podcasts".isyoutubechannel as is_youtube,
-                            "UserEpisodeHistory".listenduration,
-                            CASE WHEN "SavedEpisodes".episodeid IS NOT NULL THEN TRUE ELSE FALSE END AS saved,
-                            CASE WHEN "EpisodeQueue".episodeid IS NOT NULL THEN TRUE ELSE FALSE END AS queued,
-                            CASE WHEN "DownloadedEpisodes".episodeid IS NOT NULL THEN TRUE ELSE FALSE END AS downloaded,
-                            "PlaylistContents".dateadded
-                        FROM "PlaylistContents"
-                        JOIN "Episodes" ON "PlaylistContents".episodeid = "Episodes".episodeid
-                        JOIN "Podcasts" ON "Episodes".feedid = "Podcasts".feedid AND "Podcasts".userid = $1
-                        LEFT JOIN "Users" ON "Podcasts".userid = "Users".userid
-                        LEFT JOIN "UserEpisodeHistory" ON "Episodes".episodeid = "UserEpisodeHistory".episodeid
-                            AND "UserEpisodeHistory".userid = $1
-                        LEFT JOIN "SavedEpisodes" ON "Episodes".episodeid = "SavedEpisodes".episodeid
-                            AND "SavedEpisodes".userid = $1
-                        LEFT JOIN "EpisodeQueue" ON "Episodes".episodeid = "EpisodeQueue".episodeid
-                            AND "EpisodeQueue".userid = $1
-                            AND "EpisodeQueue".is_youtube = FALSE
-                        LEFT JOIN "DownloadedEpisodes" ON "Episodes".episodeid = "DownloadedEpisodes".episodeid
-                            AND "DownloadedEpisodes".userid = $1
-                        WHERE "PlaylistContents".playlistid = $2
-                        ORDER BY "PlaylistContents".dateadded DESC
-                    "#)
-                        .bind(user_id)
-                        .bind(playlist_id)
-                        .fetch_all(pool)
-                        .await?
-                };
-
-                let mut episodes = Vec::new();
-                for row in episodes_rows {
-                    let episodeid: i32 = row.try_get("episodeid")?;
-                    let episodetitle: String = row.try_get("episodetitle")?;
-                    let naive = row.try_get::<chrono::NaiveDateTime, _>("episodepubdate")?;
-                    let episodepubdate = naive.format("%Y-%m-%dT%H:%M:%S").to_string();
-                    let episodedescription: String = row.try_get("episodedescription")?;
-                    let episodeartwork: String = row.try_get("episodeartwork")?;
-                    let episodeurl: String = row.try_get("episodeurl")?;
-                    let episodeduration: i32 = row.try_get("episodeduration")?;
-                    let completed: bool = row.try_get("completed")?;
-                    let podcastname: String = row.try_get("podcastname")?;
-                    let podcastid: i32 = row.try_get("podcastid")?;
-                    let is_youtube: bool = row.try_get("is_youtube")?;
-                    let listenduration: Option<i32> = row.try_get("listenduration")?;
-                    let saved: bool = row.try_get("saved")?;
-                    let queued: bool = row.try_get("queued")?;
-                    let downloaded: bool = row.try_get("downloaded")?;
-                    let dateadded_naive = row.try_get::<chrono::NaiveDateTime, _>("dateadded")?;
-                    let dateadded = dateadded_naive.format("%Y-%m-%dT%H:%M:%S").to_string();
-
-                    episodes.push(serde_json::json!({
-                        "episodeid": episodeid,
-                        "episodetitle": episodetitle,
-                        "episodepubdate": episodepubdate,
-                        "episodedescription": episodedescription,
-                        "episodeartwork": episodeartwork,
-                        "episodeurl": episodeurl,
-                        "episodeduration": episodeduration,
-                        "completed": completed,
-                        "podcastname": podcastname,
-                        "podcastid": podcastid,
-                        "is_youtube": is_youtube,
-                        "listenduration": listenduration,
-                        "saved": saved,
-                        "queued": queued,
-                        "downloaded": downloaded,
-                        "dateadded": dateadded
-                    }));
-                }
-
-                // Build playlist_info structure matching Python exactly
-                let playlist_info = serde_json::json!({
-                    "name": playlist_name,
-                    "description": playlist_description,
-                    "episode_count": episode_count,
-                    "icon_name": icon_name
-                });
-
-                Ok(serde_json::json!({
-                    "playlist_info": playlist_info,
-                    "episodes": episodes
-                }))
-            },
-            mysql(pool) => {
-                // Get playlist info with episode count - matches Python exactly
-                let playlist_row = sqlx::query(
-                    "SELECT
-                        p.Name,
-                        p.Description,
-                        (SELECT COUNT(*)
-                            FROM PlaylistContents pc
-                            JOIN Episodes e ON pc.EpisodeID = e.EpisodeID
-                            JOIN Podcasts pod ON e.FeedID = pod.FeedID
-                            LEFT JOIN UserEpisodeHistory h ON e.EpisodeID = h.EpisodeID AND h.UserID = ?
-                            WHERE pc.PlaylistID = p.PlaylistID
-                            AND (p.IsSystemPlaylist = 0 OR
-                                (p.IsSystemPlaylist = 1 AND
-                                (h.EpisodeID IS NOT NULL OR pod.UserID = ?)))
-                        ) as episode_count,
-                        p.IconName,
-                        p.IsSystemPlaylist
-                    FROM Playlists p
-                    WHERE p.PlaylistID = ? AND (p.UserID = ? OR p.IsSystemPlaylist = 1)"
-                )
-                    .bind(user_id)
-                    .bind(user_id)
-                    .bind(playlist_id)
-                    .bind(user_id)
-                    .fetch_optional(pool)
-                    .await?;
-
-                if playlist_row.is_none() {
-                    return Err(AppError::not_found("Playlist not found"));
-                }
-
-                let row = playlist_row.unwrap();
-                let playlist_name: String = row.try_get("Name")?;
-                let playlist_description: String = row.try_get("Description").unwrap_or_default();
-                let episode_count: i64 = row.try_get("episode_count")?;
-                let icon_name: String = row.try_get("IconName").unwrap_or_default();
-                let is_system_playlist: bool = row.try_get::<i8, _>("IsSystemPlaylist")? != 0;
-
-                let episodes_rows = if is_system_playlist {
-                    // For system playlists, update playlist first to get current episodes, then filter to user's podcasts
-                    self.update_playlist_contents(playlist_id).await?;
-                    
-                    // Same query as user playlists but with additional filter for user's podcasts
-                    sqlx::query(
-                        "SELECT DISTINCT
-                            e.EpisodeID as episodeid,
-                            e.EpisodeTitle as episodetitle,
-                            e.EpisodePubDate as episodepubdate,
-                            e.EpisodeDescription as episodedescription,
-                            CASE 
-                                WHEN p.UsePodcastCoversCustomized = TRUE AND p.UsePodcastCovers = TRUE THEN p.ArtworkURL
-                                WHEN u.UsePodcastCovers = TRUE THEN p.ArtworkURL
-                                ELSE e.EpisodeArtwork
-                            END as episodeartwork,
-                            e.EpisodeURL as episodeurl,
-                            e.EpisodeDuration as episodeduration,
-                            COALESCE((SELECT ues.Completed FROM UserEpisodeState ues WHERE ues.EpisodeID = e.EpisodeID AND ues.UserID = p.UserID), 0) as completed,
-                            p.PodcastName as podcastname,
-                            p.PodcastID as podcastid,
-                            p.IsYouTubeChannel as is_youtube,
-                            ueh.ListenDuration as listenduration,
-                            CASE WHEN se.EpisodeID IS NOT NULL THEN 1 ELSE 0 END AS saved,
-                            CASE WHEN eq.EpisodeID IS NOT NULL THEN 1 ELSE 0 END AS queued,
-                            CASE WHEN de.EpisodeID IS NOT NULL THEN 1 ELSE 0 END AS downloaded,
-                            pc.DateAdded as addeddate
-                         FROM PlaylistContents pc
-                         JOIN Episodes e ON pc.EpisodeID = e.EpisodeID
-                         JOIN Podcasts p ON e.FeedID = p.FeedID
-                         LEFT JOIN Users u ON p.UserID = u.UserID
-                         LEFT JOIN UserEpisodeHistory ueh ON e.EpisodeID = ueh.EpisodeID AND ueh.UserID = ?
-                         LEFT JOIN SavedEpisodes se ON e.EpisodeID = se.EpisodeID AND se.UserID = ?
-                         LEFT JOIN EpisodeQueue eq ON e.EpisodeID = eq.EpisodeID AND eq.UserID = ? AND eq.is_youtube = 0
-                         LEFT JOIN DownloadedEpisodes de ON e.EpisodeID = de.EpisodeID AND de.UserID = ?
-                         WHERE pc.PlaylistID = ? AND p.UserID = ?
-                         ORDER BY pc.DateAdded DESC"
-                    )
-                        .bind(user_id)
-                        .bind(user_id)
-                        .bind(user_id)
-                        .bind(user_id)
-                        .bind(playlist_id)
-                        .bind(user_id)
-                        .fetch_all(pool)
-                        .await?
-                } else {
-                    // For user playlists, use existing PlaylistContents logic
-                    sqlx::query(
-                        "SELECT DISTINCT
-                            e.EpisodeID as episodeid,
-                            e.EpisodeTitle as episodetitle,
-                            e.EpisodePubDate as episodepubdate,
-                            e.EpisodeDescription as episodedescription,
-                            CASE 
-                                WHEN p.UsePodcastCoversCustomized = TRUE AND p.UsePodcastCovers = TRUE THEN p.ArtworkURL
-                                WHEN u.UsePodcastCovers = TRUE THEN p.ArtworkURL
-                                ELSE e.EpisodeArtwork
-                            END as episodeartwork,
-                            e.EpisodeURL as episodeurl,
-                            e.EpisodeDuration as episodeduration,
-                            COALESCE((SELECT ues.Completed FROM UserEpisodeState ues WHERE ues.EpisodeID = e.EpisodeID AND ues.UserID = p.UserID), 0) as completed,
-                            p.PodcastName as podcastname,
-                            p.PodcastID as podcastid,
-                            p.IsYouTubeChannel as is_youtube,
-                            ueh.ListenDuration as listenduration,
-                            CASE WHEN se.EpisodeID IS NOT NULL THEN 1 ELSE 0 END AS saved,
-                            CASE WHEN eq.EpisodeID IS NOT NULL THEN 1 ELSE 0 END AS queued,
-                            CASE WHEN de.EpisodeID IS NOT NULL THEN 1 ELSE 0 END AS downloaded,
-                            pc.DateAdded as addeddate
-                         FROM PlaylistContents pc
-                         JOIN Episodes e ON pc.EpisodeID = e.EpisodeID
-                         JOIN Podcasts p ON e.FeedID = p.FeedID AND p.UserID = ?
-                         LEFT JOIN Users u ON p.UserID = u.UserID
-                         LEFT JOIN UserEpisodeHistory ueh ON e.EpisodeID = ueh.EpisodeID AND ueh.UserID = ?
-                         LEFT JOIN SavedEpisodes se ON e.EpisodeID = se.EpisodeID AND se.UserID = ?
-                         LEFT JOIN EpisodeQueue eq ON e.EpisodeID = eq.EpisodeID AND eq.UserID = ? AND eq.is_youtube = 0
-                         LEFT JOIN DownloadedEpisodes de ON e.EpisodeID = de.EpisodeID AND de.UserID = ?
-                         WHERE pc.PlaylistID = ?
-                         ORDER BY pc.DateAdded DESC"
-                    )
-                        .bind(user_id)
-                        .bind(user_id)
-                        .bind(user_id)
-                        .bind(user_id)
-                        .bind(user_id)
-                        .bind(playlist_id)
-                        .fetch_all(pool)
-                        .await?
-                };
-
-                let mut episodes = Vec::new();
-                for row in episodes_rows {
-                    let episodeid: i32 = row.try_get("episodeid")?;
-                    let episodetitle: String = row.try_get("episodetitle")?;
-                    let naive = row.try_get::<chrono::NaiveDateTime, _>("episodepubdate")?;
-                    let episodepubdate = naive.format("%Y-%m-%dT%H:%M:%S").to_string();
-                    let episodedescription: String = row.try_get("episodedescription")?;
-                    let episodeartwork: String = row.try_get("episodeartwork")?;
-                    let episodeurl: String = row.try_get("episodeurl")?;
-                    let episodeduration: i32 = row.try_get("episodeduration")?;
-                    let completed: bool = row.try_get::<i8, _>("completed")? != 0;
-                    let podcastname: String = row.try_get("podcastname")?;
-                    let podcastid: i32 = row.try_get("podcastid")?;
-                    let is_youtube: bool = row.try_get::<i8, _>("is_youtube")? != 0;
-                    let listenduration: Option<i32> = row.try_get("listenduration")?;
-                    let saved: bool = row.try_get::<i8, _>("saved")? != 0;
-                    let queued: bool = row.try_get::<i8, _>("queued")? != 0;
-                    let downloaded: bool = row.try_get::<i8, _>("downloaded")? != 0;
-                    let addeddate_dt = row.try_get::<sqlx::types::chrono::DateTime<sqlx::types::chrono::Utc>, _>("addeddate")?;
-                    let addeddate = addeddate_dt.format("%Y-%m-%dT%H:%M:%S").to_string();
-
-                    episodes.push(serde_json::json!({
-                        "episodeid": episodeid,
-                        "episodetitle": episodetitle,
-                        "episodepubdate": episodepubdate,
-                        "episodedescription": episodedescription,
-                        "episodeartwork": episodeartwork,
-                        "episodeurl": episodeurl,
-                        "episodeduration": episodeduration,
-                        "completed": completed,
-                        "podcastname": podcastname,
-                        "podcastid": podcastid,
-                        "is_youtube": is_youtube,
-                        "listenduration": listenduration,
-                        "saved": saved,
-                        "queued": queued,
-                        "downloaded": downloaded,
-                        "dateadded": addeddate
-                    }));
-                }
-
-                // Build playlist_info structure matching Python exactly
-                let playlist_info = serde_json::json!({
-                    "name": playlist_name,
-                    "description": playlist_description,
-                    "episode_count": episode_count,
-                    "icon_name": icon_name
-                });
-
-                Ok(serde_json::json!({
-                    "playlist_info": playlist_info,
-                    "episodes": episodes
-                }))
-            },
-        })
     }
 
     pub async fn delete_playlist(&self, user_id: i32, playlist_id: i32) -> AppResult<()> {
@@ -2328,12 +1962,10 @@ impl DatabasePool {
                     }
                 }
                 
-                if let Some(labels) = super::inbox::playlist_label_condition(
-                    &super::inbox::parse_label_ids(playlist.try_get::<Option<String>, _>("labelids")?.as_deref()),
-                    false,
-                ) {
-                    where_conditions.push(labels);
-                }
+                let label_ids = super::inbox::parse_label_ids(playlist.try_get::<Option<String>, _>("labelids")?.as_deref());
+                where_conditions.extend(super::inbox::playlist_label_condition(&label_ids, false));
+                let podcast_ids = q::int_array(&playlist, "podcastids")?;
+                where_conditions.extend(super::triage::playlist_conditions(podcast_ids.as_deref(), &label_ids, false));
 
                 // Play state filters
                 let mut play_state_conditions = Vec::new();
@@ -2342,7 +1974,7 @@ impl DatabasePool {
                 }
                 if playlist.try_get::<bool, _>("includepartiallyplayed")? {
                     play_state_conditions.push(
-                        "(h.listenduration > 0 AND h.listenduration < e.episodeduration * 0.9 AND (e.episodeduration - h.listenduration) > 30)".to_string()
+                        "(h.listenduration > 0 AND h.listenduration < e.episodeduration * 0.9 AND (e.episodeduration - h.listenduration) > 30 AND NOT EXISTS (SELECT 1 FROM \"UserEpisodeState\" ues WHERE ues.episodeid = e.episodeid AND ues.userid = p.userid AND ues.completed = TRUE))".to_string()
                     );
                 }
                 if playlist.try_get::<bool, _>("includeplayed")? {
@@ -2462,12 +2094,10 @@ impl DatabasePool {
                     }
                 }
 
-                if let Some(labels) = super::inbox::playlist_label_condition(
-                    &super::inbox::parse_label_ids(mysql_text(&playlist, "LabelIDs").as_deref()),
-                    true,
-                ) {
-                    where_conditions.push(labels);
-                }
+                let label_ids = super::inbox::parse_label_ids(mysql_text(&playlist, "LabelIDs").as_deref());
+                where_conditions.extend(super::inbox::playlist_label_condition(&label_ids, true));
+                let podcast_ids = super::inbox::parse_label_ids(mysql_text(&playlist, "PodcastIDs").as_deref());
+                where_conditions.extend(super::triage::playlist_conditions(Some(&podcast_ids), &label_ids, true));
 
                 // Play state filters - must mirror get_playlist_episodes_dynamic exactly
                 // so the cached count matches what the detail view returns
@@ -2477,7 +2107,7 @@ impl DatabasePool {
                 }
                 if playlist.try_get::<bool, _>("IncludePartiallyPlayed")? {
                     play_state_conditions.push(
-                        "(h.ListenDuration > 0 AND h.ListenDuration < e.EpisodeDuration * 0.9 AND (e.EpisodeDuration - h.ListenDuration) > 30)".to_string()
+                        "(h.ListenDuration > 0 AND h.ListenDuration < e.EpisodeDuration * 0.9 AND (e.EpisodeDuration - h.ListenDuration) > 30 AND NOT EXISTS (SELECT 1 FROM UserEpisodeState ues WHERE ues.EpisodeID = e.EpisodeID AND ues.UserID = p.UserID AND ues.Completed = 1))".to_string()
                     );
                 }
                 if playlist.try_get::<bool, _>("IncludePlayed")? {
@@ -2704,8 +2334,8 @@ impl DatabasePool {
                         e.episodeid,
                         COALESCE(p.websiteurl, '') as websiteurl,
                         -- ULTRA-PRECISE completion logic: 90% threshold OR within 30 seconds of end
-                        CASE WHEN 
-                            h.listenduration IS NOT NULL AND (
+                        CASE WHEN EXISTS (SELECT 1 FROM "UserEpisodeState" ues WHERE ues.episodeid = e.episodeid AND ues.userid = p.userid AND ues.completed = TRUE)
+                            OR h.listenduration IS NOT NULL AND (
                                 h.listenduration >= e.episodeduration * 0.9 OR 
                                 (e.episodeduration - h.listenduration) <= 30
                             ) 
@@ -2758,12 +2388,10 @@ impl DatabasePool {
                     }
                 }
                 
-                if let Some(labels) = super::inbox::playlist_label_condition(
-                    &super::inbox::parse_label_ids(playlist.try_get::<Option<String>, _>("labelids")?.as_deref()),
-                    false,
-                ) {
-                    where_conditions.push(labels);
-                }
+                let label_ids = super::inbox::parse_label_ids(playlist.try_get::<Option<String>, _>("labelids")?.as_deref());
+                where_conditions.extend(super::inbox::playlist_label_condition(&label_ids, false));
+                let podcast_ids = q::int_array(&playlist, "podcastids")?;
+                where_conditions.extend(super::triage::playlist_conditions(podcast_ids.as_deref(), &label_ids, false));
 
                 // 4. ULTRA-PRECISE PLAY STATE FILTERS
                 let mut play_state_conditions = Vec::new();
@@ -2777,7 +2405,7 @@ impl DatabasePool {
                 if playlist.try_get::<bool, _>("includepartiallyplayed")? {
                     // PARTIALLY PLAYED: Has listen time > 0 but < 90% AND not within 30 seconds of end
                     play_state_conditions.push(
-                        "(h.listenduration > 0 AND h.listenduration < e.episodeduration * 0.9 AND (e.episodeduration - h.listenduration) > 30)".to_string()
+                        "(h.listenduration > 0 AND h.listenduration < e.episodeduration * 0.9 AND (e.episodeduration - h.listenduration) > 30 AND NOT EXISTS (SELECT 1 FROM \"UserEpisodeState\" ues WHERE ues.episodeid = e.episodeid AND ues.userid = p.userid AND ues.completed = TRUE))".to_string()
                     );
                     debug!("⏸️ Including PARTIALLY PLAYED episodes (>0% and <90%, not within 30s of end)");
                 }
@@ -3025,8 +2653,8 @@ impl DatabasePool {
                         COALESCE(h.ListenDuration, 0) as listenduration,
                         e.EpisodeID as episodeid,
                         COALESCE(p.WebsiteURL, '') as websiteurl,
-                        CASE WHEN 
-                            h.ListenDuration IS NOT NULL AND (
+                        CASE WHEN EXISTS (SELECT 1 FROM UserEpisodeState ues WHERE ues.EpisodeID = e.EpisodeID AND ues.UserID = p.UserID AND ues.Completed = 1)
+                            OR h.ListenDuration IS NOT NULL AND (
                                 h.ListenDuration >= e.EpisodeDuration * 0.9 OR 
                                 (e.EpisodeDuration - h.ListenDuration) <= 30
                             ) 
@@ -3088,12 +2716,10 @@ impl DatabasePool {
                     }
                 }
                 
-                if let Some(labels) = super::inbox::playlist_label_condition(
-                    &super::inbox::parse_label_ids(mysql_text(&playlist, "LabelIDs").as_deref()),
-                    true,
-                ) {
-                    where_conditions.push(labels);
-                }
+                let label_ids = super::inbox::parse_label_ids(mysql_text(&playlist, "LabelIDs").as_deref());
+                where_conditions.extend(super::inbox::playlist_label_condition(&label_ids, true));
+                let podcast_ids = super::inbox::parse_label_ids(mysql_text(&playlist, "PodcastIDs").as_deref());
+                where_conditions.extend(super::triage::playlist_conditions(Some(&podcast_ids), &label_ids, true));
 
                 // 4. ULTRA-PRECISE PLAY STATE FILTERS (MySQL)
                 let mut play_state_conditions = Vec::new();
@@ -3105,7 +2731,7 @@ impl DatabasePool {
                 
                 if playlist.try_get::<bool, _>("IncludePartiallyPlayed")? {
                     play_state_conditions.push(
-                        "(h.ListenDuration > 0 AND h.ListenDuration < e.EpisodeDuration * 0.9 AND (e.EpisodeDuration - h.ListenDuration) > 30)".to_string()
+                        "(h.ListenDuration > 0 AND h.ListenDuration < e.EpisodeDuration * 0.9 AND (e.EpisodeDuration - h.ListenDuration) > 30 AND NOT EXISTS (SELECT 1 FROM UserEpisodeState ues WHERE ues.EpisodeID = e.EpisodeID AND ues.UserID = p.UserID AND ues.Completed = 1))".to_string()
                     );
                     debug!("⏸️ Including PARTIALLY PLAYED episodes (MySQL)");
                 }
@@ -3372,6 +2998,7 @@ dialect_method!([update_fresh_releases_playlist_postgres, update_fresh_releases_
             JOIN "Podcasts" p ON e.feedid = p.feedid AND p.userid = $2 AND (p.subscribed = TRUE OR EXISTS (SELECT 1 FROM "UserEpisodeHistory" hx WHERE hx.episodeid = e.episodeid AND hx.userid = p.userid))
             WHERE e.episodepubdate AT TIME ZONE 'UTC' AT TIME ZONE $1 >
                   (CURRENT_TIMESTAMP AT TIME ZONE 'UTC' AT TIME ZONE $1 - INTERVAL '24 hours')
+            AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" hs WHERE hs.episodeid = e.episodeid AND hs.userid = p.userid AND hs.hidden = TRUE) AND p.feedenabled = TRUE
             ORDER BY e.episodepubdate DESC
         "#)
             .bind(&normalized_tz)
@@ -3429,6 +3056,7 @@ dialect_method!([update_currently_listening_playlist_postgres, update_currently_
             WHERE h.userid = $1
             AND h.listenduration > 0
             AND h.listenduration < e.episodeduration
+            AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" hs WHERE hs.episodeid = e.episodeid AND hs.userid = h.userid AND (hs.completed = TRUE OR hs.hidden = TRUE))
             ORDER BY h.listendate DESC
         "#)
             .bind(user_id)
@@ -3483,6 +3111,7 @@ dialect_method!([update_almost_done_playlist_postgres, update_almost_done_playli
             AND h.listenduration > 0
             AND h.listenduration < e.episodeduration
             AND (h.listenduration::float / NULLIF(e.episodeduration, 0)) >= 0.75
+            AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" hs WHERE hs.episodeid = e.episodeid AND hs.userid = h.userid AND (hs.completed = TRUE OR hs.hidden = TRUE))
             ORDER BY h.listendate DESC
         "#)
             .bind(user_id)
@@ -3522,6 +3151,7 @@ dialect_method!([update_quick_listens_playlist_postgres, update_quick_listens_pl
         WHERE e.episodeduration >= 1
         AND e.episodeduration <= 900
         AND COALESCE((SELECT ues.completed FROM "UserEpisodeState" ues WHERE ues.episodeid = e.episodeid AND ues.userid = p.userid), FALSE) = FALSE
+        AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" hs WHERE hs.episodeid = e.episodeid AND hs.userid = p.userid AND hs.hidden = TRUE) AND p.feedenabled = TRUE
         ORDER BY e.episodeduration ASC
         LIMIT 1000
     "#)
@@ -3631,6 +3261,7 @@ dialect_method!([execute_partially_played_query_postgres, execute_partially_play
         AND COALESCE((SELECT ues.completed FROM "UserEpisodeState" ues WHERE ues.episodeid = e.episodeid AND ues.userid = p.userid), FALSE) = FALSE
         AND e.episodeduration > 0
         AND h.userid = $2
+        AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" hs WHERE hs.episodeid = e.episodeid AND hs.userid = p.userid AND hs.hidden = TRUE)
     "#, sort_order);
     
     let params = vec![playlist_id, user_id];

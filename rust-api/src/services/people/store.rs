@@ -759,7 +759,8 @@ pub async fn library_episodes(
            LEFT JOIN "SavedEpisodes" s ON s.episodeid = e.episodeid AND s.userid = $2
            LEFT JOIN "EpisodeQueue" q ON q.episodeid = e.episodeid AND q.userid = $3 AND q.is_youtube = FALSE
            LEFT JOIN "DownloadedEpisodes" d ON d.episodeid = e.episodeid AND d.userid = $4
-           WHERE p.userid = $5 AND p.subscribed = TRUE AND (
+           WHERE p.userid = $5 AND p.subscribed = TRUE
+             AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" hs WHERE hs.episodeid = e.episodeid AND hs.userid = p.userid AND hs.hidden = TRUE) AND (
                e.episodeid IN (SELECT ep.episodeid FROM "EpisodePeople" ep WHERE ep.personid = $6)
                OR p.podcastid IN (SELECT pp.podcastid FROM "PodcastPeople" pp WHERE pp.personid = $7 AND pp.role IN ('host', 'co-host'))
            )

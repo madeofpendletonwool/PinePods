@@ -203,12 +203,14 @@ impl DatabasePool {
                            FROM "Episodes" e
                            JOIN "Podcasts" p ON e.feedid = p.feedid AND p.userid = $1 AND p.subscribed = TRUE
                            LEFT JOIN "UserEpisodeHistory" h ON h.episodeid = e.episodeid AND h.userid = $1
-                          WHERE h.episodeid IS NULL)::bigint AS backlog_episodes,
+                          WHERE h.episodeid IS NULL
+                            AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" s WHERE s.episodeid = e.episodeid AND s.userid = $1 AND (s.completed = TRUE OR s.hidden = TRUE)))::bigint AS backlog_episodes,
                         (SELECT COALESCE(SUM(e.episodeduration), 0)
                            FROM "Episodes" e
                            JOIN "Podcasts" p ON e.feedid = p.feedid AND p.userid = $1 AND p.subscribed = TRUE
                            LEFT JOIN "UserEpisodeHistory" h ON h.episodeid = e.episodeid AND h.userid = $1
-                          WHERE h.episodeid IS NULL)::bigint AS backlog_seconds
+                          WHERE h.episodeid IS NULL
+                            AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" s WHERE s.episodeid = e.episodeid AND s.userid = $1 AND (s.completed = TRUE OR s.hidden = TRUE)))::bigint AS backlog_seconds
                 "#).bind(user_id).fetch_one(pool).await?;
                 let library = (
                     lib.try_get::<i64, _>("podcasts_listened").unwrap_or(0),
@@ -249,12 +251,14 @@ impl DatabasePool {
                            FROM Episodes e
                            JOIN Podcasts p ON e.FeedID = p.FeedID AND p.UserID = ? AND p.Subscribed = 1
                            LEFT JOIN UserEpisodeHistory h ON h.EpisodeID = e.EpisodeID AND h.UserID = ?
-                          WHERE h.EpisodeID IS NULL) AS SIGNED) AS backlog_episodes,
+                          WHERE h.EpisodeID IS NULL
+                            AND NOT EXISTS (SELECT 1 FROM UserEpisodeState s WHERE s.EpisodeID = e.EpisodeID AND s.UserID = p.UserID AND (s.Completed = 1 OR s.Hidden = 1))) AS SIGNED) AS backlog_episodes,
                         CAST((SELECT COALESCE(SUM(e.EpisodeDuration), 0)
                            FROM Episodes e
                            JOIN Podcasts p ON e.FeedID = p.FeedID AND p.UserID = ? AND p.Subscribed = 1
                            LEFT JOIN UserEpisodeHistory h ON h.EpisodeID = e.EpisodeID AND h.UserID = ?
-                          WHERE h.EpisodeID IS NULL) AS SIGNED) AS backlog_seconds"
+                          WHERE h.EpisodeID IS NULL
+                            AND NOT EXISTS (SELECT 1 FROM UserEpisodeState s WHERE s.EpisodeID = e.EpisodeID AND s.UserID = p.UserID AND (s.Completed = 1 OR s.Hidden = 1))) AS SIGNED) AS backlog_seconds"
                 ).bind(user_id).bind(user_id).bind(user_id).bind(user_id).bind(user_id).fetch_one(pool).await?;
                 let library = (
                     lib.try_get::<i64, _>("podcasts_listened").unwrap_or(0),

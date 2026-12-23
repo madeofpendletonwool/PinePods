@@ -27,6 +27,7 @@ pub mod nowplaying;
 pub mod people;
 pub mod transcript_search;
 pub mod inbox;
+pub mod triage;
 
 // Common handler utilities
 use axum::http::HeaderMap;
