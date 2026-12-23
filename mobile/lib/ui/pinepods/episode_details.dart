@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_audio_service.dart';
@@ -185,7 +186,7 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
 
     try {
       final urlKey = await _pinepodsService.createShareLink(_episode!.episodeId);
-      final shareUrl = '${settings.pinepodsServer}/shared_episode/$urlKey';
+      final shareUrl = '${ServerConnection.instance.publicAddress ?? settings.pinepodsServer}/shared_episode/$urlKey';
       if (!mounted) return;
       await _showShareDialog(shareUrl);
     } catch (e) {
