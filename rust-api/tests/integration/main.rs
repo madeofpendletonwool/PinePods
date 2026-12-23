@@ -27,6 +27,7 @@ mod in_app_notifications;
 mod inbox;
 mod task_list;
 mod library;
+mod listening_notes;
 mod listening_report;
 mod local_media;
 mod mobile_contract;
