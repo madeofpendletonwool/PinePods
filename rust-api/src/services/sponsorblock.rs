@@ -333,7 +333,7 @@ async fn due(db: &DatabasePool, now: NaiveDateTime) -> AppResult<Vec<DueVideo>> 
         },
         mysql(pool) => {
             let rows = sqlx::query("
-                SELECT v.YouTubeVideoID AS youtubeid, MAX(v.Duration) AS duration, MAX(v.PublishedAt) AS published
+                SELECT v.YouTubeVideoID AS youtubeid, MAX(v.Duration) AS duration, CAST(MAX(v.PublishedAt) AS DATETIME) AS published
                 FROM YouTubeVideos v
                 JOIN Podcasts p ON p.PodcastID = v.PodcastID
                 JOIN UserSettings s ON s.UserID = p.UserID
