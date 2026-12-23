@@ -14,7 +14,7 @@ use yew::prelude::*;
 use yewdux::prelude::*;
 
 /// The orders on offer, with the select's value and label key.
-const ORDERS: [(QueueOrder, &str, &str); 7] = [
+const ORDERS: [(QueueOrder, &str, &str); 8] = [
     (QueueOrder::Current, "current", "queue_panel.sort_none"),
     (QueueOrder::Shuffle, "shuffle", "queue_panel.shuffle"),
     (QueueOrder::SmartShuffle, "smart_shuffle", "queue_panel.smart_shuffle"),
@@ -22,6 +22,7 @@ const ORDERS: [(QueueOrder, &str, &str); 7] = [
     (QueueOrder::DateAsc, "date_asc", "queue_panel.date_oldest_first"),
     (QueueOrder::DurationAsc, "duration_asc", "queue_panel.shortest_first"),
     (QueueOrder::DurationDesc, "duration_desc", "queue_panel.longest_first"),
+    (QueueOrder::Priority, "priority", "queue_panel.priority_first"),
 ];
 
 /// Which destructive action the inline confirmation step is guarding.

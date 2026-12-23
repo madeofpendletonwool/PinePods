@@ -7,6 +7,7 @@ use crate::components::gen_components::{Search_nav, UseScrollToTop};
 use crate::components::loading::Loading;
 use crate::pages::playlists::{IconSelector, LabelSelector, PodcastSelector};
 use crate::requests::episode::Episode;
+use crate::components::podcast_order::{PodcastOrder, PodcastOrderSelect};
 use crate::requests::pod_req::{self, PlaylistInfo, Podcast, UpdatePlaylistRequest};
 use gloo_timers::future::TimeoutFuture;
 use crate::components::i18n::use_translation;
@@ -49,7 +50,7 @@ pub fn playlist_detail(props: &Props) -> Html {
     let edit_min_duration = use_state(String::new);
     let edit_max_duration = use_state(String::new);
     let edit_sort_order = use_state(|| "date_desc".to_string());
-    let edit_group_by_podcast = use_state(|| false);
+    let edit_podcast_order = use_state(PodcastOrder::default);
     let edit_max_episodes = use_state(String::new);
     let edit_play_progress_min = use_state(String::new);
     let edit_play_progress_max = use_state(String::new);
@@ -126,7 +127,7 @@ pub fn playlist_detail(props: &Props) -> Html {
         let edit_min_duration = edit_min_duration.clone();
         let edit_max_duration = edit_max_duration.clone();
         let edit_sort_order = edit_sort_order.clone();
-        let edit_group_by_podcast = edit_group_by_podcast.clone();
+        let edit_podcast_order = edit_podcast_order.clone();
         let edit_max_episodes = edit_max_episodes.clone();
         let edit_play_progress_min = edit_play_progress_min.clone();
         let edit_play_progress_max = edit_play_progress_max.clone();
@@ -145,7 +146,8 @@ pub fn playlist_detail(props: &Props) -> Html {
                 edit_min_duration.set(info.min_duration.map(|v| v.to_string()).unwrap_or_default());
                 edit_max_duration.set(info.max_duration.map(|v| v.to_string()).unwrap_or_default());
                 edit_sort_order.set(info.sort_order.clone().unwrap_or_else(|| "date_desc".to_string()));
-                edit_group_by_podcast.set(info.group_by_podcast.unwrap_or(false));
+                edit_podcast_order
+                    .set(PodcastOrder::new(info.group_by_podcast.unwrap_or(false), info.podcast_order.as_deref()));
                 edit_max_episodes.set(info.max_episodes.map(|v| v.to_string()).unwrap_or_default());
                 edit_play_progress_min.set(info.play_progress_min.map(|v| v.to_string()).unwrap_or_default());
                 edit_play_progress_max.set(info.play_progress_max.map(|v| v.to_string()).unwrap_or_default());
@@ -312,7 +314,7 @@ pub fn playlist_detail(props: &Props) -> Html {
         let edit_min_duration = edit_min_duration.clone();
         let edit_max_duration = edit_max_duration.clone();
         let edit_sort_order = edit_sort_order.clone();
-        let edit_group_by_podcast = edit_group_by_podcast.clone();
+        let edit_podcast_order = edit_podcast_order.clone();
         let edit_max_episodes = edit_max_episodes.clone();
         let edit_play_progress_min = edit_play_progress_min.clone();
         let edit_play_progress_max = edit_play_progress_max.clone();
@@ -350,7 +352,7 @@ pub fn playlist_detail(props: &Props) -> Html {
             let min_duration: Option<i32> = edit_min_duration.parse().ok();
             let max_duration: Option<i32> = edit_max_duration.parse().ok();
             let sort_order = (*edit_sort_order).clone();
-            let group_by_podcast = *edit_group_by_podcast;
+            let podcast_order = *edit_podcast_order;
             let max_episodes: Option<i32> = edit_max_episodes.parse().ok();
             let play_progress_min: Option<f32> = edit_play_progress_min.parse().ok();
             let play_progress_max: Option<f32> = edit_play_progress_max.parse().ok();
@@ -392,7 +394,8 @@ pub fn playlist_detail(props: &Props) -> Html {
                     min_duration,
                     max_duration,
                     sort_order: sort_order.clone(),
-                    group_by_podcast,
+                    group_by_podcast: podcast_order.group_by_podcast(),
+                    podcast_order: podcast_order.podcast_order(),
                     max_episodes,
                     icon_name: icon.clone(),
                     play_progress_min,
@@ -691,6 +694,11 @@ pub fn playlist_detail(props: &Props) -> Html {
                                         </select>
                                     </div>
 
+                                    <PodcastOrderSelect
+                                        value={*edit_podcast_order}
+                                        on_change={let edit_podcast_order = edit_podcast_order.clone(); Callback::from(move |order| edit_podcast_order.set(order))}
+                                    />
+
                                     <div class="pm-form-grid">
                                         <div class="pm-field">
                                             <label class="pm-label">{&i18n.t("playlist_detail.edit_min_progress")}</label>
@@ -744,16 +752,6 @@ pub fn playlist_detail(props: &Props) -> Html {
                                             />
                                         </div>
                                     </div>
-
-                                    <label class="pm-check">
-                                        <input type="checkbox"
-                                            checked={*edit_group_by_podcast}
-                                            onchange={let edit_group_by_podcast = edit_group_by_podcast.clone(); Callback::from(move |_| {
-                                                edit_group_by_podcast.set(!*edit_group_by_podcast);
-                                            })}
-                                        />
-                                        <span>{&i18n.t("playlist_detail.edit_group_by_podcast")}</span>
-                                    </label>
 
                     </form>
                 </Modal>
