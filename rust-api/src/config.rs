@@ -112,6 +112,21 @@ pub fn people_api_url() -> String {
     env_value("PEOPLE_API_URL").unwrap_or_else(|| DEFAULT_PEOPLE_API_URL.to_string())
 }
 
+/// The SponsorBlock server asked about YouTube videos, unless SPONSORBLOCK_API_URL names a mirror.
+pub const DEFAULT_SPONSORBLOCK_API_URL: &str = "https://sponsor.ajay.app";
+
+/// `SPONSORBLOCK_ENABLED=false` keeps the server from ever calling SponsorBlock, whatever users
+/// have turned on.
+pub fn sponsorblock_enabled() -> bool {
+    env_switch("SPONSORBLOCK_ENABLED")
+}
+
+pub fn sponsorblock_api_url() -> String {
+    env_value("SPONSORBLOCK_API_URL")
+        .map(|u| u.trim_end_matches('/').to_string())
+        .unwrap_or_else(|| DEFAULT_SPONSORBLOCK_API_URL.to_string())
+}
+
 /// VALKEY_<suffix>, else REDIS_<suffix>.
 fn valkey_env(suffix: &str) -> Option<String> {
     env_value(&format!("VALKEY_{suffix}")).or_else(|| env_value(&format!("REDIS_{suffix}")))
@@ -127,6 +142,9 @@ pub struct ApiConfig {
     pub people_enabled: bool,
     /// A YouTube channel's RSS feed, with `{channel_id}` in place of the channel.
     pub youtube_feed_url: String,
+    pub sponsorblock_enabled: bool,
+    /// Without `/api/...` or a trailing slash.
+    pub sponsorblock_api_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -385,6 +403,8 @@ impl Config {
             search_enabled: search_enabled(),
             people_enabled: people_enabled(),
             youtube_feed_url: YOUTUBE_FEED_URL.to_string(),
+            sponsorblock_enabled: sponsorblock_enabled(),
+            sponsorblock_api_url: sponsorblock_api_url(),
         };
 
         // Validate OIDC configuration

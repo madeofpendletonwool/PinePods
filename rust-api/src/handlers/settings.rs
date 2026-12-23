@@ -4280,6 +4280,9 @@ pub async fn get_silence_trim(
 pub struct SkipSegmentsQuery {
     pub episode_id: i32,
     pub user_id: i32,
+    /// `episode_id` is a YouTube video. Its segments come from SponsorBlock, when the user has it on.
+    #[serde(default)]
+    pub is_youtube: bool,
 }
 
 #[utoipa::path(
@@ -4307,7 +4310,19 @@ pub async fn get_episode_skip_segments(
     if key_id != query.user_id && !is_web_key {
         return Err(AppError::forbidden("You can only view your own episodes."));
     }
-    crate::handlers::require_episode_owner(&state, query.user_id, query.episode_id, false).await?;
+    crate::handlers::require_episode_owner(&state, query.user_id, query.episode_id, query.is_youtube).await?;
+
+    if query.is_youtube {
+        use crate::services::sponsorblock;
+        // `is_youtube` tells apps that this server didn't take the video's number for an episode's.
+        // They were checked against the video's length when they were stored, so there's no `ad_audio`.
+        let segments = if sponsorblock::available(&state.config) {
+            sponsorblock::segments_for_user(&state.db_pool, query.user_id, query.episode_id).await?
+        } else {
+            Vec::new()
+        };
+        return Ok(Json(serde_json::json!({ "segments": segments, "ad_audio": null, "is_youtube": true })));
+    }
 
     // Per-user view: enriches each segment with its DB id and (for ads) the requesting user's
     // effective status, so the player and transcript review UI share one shape.

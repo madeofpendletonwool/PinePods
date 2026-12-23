@@ -11,6 +11,7 @@ use tracing::{debug, error, info, warn};
 use crate::{
     error::AppError,
     handlers::{extract_api_key, require_valid_api_key},
+    services::sponsorblock::{self, SponsorBlockSettings},
     services::ytdlp::ytdlp_binary,
     AppState,
 };
@@ -488,6 +489,7 @@ pub struct ListedVideo {
     pub title: Option<String>,
     /// Unknown when the list came from yt-dlp's flat listing.
     pub published: Option<chrono::DateTime<chrono::Utc>>,
+    pub is_short: bool,
 }
 
 /// What a look at a channel found (see `list_channel_videos`).
@@ -582,6 +584,8 @@ fn parse_channel_feed(body: &str) -> Result<Vec<ListedVideo>, AppError> {
                 id: id.to_string(),
                 title: entry.title.as_ref().map(|t| t.content.clone()),
                 published: entry.published.or(entry.updated),
+                // YouTube links a Short as /shorts/<id> and anything else as /watch?v=<id>.
+                is_short: entry.links.iter().any(|l| l.href.contains("youtube.com/shorts/")),
             })
         })
         .collect())
@@ -608,7 +612,8 @@ async fn list_channel_videos_flat(channel_id: &str) -> Result<Vec<ListedVideo>, 
         .filter_map(|entry| {
             let id = entry.get("id").and_then(|v| v.as_str())?;
             let title = entry.get("title").and_then(|v| v.as_str()).map(str::to_string);
-            Some(ListedVideo { id: id.to_string(), title, published: None })
+            // The channel's Videos tab, which leaves Shorts out.
+            Some(ListedVideo { id: id.to_string(), title, published: None, is_short: false })
         })
         .collect())
 }
@@ -624,6 +629,7 @@ pub struct VideoDetails {
     /// Seconds.
     pub duration: i32,
     pub channel: String,
+    pub is_short: bool,
 }
 
 impl VideoDetails {
@@ -645,6 +651,7 @@ impl VideoDetails {
             description: text("description"),
             published,
             duration: entry.get("duration").and_then(|v| v.as_f64()).unwrap_or(0.0) as i32,
+            is_short: entry.get("media_type").and_then(|v| v.as_str()) == Some("short"),
             channel: entry.get("channel").or_else(|| entry.get("uploader")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
             id,
         })
@@ -708,6 +715,9 @@ pub struct YouTubeVideoFilter {
     pub max_minutes: Option<i32>,
     /// Text the title must contain (any case).
     pub title_contains: Option<String>,
+    /// Leave Shorts out.
+    #[serde(default)]
+    pub exclude_shorts: bool,
 }
 
 impl YouTubeVideoFilter {
@@ -728,11 +738,15 @@ impl YouTubeVideoFilter {
         if title_contains.as_ref().is_some_and(|t| t.chars().count() > 255) {
             return Err(AppError::bad_request("The title filter is too long (255 characters at most)"));
         }
-        Ok(YouTubeVideoFilter { min_minutes, max_minutes, title_contains })
+        Ok(YouTubeVideoFilter { min_minutes, max_minutes, title_contains, exclude_shorts: self.exclude_shorts })
     }
 
     pub fn title_ok(&self, title: &str) -> bool {
         self.title_contains.as_ref().map_or(true, |t| title.to_lowercase().contains(&t.to_lowercase()))
+    }
+
+    pub fn shorts_ok(&self, is_short: bool) -> bool {
+        !(self.exclude_shorts && is_short)
     }
 
     /// A video with no known length only passes when no length limit is set.
@@ -755,7 +769,7 @@ pub struct ChannelSubscriber {
 }
 
 /// Bring a channel's subscriptions up to date with its newest videos: drop videos past each
-/// subscriber's cutoff, fetch the details of the listed videos a subscriber is missing and would
+/// subscriber's cutoff and Shorts a subscriber doesn't want, fetch the details of the listed videos a subscriber is missing and would
 /// take (one yt-dlp run, never past the longest cutoff), insert the ones its filter lets through,
 /// and download their audio. Returns the inserted rows.
 pub async fn process_youtube_channel(
@@ -767,10 +781,16 @@ pub async fn process_youtube_channel(
     let cutoff = |sub: &ChannelSubscriber| (sub.feed_cutoff > 0).then(|| now - chrono::Duration::days(sub.feed_cutoff as i64));
     let in_cutoff = |sub: &ChannelSubscriber, published| cutoff(sub).map_or(true, |c| published > c);
 
+    let shorts: Vec<String> = listed.iter().filter(|v| v.is_short).map(|v| v.id.clone()).collect();
+    state.db_pool.mark_youtube_shorts(&shorts).await?;
+
     let mut have: Vec<HashSet<String>> = Vec::with_capacity(subscribers.len());
     for sub in subscribers {
         if let Some(cutoff) = cutoff(sub) {
             state.db_pool.remove_old_youtube_videos(sub.podcast_id, cutoff).await?;
+        }
+        if sub.filter.exclude_shorts {
+            state.db_pool.remove_unused_shorts(sub.podcast_id).await?;
         }
         have.push(state.db_pool.youtube_video_ids(sub.podcast_id).await?);
     }
@@ -778,13 +798,19 @@ pub async fn process_youtube_channel(
         !have.contains(&video.id)
             && video.published.map_or(true, |p| in_cutoff(sub, p))
             && video.title.as_deref().map_or(true, |t| sub.filter.title_ok(t))
+            && sub.filter.shorts_ok(video.is_short)
     };
     let wanted: Vec<String> = listed
         .iter()
         .filter(|v| subscribers.iter().zip(&have).any(|(sub, have)| missing(v, sub, have)))
         .map(|v| v.id.clone())
         .collect();
-    let details = if wanted.is_empty() { HashMap::new() } else { fetch_video_details(&wanted).await? };
+    let mut details = if wanted.is_empty() { HashMap::new() } else { fetch_video_details(&wanted).await? };
+    for id in &shorts {
+        if let Some(d) = details.get_mut(id) {
+            d.is_short = true;
+        }
+    }
 
     let mut new_episodes = Vec::new();
     let mut stored: HashSet<String> = have.iter().flatten().cloned().collect();
@@ -794,6 +820,7 @@ pub async fn process_youtube_channel(
             .filter(|id| !have.contains(*id))
             .filter_map(|id| details.get(id))
             .filter(|d| in_cutoff(sub, d.published) && sub.filter.title_ok(&d.title) && sub.filter.length_ok(d.duration))
+            .filter(|d| sub.filter.shorts_ok(d.is_short))
             .collect();
         if let Some(first) = videos.first() {
             heal_channel_metadata(state, sub.podcast_id, first).await;
@@ -987,9 +1014,13 @@ pub struct UpdateYouTubeVideoFilterRequest {
     pub max_minutes: Option<i32>,
     /// Only add videos whose title contains this (any case); empty for all.
     pub title_contains: Option<String>,
+    /// Leave Shorts out. Left out itself, the stored choice stays.
+    #[serde(default)]
+    pub exclude_shorts: Option<bool>,
 }
 
-// Set which new videos a YouTube channel subscription adds. Videos already added stay.
+// Set which new videos a YouTube channel subscription adds. Videos already added stay, except
+// Shorts nobody has touched when Shorts are left out.
 #[utoipa::path(
     post,
     path = "/update_youtube_video_filter",
@@ -1015,16 +1046,106 @@ pub async fn update_youtube_video_filter(
     if !crate::handlers::check_user_access(&state, &api_key, request.user_id).await? {
         return Err(AppError::forbidden("You can only modify settings of your own podcasts!"));
     }
+    let exclude_shorts = match request.exclude_shorts {
+        Some(exclude) => exclude,
+        None => state
+            .db_pool
+            .youtube_video_filters(&[request.podcast_id])
+            .await?
+            .get(&request.podcast_id)
+            .is_some_and(|f| f.exclude_shorts),
+    };
     let filter = YouTubeVideoFilter {
         min_minutes: request.min_minutes,
         max_minutes: request.max_minutes,
         title_contains: request.title_contains,
+        exclude_shorts,
     }
     .normalized()?;
     if !state.db_pool.set_youtube_video_filter(request.podcast_id, request.user_id, &filter).await? {
         return Err(AppError::not_found("YouTube channel not found"));
     }
+    if filter.exclude_shorts && state.db_pool.remove_unused_shorts(request.podcast_id).await? > 0 {
+        state.db_pool.update_episode_count(request.podcast_id).await?;
+    }
     Ok(Json(filter))
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct SponsorBlockSettingsQuery {
+    pub user_id: i32,
+}
+
+// Whether a user skips SponsorBlock segments in YouTube videos, and which.
+#[utoipa::path(
+    get,
+    path = "/sponsorblock_settings",
+    tag = "youtube",
+    summary = "Get a user's SponsorBlock settings",
+    params(SponsorBlockSettingsQuery),
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = SponsorBlockSettings),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Another user's settings"),
+    ),
+)]
+pub async fn get_sponsorblock_settings(
+    State(state): State<AppState>,
+    Query(query): Query<SponsorBlockSettingsQuery>,
+    headers: HeaderMap,
+) -> Result<Json<SponsorBlockSettings>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+    if !crate::handlers::check_user_access(&state, &api_key, query.user_id).await? {
+        return Err(AppError::forbidden("You can only see your own settings!"));
+    }
+    let (enabled, categories) = sponsorblock::get_settings(&state.db_pool, query.user_id).await?;
+    Ok(Json(SponsorBlockSettings { available: sponsorblock::available(&state.config), enabled, categories }))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct UpdateSponsorBlockSettingsRequest {
+    pub user_id: i32,
+    pub enabled: bool,
+    /// Categories to skip (see the settings); left out, the stored ones stay.
+    #[serde(default)]
+    pub categories: Option<Vec<String>>,
+}
+
+// Turn SponsorBlock on or off for a user and pick the categories to skip.
+#[utoipa::path(
+    post,
+    path = "/update_sponsorblock_settings",
+    tag = "youtube",
+    summary = "Set a user's SponsorBlock settings",
+    request_body = UpdateSponsorBlockSettingsRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "The settings as stored", body = SponsorBlockSettings),
+        (status = 400, description = "Unknown category"),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Another user's settings, or SponsorBlock is turned off on this server"),
+    ),
+)]
+pub async fn update_sponsorblock_settings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<UpdateSponsorBlockSettingsRequest>,
+) -> Result<Json<SponsorBlockSettings>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+    if !crate::handlers::check_user_access(&state, &api_key, request.user_id).await? {
+        return Err(AppError::forbidden("You can only change your own settings!"));
+    }
+    let available = sponsorblock::available(&state.config);
+    if request.enabled && !available {
+        return Err(AppError::forbidden("SponsorBlock is turned off on this server"));
+    }
+    let categories = request.categories.as_deref().map(sponsorblock::normalize_categories).transpose()?;
+    sponsorblock::set_settings(&state.db_pool, request.user_id, request.enabled, categories.as_deref()).await?;
+    let (enabled, categories) = sponsorblock::get_settings(&state.db_pool, request.user_id).await?;
+    Ok(Json(SponsorBlockSettings { available, enabled, categories }))
 }
 
 // Check if YouTube channel exists - matches Python api_check_youtube_channel function exactly
@@ -1135,7 +1256,7 @@ mod tests {
 
     #[test]
     fn video_filter_normalization() {
-        let f = |min, max, title: &str| YouTubeVideoFilter { min_minutes: min, max_minutes: max, title_contains: Some(title.into()) };
+        let f = |min, max, title: &str| YouTubeVideoFilter { min_minutes: min, max_minutes: max, title_contains: Some(title.into()), exclude_shorts: false };
         assert_eq!(f(Some(0), Some(0), "  ").normalized().unwrap(), YouTubeVideoFilter::default());
         assert_eq!(f(Some(5), None, " Pod ").normalized().unwrap().title_contains.as_deref(), Some("Pod"));
         assert!(f(Some(-1), None, "").normalized().is_err());
@@ -1148,11 +1269,13 @@ mod tests {
         let body = r#"<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns="http://www.w3.org/2005/Atom">
 <id>yt:channel:UCabc</id><title>Chan</title>
-<entry><id>yt:video:vid1</id><yt:videoId>vid1</yt:videoId><title>One</title><published>2026-10-20T10:00:00+00:00</published></entry>
+<entry><id>yt:video:vid1</id><yt:videoId>vid1</yt:videoId><title>One</title><link rel="alternate" href="https://www.youtube.com/watch?v=vid1"/><published>2026-10-20T10:00:00+00:00</published></entry>
+<entry><id>yt:video:vid2</id><yt:videoId>vid2</yt:videoId><title>Two</title><link rel="alternate" href="https://www.youtube.com/shorts/vid2"/><published>2026-10-19T10:00:00+00:00</published></entry>
 </feed>"#;
         let videos = parse_channel_feed(body).unwrap();
-        assert_eq!(videos.len(), 1);
+        assert_eq!(videos.len(), 2);
         assert_eq!(videos[0].id, "vid1");
+        assert!(!videos[0].is_short && videos[1].is_short);
         assert_eq!(videos[0].title.as_deref(), Some("One"));
         assert_eq!(videos[0].published.unwrap().to_rfc3339(), "2026-10-20T10:00:00+00:00");
         assert!(parse_channel_feed("<html>nope</html>").is_err());

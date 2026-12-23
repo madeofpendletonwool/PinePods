@@ -28,6 +28,7 @@ pub enum JobKind {
     Nightly,
     Cleanup,
     FeedTranscripts,
+    SponsorBlock,
 }
 
 impl JobKind {
@@ -38,6 +39,7 @@ impl JobKind {
             JobKind::Nightly => "nightly tasks",
             JobKind::Cleanup => "cleanup",
             JobKind::FeedTranscripts => "feed transcripts",
+            JobKind::SponsorBlock => "SponsorBlock check",
         }
     }
 }
@@ -45,7 +47,7 @@ impl JobKind {
 /// At most one run per job kind at a time; a run that would overlap the previous one is skipped.
 #[derive(Default)]
 pub struct SingleFlight {
-    running: [AtomicBool; 5],
+    running: [AtomicBool; 6],
 }
 
 impl SingleFlight {
@@ -194,6 +196,15 @@ impl BackgroundScheduler {
             })
         })?;
 
+        // Look up the SponsorBlock segments of videos whose check is due, a batch every 10 minutes.
+        let sponsorblock_state = app_state.clone();
+        let sponsorblock_job = Job::new_async("40 2/10 * * * *", move |_uuid, _l| {
+            let state = sponsorblock_state.clone();
+            Box::pin(async move {
+                guarded(JobKind::SponsorBlock, crate::services::sponsorblock::run_due(&state.db_pool, &state.config)).await;
+            })
+        })?;
+
         // Add jobs to scheduler
         self.scheduler.add(refresh_job).await?;
         self.scheduler.add(sync_job).await?;
@@ -204,6 +215,7 @@ impl BackgroundScheduler {
         self.scheduler.add(backup_job).await?;
         self.scheduler.add(ytdlp_job).await?;
         self.scheduler.add(transcripts_job).await?;
+        self.scheduler.add(sponsorblock_job).await?;
 
         // A public demo deletes its visitors' accounts once their session is over.
         if app_state.config.demo.enabled {

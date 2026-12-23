@@ -2,6 +2,33 @@
 
 use super::*;
 
+// Conditions for a video (`v`) nobody holds on to: not in history, saved, downloaded, in a
+// playlist or collection, or queued.
+macro_rules! unused_video_pg {
+    () => {
+        r#"
+          AND NOT EXISTS (SELECT 1 FROM "UserVideoHistory" h WHERE h.videoid = v.videoid)
+          AND NOT EXISTS (SELECT 1 FROM "SavedVideos" s WHERE s.videoid = v.videoid)
+          AND NOT EXISTS (SELECT 1 FROM "DownloadedVideos" d WHERE d.videoid = v.videoid)
+          AND NOT EXISTS (SELECT 1 FROM "PlaylistContents" p WHERE p.videoid = v.videoid)
+          AND NOT EXISTS (SELECT 1 FROM "CollectionEpisodes" c WHERE c.videoid = v.videoid)
+          AND NOT EXISTS (SELECT 1 FROM "EpisodeQueue" q WHERE q.episodeid = v.videoid AND q.is_youtube = TRUE)
+        "#
+    };
+}
+macro_rules! unused_video_mysql {
+    () => {
+        "
+          AND NOT EXISTS (SELECT 1 FROM UserVideoHistory h WHERE h.VideoID = v.VideoID)
+          AND NOT EXISTS (SELECT 1 FROM SavedVideos s WHERE s.VideoID = v.VideoID)
+          AND NOT EXISTS (SELECT 1 FROM DownloadedVideos d WHERE d.VideoID = v.VideoID)
+          AND NOT EXISTS (SELECT 1 FROM PlaylistContents p WHERE p.VideoID = v.VideoID)
+          AND NOT EXISTS (SELECT 1 FROM CollectionEpisodes c WHERE c.VideoID = v.VideoID)
+          AND NOT EXISTS (SELECT 1 FROM EpisodeQueue q WHERE q.EpisodeID = v.VideoID AND q.is_youtube = 1)
+        "
+    };
+}
+
 impl DatabasePool {
     // ===================================================================================
     // Unified host feed
@@ -183,16 +210,10 @@ impl DatabasePool {
         let cutoff_naive = cutoff_date.naive_utc();
         let rows_affected = dialect_match!(self, {
             pg(pool) => {
-                q::query(r#"
-                    DELETE FROM "YouTubeVideos" AS v
-                    WHERE v.podcastid = $1 AND v.publishedat < $2
-                      AND NOT EXISTS (SELECT 1 FROM "UserVideoHistory" h WHERE h.videoid = v.videoid)
-                      AND NOT EXISTS (SELECT 1 FROM "SavedVideos" s WHERE s.videoid = v.videoid)
-                      AND NOT EXISTS (SELECT 1 FROM "DownloadedVideos" d WHERE d.videoid = v.videoid)
-                      AND NOT EXISTS (SELECT 1 FROM "PlaylistContents" p WHERE p.videoid = v.videoid)
-                      AND NOT EXISTS (SELECT 1 FROM "CollectionEpisodes" c WHERE c.videoid = v.videoid)
-                      AND NOT EXISTS (SELECT 1 FROM "EpisodeQueue" q WHERE q.episodeid = v.videoid AND q.is_youtube = TRUE)
-                "#)
+                q::query(concat!(
+                    r#"DELETE FROM "YouTubeVideos" AS v WHERE v.podcastid = $1 AND v.publishedat < $2"#,
+                    unused_video_pg!()
+                ))
                 .bind(podcast_id)
                 .bind(cutoff_naive)
                 .execute(pool)
@@ -200,16 +221,10 @@ impl DatabasePool {
                 .rows_affected()
             },
             mysql(pool) => {
-                sqlx::query("
-                    DELETE v FROM YouTubeVideos v
-                    WHERE v.PodcastID = ? AND v.PublishedAt < ?
-                      AND NOT EXISTS (SELECT 1 FROM UserVideoHistory h WHERE h.VideoID = v.VideoID)
-                      AND NOT EXISTS (SELECT 1 FROM SavedVideos s WHERE s.VideoID = v.VideoID)
-                      AND NOT EXISTS (SELECT 1 FROM DownloadedVideos d WHERE d.VideoID = v.VideoID)
-                      AND NOT EXISTS (SELECT 1 FROM PlaylistContents p WHERE p.VideoID = v.VideoID)
-                      AND NOT EXISTS (SELECT 1 FROM CollectionEpisodes c WHERE c.VideoID = v.VideoID)
-                      AND NOT EXISTS (SELECT 1 FROM EpisodeQueue q WHERE q.EpisodeID = v.VideoID AND q.is_youtube = 1)
-                ")
+                sqlx::query(concat!(
+                    "DELETE v FROM YouTubeVideos v WHERE v.PodcastID = ? AND v.PublishedAt < ?",
+                    unused_video_mysql!()
+                ))
                 .bind(podcast_id)
                 .bind(cutoff_naive)
                 .execute(pool)
@@ -221,6 +236,68 @@ impl DatabasePool {
             debug!("Removed {} old YouTube videos of podcast {}", rows_affected, podcast_id);
         }
         Ok(())
+    }
+
+    // Mark these stored videos (by YouTube ID) as Shorts.
+    pub async fn mark_youtube_shorts(&self, youtube_ids: &[String]) -> AppResult<()> {
+        if youtube_ids.is_empty() {
+            return Ok(());
+        }
+        dialect_match!(self, {
+            pg(pool) => {
+                q::query(r#"UPDATE "YouTubeVideos" SET isshort = TRUE WHERE youtubevideoid = ANY($1) AND isshort = FALSE"#)
+                    .bind(youtube_ids)
+                    .execute(pool)
+                    .await?;
+            },
+            mysql(pool) => {
+                let sql = format!(
+                    "UPDATE YouTubeVideos SET IsShort = TRUE WHERE YouTubeVideoID IN ({}) AND IsShort = FALSE",
+                    vec!["?"; youtube_ids.len()].join(", ")
+                );
+                let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+                for id in youtube_ids {
+                    q = q.bind(id);
+                }
+                q.execute(pool).await?;
+            },
+        });
+        Ok(())
+    }
+
+    // Remove a channel's known Shorts, except those a user holds on to, has started or finished, or
+    // has labelled.
+    pub async fn remove_unused_shorts(&self, podcast_id: i32) -> AppResult<u64> {
+        let removed = dialect_match!(self, {
+            pg(pool) => {
+                q::query(concat!(
+                    r#"DELETE FROM "YouTubeVideos" AS v WHERE v.podcastid = $1 AND v.isshort = TRUE
+                         AND COALESCE(v.listenposition, 0) = 0 AND COALESCE(v.completed, FALSE) = FALSE
+                         AND NOT EXISTS (SELECT 1 FROM "EpisodeLabelAssignments" l WHERE l.episodeid = v.videoid AND l.isyoutube = TRUE)"#,
+                    unused_video_pg!()
+                ))
+                .bind(podcast_id)
+                .execute(pool)
+                .await?
+                .rows_affected()
+            },
+            mysql(pool) => {
+                sqlx::query(concat!(
+                    "DELETE v FROM YouTubeVideos v WHERE v.PodcastID = ? AND v.IsShort = TRUE
+                       AND COALESCE(v.ListenPosition, 0) = 0 AND COALESCE(v.Completed, FALSE) = FALSE
+                       AND NOT EXISTS (SELECT 1 FROM EpisodeLabelAssignments l WHERE l.EpisodeID = v.VideoID AND l.IsYouTube = TRUE)",
+                    unused_video_mysql!()
+                ))
+                .bind(podcast_id)
+                .execute(pool)
+                .await?
+                .rows_affected()
+            },
+        });
+        if removed > 0 {
+            debug!("Removed {} Shorts of podcast {}", removed, podcast_id);
+        }
+        Ok(removed)
     }
 
     // YouTube IDs of a channel podcast's stored videos.
@@ -247,16 +324,16 @@ impl DatabasePool {
         &self,
         podcast_ids: &[i32],
     ) -> AppResult<HashMap<i32, crate::handlers::youtube::YouTubeVideoFilter>> {
-        type Row = (i32, Option<i32>, Option<i32>, Option<String>);
+        type Row = (i32, Option<i32>, Option<i32>, Option<String>, bool);
         if podcast_ids.is_empty() {
             return Ok(HashMap::new());
         }
         let rows: Vec<Row> = dialect_match!(self, {
             pg(pool) => {
                 q::query_as(r#"
-                    SELECT podcastid, videominminutes, videomaxminutes, videotitlefilter FROM "Podcasts"
+                    SELECT podcastid, videominminutes, videomaxminutes, videotitlefilter, videoexcludeshorts FROM "Podcasts"
                     WHERE podcastid = ANY($1)
-                      AND (videominminutes IS NOT NULL OR videomaxminutes IS NOT NULL OR videotitlefilter IS NOT NULL)
+                      AND (videominminutes IS NOT NULL OR videomaxminutes IS NOT NULL OR videotitlefilter IS NOT NULL OR videoexcludeshorts = TRUE)
                 "#)
                 .bind(podcast_ids)
                 .fetch_all(pool)
@@ -264,9 +341,9 @@ impl DatabasePool {
             },
             mysql(pool) => {
                 let sql = format!(
-                    "SELECT PodcastID, VideoMinMinutes, VideoMaxMinutes, VideoTitleFilter FROM Podcasts
+                    "SELECT PodcastID, VideoMinMinutes, VideoMaxMinutes, VideoTitleFilter, VideoExcludeShorts FROM Podcasts
                      WHERE PodcastID IN ({})
-                       AND (VideoMinMinutes IS NOT NULL OR VideoMaxMinutes IS NOT NULL OR VideoTitleFilter IS NOT NULL)",
+                       AND (VideoMinMinutes IS NOT NULL OR VideoMaxMinutes IS NOT NULL OR VideoTitleFilter IS NOT NULL OR VideoExcludeShorts = TRUE)",
                     vec!["?"; podcast_ids.len()].join(", ")
                 );
                 let mut q = sqlx::query_as(sqlx::AssertSqlSafe(sql));
@@ -278,8 +355,8 @@ impl DatabasePool {
         });
         Ok(rows
             .into_iter()
-            .map(|(id, min_minutes, max_minutes, title_contains)| {
-                (id, crate::handlers::youtube::YouTubeVideoFilter { min_minutes, max_minutes, title_contains })
+            .map(|(id, min_minutes, max_minutes, title_contains, exclude_shorts)| {
+                (id, crate::handlers::youtube::YouTubeVideoFilter { min_minutes, max_minutes, title_contains, exclude_shorts })
             })
             .collect())
     }
@@ -296,12 +373,14 @@ impl DatabasePool {
         let updated = dialect_match!(self, {
             pg(pool) => {
                 q::query(r#"
-                    UPDATE "Podcasts" SET videominminutes = $1, videomaxminutes = $2, videotitlefilter = $3, feedcontenthash = NULL
-                    WHERE podcastid = $4 AND userid = $5 AND isyoutubechannel = TRUE
+                    UPDATE "Podcasts" SET videominminutes = $1, videomaxminutes = $2, videotitlefilter = $3, videoexcludeshorts = $4,
+                        feedcontenthash = NULL
+                    WHERE podcastid = $5 AND userid = $6 AND isyoutubechannel = TRUE
                 "#)
                 .bind(filter.min_minutes)
                 .bind(filter.max_minutes)
                 .bind(&filter.title_contains)
+                .bind(filter.exclude_shorts)
                 .bind(podcast_id)
                 .bind(user_id)
                 .execute(pool)
@@ -310,12 +389,13 @@ impl DatabasePool {
             },
             mysql(pool) => {
                 sqlx::query(
-                    "UPDATE Podcasts SET VideoMinMinutes = ?, VideoMaxMinutes = ?, VideoTitleFilter = ?, FeedContentHash = NULL
+                    "UPDATE Podcasts SET VideoMinMinutes = ?, VideoMaxMinutes = ?, VideoTitleFilter = ?, VideoExcludeShorts = ?, FeedContentHash = NULL
                      WHERE PodcastID = ? AND UserID = ? AND IsYouTubeChannel = TRUE",
                 )
                 .bind(filter.min_minutes)
                 .bind(filter.max_minutes)
                 .bind(&filter.title_contains)
+                .bind(filter.exclude_shorts)
                 .bind(podcast_id)
                 .bind(user_id)
                 .execute(pool)
@@ -366,8 +446,8 @@ impl DatabasePool {
                     q::query_scalar(r#"
                         INSERT INTO "YouTubeVideos" (
                             podcastid, youtubevideoid, videotitle, videodescription, videourl,
-                            thumbnailurl, publishedat, duration, completed, listenposition, descriptiontext
-                        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE, 0, $9)
+                            thumbnailurl, publishedat, duration, completed, listenposition, descriptiontext, isshort
+                        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE, 0, $9, $10)
                         RETURNING videoid
                     "#)
                     .bind(podcast_id)
@@ -379,6 +459,7 @@ impl DatabasePool {
                     .bind(published)
                     .bind(video.duration)
                     .bind(&text)
+                    .bind(video.is_short)
                     .fetch_one(pool)
                     .await?
                 },
@@ -386,8 +467,8 @@ impl DatabasePool {
                     sqlx::query(r#"
                         INSERT INTO YouTubeVideos (
                             PodcastID, YouTubeVideoID, VideoTitle, VideoDescription, VideoURL,
-                            ThumbnailURL, PublishedAt, Duration, Completed, ListenPosition, DescriptionText
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)
+                            ThumbnailURL, PublishedAt, Duration, Completed, ListenPosition, DescriptionText, IsShort
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
                     "#)
                     .bind(podcast_id)
                     .bind(&video.id)
@@ -398,6 +479,7 @@ impl DatabasePool {
                     .bind(published)
                     .bind(video.duration)
                     .bind(&text)
+                    .bind(video.is_short)
                     .execute(pool)
                     .await?
                     .last_insert_id() as i32
