@@ -2,7 +2,9 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show max;
 import 'package:flutter/material.dart';
+import 'package:pinepods_mobile/ui/pinepods/hidden_episodes.dart';
 import 'package:pinepods_mobile/ui/pinepods/labels.dart';
 import 'package:http/http.dart' as http;
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
@@ -74,7 +76,7 @@ class PinepodsPodcastDetails extends StatefulWidget {
   State<PinepodsPodcastDetails> createState() => _PinepodsPodcastDetailsState();
 }
 
-class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
+class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with HidesEpisodes {
   final PinepodsService _pinepodsService = PinepodsService();
   // The podcast as shown; replaced when its details are read from the feed again.
   late UnifiedPinepodsPodcast _podcast = widget.podcast;
@@ -111,6 +113,8 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
   EpisodeSortDirection _sortDirection = EpisodeSortDirection.newestFirst;
   CompletedFilter _completedFilter = CompletedFilter.showAll;
   bool _showInProgress = false;
+  // Listing the episodes the user hid, which the server leaves out otherwise.
+  bool _showHidden = false;
   bool _isAutoDownloadEnabled = false;
   bool _isAutoPlayNextEnabled = false;
   bool _isAutoQueueEnabled = false;
@@ -118,6 +122,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
   // The scheduled refresh and Refresh all check this podcast.
   bool _isAutoRefreshEnabled = true;
   bool _isInboxEnabled = true;
+  bool _isFeedEnabled = true;
   bool _isRefreshingNow = false;
 
   // AI features (#726/#790) per-podcast settings. Only surfaced when the server
@@ -153,6 +158,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
     _loadAutoQueuePreference();
     _loadAutoRefreshPreference();
     _loadInboxPreference();
+    _loadFeedPreference();
     _loadAiPreferences();
     _checkFollowStatus();
     _checkFavoriteStatus();
@@ -380,6 +386,77 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('$e'), backgroundColor: Colors.red));
     }
+  }
+
+  Future<void> _loadFeedPreference() async {
+    final podcastId = _podcast.id;
+    if (podcastId <= 0 || !_useServer()) return;
+    try {
+      final enabled = await _pinepodsService.getPodcastFeedEnabled(podcastId);
+      if (mounted) setState(() => _isFeedEnabled = enabled);
+    } catch (e) {
+      debugPrint('Error loading feed preference: $e');
+    }
+  }
+
+  Future<void> _toggleFeed() async {
+    final podcastId = _podcast.id;
+    if (podcastId <= 0 || !_useServer()) return;
+    final newValue = !_isFeedEnabled;
+    try {
+      await _pinepodsService.setPodcastFeedEnabled(podcastId, newValue);
+      if (!mounted) return;
+      setState(() => _isFeedEnabled = newValue);
+      _showSnackBar(newValue ? L.current.podcast_feed_on : L.current.podcast_feed_off, Colors.green);
+    } catch (e) {
+      if (mounted) _showSnackBar(triageError(e), Colors.red);
+    }
+  }
+
+  /// Mark all or the older episodes as completed, on the server.
+  Future<void> _completeEpisodes({bool beforeDate = false}) async {
+    if (_podcast.id <= 0) return;
+    final n = await showCompleteEpisodesSheet(context, podcastId: _podcast.id, beforeDate: beforeDate);
+    if (n == null || !mounted) return;
+    _showSnackBar(L.current.episodes_completed(n), Colors.green);
+    _setSelecting(false);
+    await _loadPodcastFeed();
+  }
+
+  /// After following a podcast with many episodes: offer to complete the old ones.
+  Future<void> _offerToCompleteOldEpisodes(int userId) async {
+    // The server may still be adding them, so go by the podcast's own count too.
+    final count = max(_episodes.length, _podcast.episodeCount);
+    if (count < _longCatalogue) return;
+    final id = _podcast.id > 0
+        ? _podcast.id
+        : await _pinepodsService.getPodcastId(userId, _podcast.url, _podcast.title);
+    if (!mounted || id == null || id <= 0) return;
+    if (_podcast.id <= 0) setState(() => _podcast = _podcastWithId(id));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(L.current.long_catalogue(count)),
+      duration: const Duration(seconds: 10),
+      action: SnackBarAction(
+        label: L.current.choose_action,
+        onPressed: () {
+          if (mounted) _completeEpisodes(beforeDate: true);
+        },
+      ),
+    ));
+  }
+
+  @override
+  void onHiddenChanged(HiddenChange change) {
+    if (!_episodes.any(change.covers)) {
+      // Undone after leaving the list, or hidden elsewhere.
+      if (!change.hidden && !_showHidden) _loadPodcastFeed();
+      return;
+    }
+    if (change.hidden == _showHidden) return;
+    setState(() {
+      _episodes = [for (final e in _episodes) if (!change.covers(e)) e];
+      _filterEpisodes();
+    });
   }
 
   // Check this podcast (feed, channel or local folder) for new episodes now.
@@ -1025,7 +1102,9 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
   }
 
   void _applyEpisodeFilter(_EpisodeFilter f) {
+    final reload = _showHidden != (f == _EpisodeFilter.hidden);
     setState(() {
+      _showHidden = f == _EpisodeFilter.hidden;
       _showInProgress = f == _EpisodeFilter.inProgress;
       _completedFilter = switch (f) {
         _EpisodeFilter.unplayed => CompletedFilter.hide,
@@ -1034,6 +1113,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
       };
       _filterEpisodes();
     });
+    if (reload) _loadPodcastFeed();
   }
 
   Future<void> _saveFilterPreference(_EpisodeFilter f) async {
@@ -1341,12 +1421,16 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
             // People load alongside the episodes rather than after them.
             unawaited(_loadPeople(podcastId));
             // Get episodes from server
-            episodes = await _pinepodsService.getPodcastEpisodes(userId, podcastId);
+            final showHidden = _showHidden;
+            episodes = await _pinepodsService.getPodcastEpisodes(userId, podcastId, hidden: showHidden);
             print('Loaded ${episodes.length} episodes from server for podcastId: $podcastId');
             
             // If server has no episodes, this podcast may need episode sync.
             // A new channel subscription is still adding its videos; there's no RSS to fall back to.
-            if (episodes.isEmpty && !_isYoutube) {
+            if (episodes.isEmpty &&
+                !_isYoutube &&
+                !showHidden &&
+                (await _pinepodsService.getPodcastEpisodes(userId, podcastId, hidden: true)).isEmpty) {
               print('Server has no episodes for subscribed podcast. This should not happen.');
               print('Podcast ID: $podcastId, Title: ${_podcast.title}');
               
@@ -1560,6 +1644,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
         // This will switch between server episodes (followed) and RSS episodes (unfollowed)
         print('PinePods: Reloading podcast feed after ${oldFollowingState ? 'unfollow' : 'follow'}');
         await _loadPodcastFeed();
+        if (!oldFollowingState) await _offerToCompleteOldEpisodes(userId);
       } else {
         // Revert state change if the operation failed
         setState(() {
@@ -2162,6 +2247,12 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
                     action(PhosphorIconsRegular.checkCircle, L.of(context)!.complete_action,
                         () => _bulkAction('mark_episodes_completed',
                             apply: (e) => _updateEpisodeProperty(e, completed: true))),
+                    action(_showHidden ? PhosphorIconsRegular.eye : PhosphorIconsRegular.eyeSlash,
+                        _showHidden ? L.of(context)!.unhide_action : L.of(context)!.hide_action, () async {
+                      final done = await setEpisodesHidden(
+                          context, [for (final id in _selectedIds) (id, _isYoutube)], !_showHidden);
+                      if (done && mounted) _setSelecting(false);
+                    }),
                     action(PhosphorIconsRegular.cloudArrowDown, L.of(context)!.download,
                         () => _bulkAction('download_episodes')),
                   ],
@@ -2197,6 +2288,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
       downloaded: downloaded ?? episode.downloaded,
       isYoutube: episode.isYoutube,
       podcastId: episode.podcastId,
+      hidden: episode.hidden,
     );
   }
 
@@ -2481,6 +2573,12 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
           case 'inbox':
             _toggleInbox();
             break;
+          case 'feed':
+            _toggleFeed();
+            break;
+          case 'complete':
+            _completeEpisodes();
+            break;
           case 'refresh_details':
             _refreshDetails();
             break;
@@ -2547,6 +2645,19 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
             checked: _isInboxEnabled,
             child: Text(L.of(context)!.show_in_inbox),
           ),
+          CheckedPopupMenuItem<String>(
+            value: 'feed',
+            checked: _isFeedEnabled,
+            child: Text(L.of(context)!.show_in_feed),
+          ),
+          PopupMenuItem<String>(
+            value: 'complete',
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(PhosphorIconsRegular.checkCircle),
+              title: Text(L.of(context)!.complete_episodes),
+            ),
+          ),
           if (!_isYoutube && !_isLocal)
             PopupMenuItem<String>(
               value: 'refresh_details',
@@ -2609,8 +2720,10 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
             action: FilledButton.tonal(onPressed: _loadPodcastFeed, child: Text(L.of(context)!.retry))),
       ];
     }
-    if (_episodes.isEmpty) {
+    if (_episodes.isEmpty && !_showHidden) {
       return [
+        // Hidden episodes can be brought back from here.
+        if (_isFollowing && !_isLoading) ListToolbar.sliver(context, _buildEpisodeToolbar(accent)),
         message(
           PhosphorIconsRegular.info,
           _isYoutube
@@ -2634,7 +2747,9 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
         message(
           PhosphorIconsRegular.magnifyingGlassMinus,
           L.of(context)!.no_episodes_found,
-          _searchQuery.isNotEmpty ? L.of(context)!.no_episodes_match_query(_searchQuery) : L.of(context)!.no_episodes_match_filter,
+          _showHidden && _searchQuery.isEmpty
+              ? L.of(context)!.no_hidden_episodes
+              : _searchQuery.isNotEmpty ? L.of(context)!.no_episodes_match_query(_searchQuery) : L.of(context)!.no_episodes_match_filter,
         )
       else
         _buildEpisodesList(),
@@ -2643,7 +2758,9 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
   }
 
   ListToolbar<EpisodeSortDirection> _buildEpisodeToolbar(Color accent) {
-    final _EpisodeFilter current = _showInProgress
+    final _EpisodeFilter current = _showHidden
+        ? _EpisodeFilter.hidden
+        : _showInProgress
         ? _EpisodeFilter.inProgress
         : switch (_completedFilter) {
             CompletedFilter.showAll => _EpisodeFilter.all,
@@ -2662,7 +2779,8 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
             selected: f == current,
             onTap: () {
               _applyEpisodeFilter(f);
-              _saveFilterPreference(f);
+              // Opening the page on the hidden episodes would look like the others are gone.
+              if (f != _EpisodeFilter.hidden) _saveFilterPreference(f);
             },
           ),
       ],
@@ -2786,6 +2904,9 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
   }
 }
 
+/// Podcasts with at least this many episodes get an offer to complete the old ones.
+const _longCatalogue = 50;
+
 /// Labels where title matches and description-only matches start in search results.
 class _SearchGroupHeading extends StatelessWidget {
   final String label;
@@ -2812,13 +2933,15 @@ enum _EpisodeFilter {
   all,
   unplayed,
   inProgress,
-  played;
+  played,
+  hidden;
 
   String label(BuildContext context) => switch (this) {
         all => L.of(context)!.filter_all,
         unplayed => L.of(context)!.episode_filter_unplayed_label,
         inProgress => L.of(context)!.filter_in_progress,
         played => L.of(context)!.episode_filter_played_label,
+        hidden => L.of(context)!.filter_hidden,
       };
 }
 

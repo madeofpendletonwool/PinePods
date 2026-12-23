@@ -1,5 +1,6 @@
 // lib/ui/pinepods/feed.dart
 import 'package:flutter/material.dart';
+import 'package:pinepods_mobile/ui/pinepods/hidden_episodes.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/bloc/podcast/podcast_bloc.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
@@ -34,7 +35,7 @@ class PinepodsFeed extends StatefulWidget {
   State<PinepodsFeed> createState() => _PinepodsFeedState();
 }
 
-class _PinepodsFeedState extends State<PinepodsFeed> {
+class _PinepodsFeedState extends State<PinepodsFeed> with HidesEpisodes {
   bool _isLoading = false;
   String _errorMessage = '';
   List<PinepodsEpisode> _episodes = [];
@@ -82,6 +83,22 @@ class _PinepodsFeedState extends State<PinepodsFeed> {
       logger.error(L.of(context)!.feed, 'Global audio service is null - this should not happen');
     }
     return service;
+  }
+
+  @override
+  void onHiddenChanged(HiddenChange change) {
+    if (!change.hidden) {
+      _loadRecentEpisodes();
+      return;
+    }
+    final before = _episodes.length;
+    setState(() {
+      _episodes.removeWhere(change.covers);
+      final gone = before - _episodes.length;
+      // The server doesn't count them any more either.
+      _offset -= gone;
+      _total -= gone;
+    });
   }
 
   Future<void> _loadRecentEpisodes() async {

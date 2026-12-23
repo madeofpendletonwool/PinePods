@@ -2657,6 +2657,63 @@
   },
   "inbox_and_labels": "Inbox & labels",
   "inbox_description": "The inbox holds new episodes you haven't played, queued, saved, marked played or dismissed. Swipe right to queue, left to remove.",
+  "hide_episode": "Hide episode",
+  "unhide_episode": "Unhide episode",
+  "hide_action": "Hide",
+  "unhide_action": "Unhide",
+  "filter_hidden": "Hidden",
+  "no_hidden_episodes": "You haven't hidden any episodes of this podcast.",
+  "server_needs_update": "Your PinePods server needs an update for this.",
+  "show_in_feed": "Show in feed",
+  "podcast_feed_on": "This podcast shows in your feed",
+  "podcast_feed_off": "This podcast stays out of your feed",
+  "complete_episodes": "Mark episodes as completed",
+  "complete_episodes_description": "Covers the whole podcast. They don't count as listened to in your statistics.",
+  "complete_all_episodes": "All episodes",
+  "complete_episodes_before": "Published before",
+  "counting_episodes": "Counting episodes…",
+  "mark_as_completed_action": "Mark as completed",
+  "choose_action": "Choose",
+  "episodes_hidden": "{count, plural, =1{Episode hidden} other{{count} episodes hidden}}",
+  "@episodes_hidden": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "episodes_unhidden": "{count, plural, =1{Episode no longer hidden} other{{count} episodes no longer hidden}}",
+  "@episodes_unhidden": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "episodes_will_complete": "{count, plural, =1{1 episode will be marked as completed.} other{{count} episodes will be marked as completed.}}",
+  "@episodes_will_complete": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "episodes_completed": "{count, plural, =1{1 episode marked as completed} other{{count} episodes marked as completed}}",
+  "@episodes_completed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "long_catalogue": "{count, plural, =1{This podcast has 1 episode. You can mark older ones as completed.} other{This podcast has {count} episodes. You can mark the older ones as completed.}}",
+  "@long_catalogue": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "show_in_inbox": "Show in inbox",
   "inbox_podcast_on": "New episodes of this podcast go to your inbox",
   "inbox_podcast_off": "This podcast stays out of your inbox",
