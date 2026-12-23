@@ -9,6 +9,7 @@
 
 use crate::database::DatabasePool;
 use crate::services::ai_client::AiSegment;
+use crate::services::auto_processing::{self, When};
 use crate::services::{ad_detection_llm, ai_client, ai_settings, audio_processing, transcription};
 use serde::Serialize;
 use sqlx::Row;
@@ -312,47 +313,17 @@ pub async fn detect_episode_ads(
     Ok(n)
 }
 
-/// Chain hook run at the tail of a successful transcription: if any subscriber to the episode's
-/// feed opted into auto ad-detection, an admin turned it on for every podcast, or `redetect` (the
-/// episode had ads found on an earlier transcript), detect ads once (content-level). Detached;
-/// never blocks.
+/// Chain hook run at the tail of a successful transcription: if a podcast's or the server-wide
+/// setting asks for ads in this episode, or `redetect` (the episode had ads found on an earlier
+/// transcript), detect ads once (content-level). Detached; never blocks.
 pub fn maybe_detect_ads_after_transcript(db_pool: DatabasePool, episode_id: i32, redetect: bool) {
     tokio::spawn(async move {
         if !ai_client::ad_detection_active(&db_pool).await {
             return;
         }
-        let any_opted_in = dialect_match!(db_pool, {
-            pg(ref pool) => q::query(r#"
-                SELECT EXISTS(
-                    SELECT 1 FROM "Episodes" e JOIN "Podcasts" p ON e.feedid = p.feedid
-                    WHERE e.episodeid = $1 AND COALESCE(p.autoaddetect, FALSE) = TRUE
-                ) AS any_on
-            "#)
-            .bind(episode_id)
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|r| r.try_get::<bool, _>("any_on").ok())
-            .unwrap_or(false),
-            mysql(ref pool) => sqlx::query("
-                SELECT EXISTS(
-                    SELECT 1 FROM Episodes e JOIN Podcasts p ON e.FeedID = p.FeedID
-                    WHERE e.EpisodeID = ? AND COALESCE(p.AutoAdDetect, 0) = 1
-                ) AS any_on
-            ")
-            .bind(episode_id)
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|r| r.try_get::<i64, _>("any_on").ok())
-            .map(|v| v != 0)
-            .unwrap_or(false),
-        });
-
-        let everywhere = ai_settings::auto_defaults(&db_pool).await.auto_detect_ads_all;
-        if any_opted_in || everywhere || redetect {
+        let wanted = redetect
+            || auto_processing::wanted(&db_pool, episode_id, When::Now).await.map(|w| w.detect_ads).unwrap_or(false);
+        if wanted {
             let job = || detect_episode_ads(&db_pool, episode_id, false, None, |_| {});
             if let Err(e) = ai_client::retry_if_interrupted(job).await {
                 warn!("Auto ad-detection failed for episode {}: {}", episode_id, e);

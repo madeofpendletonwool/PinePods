@@ -26,6 +26,7 @@ pub mod local_podcast;
 pub mod nowplaying;
 pub mod people;
 pub mod transcript_search;
+pub mod transcript_upload;
 pub mod inbox;
 
 // Common handler utilities

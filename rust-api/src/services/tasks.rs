@@ -322,6 +322,10 @@ impl TaskSpawner {
         }
     }
 
+    pub fn is_demo(&self) -> bool {
+        self.demo
+    }
+
     pub fn db_pool(&self) -> &DatabasePool {
         &self.db_pool
     }
@@ -765,11 +769,15 @@ impl TaskSpawner {
 
                 // Ads the user asked to find once this download finished, else the usual
                 // auto-transcription (which also moves ad times onto this copy when needed).
+                let queued = crate::services::auto_processing::take_queued_download(episode_id, user_id);
                 if crate::services::ad_detection::take_detect_after_download(episode_id, user_id) {
                     let spawner = TaskSpawner::new(task_manager.clone(), db_pool.clone());
                     if let Err(e) = spawner.spawn_detect_ads(episode_id, user_id, true).await {
                         tracing::warn!("Could not start ad detection for episode {}: {}", episode_id, e);
                     }
+                } else if queued {
+                    let spawner = TaskSpawner::new(task_manager.clone(), db_pool.clone());
+                    crate::services::auto_processing::after_queued_download(&spawner, episode_id, user_id).await;
                 } else {
                     crate::services::transcription::after_download(db_pool.clone(), episode_id, user_id);
                 }
@@ -793,6 +801,7 @@ impl TaskSpawner {
                     }
                 }
                 Err(e) => {
+                    crate::services::auto_processing::take_queued_download(episode_id, user_id);
                     if let Err(err) = task_manager_for_completion
                         .fail_task(&task_id_for_completion, e.to_string())
                         .await

@@ -3888,6 +3888,7 @@ pub async fn ai_status(
         "downloads_enabled": downloads_enabled,
         "auto_transcribe_all": auto.auto_transcribe_all,
         "auto_detect_ads_all": auto.auto_detect_ads_all,
+        "auto_queued_only": auto.auto_queued_only,
     })))
 }
 
@@ -4014,7 +4015,7 @@ pub struct EpisodeTranscriptQuery {
     get,
     path = "/episode_transcript",
     tag = "settings",
-    summary = "Get the stored (generated) transcript for an episode",
+    summary = "Get an episode's generated transcript, and the one the user uploaded",
     params(EpisodeTranscriptQuery),
     security(("api_key" = [])),
     responses(
@@ -4040,8 +4041,9 @@ pub async fn get_episode_transcript(
     let transcript = crate::services::transcription::get_episode_transcript(&state.db_pool, query.episode_id)
         .await
         .map_err(|e| AppError::internal(&e))?;
+    let uploaded = crate::services::uploaded_transcripts::get(&state.db_pool, query.episode_id, query.user_id).await?;
 
-    Ok(Json(serde_json::json!({ "transcript": transcript })))
+    Ok(Json(serde_json::json!({ "transcript": transcript, "uploaded": uploaded })))
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
@@ -4106,6 +4108,10 @@ pub struct AutoTranscribeRequest {
     pub user_id: i32,
     #[serde(default)]
     pub enabled: bool,
+    /// Transcribe (and detect ads) only for episodes added to the queue, not for every new one.
+    /// Left as it is when absent.
+    #[serde(default)]
+    pub queued_only: Option<bool>,
 }
 
 #[utoipa::path(
@@ -4135,10 +4141,9 @@ pub async fn adjust_auto_transcribe(
     }
 
     crate::services::transcription::set_auto_transcribe(
-        &state.db_pool, request.podcast_id, request.user_id, request.enabled,
+        &state.db_pool, request.podcast_id, request.user_id, request.enabled, request.queued_only,
     )
-    .await
-    .map_err(|e| AppError::internal(&e))?;
+    .await?;
 
     Ok(Json(serde_json::json!({ "detail": "Auto-transcribe updated." })))
 }
@@ -4176,11 +4181,9 @@ pub async fn get_auto_transcribe(
     }
 
     crate::handlers::require_podcast_owner(&state, query.user_id, query.podcast_id).await?;
-    let enabled = crate::services::transcription::get_auto_transcribe(&state.db_pool, query.podcast_id)
-        .await
-        .map_err(|e| AppError::internal(&e))?;
+    let (enabled, queued_only) = crate::services::transcription::get_auto_transcribe(&state.db_pool, query.podcast_id).await?;
 
-    Ok(Json(serde_json::json!({ "enabled": enabled })))
+    Ok(Json(serde_json::json!({ "enabled": enabled, "queued_only": queued_only })))
 }
 
 // ---- Silence-trim / skip-segment endpoints (#727) ----
@@ -4761,6 +4764,9 @@ pub struct AiAutoDefaultsRequest {
     pub auto_transcribe_all: Option<bool>,
     #[serde(default)]
     pub auto_detect_ads_all: Option<bool>,
+    /// Transcribe and detect ads only for episodes in a user's queue, not for every new one.
+    #[serde(default)]
+    pub auto_queued_only: Option<bool>,
 }
 
 #[utoipa::path(
@@ -4791,6 +4797,7 @@ pub async fn set_ai_auto_defaults(
         &state.db_pool,
         request.auto_transcribe_all,
         request.auto_detect_ads_all,
+        request.auto_queued_only,
     )
     .await
     .map_err(|e| AppError::internal(&e))?;

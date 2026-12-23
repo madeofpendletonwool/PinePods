@@ -472,6 +472,7 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::settings::bulk_transcribe_episodes))
         .routes(routes!(handlers::settings::get_episode_transcript))
         .routes(routes!(handlers::settings::export_episode_transcript))
+        .routes(routes!(handlers::transcript_upload::upload_transcript, handlers::transcript_upload::remove_uploaded_transcript))
         .routes(routes!(handlers::settings::adjust_auto_transcribe))
         .routes(routes!(handlers::settings::get_auto_transcribe))
         .routes(routes!(handlers::settings::adjust_silence_trim))

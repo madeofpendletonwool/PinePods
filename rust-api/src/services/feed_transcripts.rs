@@ -131,7 +131,7 @@ fn decode_entities(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
-fn clean_text(s: &str) -> String {
+pub(crate) fn clean_text(s: &str) -> String {
     s.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
@@ -160,11 +160,12 @@ fn timestamp(s: &str) -> Option<f64> {
         [m, s] => (0.0, m.parse::<f64>().ok()?, s.parse::<f64>().ok()?),
         _ => return None,
     };
-    Some(h * 3600.0 + m * 60.0 + sec)
+    let seconds = h * 3600.0 + m * 60.0 + sec;
+    (seconds.is_finite() && seconds >= 0.0).then_some(seconds)
 }
 
 /// SRT and WebVTT: blocks separated by blank lines, each with a `start --> end` line.
-fn parse_cues(body: &str) -> Parsed {
+pub(crate) fn parse_cues(body: &str) -> Parsed {
     let body = body.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
     let mut segments = Vec::new();
     for block in body.split("\n\n") {
@@ -177,7 +178,8 @@ fn parse_cues(body: &str) -> Parsed {
             .next()
             .and_then(|s| s.split_whitespace().next())
             .and_then(timestamp)
-            .unwrap_or(start);
+            .unwrap_or(start)
+            .max(start);
         let cue = lines.collect::<Vec<_>>().join("\n");
         let speaker = cue_speaker(&cue);
         let text = cue.lines().map(|l| decode_entities(&TAG.replace_all(l, "")).trim().to_string()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");

@@ -425,57 +425,65 @@ pub async fn set_ai_enabled(db_pool: &DatabasePool, enabled: bool) -> Result<(),
 pub struct AutoDefaults {
     pub auto_transcribe_all: bool,
     pub auto_detect_ads_all: bool,
+    /// Both only for episodes in a user's queue, rather than every new episode.
+    pub auto_queued_only: bool,
 }
 
 /// The server-wide auto switches; a read error counts as both off.
 pub async fn auto_defaults(db_pool: &DatabasePool) -> AutoDefaults {
-    let row: Option<(bool, bool)> = dialect_match!(db_pool, {
+    let row: Option<(bool, bool, bool)> = dialect_match!(db_pool, {
         pg(pool) => q::query(
-            r#"SELECT autotranscribeall AS t, autoaddetectall AS a FROM "AISettings" WHERE aisettingsid = 1"#,
+            r#"SELECT autotranscribeall AS t, autoaddetectall AS a, autoqueuedonly AS q FROM "AISettings" WHERE aisettingsid = 1"#,
         )
         .fetch_optional(pool)
         .await
         .ok()
         .flatten()
-        .map(|r| (r.try_get::<bool, _>("t").unwrap_or(false), r.try_get::<bool, _>("a").unwrap_or(false))),
+        .map(|r| {
+            let flag = |c: &str| r.try_get::<bool, _>(c).unwrap_or(false);
+            (flag("t"), flag("a"), flag("q"))
+        }),
         mysql(pool) => sqlx::query(
-            "SELECT AutoTranscribeAll AS t, AutoAdDetectAll AS a FROM AISettings WHERE AISettingsID = 1",
+            "SELECT AutoTranscribeAll AS t, AutoAdDetectAll AS a, AutoQueuedOnly AS q FROM AISettings WHERE AISettingsID = 1",
         )
         .fetch_optional(pool)
         .await
         .ok()
         .flatten()
-        .map(|r| (
-            r.try_get::<i8, _>("t").is_ok_and(|v| v != 0),
-            r.try_get::<i8, _>("a").is_ok_and(|v| v != 0),
-        )),
+        .map(|r| {
+            let flag = |c: &str| r.try_get::<i8, _>(c).is_ok_and(|v| v != 0);
+            (flag("t"), flag("a"), flag("q"))
+        }),
     });
-    let (auto_transcribe_all, auto_detect_ads_all) = row.unwrap_or_default();
-    AutoDefaults { auto_transcribe_all, auto_detect_ads_all }
+    let (auto_transcribe_all, auto_detect_ads_all, auto_queued_only) = row.unwrap_or_default();
+    AutoDefaults { auto_transcribe_all, auto_detect_ads_all, auto_queued_only }
 }
 
-/// Set either server-wide auto switch; `None` keeps it.
+/// Set the server-wide auto switches; `None` keeps one.
 pub async fn set_auto_defaults(
     db_pool: &DatabasePool,
     transcribe: Option<bool>,
     detect_ads: Option<bool>,
+    queued_only: Option<bool>,
 ) -> Result<AutoDefaults, String> {
     dialect_match!(db_pool, {
         pg(pool) => {
             q::query(r#"
                 UPDATE "AISettings" SET autotranscribeall = COALESCE($1, autotranscribeall),
-                    autoaddetectall = COALESCE($2, autoaddetectall), updatedat = CURRENT_TIMESTAMP
+                    autoaddetectall = COALESCE($2, autoaddetectall),
+                    autoqueuedonly = COALESCE($3, autoqueuedonly), updatedat = CURRENT_TIMESTAMP
                 WHERE aisettingsid = 1
             "#)
-            .bind(transcribe).bind(detect_ads).execute(pool).await.map_err(|e| e.to_string())?;
+            .bind(transcribe).bind(detect_ads).bind(queued_only).execute(pool).await.map_err(|e| e.to_string())?;
         },
         mysql(pool) => {
             sqlx::query("
                 UPDATE AISettings SET AutoTranscribeAll = COALESCE(?, AutoTranscribeAll),
-                    AutoAdDetectAll = COALESCE(?, AutoAdDetectAll), UpdatedAt = CURRENT_TIMESTAMP
+                    AutoAdDetectAll = COALESCE(?, AutoAdDetectAll),
+                    AutoQueuedOnly = COALESCE(?, AutoQueuedOnly), UpdatedAt = CURRENT_TIMESTAMP
                 WHERE AISettingsID = 1
             ")
-            .bind(transcribe).bind(detect_ads).execute(pool).await.map_err(|e| e.to_string())?;
+            .bind(transcribe).bind(detect_ads).bind(queued_only).execute(pool).await.map_err(|e| e.to_string())?;
         },
     });
     Ok(auto_defaults(db_pool).await)

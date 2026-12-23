@@ -800,7 +800,10 @@ pub async fn queue_episode(
     ).await?;
 
     // Queue the episode
-    state.db_pool.queue_episode(request.episode_id, request.user_id, request.is_youtube, placement).await?;
+    let added = state.db_pool.queue_episode(request.episode_id, request.user_id, request.is_youtube, placement).await?;
+    if added && !request.is_youtube {
+        crate::services::auto_processing::episodes_queued(&state.task_spawner, vec![request.episode_id], request.user_id, false);
+    }
 
     let message = if request.is_youtube {
         "Video queued successfully"
@@ -845,9 +848,12 @@ pub async fn queue_episode_to_top(
     }
     require_episode_owner(&state, request.user_id, request.episode_id, request.is_youtube).await?;
 
-    state.db_pool
+    let added = state.db_pool
         .move_queue_episode_to_top(request.episode_id, request.user_id, request.is_youtube)
         .await?;
+    if added && !request.is_youtube {
+        crate::services::auto_processing::episodes_queued(&state.task_spawner, vec![request.episode_id], request.user_id, false);
+    }
 
     Ok(Json(crate::models::QueueResponse {
         data: "Episode moved to top of queue".to_string(),
@@ -2887,6 +2893,15 @@ pub async fn fetch_transcript(
     // Internal AI transcript (#726): resolve from the DB and return as SRT so it renders through
     // the same transcript UI as feed transcripts. URL form: pinepods-internal://transcript/<id>
     if let Some(rest) = request.url.strip_prefix("pinepods-internal://transcript/") {
+        // A transcript the user uploaded: SRT, or plain text without times.
+        if let Some(episode_id) = rest.strip_prefix("upload/").and_then(|id| id.parse::<i32>().ok()) {
+            let user_id = _state.db_pool.get_user_id_from_api_key(&api_key).await?;
+            require_episode_owner(&_state, user_id, episode_id, false).await?;
+            return Ok(Json(match crate::services::uploaded_transcripts::content(&_state.db_pool, episode_id, user_id).await? {
+                Some(content) => serde_json::json!({ "success": true, "content": content }),
+                None => serde_json::json!({ "success": false, "error": "No transcript available" }),
+            }));
+        }
         if let Ok(episode_id) = rest.parse::<i32>() {
             let user_id = _state.db_pool.get_user_id_from_api_key(&api_key).await?;
             require_episode_owner(&_state, user_id, episode_id, false).await?;
