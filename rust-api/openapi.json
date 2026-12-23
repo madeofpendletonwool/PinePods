@@ -3339,6 +3339,15 @@
               "type": "integer",
               "format": "int32"
             }
+          },
+          {
+            "name": "is_youtube",
+            "in": "query",
+            "description": "`episode_id` is a YouTube video. Its segments come from SponsorBlock, when the user has it on.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -11013,6 +11022,49 @@
         ]
       }
     },
+    "/api/data/sponsorblock_settings": {
+      "get": {
+        "tags": [
+          "youtube"
+        ],
+        "summary": "Get a user's SponsorBlock settings",
+        "operationId": "get_sponsorblock_settings",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SponsorBlockSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Another user's settings"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/startpage": {
       "get": {
         "tags": [
@@ -12057,6 +12109,51 @@
           },
           "403": {
             "description": "Not an admin"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/update_sponsorblock_settings": {
+      "post": {
+        "tags": [
+          "youtube"
+        ],
+        "summary": "Set a user's SponsorBlock settings",
+        "operationId": "update_sponsorblock_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSponsorBlockSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The settings as stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SponsorBlockSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown category"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Another user's settings, or SponsorBlock is turned off on this server"
           }
         },
         "security": [
@@ -22083,6 +22180,31 @@
           }
         }
       },
+      "SponsorBlockSettings": {
+        "type": "object",
+        "description": "A user's SponsorBlock settings.",
+        "required": [
+          "available",
+          "enabled",
+          "categories"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "False when the server has SponsorBlock turned off (`SPONSORBLOCK_ENABLED=false`)."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Categories to skip: sponsor, selfpromo, interaction, intro, outro, preview, hook, filler,\nmusic_offtopic."
+          }
+        }
+      },
       "StoreStateRequest": {
         "type": "object",
         "required": [
@@ -23374,6 +23496,32 @@
           }
         }
       },
+      "UpdateSponsorBlockSettingsRequest": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "enabled"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "categories": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Categories to skip (see the settings); left out, the stored ones stay."
+          }
+        }
+      },
       "UpdateTimeFormatRequest": {
         "type": "object",
         "required": [
@@ -23444,6 +23592,13 @@
               "null"
             ],
             "description": "Only add videos whose title contains this (any case); empty for all."
+          },
+          "exclude_shorts": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Leave Shorts out. Left out itself, the stored choice stays."
           }
         }
       },
@@ -23745,6 +23900,10 @@
               "null"
             ],
             "description": "Text the title must contain (any case)."
+          },
+          "exclude_shorts": {
+            "type": "boolean",
+            "description": "Leave Shorts out."
           }
         }
       },
