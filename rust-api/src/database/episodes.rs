@@ -1162,25 +1162,28 @@ impl DatabasePool {
 
     // Fetch podcasting 2.0 data for episode
     /// Podcasting 2.0 data for an episode, all stored at refresh time: people (the episode's own
-    /// credits plus the show's regulars), transcripts, and chapters (fetched from the stored
-    /// chapters URL, the one thing not kept in the database).
+    /// credits plus the show's regulars), transcripts, and chapters. Chapters come from the stored
+    /// chapters URL, the one thing not kept in the database, or else from the feed itself.
     pub async fn fetch_podcasting_2_data(&self, episode_id: i32, user_id: i32) -> AppResult<serde_json::Value> {
         use crate::services::people::store;
         let people = store::episode_credits(self, episode_id, user_id).await?;
-        let (chapters_url, transcripts) = store::episode_extras(self, episode_id).await?;
+        let extras = store::episode_extras(self, episode_id).await?;
 
         let mut chapters = serde_json::Value::Array(vec![]);
-        if let Some(url) = chapters_url {
+        if let Some(url) = extras.chapters_url {
             let (feed_url, username, password) = self.episode_feed_credentials(episode_id).await?;
             match self.fetch_chapters_data(&url, &feed_url, username.as_deref(), password.as_deref()).await {
                 Ok(c) => chapters = c,
                 Err(e) => debug!("Couldn't load chapters for episode {}: {}", episode_id, e),
             }
         }
+        if chapters.as_array().is_none_or(|c| c.is_empty()) {
+            chapters = serde_json::Value::Array(extras.inline_chapters);
+        }
 
         Ok(serde_json::json!({
             "chapters": chapters,
-            "transcripts": transcripts,
+            "transcripts": extras.transcripts,
             "people": people,
         }))
     }
