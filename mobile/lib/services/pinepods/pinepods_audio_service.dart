@@ -192,7 +192,9 @@ class PinepodsAudioService {
   /// Play [episode] from [seconds] (a transcript search hit): a seek when it's
   /// the episode loaded now, otherwise a start at that point.
   Future<void> playFrom(PinepodsEpisode episode, double seconds) async {
-    if (_currentEpisodeId == episode.episodeId && _audioPlayerService.nowPlaying != null) {
+    if (_currentEpisodeId == episode.episodeId &&
+        _isYoutube == episode.isYoutube &&
+        _audioPlayerService.nowPlaying != null) {
       await _audioPlayerService.seek(position: seconds.floor());
       await _audioPlayerService.play();
       return;

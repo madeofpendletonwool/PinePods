@@ -9,6 +9,7 @@ import 'package:pinepods_mobile/entities/pinepods_episode.dart';
 import 'package:pinepods_mobile/entities/pinepods_collection.dart';
 import 'package:pinepods_mobile/entities/pinepods_search.dart';
 import 'package:pinepods_mobile/entities/user_stats.dart';
+import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/entities/listening_report.dart';
 import 'package:pinepods_mobile/entities/home_data.dart';
 import 'package:pinepods_mobile/entities/people.dart';
@@ -21,6 +22,24 @@ void _devLog(Object? message) {
   if (kDebugMode) {
     print(message);
   }
+}
+
+/// The server answered a listening notes call with an error.
+class NotesException implements Exception {
+  final int statusCode;
+
+  /// The server's own words; null when it has no such call (it predates notes).
+  final String? message;
+
+  const NotesException(this.statusCode, this.message);
+
+  bool get unsupported => (statusCode == 404 || statusCode == 405) && message == null;
+
+  /// Sending the same thing again won't help.
+  bool get refused => !unsupported && const {400, 404, 413, 415, 422}.contains(statusCode);
+
+  @override
+  String toString() => message ?? 'HTTP $statusCode';
 }
 
 Object? _decodeJson(String body) => jsonDecode(body);
@@ -651,6 +670,79 @@ class PinepodsService {
     if (response.statusCode != 200) {
       throw Exception('HTTP ${response.statusCode}');
     }
+  }
+
+  // ---- Listening notes (the server acts for the API key's user) ----
+
+  /// Cutting a highlight can mean fetching the whole episode first.
+  static const Duration _highlightTimeout = Duration(minutes: 5);
+
+  http.Response _notesOk(http.Response response) {
+    if (response.statusCode == 200) return response;
+    String? message;
+    try {
+      final body = jsonDecode(response.body);
+      if (body is Map) message = (body['message'] ?? body['detail'] ?? body['error'])?.toString();
+    } catch (_) {}
+    throw NotesException(response.statusCode, message);
+  }
+
+  ListeningNote _noteFrom(http.Response response) =>
+      ListeningNote.fromJson(jsonDecode(utf8.decode(_notesOk(response).bodyBytes)) as Map<String, dynamic>);
+
+  /// The user's notes: those on [target], or all of them matching [search], grouped by episode.
+  Future<NotesPage> getNotes({NoteTarget? target, String search = '', int limit = 100, int offset = 0}) async {
+    _requireAuth();
+    final url = Uri.parse('$_server/api/data/notes').replace(queryParameters: {
+      if (target != null && target.isPodcast) ...{'podcast_id': '${target.id}', 'podcasts_only': 'true'},
+      if (target != null && !target.isPodcast) 'episode_id': '${target.id}',
+      if (target != null && target.isYoutube) 'is_youtube': 'true',
+      if (search.trim().isNotEmpty) 'search': search.trim(),
+      'transcript': 'true',
+      'limit': '$limit',
+      'offset': '$offset',
+    });
+    final response = _notesOk(await _get(url, headers: _jsonHeaders));
+    final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    return NotesPage(
+      notes: [
+        for (final n in data['notes'] as List? ?? const []) ListeningNote.fromJson(n as Map<String, dynamic>),
+      ],
+      total: (data['total'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  /// Add a note. One already stored under the same `client_id` is returned instead.
+  Future<ListeningNote> addNote(Map<String, dynamic> body) async {
+    _requireAuth();
+    return _noteFrom(await _post(Uri.parse('$_server/api/data/notes'), headers: _jsonHeaders, body: jsonEncode(body)));
+  }
+
+  Future<ListeningNote> updateNote(int noteId, {double? start, double? end, required String text}) async {
+    _requireAuth();
+    return _noteFrom(await _put(Uri.parse('$_server/api/data/notes/$noteId'),
+        headers: _jsonHeaders, body: jsonEncode({'start': start, 'end': end, 'text': text})));
+  }
+
+  Future<void> deleteNote(int noteId) async {
+    _requireAuth();
+    final response = await _delete(Uri.parse('$_server/api/data/notes/$noteId'), headers: _jsonHeaders);
+    // Already gone is as good as deleted.
+    if (response.statusCode != 404) _notesOk(response);
+  }
+
+  /// All notes as a file; [format] is `markdown` or `json`.
+  Future<Uint8List> exportNotes(String format) async {
+    _requireAuth();
+    final url = Uri.parse('$_server/api/data/notes/export?format=$format');
+    return _notesOk(await _get(url, headers: _jsonHeaders)).bodyBytes;
+  }
+
+  /// A highlight's audio as an MP3.
+  Future<Uint8List> highlightAudio(int noteId) async {
+    _requireAuth();
+    final url = Uri.parse('$_server/api/data/notes/audio/$noteId');
+    return _notesOk(await _client.get(url, headers: _jsonHeaders).timeout(_highlightTimeout)).bodyBytes;
   }
 
   // ---- Inbox and episode labels (the server acts for the API key's user) ----
