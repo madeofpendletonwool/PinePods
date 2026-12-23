@@ -260,6 +260,7 @@ class PinepodsPodcastAppState extends State<PinepodsPodcastApp> {
     final account = '$server|$userId';
     if (_languageSyncedFor == account) return;
     _languageSyncedFor = account;
+    unawaited(widget.settingsBloc!.syncAutoPlayQueue());
     final explicit = await AccountLanguage.fetchExplicit(server: server, apiKey: apiKey, userId: userId);
     if (explicit != null && explicit != widget.settingsBloc!.currentSettings.language) {
       widget.settingsBloc!.setLanguage(explicit);
