@@ -1259,7 +1259,7 @@ impl DatabasePool {
             mysql(pool) => {
                 let rows = sqlx::query(
                     "SELECT de.UserID AS user_id, de.EpisodeID AS content_id,
-                            de.DownloadedLocation AS location, de.DownloadedDate AS downloaded_date,
+                            de.DownloadedLocation AS location, CAST(de.DownloadedDate AS DATETIME) AS downloaded_date,
                             p.FeedURL AS feed_url,
                             CAST(CASE WHEN p.AutoDownloadDeleteCustomized THEN p.AutoDownloadDeleteDays
                                       ELSE u.AutoDownloadDeleteDays END AS SIGNED) AS effective_days
@@ -1320,7 +1320,7 @@ impl DatabasePool {
             mysql(pool) => {
                 let rows = sqlx::query(
                     "SELECT dv.UserID AS user_id, dv.VideoID AS content_id,
-                            dv.DownloadedLocation AS location, dv.DownloadedDate AS downloaded_date,
+                            dv.DownloadedLocation AS location, CAST(dv.DownloadedDate AS DATETIME) AS downloaded_date,
                             p.FeedURL AS feed_url,
                             CAST(CASE WHEN p.AutoDownloadDeleteCustomized THEN p.AutoDownloadDeleteDays
                                       ELSE u.AutoDownloadDeleteDays END AS SIGNED) AS effective_days

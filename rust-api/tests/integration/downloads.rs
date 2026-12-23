@@ -307,6 +307,56 @@ async fn unsubscribing_or_deleting_an_account_leaves_other_users_downloads() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn each_automatic_cleanup_leaves_other_users_and_local_files_alone() {
+    for rule in ["age", "finished", "keep latest"] {
+        let app = TestApp::new().await;
+        let mut feed = Feed::new(&format!("Shared {}", app.tag));
+        for n in 1..=2 {
+            let url = app.fixtures().serve(&format!("audio/{n}.mp3"), Fixture::new("audio/mpeg", mp3_bytes()));
+            feed = feed.episode(Episode::new(n).enclosure(&url));
+        }
+        let url = app.feed("show.xml", &feed);
+        let (cleaner, keeper) = (app.user("cleaner").await, app.user("keeper").await);
+        let pod = app.subscribe(&cleaner, &url, 2).await;
+        app.subscribe(&keeper, &url, 2).await;
+        let (old, new) = (app.episode_id(&cleaner, pod, "Episode 1").await, app.episode_id(&cleaner, pod, "Episode 2").await);
+        let mine = downloaded(&app, &cleaner, old).await;
+        let theirs = downloaded(&app, &keeper, old).await;
+        downloaded(&app, &cleaner, new).await;
+        assert_eq!(links(&theirs), 2, "{rule}");
+        let (u, setting) = (cleaner.id, match rule {
+            "age" => "AutoDownloadDeleteDays = 3",
+            "finished" => "AutoDeleteOnComplete = TRUE",
+            _ => "KeepLatestDownloads = 1",
+        });
+        exec(&app, &format!(r#"UPDATE "Users" SET {setting} WHERE UserID = {u}"#)).await;
+        exec(&app, &format!(r#"UPDATE "DownloadedEpisodes" SET AutoDownloaded = TRUE WHERE UserID = {u}"#)).await;
+        exec(&app, &format!(r#"UPDATE "DownloadedEpisodes" SET DownloadedDate = '2026-01-01 00:00:00' WHERE EpisodeID = {old}"#)).await;
+        if rule == "finished" {
+            app.db().mark_episode_completed(old, u, false, pinepods_api::services::sync::SyncOrigin::Unlogged).await.unwrap();
+            exec(&app, &format!(r#"UPDATE "UserEpisodeState" SET CompletedAt = '2026-01-02 00:00:00' WHERE EpisodeID = {old}"#)).await;
+        }
+        let run = || async {
+            app.db().auto_delete_old_downloads().await.unwrap();
+            app.db().auto_delete_finished_downloads().await.unwrap();
+            app.db().prune_auto_downloads(None).await.unwrap();
+        };
+
+        // The same podcast as a local one: its files stay.
+        exec(&app, &format!(r#"UPDATE "Podcasts" SET FeedURL = 'local://x/1' WHERE PodcastID = {pod}"#)).await;
+        run().await;
+        assert!(mine.exists(), "{rule}: local file");
+
+        exec(&app, &format!(r#"UPDATE "Podcasts" SET FeedURL = '{url}' WHERE PodcastID = {pod}"#)).await;
+        run().await;
+        assert_gone(&mine);
+        assert_eq!(links(&theirs), 1, "{rule}");
+        assert!(location(&app, &keeper, old).await.is_some(), "{rule}");
+        assert!(location(&app, &cleaner, new).await.is_some(), "{rule}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn downloading_again_never_writes_into_someone_elses_copy() {
     let s = show().await;
     let mine = downloaded(&s.app, &s.user, s.episode).await;
