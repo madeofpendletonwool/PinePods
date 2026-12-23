@@ -115,6 +115,8 @@ async fn main() -> AppResult<()> {
     }
     services::trusted_networks::spawn_reloader(app_state.db_pool.clone());
 
+    services::highlight_audio::clean_up_leftovers();
+
     // Start the AI sidecar health monitor (no-op if PINEPODS_AI_URL is unset).
     services::ai_client::spawn_health_monitor(app_state.ai_available.clone());
 

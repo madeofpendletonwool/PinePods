@@ -269,6 +269,11 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::inbox::list_label_assignments))
         .routes(routes!(handlers::inbox::update_label, handlers::inbox::delete_label))
         .routes(routes!(handlers::inbox::set_label_episodes))
+        // Listening notes: marks, highlights and notes on episodes and podcasts
+        .routes(routes!(handlers::listening_notes::list_notes, handlers::listening_notes::create_note))
+        .routes(routes!(handlers::listening_notes::export_notes))
+        .routes(routes!(handlers::listening_notes::highlight_audio))
+        .routes(routes!(handlers::listening_notes::update_note, handlers::listening_notes::delete_note))
         .routes(routes!(handlers::podcasts::merge_podcasts))
         .routes(routes!(handlers::podcasts::unmerge_podcast))
         .routes(routes!(handlers::podcasts::get_merged_podcasts))
