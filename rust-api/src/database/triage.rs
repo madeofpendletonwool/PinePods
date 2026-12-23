@@ -140,6 +140,9 @@ impl DatabasePool {
                 },
             });
         }
+        if changed > 0 {
+            self.forget_playlist_counts(user_id);
+        }
         Ok(changed)
     }
 
@@ -295,6 +298,7 @@ impl DatabasePool {
         }
         let done: Vec<_> = ids.iter().map(|id| (*id, youtube)).collect();
         self.dequeue_episodes(user_id, &done).await?;
+        self.forget_playlist_counts(user_id);
         Ok(ids.len() as u64)
     }
 
@@ -324,6 +328,7 @@ impl DatabasePool {
                     .bind(enabled).bind(podcast_id).bind(user_id).execute(pool).await?;
             },
         });
+        self.forget_playlist_counts(user_id);
         Ok(())
     }
 }

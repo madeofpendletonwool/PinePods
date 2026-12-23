@@ -1895,6 +1895,11 @@ impl DatabasePool {
         Ok(())
     }
 
+    /// Count the user's playlists again the next time they are listed.
+    pub(super) fn forget_playlist_counts(&self, user_id: i32) {
+        PLAYLIST_COUNTS_AT.lock().unwrap().remove(&(self.instance_key(), user_id));
+    }
+
     pub(super) fn playlist_counts_stale(&self, user_id: i32) -> bool {
         PLAYLIST_COUNTS_AT
             .lock()

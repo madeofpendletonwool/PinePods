@@ -141,7 +141,7 @@ async fn hidden_episodes_leave_every_list_but_their_own() {
 
     // Search still finds them, and says so; its unplayed filter doesn't.
     let search = |filter: &'static str| {
-        app.post("/api/data/search_data").key(&user).json(&json!({ "user_id": user.id, "search_term": "Episode", "filter": filter }))
+        app.post("/api/data/search_data").key(&user).query("filter", filter).json(&json!({ "user_id": user.id, "search_term": "Episode" }))
     };
     let found = search("all").send().await.ok_json();
     let flagged: Vec<i32> = found["data"].as_array().unwrap().iter().filter(|e| e["hidden"] == true).map(|e| e["episodeid"].as_i64().unwrap() as i32).collect();
@@ -212,7 +212,8 @@ async fn a_podcast_can_be_left_out_of_the_feed() {
         .json(&json!({ "sent_at": 2_000_000_000_000i64, "client": "web", "updates": [{ "episode_id": eps[1], "position": 60.0, "listened": 60.0, "at": 2_000_000_000_000i64 }] }))
         .send().await.assert_ok();
     assert_eq!(ids(&home(&app, &user).await["in_progress_episodes"]), [eps[1]]);
-    assert_eq!(playlist(&app, &user, every).await, [eps[1]]);
+    let body = app.get("/api/data/get_playlist_episodes").key(&user).query("user_id", user.id).query("playlist_id", every).send().await.ok_json();
+    assert_eq!(ids(&body["episodes"]), [eps[1]]);
 
     app.put(&path).key(&user).json(&json!({ "feed": true })).send().await.assert_ok();
     assert_eq!(feed(&app, &user).await, eps);
