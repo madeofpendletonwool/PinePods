@@ -49,9 +49,9 @@ pub fn theme(props: &ThemeOptionsProps) -> Html {
     {
         let settings = settings.clone();
         let loading = loading.clone();
-        let account = account.clone();
-        use_effect_with((), move |_| {
-            if let Some((server_name, api_key, user_id)) = (*account).clone() {
+        // The account arrives after the page when it's opened directly.
+        use_effect_with(account.clone(), move |account| {
+            if let Some((server_name, api_key, user_id)) = (**account).clone() {
                 spawn_local(async move {
                     match call_get_theme(server_name, api_key, &user_id).await {
                         Ok(found) => {
@@ -69,9 +69,8 @@ pub fn theme(props: &ThemeOptionsProps) -> Html {
     // Fetch custom themes on mount and whenever refresh_trigger changes
     {
         let custom_themes = custom_themes.clone();
-        let account = account.clone();
-        use_effect_with(props.refresh_trigger, move |_| {
-            if let Some((server_name, api_key, user_id)) = (*account).clone() {
+        use_effect_with((props.refresh_trigger, account.clone()), move |(_, account)| {
+            if let Some((server_name, api_key, user_id)) = (**account).clone() {
                 spawn_local(async move {
                     match call_get_custom_themes(&server_name, &api_key, user_id).await {
                         Ok(themes) => custom_themes.set(themes),
@@ -262,8 +261,8 @@ fn theme_picker(props: &ThemePickerProps) -> Html {
         Slot::Dark => dark,
     };
 
-    // Shuffled once on mount so the "show more" section doesn't reshuffle on every pick.
-    let shuffled = use_memo((), move |_| {
+    // Shuffled once so the "show more" section doesn't reshuffle on every pick.
+    let shuffled = use_memo(slot, move |_| {
         let mut themes: Vec<&'static Theme> = THEMES.iter().filter(|t| offered(t.dark)).collect();
         for i in (1..themes.len()).rev() {
             themes.swap(i, (js_sys::Math::random() * (i + 1) as f64) as usize);

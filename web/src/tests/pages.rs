@@ -583,6 +583,11 @@ async fn matching_the_system_switches_live_without_changing_the_choice() {
     TimeoutFuture::new(100).await;
     assert_shows(&text(&root), "Light theme");
     assert_shows(&text(&root), "Dark theme");
+    // Three of each are shown; each picker has only its own kind.
+    let light = crate::components::theme_palettes::THEMES.iter().filter(|t| !t.dark).count();
+    let dark = crate::components::theme_palettes::THEMES.len() - light;
+    assert_shows(&text(&root), &format!("Show {} more", light - 3));
+    assert_shows(&text(&root), &format!("Show {} more", dark - 3));
 
     // The system is light: the default light theme, then Dracula once it turns dark.
     assert_eq!(drawn("--background-color"), "#eceff4");
