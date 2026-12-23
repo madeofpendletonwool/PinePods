@@ -5,7 +5,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, info, warn};
 
 use crate::{
     error::AppError,
@@ -1415,6 +1415,9 @@ pub async fn download_podcast(
     // Check if already downloaded
     let is_downloaded = state.db_pool.check_downloaded(request.user_id, request.episode_id, is_youtube).await?;
     if is_downloaded {
+        if !is_youtube {
+            state.db_pool.mark_download_manual(request.user_id, request.episode_id).await?;
+        }
         return Ok(Json(serde_json::json!({ "detail": "Content already downloaded." })));
     }
 
@@ -1498,13 +1501,7 @@ pub(crate) async fn delete_download(state: &AppState, user_id: i32, episode_id: 
 
     let deleted = state.db_pool.delete_episode(user_id, episode_id, is_youtube).await?;
 
-    if let Some(path) = file_path {
-        if tokio::fs::metadata(&path).await.is_ok() {
-            if let Err(e) = tokio::fs::remove_file(&path).await {
-                error!("Warning: could not delete episode file {}: {}", path, e);
-            }
-        }
-    }
+    state.db_pool.remove_download_file(file_path.as_deref()).await;
 
     Ok(deleted)
 }

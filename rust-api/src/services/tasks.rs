@@ -92,6 +92,11 @@ async fn download_episode_and_wait(
     let filename = format!("{}_{}_{}_{}.mp3", pub_date_str, safe_episode_title, user_id, episode_id);
     let file_path = download_dir.join(&filename);
     
+    let _lock = crate::services::audio_processing::EpisodeDownloadLock::acquire(episode_id).await;
+    if db_pool.check_downloaded(user_id, episode_id, false).await? {
+        return Ok(episode_title);
+    }
+
     // Link another user's download of this episode instead of fetching it again (see
     // spawn_download_podcast_episode).
     let reused = crate::services::audio_processing::reuse_download(db_pool, episode_id, user_id, &file_path).await;
@@ -120,6 +125,8 @@ async fn download_episode_and_wait(
         }
         ensure_not_web_page(&response)?;
     
+        // A leftover here may be a link other users play from: replace it, don't write into it.
+        let _ = std::fs::remove_file(&file_path);
         let mut file = std::fs::File::create(&file_path)
             .map_err(|e| crate::error::AppError::Internal(format!("Failed to create file: {}", e)))?;
     
@@ -429,6 +436,15 @@ impl ProgressReporter for TaskProgressReporter {
 impl TaskSpawner {
     // Download task spawners for podcast episodes and YouTube videos
     pub async fn spawn_download_podcast_episode(&self, episode_id: i32, user_id: i32) -> AppResult<String> {
+        self.spawn_episode_download(episode_id, user_id, false).await
+    }
+
+    /// A download auto-download starts, marked so "keep the latest N" may remove it later.
+    pub async fn spawn_auto_download_podcast_episode(&self, episode_id: i32, user_id: i32) -> AppResult<String> {
+        self.spawn_episode_download(episode_id, user_id, true).await
+    }
+
+    async fn spawn_episode_download(&self, episode_id: i32, user_id: i32, auto: bool) -> AppResult<String> {
         self.refuse_on_demo()?;
         let db_pool = self.db_pool.clone();
         
@@ -564,6 +580,19 @@ impl TaskSpawner {
                 let status_message = format!("Connecting to {}", episode_title);
                 task_manager.update_task_progress_with_details(&task_id_clone, 20.0, Some(status_message), Some(episode_id), Some("podcast_download".to_string()), Some(episode_title.clone())).await?;
                 
+                let lock = crate::services::audio_processing::EpisodeDownloadLock::acquire(episode_id).await;
+                // Asked for twice at once: the first one made the download.
+                if db_pool.check_downloaded(user_id, episode_id, false).await? {
+                    if !auto {
+                        db_pool.mark_download_manual(user_id, episode_id).await?;
+                    }
+                    return Ok(serde_json::json!({
+                        "episode_id": episode_id,
+                        "user_id": user_id,
+                        "status": "already_downloaded"
+                    }));
+                }
+
                 // Another user's server download of this episode is linked instead of fetched
                 // again, so everyone plays the copy ads were detected on.
                 let reused = crate::services::audio_processing::reuse_download(&db_pool, episode_id, user_id, &file_path).await;
@@ -611,6 +640,9 @@ impl TaskSpawner {
 
                     let total_size = response.content_length().unwrap_or(0);
                     let mut downloaded = 0;
+                    // A leftover here may be a link other users play from: replace it, don't
+                    // write into it.
+                    let _ = std::fs::remove_file(&file_path);
                     let mut file = std::fs::File::create(&file_path)
                         .map_err(|e| crate::error::AppError::internal(&format!("Failed to create file: {}", e)))?;
                 
@@ -710,13 +742,14 @@ impl TaskSpawner {
                 dialect_match!(&db_pool, {
                     pg(pool) => {
                         q::query(r#"
-                            INSERT INTO "DownloadedEpisodes" (userid, episodeid, downloadedsize, downloadedlocation)
-                            VALUES ($1, $2, $3, $4)
+                            INSERT INTO "DownloadedEpisodes" (userid, episodeid, downloadedsize, downloadedlocation, autodownloaded)
+                            VALUES ($1, $2, $3, $4, $5)
                         "#)
                         .bind(user_id)
                         .bind(episode_id)
                         .bind(downloaded as i64)
                         .bind(file_path.to_string_lossy().as_ref())
+                        .bind(auto)
                         .execute(pool)
                         .await?;
 
@@ -730,13 +763,14 @@ impl TaskSpawner {
                     },
                     mysql(pool) => {
                         sqlx::query("
-                            INSERT INTO DownloadedEpisodes (UserID, EpisodeID, DownloadedSize, DownloadedLocation)
-                            VALUES (?, ?, ?, ?)
+                            INSERT INTO DownloadedEpisodes (UserID, EpisodeID, DownloadedSize, DownloadedLocation, AutoDownloaded)
+                            VALUES (?, ?, ?, ?, ?)
                         ")
                         .bind(user_id)
                         .bind(episode_id)
                         .bind(downloaded as i64)
                         .bind(file_path.to_string_lossy().as_ref())
+                        .bind(auto)
                         .execute(pool)
                         .await?;
 
@@ -750,6 +784,15 @@ impl TaskSpawner {
                     },
                 });
                 
+                drop(lock);
+
+                // The new episode is safely here; older automatic downloads may make room.
+                if auto {
+                    if let Err(e) = db_pool.prune_auto_downloads(Some((user_id, episode_id))).await {
+                        tracing::warn!("Could not remove older automatic downloads: {}", e);
+                    }
+                }
+
                 let status_message = format!("Downloaded {}", episode_title);
                 task_manager.update_task_progress_with_details(&task_id_clone, 100.0, Some(status_message), Some(episode_id), Some("podcast_download".to_string()), Some(episode_title.clone())).await?;
 

@@ -992,6 +992,46 @@
         ]
       }
     },
+    "/api/data/apply_option_to_podcasts": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Set an option on all existing subscriptions",
+        "operationId": "apply_option_to_podcasts",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPodcastOptionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "`updated`: how many podcasts changed",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Another user's podcasts"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/auto_complete_episodes": {
       "get": {
         "tags": [
@@ -4741,6 +4781,43 @@
         ]
       }
     },
+    "/api/data/get_keep_latest_downloads": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Get how many automatic downloads are kept",
+        "operationId": "get_keep_latest_downloads",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GetKeepLatestDownloadsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "`count` (0 = all) and, for a podcast, whether it is `customized`",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/get_key": {
       "get": {
         "tags": [
@@ -7141,6 +7218,91 @@
         ]
       }
     },
+    "/api/data/new_podcast_defaults": {
+      "put": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Set a default option for new subscriptions",
+        "operationId": "set_new_podcast_default",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPodcastOptionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Every default, after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewPodcastDefaults"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Another user's settings"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/new_podcast_defaults/{user_id}": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Get the default options for new subscriptions",
+        "operationId": "get_new_podcast_defaults",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewPodcastDefaults"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Another user's settings"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/notifications": {
       "get": {
         "tags": [
@@ -8113,6 +8275,43 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/SetPodcastCoverPreference"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/podcast/set_keep_latest_downloads": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Set or clear how many automatic downloads a podcast keeps",
+        "operationId": "set_podcast_keep_latest_downloads",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetKeepLatestDownloadsPodcast"
               }
             }
           },
@@ -12708,6 +12907,43 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/SetIsAdminRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/user/set_keep_latest_downloads": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Set how many automatic downloads are kept (user default)",
+        "operationId": "set_keep_latest_downloads_user",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetKeepLatestDownloadsUser"
               }
             }
           },
@@ -17981,6 +18217,25 @@
           }
         }
       },
+      "GetKeepLatestDownloadsRequest": {
+        "type": "object",
+        "required": [
+          "user_id"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "podcast_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "GetPlaybackSpeedRequest": {
         "type": "object",
         "required": [
@@ -18870,6 +19125,34 @@
           "seconds": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "NewPodcastDefaults": {
+        "type": "object",
+        "description": "The options a podcast starts with when the user subscribes to it.",
+        "required": [
+          "auto_download",
+          "auto_queue",
+          "notifications",
+          "auto_play_next",
+          "trim_silence"
+        ],
+        "properties": {
+          "auto_download": {
+            "type": "boolean"
+          },
+          "auto_queue": {
+            "type": "boolean"
+          },
+          "notifications": {
+            "type": "boolean"
+          },
+          "auto_play_next": {
+            "type": "boolean"
+          },
+          "trim_silence": {
+            "type": "boolean"
           }
         }
       },
@@ -19901,6 +20184,17 @@
             "format": "int32"
           }
         }
+      },
+      "PodcastOption": {
+        "type": "string",
+        "description": "A per-podcast switch that has a default for new subscriptions.",
+        "enum": [
+          "auto_download",
+          "auto_queue",
+          "notifications",
+          "auto_play_next",
+          "trim_silence"
+        ]
       },
       "PodcastRefreshResult": {
         "type": "object",
@@ -21904,6 +22198,49 @@
           }
         }
       },
+      "SetKeepLatestDownloadsPodcast": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "podcast_id"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "podcast_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "0 keeps all; `null` goes back to the user's default."
+          }
+        }
+      },
+      "SetKeepLatestDownloadsUser": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "count"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0 keeps all."
+          }
+        }
+      },
       "SetPlaybackSpeedPodcast": {
         "type": "object",
         "required": [
@@ -21960,6 +22297,26 @@
             "format": "int32"
           },
           "use_podcast_covers": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SetPodcastOptionRequest": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "option",
+          "enabled"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "option": {
+            "$ref": "#/components/schemas/PodcastOption"
+          },
+          "enabled": {
             "type": "boolean"
           }
         }

@@ -3573,6 +3573,133 @@ pub async fn set_podcast_auto_delete_on_complete(
     Ok(Json(serde_json::json!({ "detail": "Podcast delete-when-finished setting updated." })))
 }
 
+// "Keep only the newest automatic downloads": the user's default (no podcast_id) or a podcast's
+// effective number and whether it overrides the default. 0 keeps all.
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct GetKeepLatestDownloadsRequest {
+    pub user_id: i32,
+    pub podcast_id: Option<i32>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/get_keep_latest_downloads",
+    tag = "settings",
+    summary = "Get how many automatic downloads are kept",
+    request_body = GetKeepLatestDownloadsRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "`count` (0 = all) and, for a podcast, whether it is `customized`", body = serde_json::Value),
+        (status = 401, description = "Invalid or missing API key"),
+    ),
+)]
+pub async fn get_keep_latest_downloads(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<GetKeepLatestDownloadsRequest>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+
+    let key_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    let is_web_key = state.db_pool.is_web_key(&api_key).await?;
+    if key_id != request.user_id && !is_web_key {
+        return Err(AppError::forbidden("You can only view your own settings."));
+    }
+
+    let (count, customized) = state.db_pool.get_keep_latest_downloads(request.user_id, request.podcast_id).await?;
+    Ok(Json(serde_json::json!({ "count": count, "customized": customized })))
+}
+
+const MAX_KEEP_LATEST: i32 = 1000;
+
+fn check_keep_latest(count: i32) -> Result<(), AppError> {
+    if (0..=MAX_KEEP_LATEST).contains(&count) {
+        Ok(())
+    } else {
+        Err(AppError::bad_request(format!("The number of downloads to keep must be between 0 and {MAX_KEEP_LATEST}")))
+    }
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct SetKeepLatestDownloadsUser {
+    pub user_id: i32,
+    /// 0 keeps all.
+    pub count: i32,
+}
+
+#[utoipa::path(
+    post,
+    path = "/user/set_keep_latest_downloads",
+    tag = "settings",
+    summary = "Set how many automatic downloads are kept (user default)",
+    request_body = SetKeepLatestDownloadsUser,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = serde_json::Value),
+        (status = 401, description = "Invalid or missing API key"),
+    ),
+)]
+pub async fn set_keep_latest_downloads_user(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<SetKeepLatestDownloadsUser>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+
+    let key_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    let is_web_key = state.db_pool.is_web_key(&api_key).await?;
+    if key_id != request.user_id && !is_web_key {
+        return Err(AppError::forbidden("You can only modify your own settings."));
+    }
+    check_keep_latest(request.count)?;
+
+    state.db_pool.set_keep_latest_downloads_user(request.user_id, request.count).await?;
+    Ok(Json(serde_json::json!({ "detail": "Automatic downloads to keep updated." })))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct SetKeepLatestDownloadsPodcast {
+    pub user_id: i32,
+    pub podcast_id: i32,
+    /// 0 keeps all; `null` goes back to the user's default.
+    pub count: Option<i32>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/podcast/set_keep_latest_downloads",
+    tag = "settings",
+    summary = "Set or clear how many automatic downloads a podcast keeps",
+    request_body = SetKeepLatestDownloadsPodcast,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = serde_json::Value),
+        (status = 401, description = "Invalid or missing API key"),
+    ),
+)]
+pub async fn set_podcast_keep_latest_downloads(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<SetKeepLatestDownloadsPodcast>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+
+    let key_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    let is_web_key = state.db_pool.is_web_key(&api_key).await?;
+    if key_id != request.user_id && !is_web_key {
+        return Err(AppError::forbidden("You can only modify your own podcasts."));
+    }
+    if let Some(count) = request.count {
+        check_keep_latest(count)?;
+    }
+
+    state.db_pool.set_podcast_keep_latest_downloads(request.user_id, request.podcast_id, request.count).await?;
+    Ok(Json(serde_json::json!({ "detail": "Podcast's automatic downloads to keep updated." })))
+}
+
 // Request struct for enable_auto_download - matches Python AutoDownloadRequest model
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct AutoDownloadRequest {

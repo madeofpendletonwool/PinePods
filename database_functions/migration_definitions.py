@@ -9143,3 +9143,77 @@ def migration_124_users_oidc_subject(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+def _add_missing_columns(cursor, db_type: str, columns) -> None:
+    """Add (table, column, INT|BOOLEAN, constraint) columns that aren't there yet. FALSE in a
+    constraint works on every database."""
+    for table, column, sql_type, constraint in columns:
+        if db_type == "sqlite":
+            cursor.execute(f'PRAGMA table_info("{table}")')
+            if any(row[1].lower() == column.lower() for row in cursor.fetchall()):
+                continue
+            # SQLite reports a column by its declared name, and its schema is all lowercase.
+            lite_type = "INTEGER" if sql_type == "INT" else sql_type
+            cursor.execute(
+                f'ALTER TABLE "{table}" ADD COLUMN {column.lower()} {lite_type} {constraint.replace("FALSE", "0")}'
+            )
+        elif not _column_exists(cursor, db_type, table, column):
+            name = f'"{table}"' if db_type == "postgresql" else table
+            cursor.execute(f"ALTER TABLE {name} ADD COLUMN {column} {sql_type} {constraint}")
+
+
+@register_migration(
+    "132",
+    "keep_latest_downloads",
+    "Keep only the newest N automatic server downloads of a podcast: a user default and per-podcast override",
+    requires=["001", "007"],
+    sqlite=True,
+)
+def migration_132_keep_latest_downloads(conn, db_type: str) -> None:
+    """Users.KeepLatestDownloads is the default (0 = keep all); Podcasts.KeepLatestDownloads
+    overrides it per podcast (NULL = use the default). DownloadedEpisodes.AutoDownloaded marks
+    downloads auto-download made, the only ones the limit counts and removes. Existing downloads
+    stay unmarked: nothing recorded how they were started."""
+    cursor = conn.cursor()
+    try:
+        _add_missing_columns(cursor, db_type, [
+            ("Users", "KeepLatestDownloads", "INT", "NOT NULL DEFAULT 0"),
+            ("Podcasts", "KeepLatestDownloads", "INT", "NULL"),
+            ("DownloadedEpisodes", "AutoDownloaded", "BOOLEAN", "NOT NULL DEFAULT FALSE"),
+        ])
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "133",
+    "new_podcast_defaults",
+    "UserSettings: options a podcast starts with when the user subscribes",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_133_new_podcast_defaults(conn, db_type: str) -> None:
+    """Next to AutoQueueNewPodcasts: auto-download, new-episode notifications, auto-play next and
+    silence trimming for new subscriptions. All off by default."""
+    cursor = conn.cursor()
+    try:
+        _add_missing_columns(cursor, db_type, [
+            ("UserSettings", column, "BOOLEAN", "NOT NULL DEFAULT FALSE")
+            for column in (
+                "AutoDownloadNewPodcasts",
+                "NotifyNewPodcasts",
+                "AutoPlayNextNewPodcasts",
+                "TrimSilenceNewPodcasts",
+            )
+        ])
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

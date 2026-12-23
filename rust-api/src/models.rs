@@ -314,6 +314,58 @@ pub struct AutoQueueNewPodcastsSetting {
     pub enabled: bool,
 }
 
+/// The options a podcast starts with when the user subscribes to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct NewPodcastDefaults {
+    pub auto_download: bool,
+    pub auto_queue: bool,
+    pub notifications: bool,
+    pub auto_play_next: bool,
+    pub trim_silence: bool,
+}
+
+/// A per-podcast switch that has a default for new subscriptions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PodcastOption {
+    AutoDownload,
+    AutoQueue,
+    Notifications,
+    AutoPlayNext,
+    TrimSilence,
+}
+
+impl PodcastOption {
+    /// Its column in Podcasts.
+    pub fn podcast_column(self) -> &'static str {
+        match self {
+            Self::AutoDownload => "AutoDownload",
+            Self::AutoQueue => "AutoQueue",
+            Self::Notifications => "NotificationsEnabled",
+            Self::AutoPlayNext => "AutoPlayNext",
+            Self::TrimSilence => "TrimSilence",
+        }
+    }
+
+    /// The column of its default in UserSettings.
+    pub fn default_column(self) -> &'static str {
+        match self {
+            Self::AutoDownload => "AutoDownloadNewPodcasts",
+            Self::AutoQueue => "AutoQueueNewPodcasts",
+            Self::Notifications => "NotifyNewPodcasts",
+            Self::AutoPlayNext => "AutoPlayNextNewPodcasts",
+            Self::TrimSilence => "TrimSilenceNewPodcasts",
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct SetPodcastOptionRequest {
+    pub user_id: i32,
+    pub option: PodcastOption,
+    pub enabled: bool,
+}
+
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct ClearQueueRequest {
     pub user_id: i32,
