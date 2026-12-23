@@ -5690,7 +5690,9 @@
             "description": "Success",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ThemeSettings"
+                }
               }
             }
           },
@@ -12909,6 +12911,51 @@
           },
           "401": {
             "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/user/theme_settings": {
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Update match-system theme settings",
+        "operationId": "update_theme_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateThemeSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The settings after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemeSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A theme name is empty or too long"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Another user's settings"
           }
         },
         "security": [
@@ -22627,6 +22674,34 @@
           }
         }
       },
+      "ThemeSettings": {
+        "type": "object",
+        "description": "How a user's theme is chosen. `theme` is the fixed one; with `match_system` on, clients show\n`light_theme` or `dark_theme` to match the device. Those two are null until first chosen.",
+        "required": [
+          "theme",
+          "match_system"
+        ],
+        "properties": {
+          "theme": {
+            "type": "string"
+          },
+          "match_system": {
+            "type": "boolean"
+          },
+          "light_theme": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dark_theme": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "TimeInfoResponse": {
         "type": "object",
         "required": [
@@ -23371,6 +23446,37 @@
           },
           "podping": {
             "$ref": "#/components/schemas/PodpingInfo"
+          }
+        }
+      },
+      "UpdateThemeSettingsRequest": {
+        "type": "object",
+        "description": "Changes to the match-system settings; fields left out stay as they are.",
+        "required": [
+          "user_id"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "match_system": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "light_theme": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dark_theme": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

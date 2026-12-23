@@ -737,7 +737,7 @@ pub async fn verify_mfa_and_get_key(
     }
 }
 
-// Get theme - matches Python get_theme
+// The fixed theme and the match-system settings. Older apps read only `theme`.
 #[utoipa::path(
     get,
     path = "/get_theme/{user_id}",
@@ -746,7 +746,7 @@ pub async fn verify_mfa_and_get_key(
     params(("user_id" = i32, Path)),
     security(("api_key" = [])),
     responses(
-        (status = 200, description = "Success", body = serde_json::Value),
+        (status = 200, description = "Success", body = crate::models::ThemeSettings),
         (status = 401, description = "Invalid or missing API key"),
     ),
 )]
@@ -754,7 +754,7 @@ pub async fn get_theme(
     Path(user_id): Path<i32>,
     headers: HeaderMap,
     State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>, AppError> {
+) -> Result<Json<crate::models::ThemeSettings>, AppError> {
     let api_key = extract_api_key(&headers)?;
     
     // Verify API key
@@ -770,11 +770,7 @@ pub async fn get_theme(
         return Err(AppError::forbidden("You can only get themes for yourself!"));
     }
     
-    let theme = state.db_pool.get_theme(user_id).await?;
-    
-    Ok(Json(json!({
-        "theme": theme
-    })))
+    Ok(Json(state.db_pool.get_theme_settings(user_id).await?))
 }
 
 // Setup time info - matches Python setup_timezone_info

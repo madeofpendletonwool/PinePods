@@ -9143,3 +9143,39 @@ def migration_124_users_oidc_subject(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "140",
+    "user_theme_match_system",
+    "UserSettings: follow the system's light/dark mode, with a theme for each",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_140_user_theme_match_system(conn, db_type: str) -> None:
+    """Theme stays the one fixed theme, which is all older apps know. While ThemeMatchSystem is on,
+    clients show LightTheme or DarkTheme instead; NULL means never chosen."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("UserSettings")')
+            existing = {row[1].lower() for row in cursor.fetchall()}
+        columns = [
+            ("ThemeMatchSystem", "BOOLEAN NOT NULL DEFAULT FALSE", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("LightTheme", "VARCHAR(255) NULL", "TEXT"),
+            ("DarkTheme", "VARCHAR(255) NULL", "TEXT"),
+        ]
+        for column, sql_type, lite_type in columns:
+            if db_type == "sqlite":
+                # SQLite reports a column by its declared name, and its schema is all lowercase.
+                if column.lower() not in existing:
+                    cursor.execute(f'ALTER TABLE "UserSettings" ADD COLUMN {column.lower()} {lite_type}')
+            elif not _column_exists(cursor, db_type, "UserSettings", column):
+                table = '"UserSettings"' if db_type == "postgresql" else "UserSettings"
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
