@@ -2457,6 +2457,51 @@ pub async fn call_update_auto_queue_new_podcasts(
     Ok(())
 }
 
+/// A user's SponsorBlock settings.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct SponsorBlockSettings {
+    /// False when the server has SponsorBlock turned off.
+    #[serde(default)]
+    pub available: bool,
+    pub enabled: bool,
+    #[serde(default)]
+    pub categories: Vec<String>,
+}
+
+async fn sponsorblock_response(response: gloo_net::http::Response) -> Result<SponsorBlockSettings, Error> {
+    if !response.ok() {
+        let text = response.text().await.unwrap_or_default();
+        return Err(Error::msg(crate::components::gen_funcs::format_error_message(&text)));
+    }
+    Ok(response.json().await?)
+}
+
+pub async fn call_get_sponsorblock_settings(
+    server_name: &str,
+    api_key: &str,
+    user_id: i32,
+) -> Result<SponsorBlockSettings, Error> {
+    let url = format!("{}/api/data/sponsorblock_settings?user_id={}", server_name, user_id);
+    sponsorblock_response(Request::get(&url).header("Api-Key", api_key).send().await?).await
+}
+
+/// Saves the settings and returns them as the server stored them.
+pub async fn call_update_sponsorblock_settings(
+    server_name: &str,
+    api_key: &str,
+    user_id: i32,
+    settings: &SponsorBlockSettings,
+) -> Result<SponsorBlockSettings, Error> {
+    let url = format!("{}/api/data/update_sponsorblock_settings", server_name);
+    let body = serde_json::json!({
+        "user_id": user_id,
+        "enabled": settings.enabled,
+        "categories": settings.categories,
+    });
+    let response = Request::post(&url).header("Api-Key", api_key).json(&body)?.send().await?;
+    sponsorblock_response(response).await
+}
+
 pub async fn call_get_default_volume(
     server_name: String,
     api_key: String,

@@ -434,3 +434,16 @@ fn an_automatic_completion_is_read_from_the_progress_answer() {
     .unwrap();
     assert_eq!(answer.completed(), vec![4]);
 }
+
+#[wasm_bindgen_test]
+fn skip_segments_of_the_wrong_kind_are_dropped() {
+    use crate::requests::pod_req::SkipSegmentsInfo;
+    let segments = r#"[{"segment_id":1,"kind":"ad","start_time":1.0,"end_time":9.0,"source":"sponsorblock","status":"active","category":"sponsor"}]"#;
+    let parse = |json: String| serde_json::from_str::<SkipSegmentsInfo>(&json).unwrap();
+    let video = parse(format!(r#"{{"segments":{segments},"ad_audio":null,"is_youtube":true}}"#));
+    assert_eq!(video.asked_for(true).segments.len(), 1);
+    // An older server doesn't know videos and answered for an episode with the same number.
+    let episode = parse(format!(r#"{{"segments":{segments},"ad_audio":null}}"#));
+    assert!(episode.clone().asked_for(true).segments.is_empty());
+    assert_eq!(episode.asked_for(false).segments.len(), 1);
+}

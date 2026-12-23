@@ -12,6 +12,7 @@ use yew_router::prelude::*;
 use yewdux::prelude::*;
 
 use crate::components::context::AppState;
+use crate::components::setting_components::sponsorblock_settings::SponsorBlockSettings;
 use crate::pages::discover::Discover;
 use crate::pages::downloads::Downloads;
 use crate::pages::feed::Feed;
@@ -45,6 +46,7 @@ enum Page {
     Saved,
     Search,
     Settings,
+    SponsorBlock,
     Stats,
 }
 
@@ -69,6 +71,7 @@ fn harness(props: &HarnessProps) -> Html {
         Page::Saved => html! { <Saved /> },
         Page::Search => html! { <SearchNew /> },
         Page::Settings => html! { <Settings /> },
+        Page::SponsorBlock => html! { <SponsorBlockSettings /> },
         Page::Stats => html! { <UserStats /> },
     };
     html! {
@@ -310,6 +313,60 @@ async fn the_stats_page_has_its_heading() {
 #[wasm_bindgen_test]
 async fn the_not_found_page_links_home() {
     shows_when_signed_in(Page::NotFound, json!({}), &["404", "Head back home"]).await;
+}
+
+// SponsorBlock settings.
+
+const SPONSORBLOCK: &str = "/api/data/sponsorblock_settings";
+const SPONSORBLOCK_TITLE: &str = "Skip segments in YouTube videos (SponsorBlock)";
+
+fn switches(root: &web_sys::Element) -> Vec<web_sys::HtmlInputElement> {
+    let found = root.query_selector_all("input[type=checkbox]").unwrap();
+    (0..found.length()).map(|i| found.item(i).unwrap().dyn_into().unwrap()).collect()
+}
+
+#[wasm_bindgen_test]
+async fn sponsorblock_categories_show_once_it_is_on() {
+    let on = json!({ "available": true, "enabled": true, "categories": ["sponsor", "intro"] });
+    let off = json!({ "available": true, "enabled": false, "categories": ["sponsor", "intro"] });
+    answer_api_with(json!({ SPONSORBLOCK: off, "/api/data/update_sponsorblock_settings": on }));
+    sign_in();
+    let (root, app) = render(Page::SponsorBlock).await;
+    let shown = text_once_shown(&root, &[SPONSORBLOCK_TITLE]).await;
+    assert_shows(&shown, SPONSORBLOCK_TITLE);
+    assert!(!shown.contains("Self-promotion"), "{shown}");
+
+    switches(&root)[0].click();
+    let shown = text_once_shown(&root, &["Self-promotion"]).await;
+    assert_shows(&shown, "Self-promotion");
+    let checked: Vec<bool> = switches(&root).iter().map(|s| s.checked()).collect();
+    assert_eq!(checked, vec![true, true, false, false, true, false, false, false, false, false]);
+    close(root, app);
+    sign_out();
+}
+
+#[wasm_bindgen_test]
+async fn sponsorblock_says_when_the_admin_turned_it_off() {
+    answer_api_with(json!({ SPONSORBLOCK: { "available": false, "enabled": true, "categories": ["sponsor"] } }));
+    sign_in();
+    let (root, app) = render(Page::SponsorBlock).await;
+    let shown = text_once_shown(&root, &["turned off on this server"]).await;
+    let states: Vec<(bool, bool)> = switches(&root).iter().map(|s| (s.checked(), s.disabled())).collect();
+    close(root, app);
+    sign_out();
+    assert_shows(&shown, "turned off on this server");
+    assert_eq!(states, vec![(false, true)]);
+}
+
+#[wasm_bindgen_test]
+async fn an_older_server_shows_no_sponsorblock_setting() {
+    answer_api_with(json!({}));
+    sign_in();
+    let (root, app) = render(Page::SponsorBlock).await;
+    let shown = text(&root);
+    close(root, app);
+    sign_out();
+    assert_eq!(shown.trim(), "");
 }
 
 // Data from the server reaches the screen.
