@@ -535,6 +535,9 @@
   "ai_features_title": "AI Features",
   "auto_transcribe": "Auto-transcribe",
   "auto_transcribe_description": "Transcribe new episodes automatically as they arrive.",
+  "auto_queued_only": "Only queued episodes",
+  "auto_queued_only_description": "Transcribe and look for ads when an episode is added to the queue or played, not as soon as it arrives. For ads, it is downloaded to the server first.",
+  "auto_queued_server_wide": "Your server does this for every episode added to the queue. Turn it on here to do it for every new episode of this podcast.",
   "auto_detect_ads": "Auto-detect ads",
   "auto_detect_ads_description": "Scan transcripts for ad segments to skip.",
   "enable_auto_transcribe_first": "Enable auto-transcribe first.",
@@ -1284,6 +1287,29 @@
   "transcribe": "Transcribe",
   "detected_ads": "Detected ads",
   "transcribing": "Transcribing…",
+  "upload_transcript": "Upload transcript",
+  "upload_transcript_hint": "You can upload a transcript of your own: a .txt, .vtt or .srt file, up to 5 MB. Only you see it.",
+  "replace_transcript": "Replace upload",
+  "remove_transcript": "Remove upload",
+  "remove_transcript_confirm": "The transcript you uploaded for this episode is deleted from the server.",
+  "transcript_uploaded": "Transcript uploaded",
+  "transcript_too_large": "This file is too large. A transcript can be up to 5 MB.",
+  "could_not_upload_transcript": "Could not upload the transcript: {error}",
+  "@could_not_upload_transcript": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "could_not_remove_transcript": "Could not remove the transcript: {error}",
+  "@could_not_remove_transcript": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
   "ad_skipping": "Skipping",
   "ad_kept_label": "Kept",
   "confirm_ad_skip": "Confirm ad (skip)",
@@ -1903,6 +1929,7 @@
     }
   },
   "ai_transcript": "AI transcript",
+  "uploaded_transcript": "Your upload",
   "podcasts_transcript": "Podcast's transcript",
   "sleep_chapter_label": "End of chapter",
   "sleep_keep_on_label": "Keep sleep timer on",

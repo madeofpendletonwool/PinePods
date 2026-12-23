@@ -124,6 +124,9 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
   // reports the AI sidecar as available.
   bool _aiAvailable = false;
   bool _autoTranscribe = false;
+  // Only episodes added to the queue; null when the server can't do that.
+  bool? _autoQueuedOnly;
+  bool _queuedServerWide = false;
   bool _autoAdDetect = false;
   bool _adSkipAutoActivate = true; // server default is true
   // Server-side downloads for this podcast (separate from on-device
@@ -516,15 +519,19 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
         return;
       }
 
+      final queuedOnly = _pinepodsService.getAutoQueuedOnly(userId, podcastId);
       final results = await Future.wait([
         _pinepodsService.getAutoTranscribe(userId, podcastId),
         _pinepodsService.getAutoAdDetect(userId, podcastId),
         _pinepodsService.getAdSkipAutoActivate(userId, podcastId),
         _pinepodsService.getServerAutoDownload(userId, podcastId),
       ]);
+      final onlyQueued = await queuedOnly;
       if (mounted) {
         setState(() {
           _aiAvailable = true;
+          _autoQueuedOnly = onlyQueued;
+          _queuedServerWide = status.autoTranscribeAll && status.autoQueuedOnly == true;
           _autoTranscribe = results[0];
           _autoAdDetect = results[1];
           _adSkipAutoActivate = results[2];
@@ -559,6 +566,10 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
             if (!value) _autoAdDetect = false;
           }
           break;
+        case 'queued_only':
+          ok = await _pinepodsService.setAutoQueuedOnly(userId, podcastId, value);
+          if (ok) _autoQueuedOnly = value;
+          break;
         case 'ad_detect':
           ok = await _pinepodsService.adjustAutoAdDetect(userId, podcastId, value);
           if (ok) _autoAdDetect = value;
@@ -586,6 +597,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
     showModalBottomSheet(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (sheetContext) {
         return StatefulBuilder(
           builder: (context, setSheetState) {
@@ -595,7 +607,8 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
             }
 
             return SafeArea(
-              child: Column(
+              child: SingleChildScrollView(
+                child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -616,6 +629,19 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
                     value: _autoTranscribe,
                     onChanged: (v) => toggle('transcribe', v),
                   ),
+                  if (_queuedServerWide)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      child: Text(L.of(context)!.auto_queued_server_wide,
+                          style: Theme.of(context).textTheme.bodySmall),
+                    ),
+                  if (_autoTranscribe && _autoQueuedOnly != null)
+                    SwitchListTile(
+                      title: Text(L.of(context)!.auto_queued_only),
+                      subtitle: Text(L.of(context)!.auto_queued_only_description),
+                      value: _autoQueuedOnly!,
+                      onChanged: (v) => toggle('queued_only', v),
+                    ),
                   SwitchListTile(
                     title: Text(L.of(context)!.auto_detect_ads),
                     subtitle: Text(_autoTranscribe
@@ -634,7 +660,8 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
                       value: _adSkipAutoActivate,
                       onChanged: (v) => toggle('ad_skip_auto', v),
                     ),
-                  if (_autoAdDetect)
+                  // Queued episodes are downloaded to the server for this anyway.
+                  if (_autoAdDetect && _autoQueuedOnly != true)
                     _AdDownloadNotice(
                       serverAutoDownload: _serverAutoDownload,
                       onEnable: () => toggle('server_download', true),
@@ -645,6 +672,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
                     ),
                   const SizedBox(height: 8),
                 ],
+              ),
               ),
             );
           },

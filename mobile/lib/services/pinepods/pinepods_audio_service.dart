@@ -495,8 +495,8 @@ class PinepodsAudioService {
 
       Future<void> loadTranscript() async {
         try {
-          final transcript = await _pinepodsService.getEpisodeTranscript(episodeId, userId);
-          if (transcript != null && stillPlaying()) transcriptCues.value = transcript.cues;
+          final cues = (await _pinepodsService.getEpisodeTranscripts(episodeId, userId)).cues;
+          if (cues.isNotEmpty && stillPlaying()) transcriptCues.value = cues;
         } catch (e) {
           log.fine('Could not load transcript (continuing): $e');
         }
