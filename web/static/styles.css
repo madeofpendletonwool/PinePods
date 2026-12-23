@@ -8153,8 +8153,7 @@ body.search-takeover-open .drawer-icon { display: none; }
     opacity: 0;
     transition: opacity var(--dur-fast);
 }
-.queue-item:hover .queue-item-art-overlay,
-.queue-item-art-overlay.is-playing { opacity: 1; }
+.queue-item:hover .queue-item-art-overlay { opacity: 1; }
 .queue-item-body { min-width: 0; flex: 1; }
 .queue-item-title-link { cursor: pointer; }
 .queue-item-title-link:hover { text-decoration: underline; text-decoration-color: var(--text-secondary-color); }
@@ -8237,22 +8236,6 @@ body.search-takeover-open .drawer-icon { display: none; }
 .queue-manage-label {
     font-size: 12px; color: var(--text-secondary-color); font-weight: 500;
 }
-.queue-manage-segmented {
-    display: inline-flex; border-radius: var(--radius-md);
-    background: var(--container-background);
-    padding: 3px; gap: 3px;
-}
-.queue-manage-seg {
-    border: none; background: transparent; cursor: pointer;
-    color: var(--text-secondary-color);
-    font-size: 12px; font-weight: 500;
-    padding: 5px 10px; border-radius: var(--radius-sm);
-    transition: background-color var(--dur-fast), color var(--dur-fast);
-}
-.queue-manage-seg:hover { color: var(--text-color); }
-.queue-manage-seg.is-active {
-    background: var(--accent-color); color: #fff;
-}
 .queue-manage-toggle {
     display: inline-flex; align-items: center; gap: 6px;
     border: 1px solid rgba(128,128,128,.25);
@@ -8263,6 +8246,7 @@ body.search-takeover-open .drawer-icon { display: none; }
     transition: background-color var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
 }
 .queue-manage-toggle:hover { color: var(--text-color); }
+.queue-manage-toggle:disabled { opacity: .5; cursor: default; }
 .queue-manage-toggle.is-active {
     color: var(--text-color);
     border-color: var(--accent-color);
@@ -8285,6 +8269,11 @@ body.search-takeover-open .drawer-icon { display: none; }
     font-family: var(--font-body);
 }
 .queue-manage-search input::placeholder { color: var(--text-secondary-color); }
+.queue-manage-hint { margin: 12px 18px 0; font-size: 12.5px; color: var(--text-secondary-color); }
+.queue-page-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    margin-bottom: 12px;
+}
 .queue-manage-warning {
     display: flex; align-items: center; gap: 8px;
     margin: 12px 18px 0;
