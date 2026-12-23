@@ -137,6 +137,13 @@
                 android:name="flutter_deeplinking_enabled"
                 android:value="false" />
 
+        <!-- Server artwork for Android Auto, which can't send the user's custom headers -->
+        <provider
+                android:name="com.gooseberrydevelopment.pinepods.network.ArtworkProvider"
+                android:authorities="${applicationId}.artwork"
+                android:exported="true"
+                tools:ignore="ExportedContentProvider" />
+
         <!-- Android Auto support -->
         <meta-data
                 android:name="com.google.android.gms.car.application"

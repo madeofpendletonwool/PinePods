@@ -22,6 +22,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
@@ -31,6 +33,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.upstream.DefaultAllocator
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
@@ -38,9 +41,13 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.ui.PlayerNotificationManager
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
 import com.gooseberrydevelopment.pinepods.MainActivity
 import com.gooseberrydevelopment.pinepods.R
+import com.gooseberrydevelopment.pinepods.network.ServerRetryPolicy
+import com.gooseberrydevelopment.pinepods.network.ServerRoutingDataSource
 import com.gooseberrydevelopment.pinepods.widget.PlayerWidget
+import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -188,6 +195,10 @@ class PinepodsMediaService : MediaLibraryService() {
         // configurable increments below.
         val builder = MediaLibrarySession.Builder(this, createSeekOnlyPlayer(player!!), sessionCallback!!)
             .setId("pinepods_media_library_session")
+            .setBitmapLoader(CacheBitmapLoader(DataSourceBitmapLoader(
+                MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor()),
+                DefaultDataSource.Factory(this, httpDataSourceFactory()),
+            )))
             .also { sessionActivityIntent?.let { intent -> it.setSessionActivity(intent) } }
 
         mediaSession = builder.build()
@@ -205,6 +216,17 @@ class PinepodsMediaService : MediaLibraryService() {
         Log.d(TAG, "Media library session initialized early - ready for Android Auto")
         AudioPlayerPlugin.logToFlutter("INFO", TAG, "Media library session initialized early - ready for Android Auto")
     }
+
+    /** Podcast hosts, and the user's server at whichever address is in use. */
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private fun httpDataSourceFactory(): DataSource.Factory = ServerRoutingDataSource.Factory(
+        DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setUserAgent(USER_AGENT)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000),
+        USER_AGENT,
+    )
 
     @androidx.annotation.OptIn(UnstableApi::class)
     private fun initializePlayer() {
@@ -229,11 +251,7 @@ class PinepodsMediaService : MediaLibraryService() {
         // Podcast enclosures commonly sit behind tracking-redirect chains that
         // hop between http and https; ExoPlayer refuses those by default, which
         // makes some shows fail to start at all.
-        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setUserAgent("PinePods/1.0 (Android; Podcast Client)")
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(20_000)
+        val httpDataSourceFactory = httpDataSourceFactory()
         // Streams go through a disk cache, so rewinding past the in-memory
         // back buffer or replaying an episode doesn't download it again.
         // DefaultDataSource sends file:// (downloads) straight to disk and only
@@ -244,7 +262,7 @@ class PinepodsMediaService : MediaLibraryService() {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         val mediaSourceFactory = DefaultMediaSourceFactory(
             DefaultDataSource.Factory(this, cachedHttpFactory)
-        )
+        ).setLoadErrorHandlingPolicy(ServerRetryPolicy())
 
         // Create ExoPlayer with optimized configuration
         player = ExoPlayer.Builder(this)
@@ -993,6 +1011,7 @@ class PinepodsMediaService : MediaLibraryService() {
         private const val TAG = "PinepodsMediaService"
         private const val NOTIFICATION_CHANNEL_ID = "pinepods_playback"
         private const val NOTIFICATION_ID = 1
+        private const val USER_AGENT = "PinePods/1.0 (Android; Podcast Client)"
         private const val AWAIT_NEXT_MS = 60_000L
         private const val STREAM_CACHE_BYTES = 256L * 1024 * 1024
 
