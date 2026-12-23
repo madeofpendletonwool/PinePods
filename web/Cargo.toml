@@ -18,6 +18,7 @@ web-sys = { version = "0.3.107", features = [
     "HtmlAudioElement",
     "HtmlVideoElement",
     "HtmlMediaElement",
+    "MediaError",
     "DomRect",
     "Element",
     "HtmlAnchorElement",
