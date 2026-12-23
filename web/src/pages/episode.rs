@@ -1,3 +1,4 @@
+use crate::components::triage::HideEpisodeButton;
 use crate::components::app_drawer::App_drawer;
 use crate::components::audio::on_play_click;
 use crate::components::audio::AudioPlayer;
@@ -2720,6 +2721,7 @@ pub fn epsiode() -> Html {
                                                                 html! { <i class="ph ph-check-fat"></i> }
                                                             }}
                                                         </button>
+                                                        <HideEpisodeButton episode={episode.clone()} class="ep-mobile-action-btn" active_class="ep-mobile-active" compact={true} />
                                                         </>
                                                     }
                                                 } else { html! {} }}
@@ -2897,6 +2899,7 @@ pub fn epsiode() -> Html {
                                                                     { if *completion_status { html! { <i class="ph ph-x-circle"></i> } } else { html! { <i class="ph ph-check-fat"></i> } } }
                                                                     <span>{ if *completion_status { &i18n_mark_episode_incomplete } else { &i18n_mark_episode_complete } }</span>
                                                                 </button>
+                                                                <HideEpisodeButton episode={episode.clone()} class="ep-action" active_class="is-active" />
                                                                 </>
                                                             }
                                                         } else {

@@ -140,6 +140,11 @@ fn episode_list_item_body(props: &EpisodeListItemProps) -> Html {
     let (is_completed, is_downloaded_server, is_downloaded_local, is_saved, is_queued) =
         *episode_status;
 
+    let is_hidden = use_selector_with_deps(
+        |s: &crate::components::triage::HiddenState, episode: &Episode| s.is_hidden(episode),
+        props.episode.clone(),
+    );
+
     let user_prefs = use_selector(|state: &UserPreferencesState| {
         (
             state.user_tz.clone(),
@@ -771,6 +776,9 @@ fn episode_list_item_body(props: &EpisodeListItemProps) -> Html {
                             }
                         }
                         <span class="ep-meta-icons">
+                            if *is_hidden {
+                                <i class="ph ph-eye-slash" title={i18n.t("triage.hidden").to_string()}></i>
+                            }
                             if is_saved {
                                 <i class="ph ph-star" title={i18n.t("episode_list_item.saved").to_string()}></i>
                             }

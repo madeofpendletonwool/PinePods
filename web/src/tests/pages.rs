@@ -12,6 +12,7 @@ use yew_router::prelude::*;
 use yewdux::prelude::*;
 
 use crate::components::context::AppState;
+use crate::components::triage::{set_hidden, CompleteEpisodesModal, HiddenState};
 use crate::pages::discover::Discover;
 use crate::pages::downloads::Downloads;
 use crate::pages::feed::Feed;
@@ -46,6 +47,7 @@ enum Page {
     Search,
     Settings,
     Stats,
+    CompleteEpisodes,
 }
 
 #[derive(Properties, PartialEq)]
@@ -70,6 +72,9 @@ fn harness(props: &HarnessProps) -> Html {
         Page::Search => html! { <SearchNew /> },
         Page::Settings => html! { <Settings /> },
         Page::Stats => html! { <UserStats /> },
+        Page::CompleteEpisodes => html! {
+            <CompleteEpisodesModal podcast_id=9 on_close={Callback::noop()} on_done={Callback::noop()} />
+        },
     };
     html! {
         <TranslationProvider>
@@ -349,6 +354,54 @@ async fn the_stats_page_shows_the_servers_numbers() {
         &["321", "987"],
     )
     .await;
+}
+
+#[wasm_bindgen_test]
+async fn a_hidden_episode_leaves_the_feed_and_undo_brings_it_back() {
+    let episode = |id: i32, title: &str| json!({
+        "episodeid": id, "podcastid": 3, "podcastname": "Daily Show", "episodetitle": title,
+        "episodeurl": "https://example.test/ep.mp3", "episodepubdate": "2026-12-20T03:04:05",
+        "episodeduration": 1800,
+    });
+    answer_api_with(json!({
+        "/api/data/return_episodes/2": { "episodes": [episode(71, "Keep This One"), episode(72, "Not For Me")], "total": 2 },
+        "/api/data/episodes/hide": { "changed": 1 },
+        "/api/data/episodes/unhide": { "changed": 1 },
+    }));
+    sign_in();
+    let (root, app) = render(Page::Feed).await;
+    let shown = text_once_shown(&root, &["Keep This One", "Not For Me"]).await;
+    assert_shows(&shown, "Not For Me");
+
+    let hide = vec![crate::requests::inbox_req::EpisodeRef { episode_id: 72, is_youtube: false }];
+    set_hidden(hide.clone(), true, "Hidden".to_string());
+    TimeoutFuture::new(300).await;
+    let shown = text(&root);
+    assert_shows(&shown, "Keep This One");
+    assert!(!shown.contains("Not For Me"), "still in the feed: {shown}");
+
+    set_hidden(hide, false, String::new());
+    let shown = text_once_shown(&root, &["Not For Me"]).await;
+    close(root, app);
+    sign_out();
+    Dispatch::<HiddenState>::global().set(HiddenState::default());
+    assert_shows(&shown, "Not For Me");
+}
+
+#[wasm_bindgen_test]
+async fn completing_a_podcast_says_how_many_episodes_first() {
+    answer_api_with(json!({ "/api/data/podcast/9/complete": { "changed": 412 } }));
+    sign_in();
+    let (root, app) = render(Page::CompleteEpisodes).await;
+    let document = web_sys::window().unwrap().document().unwrap();
+    let body: web_sys::Element = document.body().unwrap().into();
+    let shown = text_once_shown(&body, &["412 episodes"]).await;
+    let confirm = document.get_element_by_id("complete_episodes_confirm").expect("the confirm button");
+    let enabled = !confirm.has_attribute("disabled");
+    close(root, app);
+    sign_out();
+    assert_shows(&shown, "412 episodes will be marked as completed");
+    assert!(enabled, "can confirm once counted");
 }
 
 fn podcast_with_counts() -> Value {
