@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
+import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
 
 /// Outcome of checking whether a URL is a reachable PinePods server.
@@ -330,6 +331,7 @@ class PinepodsLoginService {
   /// Complete login flow (new secure MFA implementation)
   static Future<LoginResult> login(String serverUrl, String username, String password) async {
     try {
+      ServerConnection.instance.setSignInServer(serverUrl);
       // Step 1: Verify server
       final serverCheck = await checkServer(serverUrl);
       if (!serverCheck.isPinepods) {
