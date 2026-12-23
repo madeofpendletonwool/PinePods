@@ -917,6 +917,8 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
     final minCtl = TextEditingController(text: text(filter.minMinutes));
     final maxCtl = TextEditingController(text: text(filter.maxMinutes));
     final titleCtl = TextEditingController(text: filter.titleContains ?? '');
+    // Null hides the switch: the server can't leave Shorts out.
+    var excludeShorts = filter.excludeShorts;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -948,6 +950,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
                   minMinutes: int.tryParse(minCtl.text.trim()),
                   maxMinutes: int.tryParse(maxCtl.text.trim()),
                   titleContains: titleCtl.text.trim().isEmpty ? null : titleCtl.text.trim(),
+                  excludeShorts: excludeShorts,
                 ),
               );
               navigator.pop();
@@ -1004,6 +1007,14 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
                     maxLength: 255,
                     decoration: deco(L.of(context)!.title_contains, hint: L.of(context)!.title_contains_hint),
                   ),
+                  if (excludeShorts != null)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(L.of(context)!.leave_out_shorts),
+                      subtitle: Text(L.of(context)!.leave_out_shorts_description),
+                      value: excludeShorts!,
+                      onChanged: saving ? null : (v) => setSheetState(() => excludeShorts = v),
+                    ),
                   const SizedBox(height: 4),
                   FilledButton(
                     onPressed: saving ? null : save,

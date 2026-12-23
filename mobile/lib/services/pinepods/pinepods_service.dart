@@ -922,17 +922,22 @@ class PinepodsService {
       (await getEpisodeSkipInfo(episodeId, userId)).segments;
 
   /// Skip ranges plus, when there are ads, which audio copy they were found on.
-  Future<SkipInfo> getEpisodeSkipInfo(int episodeId, int userId) async {
+  /// For a YouTube video ([isYoutube]) they come from SponsorBlock, when the
+  /// user has it on.
+  Future<SkipInfo> getEpisodeSkipInfo(int episodeId, int userId, {bool isYoutube = false}) async {
     if (_server == null || _apiKey == null) {
       throw Exception('Not authenticated');
     }
     final url = Uri.parse(
-      '$_server/api/data/episode_skip_segments?episode_id=$episodeId&user_id=$userId',
+      '$_server/api/data/episode_skip_segments?episode_id=$episodeId&user_id=$userId'
+      '${isYoutube ? '&is_youtube=true' : ''}',
     );
     try {
       final response = await _get(url, headers: {'Api-Key': _apiKey!});
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
+        // An older server takes the video's number for an episode's.
+        if (isYoutube && data['is_youtube'] != true) return const SkipInfo(segments: []);
         final segments = (data['segments'] as List?) ?? [];
         final audio = data['ad_audio'];
         final analyzed = audio is Map ? audio['analyzed'] : null;
@@ -2715,6 +2720,27 @@ class PinepodsService {
     if (response.statusCode != 200) throw Exception(_errorMessage(response));
   }
 
+  /// The user's SponsorBlock settings; throws on a server without them.
+  Future<SponsorBlockSettings> getSponsorBlockSettings(int userId) async {
+    final url = Uri.parse('$_server/api/data/sponsorblock_settings')
+        .replace(queryParameters: {'user_id': userId.toString()});
+    final response = await _get(url, headers: _authHeaders);
+    if (response.statusCode != 200) throw Exception(_errorMessage(response));
+    return SponsorBlockSettings.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  }
+
+  /// Saves the settings and returns them as the server stored them.
+  Future<SponsorBlockSettings> updateSponsorBlockSettings(
+      int userId, bool enabled, List<String> categories) async {
+    final response = await _post(
+      Uri.parse('$_server/api/data/update_sponsorblock_settings'),
+      headers: {..._authHeaders, 'Content-Type': 'application/json'},
+      body: jsonEncode({'user_id': userId, 'enabled': enabled, 'categories': categories}),
+    );
+    if (response.statusCode != 200) throw Exception(_errorMessage(response));
+    return SponsorBlockSettings.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  }
+
   Future<YouTubeVideoFilter> getYouTubeVideoFilter(int podcastId, int userId) async {
     final url = Uri.parse('$_server/api/data/youtube_video_filter').replace(
       queryParameters: {'podcast_id': podcastId.toString(), 'user_id': userId.toString()},
@@ -2736,6 +2762,7 @@ class PinepodsService {
         'min_minutes': filter.minMinutes,
         'max_minutes': filter.maxMinutes,
         'title_contains': filter.titleContains,
+        if (filter.excludeShorts != null) 'exclude_shorts': filter.excludeShorts,
       }),
     );
     if (response.statusCode != 200) throw Exception(_errorMessage(response));
@@ -3920,6 +3947,29 @@ class SkipSegment {
   // True only for ad segments the server has resolved as skippable for this user.
   bool get isActiveAd =>
       kind == 'ad' && (status == 'active' || status == 'confirmed');
+}
+
+/// Whether the user skips SponsorBlock segments in YouTube videos, and which.
+class SponsorBlockSettings {
+  /// False when the server has SponsorBlock turned off.
+  final bool available;
+  final bool enabled;
+  final List<String> categories;
+
+  const SponsorBlockSettings({
+    required this.available,
+    required this.enabled,
+    required this.categories,
+  });
+
+  factory SponsorBlockSettings.fromJson(Map<String, dynamic> json) => SponsorBlockSettings(
+        available: json['available'] == true,
+        enabled: json['enabled'] == true,
+        categories: [
+          for (final c in (json['categories'] as List?) ?? const [])
+            if (c is String) c,
+        ],
+      );
 }
 
 // How the user's playback copy relates to the copy ads were detected on.

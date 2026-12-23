@@ -515,7 +515,7 @@ class PinepodsAudioService {
         // Silence (#727) + ad-skip (#790): fetch and apply the server-detected
         // skip ranges for this episode. Decoupled from the silence toggle so
         // ads skip even when silence-trim is off.
-        refreshSkipSegments(episodeId, userId, podcastId),
+        refreshSkipSegments(episodeId, userId, podcastId, isYoutube: pinepodsEpisode.isYoutube),
         episodeDetails(),
         anchorInQueue(),
         loadTranscript(),
@@ -587,7 +587,8 @@ class PinepodsAudioService {
   }
 
   /// Fetch the server-detected skip segments for an episode and push the active
-  /// ranges to the native player. Silence (#727) honors the per-podcast toggle
+  /// ranges to the native player. For a YouTube video they come from SponsorBlock,
+  /// as active ads. Silence (#727) honors the per-podcast toggle
   /// (Android ORs it with the user's global preference on the DSP path); ad
   /// ranges (#790) are gated on the server-resolved per-user status
   /// (active/confirmed => skip) and are independent of the silence toggle.
@@ -599,10 +600,12 @@ class PinepodsAudioService {
   /// inserted ads differ between fetches), so ads are held back unless the
   /// playing copy is the user's matching server download or has the same length
   /// as the analyzed one.
-  Future<void> refreshSkipSegments(int episodeId, int userId, int podcastId) async {
+  Future<void> refreshSkipSegments(int episodeId, int userId, int podcastId,
+      {bool isYoutube = false}) async {
+    bool stillPlaying() => _currentEpisodeId == episodeId && _isYoutube == isYoutube;
     try {
       final trimSettings = await _pinepodsService.getSilenceTrim(userId, podcastId);
-      final info = await _pinepodsService.getEpisodeSkipInfo(episodeId, userId);
+      final info = await _pinepodsService.getEpisodeSkipInfo(episodeId, userId, isYoutube: isYoutube);
       final fetched = info.segments;
 
       final silenceRanges = trimSettings.enabled
@@ -634,14 +637,14 @@ class PinepodsAudioService {
         );
       }
 
-      if (_currentEpisodeId != episodeId) return;
+      if (!stillPlaying()) return;
       await apply(adsFitNow ? adRanges : []);
 
       // The length decides whether the ads fit; it arrives once the player has
       // loaded the episode, so add the ads then without holding up playback.
       if (!adsFitNow && adRanges.isNotEmpty) {
         unawaited(_playbackLength(url).then((length) async {
-          if (_currentEpisodeId != episodeId) return;
+          if (!stillPlaying()) return;
           if (length != null &&
               adAudio.fits(length, playingServerCopy: playingServerCopy)) {
             await apply(adRanges);

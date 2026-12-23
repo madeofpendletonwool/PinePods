@@ -54,4 +54,9 @@ void main() {
     expect(filter.maxMinutes, isNull);
     expect(filter.titleContains, isNull);
   });
+
+  test('YouTubeVideoFilter.fromJson tells a server without the Shorts filter apart', () {
+    expect(YouTubeVideoFilter.fromJson({'min_minutes': 5}).excludeShorts, isNull);
+    expect(YouTubeVideoFilter.fromJson({'exclude_shorts': true}).excludeShorts, isTrue);
+  });
 }
