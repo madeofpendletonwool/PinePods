@@ -12,6 +12,7 @@ use crate::components::loading::Loading;
 use crate::components::people::{AddPeopleSheet, PeopleLayout, PeopleStrip};
 use crate::components::safehtml::SafeHtml;
 use crate::components::transcript_hits::{highlight_terms, play_from};
+use crate::components::transcript_upload::{is_upload, uploaded_transcript_entry, TranscriptUpload};
 use crate::requests::people_req::{call_get_episode_people, CreditedPerson};
 use crate::requests::pod_req;
 use crate::requests::pod_req::{
@@ -378,11 +379,13 @@ pub fn transcript_inline(props: &TranscriptInlineProps) -> Html {
         });
     }
 
+    // An uploaded file is text, whatever it looks like.
+    let plain_text = props.transcripts.iter().any(is_upload);
     let content_ref = use_node_ref();
     use_effect_with(
-        (content_ref.clone(), transcript_content.clone()),
-        move |(content_ref, content)| {
-            if let Some(content) = content.as_ref() {
+        (content_ref.clone(), transcript_content.clone(), plain_text),
+        move |(content_ref, content, plain_text)| {
+            if let (Some(content), false) = (content.as_ref(), *plain_text) {
                 if content.contains('<') && content.contains('>') {
                     if let Some(element) = content_ref.cast::<web_sys::HtmlElement>() {
                         element.set_inner_html(&sanitize_html_with_blank_target(content));
@@ -591,7 +594,7 @@ pub fn transcript_inline(props: &TranscriptInlineProps) -> Html {
                             </div>
                             </>
                         }
-                    } else if content.contains('<') && content.contains('>') {
+                    } else if !plain_text && content.contains('<') && content.contains('>') {
                         html! { <div class="transcript-content" ref={content_ref}/> }
                     } else {
                         html! {
@@ -640,6 +643,7 @@ pub fn transcript_modal(props: &TranscriptModalProps) -> Html {
 
                 let url = transcript.url.clone();
                 let mime_type = transcript.mime_type.clone();
+                let as_is = is_upload(&transcript) && mime_type == "text/plain";
 
                 spawn_local(async move {
                     let speaker_regex = Regex::new(r"<v\s+[^>]+>").unwrap();
@@ -682,6 +686,7 @@ pub fn transcript_modal(props: &TranscriptModalProps) -> Html {
                                                         // Basic parsing to clean up the transcript text
                                                         let cleaned_text = match mime_type.as_str()
                                                         {
+                                                            _ if as_is => content.to_string(),
                                                             "text/html" => {
                                                                 // For HTML content, we'll sanitize but preserve formatting
                                                                 let div = web_sys::window()
@@ -777,12 +782,13 @@ pub fn transcript_modal(props: &TranscriptModalProps) -> Html {
         });
     }
 
+    let plain_text = props.transcripts.iter().any(is_upload);
     let content_ref = use_node_ref();
 
     use_effect_with(
-        (content_ref.clone(), transcript_content.clone()),
-        move |(content_ref, content)| {
-            if let Some(content) = content.as_ref() {
+        (content_ref.clone(), transcript_content.clone(), plain_text),
+        move |(content_ref, content, plain_text)| {
+            if let (Some(content), false) = (content.as_ref(), *plain_text) {
                 if content.contains('<') && content.contains('>') {
                     if let Some(element) = content_ref.cast::<web_sys::HtmlElement>() {
                         element.set_inner_html(&sanitize_html_with_blank_target(content));
@@ -810,7 +816,7 @@ pub fn transcript_modal(props: &TranscriptModalProps) -> Html {
                         <div class="space-y-4 item_container-text prose dark:prose-invert max-w-none">
                             {
                                 // If the content contains HTML tags, render it safely
-                                if content.contains('<') && content.contains('>') {
+                                if !plain_text && content.contains('<') && content.contains('>') {
                                     html! {
                                         <div class="transcript-content" ref={content_ref}/>
                                     }
@@ -921,11 +927,14 @@ pub struct TranscriptTabProps {
     pub prefer_source: Option<String>,
     #[prop_or_default]
     pub episode_title: String,
+    /// A library episode: the user can upload a transcript of their own.
+    #[prop_or_default]
+    pub can_upload: bool,
 }
 
 /// Unified transcript view for the episode's Transcript tab (#726): shows the built-in transcript
-/// if present, an AI transcript if one exists, a source selector when both are available, and a
-/// button to generate (or regenerate) an AI transcript when the sidecar is connected.
+/// if present, an AI transcript if one exists, the user's own upload, a source selector when there
+/// is a choice, and buttons to upload one or to generate (or regenerate) an AI transcript.
 #[function_component(TranscriptTab)]
 pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
     let (i18n, _) = use_translation();
@@ -933,14 +942,20 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
     let user_id = app.user_details.as_ref().map(|ud| ud.UserID);
 
     let ai_transcript = use_state(|| Option::<StoredTranscript>::None);
+    let uploaded = use_state(|| Option::<StoredTranscript>::None);
+    let upload_supported = use_state(|| false);
+    // How often the upload changed here: reloads it, and shows it over a search hit's source.
+    let upload_changes = use_state(|| 0u32);
     // None until the listener picks a source.
     let selected = use_state(|| Option::<usize>::None);
     let submitting = use_state(|| false);
     let episode_id = props.episode_id;
 
-    // Load any stored AI transcript for this episode.
+    // Load the stored transcripts of this episode.
     {
         let ai_transcript = ai_transcript.clone();
+        let uploaded = uploaded.clone();
+        let upload_supported = upload_supported.clone();
         let server_name = props.server_name.clone();
         let api_key = props.api_key.clone();
         use_effect_with((episode_id, user_id), move |(episode_id, user_id)| {
@@ -948,7 +963,9 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
             if let Some(user_id) = *user_id {
                 wasm_bindgen_futures::spawn_local(async move {
                     if let Ok(t) = call_get_episode_transcript(&server_name, &Some(api_key), user_id, episode_id).await {
-                        ai_transcript.set(t);
+                        ai_transcript.set(t.generated);
+                        uploaded.set(t.uploaded);
+                        upload_supported.set(t.can_upload);
                     }
                 });
             }
@@ -1007,7 +1024,8 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
     let ai_complete = status.as_deref() == Some("complete");
     let is_running = matches!(status.as_deref(), Some("running") | Some("pending"));
 
-    // Assemble selectable sources: built-in feed transcript(s) + the AI one (if complete).
+    // Assemble selectable sources: built-in feed transcript(s), the AI one (if complete) and the
+    // user's own.
     let mut sources: Vec<(String, Transcript)> = Vec::new();
     for t in &props.feed_transcripts {
         let label = t
@@ -1020,6 +1038,11 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
     if ai_complete {
         sources.push((i18n.t("episode.transcript_ai").to_string(), ai_transcript_entry(episode_id)));
     }
+    let ai_idx = ai_complete.then(|| sources.len() - 1);
+    if let Some(t) = uploaded.as_ref() {
+        sources.push((i18n.t("episode.transcript_uploaded_source"), uploaded_transcript_entry(episode_id, t)));
+    }
+    let upload_idx = uploaded.as_ref().map(|_| sources.len() - 1);
 
     let on_transcribe = {
         let server_name = props.server_name.clone();
@@ -1038,8 +1061,14 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
         })
     };
 
-    // A search hit in the AI transcript opens that one.
-    let preferred = if props.prefer_source.as_deref() == Some("generated") && ai_complete { sources.len().saturating_sub(1) } else { 0 };
+    // A search hit opens the transcript it was found in; else the one the user went to the trouble
+    // of uploading comes first.
+    let preferred = match props.prefer_source.as_deref().filter(|_| *upload_changes == 0) {
+        Some("generated") => ai_idx,
+        Some("feed") => None,
+        _ => upload_idx,
+    }
+    .unwrap_or(0);
     let sel_idx = (*selected).unwrap_or(preferred).min(sources.len().saturating_sub(1));
 
     // Source selector — only when there's a real choice.
@@ -1061,6 +1090,7 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
     let content = if let Some((_, t)) = sources.get(sel_idx) {
         html! {
             <TranscriptInline
+                key={format!("{}#{}", t.url, *upload_changes)}
                 transcripts={vec![t.clone()]}
                 server_name={props.server_name.clone()}
                 api_key={props.api_key.clone()}
@@ -1069,6 +1099,29 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
                 on_seek={props.on_seek.clone()}
                 focus_time={props.focus_time}
                 initial_query={props.initial_query.clone()}
+            />
+        }
+    } else {
+        html! { <p class="ep-ai-transcript-status">{ i18n.t("episode.no_transcript") }</p> }
+    };
+
+    let upload = if props.can_upload && *upload_supported {
+        let on_change = {
+            let (uploaded, selected, upload_changes) = (uploaded.clone(), selected.clone(), upload_changes.clone());
+            Callback::from(move |t: Option<StoredTranscript>| {
+                uploaded.set(t);
+                selected.set(None);
+                upload_changes.set(*upload_changes + 1);
+            })
+        };
+        html! {
+            <TranscriptUpload
+                {episode_id}
+                server_name={props.server_name.clone()}
+                api_key={props.api_key.clone()}
+                has_upload={uploaded.is_some()}
+                button_class="ep-ai-transcript-btn ep-transcript-gen"
+                {on_change}
             />
         }
     } else {
@@ -1097,7 +1150,7 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
 
     let detect_choice = use_state(|| false);
     // Nothing to show at all (no transcript and can't generate) — render empty.
-    if sources.is_empty() && !props.ai_available {
+    if sources.is_empty() && !props.ai_available && !props.can_upload {
         return html! {};
     }
 
@@ -1274,6 +1327,7 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
             { selector }
             { content }
             { download }
+            { upload }
             { action }
             { detect_action }
             { detect_choice_panel }
@@ -1379,10 +1433,12 @@ pub struct MobileTranscriptActionsProps {
     pub on_view: Callback<Vec<Transcript>>,
     #[prop_or_default]
     pub episode_title: String,
+    #[prop_or_default]
+    pub can_upload: bool,
 }
 
-/// AI transcript actions for the mobile transcript section: view the AI transcript in the same
-/// modal used for feed transcripts, and generate/regenerate one.
+/// Transcript actions for the mobile transcript section: view the AI or uploaded transcript in the
+/// same modal used for feed transcripts, generate/regenerate one, and upload one.
 #[function_component(MobileTranscriptActions)]
 pub fn mobile_transcript_actions(props: &MobileTranscriptActionsProps) -> Html {
     let (i18n, _) = use_translation();
@@ -1390,11 +1446,15 @@ pub fn mobile_transcript_actions(props: &MobileTranscriptActionsProps) -> Html {
     let user_id = app.user_details.as_ref().map(|ud| ud.UserID);
 
     let ai_transcript = use_state(|| Option::<StoredTranscript>::None);
+    let uploaded = use_state(|| Option::<StoredTranscript>::None);
+    let upload_supported = use_state(|| false);
     let submitting = use_state(|| false);
     let episode_id = props.episode_id;
 
     {
         let ai_transcript = ai_transcript.clone();
+        let uploaded = uploaded.clone();
+        let upload_supported = upload_supported.clone();
         let server_name = props.server_name.clone();
         let api_key = props.api_key.clone();
         use_effect_with((episode_id, user_id), move |(episode_id, user_id)| {
@@ -1402,7 +1462,9 @@ pub fn mobile_transcript_actions(props: &MobileTranscriptActionsProps) -> Html {
             if let Some(user_id) = *user_id {
                 wasm_bindgen_futures::spawn_local(async move {
                     if let Ok(t) = call_get_episode_transcript(&server_name, &Some(api_key), user_id, episode_id).await {
-                        ai_transcript.set(t);
+                        ai_transcript.set(t.generated);
+                        uploaded.set(t.uploaded);
+                        upload_supported.set(t.can_upload);
                     }
                 });
             }
@@ -1414,7 +1476,8 @@ pub fn mobile_transcript_actions(props: &MobileTranscriptActionsProps) -> Html {
     let ai_complete = status.as_deref() == Some("complete");
     let is_running = matches!(status.as_deref(), Some("running") | Some("pending"));
 
-    if !props.ai_available && !ai_complete {
+    let can_upload = props.can_upload && *upload_supported;
+    if !props.ai_available && !ai_complete && !can_upload {
         return html! {};
     }
 
@@ -1459,8 +1522,30 @@ pub fn mobile_transcript_actions(props: &MobileTranscriptActionsProps) -> Html {
         })
     };
 
+    let view_uploaded = uploaded.as_ref().map(|t| {
+        let on_view = props.on_view.clone();
+        let entry = uploaded_transcript_entry(episode_id, t);
+        Callback::from(move |_: MouseEvent| on_view.emit(vec![entry.clone()]))
+    });
+    let on_upload_change = { let uploaded = uploaded.clone(); Callback::from(move |t| uploaded.set(t)) };
+
     html! {
         <>
+            if let Some(onclick) = view_uploaded {
+                <button class="ep-mobile-transcript-btn" {onclick}>
+                    <i class="ph ph-scroll"></i>{ i18n.t("episode.view_uploaded_transcript") }
+                </button>
+            }
+            if can_upload {
+                <TranscriptUpload
+                    {episode_id}
+                    server_name={props.server_name.clone()}
+                    api_key={props.api_key.clone()}
+                    has_upload={uploaded.is_some()}
+                    button_class="ep-mobile-transcript-btn"
+                    on_change={on_upload_change}
+                />
+            }
             { if ai_complete {
                 html! {
                     <>
@@ -2760,7 +2845,8 @@ pub fn epsiode() -> Html {
                                     { {
                                         let feed = audio_state.episode_page_transcript.clone().unwrap_or_default();
                                         let has_feed = !feed.is_empty();
-                                        if has_feed || *ai_available {
+                                        let can_upload = *ep_in_db && !episode.is_youtube;
+                                        if has_feed || *ai_available || can_upload {
                                             // Opens the shared transcript modal with the chosen source(s).
                                             let on_view = Callback::from(move |sources: Vec<Transcript>| {
                                                 Dispatch::<EpisodeDetailState>::global().reduce_mut(move |s| {
@@ -2792,6 +2878,7 @@ pub fn epsiode() -> Html {
                                                         ads_available={*ads_available}
                                                         on_view={on_view.clone()}
                                                         episode_title={episode.episodetitle.clone()}
+                                                        {can_upload}
                                                     />
                                                 </div>
                                                 if let Some(show_modal) = episode_detail_state.show_transcript_modal {
@@ -2942,9 +3029,10 @@ pub fn epsiode() -> Html {
                                         let chapter_count = audio_state.episode_page_chapters.as_ref().map_or(0, |c| c.len());
                                         let has_chapters = chapter_count > 0;
                                         let has_feed_transcript = audio_state.episode_page_transcript.as_ref().map_or(false, |t| !t.is_empty());
-                                        // The Transcript tab is available if there's a built-in transcript OR a
-                                        // transcription backend is available (so the user can generate one).
-                                        let has_transcript = has_feed_transcript || *ai_available;
+                                        // The Transcript tab is available if there's a built-in transcript, or the
+                                        // user can generate or upload one.
+                                        let can_upload = *ep_in_db && !episode.is_youtube;
+                                        let has_transcript = has_feed_transcript || *ai_available || can_upload;
                                         // Always offered for library episodes, so people can be added when none are listed.
                                         let has_people = *ep_in_db && !episode.is_youtube && episode_people_loaded;
                                         let people_count = episode_people_rc.len();
@@ -3101,6 +3189,7 @@ pub fn epsiode() -> Html {
                                                         initial_query={transcript_link.1.clone()}
                                                         prefer_source={transcript_link.2.clone()}
                                                         episode_title={episode.episodetitle.clone()}
+                                                        {can_upload}
                                                     />
                                                 },
                                                 EpisodeTab::People => html! {

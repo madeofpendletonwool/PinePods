@@ -532,3 +532,43 @@ async fn a_timecode_in_a_description_can_be_clicked_without_eval() {
     root.remove();
     sign_out();
 }
+
+/// An uploaded transcript is somebody's file: whatever is in it is shown as text.
+#[wasm_bindgen_test]
+async fn an_uploaded_transcript_shows_as_text_and_can_be_replaced() {
+    use crate::pages::episode::TranscriptTab;
+
+    #[function_component(Tab)]
+    fn tab() -> Html {
+        html! {
+            <TranslationProvider>
+                <BrowserRouter>
+                    <TranscriptTab episode_id=7 feed_transcripts={vec![]} server_name={SERVER} api_key="test-key"
+                        ai_available=false can_upload=true />
+                </BrowserRouter>
+            </TranslationProvider>
+        }
+    }
+
+    let hostile = "Hello <img src=x onerror=\"window.__pwned = true\"> <b>there</b>";
+    answer_api_with(json!({
+        "/api/data/episode_transcript": {
+            "transcript": null,
+            "uploaded": {"source": "upload", "status": "complete", "full_text": hostile, "segments": null},
+        },
+        "/api/data/fetch_transcript": {"success": true, "content": hostile, "content_type": "text/plain"},
+    }));
+    sign_in();
+    let document = web_sys::window().unwrap().document().unwrap();
+    let root = document.create_element("div").unwrap();
+    document.body().unwrap().append_child(&root).unwrap();
+    let app = yew::Renderer::<Tab>::with_root(root.clone()).render();
+    let shown = text_once_shown(&root, &["onerror", "Replace uploaded transcript"]).await;
+    assert_shows(&shown, "<img src=x onerror=\"window.__pwned = true\"> <b>there</b>");
+    assert_shows(&shown, "Replace uploaded transcript");
+    assert_shows(&shown, "Remove uploaded transcript");
+    assert!(root.query_selector("img").unwrap().is_none(), "{}", root.inner_html());
+    app.destroy();
+    root.remove();
+    sign_out();
+}
