@@ -423,3 +423,14 @@ mod desktop_sign_in {
         );
     }
 }
+
+#[wasm_bindgen_test]
+fn an_automatic_completion_is_read_from_the_progress_answer() {
+    use crate::components::progress::Answer;
+    let answer: Answer = serde_json::from_str(
+        r#"{"results":[{"episode_id":4,"is_youtube":false,"found":true,"applied":true,"position":900,"completed":true,"updated_at":1},
+                       {"episode_id":5,"is_youtube":false,"found":true,"applied":true,"position":30,"completed":false,"updated_at":1}]}"#,
+    )
+    .unwrap();
+    assert_eq!(answer.completed(), vec![4]);
+}
