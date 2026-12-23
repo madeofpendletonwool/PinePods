@@ -966,8 +966,8 @@ pub fn episode_layout() -> Html {
     let show_hidden = use_state(|| false);
     // The "mark episodes as completed" dialog: Some(true) starts on "before a date".
     let complete_dialog = use_state(|| None::<bool>);
-    // Episodes in a long podcast that was just added, until the offer is answered.
-    let long_catalogue = use_state(|| None::<i64>);
+    // A long podcast that was just added and its episode count, until the offer is answered.
+    let long_catalogue = use_state(|| None::<(i32, i64)>);
     let refreshing_podcast = use_state(|| false);
     let podcast_id = use_state(|| 0);
     // Bumped after the podcast's details are read from its feed again, to reload its episodes.
@@ -4315,7 +4315,7 @@ pub fn episode_layout() -> Html {
                                     {
                                         Ok(result) if !result.episodes.is_empty() => {
                                             if result.total >= triage::LONG_CATALOGUE {
-                                                long_catalogue_inner.set(Some(result.total));
+                                                long_catalogue_inner.set(Some((call_podcast_id, result.total)));
                                             }
                                             Dispatch::<SearchState>::global().reduce_mut(move |state| {
                                                 state.podcast_feed_results = Some(result);
@@ -5185,7 +5185,7 @@ pub fn episode_layout() -> Html {
                                             <>
                                                 { layout }
                                                 <crate::components::setting_components::feed_problems::FeedProblemBanner podcast_id={*podcast_id} />
-                                                if let Some(count) = *long_catalogue {
+                                                if let Some((_, count)) = long_catalogue.filter(|(id, _)| *id == *podcast_id) {
                                                     <div class="pm-callout">
                                                         <i class="ph ph-check-circle"></i>
                                                         <span>{ i18n.t("triage.long_catalogue").replace("{count}", &count.to_string()) }</span>

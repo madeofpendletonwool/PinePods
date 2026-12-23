@@ -1383,6 +1383,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
   }
 
   Future<void> _loadPodcastFeed() async {
+    final showHidden = _showHidden;
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -1421,7 +1422,6 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
             // People load alongside the episodes rather than after them.
             unawaited(_loadPeople(podcastId));
             // Get episodes from server
-            final showHidden = _showHidden;
             episodes = await _pinepodsService.getPodcastEpisodes(userId, podcastId, hidden: showHidden);
             print('Loaded ${episodes.length} episodes from server for podcastId: $podcastId');
             
@@ -1487,6 +1487,8 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
         }
       }
 
+      // The filter changed meanwhile, which started another load.
+      if (!mounted || showHidden != _showHidden) return;
       setState(() {
         _episodes = episodes;
         _filterEpisodes(); // Initialize filtered list
