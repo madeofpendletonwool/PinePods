@@ -44,6 +44,10 @@ class PinepodsAudioPlayer: NSObject {
     private var lastRequest: (url: String, isLocal: Bool)?
     private var loadInFlight = false
 
+    // Feeds AVPlayer when the episode streams from the user's server and that needs
+    // custom headers or may move between two addresses.
+    private var streamLoader: ServerStreamLoader?
+
     // Last healthy playhead (ms), used as the resume point when rebuilding.
     private var lastKnownPositionMs = 0
 
@@ -478,6 +482,16 @@ class PinepodsAudioPlayer: NSObject {
             return
         }
 
+        streamLoader?.invalidate()
+        streamLoader = nil
+        if !isLocal && ServerConnection.shared.handles(finalUrl) {
+            let loader = ServerStreamLoader(url: finalUrl, userAgent: "PinePods/1.0 (iOS; Podcast Client)")
+            streamLoader = loader
+            continuePlayback(asset: loader.makeAsset(), startPosition: startPosition, isLocal: isLocal,
+                             metadata: metadata, generation: generation)
+            return
+        }
+
         // Create asset with options for better streaming support
         // This helps handle redirects and various server configurations
         var assetOptions: [String: Any] = [:]
@@ -638,6 +652,8 @@ class PinepodsAudioPlayer: NSObject {
         NSLog("[PinepodsAudioPlayer] stop")
         player?.pause()
         player?.replaceCurrentItem(with: nil)
+        streamLoader?.invalidate()
+        streamLoader = nil
         nowPlayingManager?.clearNowPlaying()
     }
 
