@@ -336,6 +336,32 @@
     "on_complete_label": "Delete downloads when finished",
     "on_complete_description": "Remove an episode's server download about an hour after you finish it. Combined with auto-download, the server keeps only what you haven't heard. This is the default for all podcasts; each podcast's settings can override it."
   },
+  "keep_latest": {
+    "label": "Keep Latest Downloads:",
+    "unit": "episodes",
+    "description": "Keep only this many of the newest auto-downloaded episodes of each podcast on the server. Set to 0 to keep all. Episodes you downloaded yourself always stay, and so do ones you saved, queued or are listening to. This is the default for all podcasts; each podcast's settings can override it.",
+    "podcast_label": "Keep Latest Downloads:",
+    "podcast_description": "Keep only this many of this podcast's newest auto-downloaded episodes on the server. 0 = keep all. Reset to use your global default.",
+    "updated": "Keep latest downloads setting updated",
+    "failed": "Couldn't save the keep latest downloads setting: "
+  },
+  "new_podcast_settings": {
+    "description": "What podcasts you subscribe to from now on start with. Podcasts you already have keep their own settings unless you choose Apply to all.",
+    "auto_download": "Auto-download new episodes",
+    "auto_download_description": "Download new episodes to the server as they come out. Episodes already published aren't downloaded.",
+    "notifications": "Notify about new episodes",
+    "notifications_description": "Send a notification for each new episode, through the services set up in your notification settings.",
+    "auto_play_next": "Auto-play next episode",
+    "auto_play_next_description": "When an episode ends, go on to the podcast's next one.",
+    "trim_silence": "Trim silence",
+    "trim_silence_description": "Shorten the quiet parts of episodes.",
+    "apply": "Apply to all",
+    "apply_title": "Apply to all your podcasts?",
+    "apply_on_message": "This turns \"{option}\" on for every podcast you subscribe to, replacing each podcast's own setting. Only episodes that come out from now on are affected.",
+    "apply_off_message": "This turns \"{option}\" off for every podcast you subscribe to, replacing each podcast's own setting.",
+    "applied": "Podcasts changed: {count}",
+    "failed": "Couldn't save the setting for new podcasts: "
+  },
   "download_settings": {
     "enable_server_downloads": "Enable Server Downloads",
     "error_enabling_disabling_downloads": "Error enabling/disabling downloads: ",
@@ -1775,6 +1801,7 @@
     "password_min_length": "Password must be at least 6 characters long",
     "passwords_do_not_match": "Passwords do not match",
     "auto_delete_settings": "Auto-Delete Downloads",
+    "new_podcast_settings": "New Podcasts",
     "playback_settings": "Playback Settings",
     "please_enter_valid_email": "Please enter a valid email address",
     "podcast_sync": "Podcast Sync",

@@ -2457,6 +2457,93 @@ pub async fn call_update_auto_queue_new_podcasts(
     Ok(())
 }
 
+/// The options a podcast starts with when the user subscribes (#592).
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(default)]
+pub struct NewPodcastDefaults {
+    pub auto_download: bool,
+    pub auto_queue: bool,
+    pub notifications: bool,
+    pub auto_play_next: bool,
+    pub trim_silence: bool,
+}
+
+impl NewPodcastDefaults {
+    fn field(&mut self, option: &str) -> Option<&mut bool> {
+        match option {
+            "auto_download" => Some(&mut self.auto_download),
+            "auto_queue" => Some(&mut self.auto_queue),
+            "notifications" => Some(&mut self.notifications),
+            "auto_play_next" => Some(&mut self.auto_play_next),
+            "trim_silence" => Some(&mut self.trim_silence),
+            _ => None,
+        }
+    }
+
+    pub fn get(&self, option: &str) -> bool {
+        self.clone().field(option).is_some_and(|value| *value)
+    }
+
+    pub fn set(&mut self, option: &str, enabled: bool) {
+        if let Some(value) = self.field(option) {
+            *value = enabled;
+        }
+    }
+}
+
+async fn option_request(
+    request: gloo_net::http::RequestBuilder,
+    api_key: &Option<String>,
+    body: Option<serde_json::Value>,
+) -> Result<gloo_net::http::Response, Error> {
+    let api_key = api_key.as_deref().ok_or_else(|| Error::msg("API key is missing"))?;
+    let request = request.header("Api-Key", api_key);
+    let response = match body {
+        Some(body) => request.json(&body)?.send().await?,
+        None => request.send().await?,
+    };
+    if !response.ok() {
+        return Err(Error::msg(response.text().await.unwrap_or_else(|_| response.status_text())));
+    }
+    Ok(response)
+}
+
+pub async fn call_get_new_podcast_defaults(
+    server_name: &str,
+    api_key: &Option<String>,
+    user_id: i32,
+) -> Result<NewPodcastDefaults, Error> {
+    let url = format!("{}/api/data/new_podcast_defaults/{}", server_name, user_id);
+    Ok(option_request(Request::get(&url), api_key, None).await?.json().await?)
+}
+
+/// Returns all the defaults as they are now.
+pub async fn call_set_new_podcast_default(
+    server_name: &str,
+    api_key: &Option<String>,
+    user_id: i32,
+    option: &str,
+    enabled: bool,
+) -> Result<NewPodcastDefaults, Error> {
+    let url = format!("{}/api/data/new_podcast_defaults", server_name);
+    let body = serde_json::json!({ "user_id": user_id, "option": option, "enabled": enabled });
+    Ok(option_request(Request::put(&url), api_key, Some(body)).await?.json().await?)
+}
+
+/// Change an option on every podcast the user has; returns how many changed.
+pub async fn call_apply_option_to_podcasts(
+    server_name: &str,
+    api_key: &Option<String>,
+    user_id: i32,
+    option: &str,
+    enabled: bool,
+) -> Result<i64, Error> {
+    let url = format!("{}/api/data/apply_option_to_podcasts", server_name);
+    let body = serde_json::json!({ "user_id": user_id, "option": option, "enabled": enabled });
+    let result: serde_json::Value = option_request(Request::post(&url), api_key, Some(body)).await?.json().await?;
+    Ok(result["updated"].as_i64().unwrap_or(0))
+}
+
 pub async fn call_get_default_volume(
     server_name: String,
     api_key: String,

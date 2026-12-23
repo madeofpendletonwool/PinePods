@@ -434,3 +434,22 @@ fn an_automatic_completion_is_read_from_the_progress_answer() {
     .unwrap();
     assert_eq!(answer.completed(), vec![4]);
 }
+
+#[wasm_bindgen_test]
+fn keep_latest_takes_whole_numbers_in_range() {
+    use crate::components::setting_components::keep_latest_settings::parse_keep_latest;
+    assert_eq!(parse_keep_latest(" 5 "), Some(5));
+    assert_eq!(parse_keep_latest("-3"), Some(0));
+    assert_eq!(parse_keep_latest("99999999999"), Some(1000));
+    assert_eq!(parse_keep_latest(""), None, "an emptied field must not become keep all");
+}
+
+#[wasm_bindgen_test]
+fn new_podcast_defaults_read_from_any_server_and_change_one_option() {
+    use crate::requests::setting_reqs::NewPodcastDefaults;
+    let mut defaults: NewPodcastDefaults = serde_json::from_str(r#"{"notifications": true, "later": 1}"#).unwrap();
+    assert!(defaults.get("notifications") && !defaults.get("auto_download"));
+    defaults.set("auto_download", true);
+    defaults.set("unknown", true);
+    assert!(defaults.auto_download && !defaults.auto_queue && !defaults.get("unknown"));
+}

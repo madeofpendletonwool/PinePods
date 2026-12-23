@@ -6656,3 +6656,50 @@ pub async fn call_set_podcast_auto_delete_on_complete(
     let body = serde_json::json!({ "user_id": user_id, "podcast_id": podcast_id, "enabled": enabled });
     post_json_ok(&url, api_key, &body).await.map(|_| ())
 }
+
+// ---- Keep only the latest automatic downloads ----
+
+#[derive(Deserialize, Debug)]
+struct KeepLatestDownloadsResponse {
+    count: i32,
+    #[serde(default)]
+    customized: bool,
+}
+
+/// The user's default (`podcast_id` None), or a podcast's effective number; returns
+/// `(count, customized)`. 0 keeps all.
+pub async fn call_get_keep_latest_downloads(
+    server_name: &str,
+    api_key: &Option<String>,
+    user_id: i32,
+    podcast_id: Option<i32>,
+) -> Result<(i32, bool), Error> {
+    let url = format!("{}/api/data/get_keep_latest_downloads", server_name);
+    let body = serde_json::json!({ "user_id": user_id, "podcast_id": podcast_id });
+    let data: KeepLatestDownloadsResponse = post_json_ok(&url, api_key, &body).await?.json().await?;
+    Ok((data.count, data.customized))
+}
+
+pub async fn call_set_keep_latest_downloads_user(
+    server_name: &str,
+    api_key: &Option<String>,
+    user_id: i32,
+    count: i32,
+) -> Result<(), Error> {
+    let url = format!("{}/api/data/user/set_keep_latest_downloads", server_name);
+    let body = serde_json::json!({ "user_id": user_id, "count": count });
+    post_json_ok(&url, api_key, &body).await.map(|_| ())
+}
+
+/// `count` None goes back to the user's default.
+pub async fn call_set_podcast_keep_latest_downloads(
+    server_name: &str,
+    api_key: &Option<String>,
+    user_id: i32,
+    podcast_id: i32,
+    count: Option<i32>,
+) -> Result<(), Error> {
+    let url = format!("{}/api/data/podcast/set_keep_latest_downloads", server_name);
+    let body = serde_json::json!({ "user_id": user_id, "podcast_id": podcast_id, "count": count });
+    post_json_ok(&url, api_key, &body).await.map(|_| ())
+}
