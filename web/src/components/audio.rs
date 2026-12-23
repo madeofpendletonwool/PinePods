@@ -17,8 +17,9 @@ use crate::requests::pod_req::{
     call_get_queued_episodes,
     call_increment_played,
     call_move_queue_episode_to_top,
+    call_reorder_queue,
     call_update_episode_duration,
-    QueuePodcastRequest, UpdateEpisodeDurationRequest,
+    QueuePodcastRequest, ReorderQueueItem, UpdateEpisodeDurationRequest,
 };
 use gloo_timers::callback::Interval;
 use crate::components::i18n::use_translation;
@@ -52,6 +53,18 @@ pub struct AudioPlayerProps {
     pub offline: bool,
     pub is_youtube: bool,
     pub is_video: bool,
+}
+
+/// The queue after skipping `current` (id, is_youtube), with the episode to play first. The
+/// skipped one goes to the end with anything above it, so pressing Next again moves on and it
+/// still comes round later. Finished episodes are passed over. `None` when nothing else is queued.
+pub fn queue_after_skip(mut queue: Vec<Episode>, current: Option<(i32, bool)>) -> Option<Vec<Episode>> {
+    let is_current = |ep: &Episode| Some((ep.episodeid, ep.is_youtube)) == current;
+    // An episode played from outside the queue goes on to its top.
+    let from = queue.iter().position(is_current).map_or(0, |at| at + 1);
+    let next = (0..queue.len()).map(|i| (from + i) % queue.len()).find(|&i| !is_current(&queue[i]) && !queue[i].completed)?;
+    queue.rotate_left(next);
+    Some(queue)
 }
 
 #[function_component(AudioPlayer)]
@@ -1017,15 +1030,25 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
     let skip_forward = Callback::from(|_: MouseEvent| crate::components::player_ui::seek_by(15.0));
     let skip_backward = Callback::from(|_: MouseEvent| crate::components::player_ui::seek_by(-15.0));
 
+    // The last skip as (from, to): the next episode takes a moment to load, and pressing Next again
+    // meanwhile goes on from it.
+    let last_skip = use_mut_ref(|| None::<((i32, bool), (i32, bool))>);
+    let playing = audio_state.currently_playing.as_ref().map(|p| (p.episode_id, p.is_youtube));
+    {
+        let last_skip = last_skip.clone();
+        use_effect_with(playing, move |_| {
+            *last_skip.borrow_mut() = None;
+        });
+    }
     let skip_episode = {
         let audio_dispatch = _audio_dispatch.clone();
         let server_name = server_name.clone();
         let api_key = api_key.clone();
         let user_id = user_id.clone();
-        let current_episode_id = episode_id.clone(); // Assuming this is correctly obtained elsewhere
         let audio_state = audio_state.clone();
 
         Callback::from(move |_: MouseEvent| {
+            let last_skip = last_skip.clone();
             let server_name = server_name.clone();
             let api_key = api_key.clone();
             let audio_dispatch = audio_dispatch.clone();
@@ -1041,16 +1064,32 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                     &user_id.clone().unwrap(),
                 )
                 .await;
-                if let Ok(episodes) = episodes_result {
-                    // An episode played from outside the queue goes on to its top.
-                    let next = episodes
-                        .iter()
-                        .position(|ep| Some(ep.episodeid) == current_episode_id)
-                        .map_or(0, |at| at + 1);
-
-                    if let Some(next_episode) = episodes.get(next) {
+                if let Ok(mut episodes) = episodes_result {
+                    episodes.sort_by_key(|ep| ep.queueposition.unwrap_or(i32::MAX));
+                    let current = match *last_skip.borrow() {
+                        Some((from, to)) if Some(from) == playing => Some(to),
+                        _ => playing,
+                    };
+                    if let Some(queue) = queue_after_skip(episodes, current) {
+                        let next_episode = queue[0].clone();
+                        *last_skip.borrow_mut() =
+                            playing.map(|from| (from, (next_episode.episodeid, next_episode.is_youtube)));
+                        let order = queue
+                            .iter()
+                            .map(|ep| ReorderQueueItem { episode_id: ep.episodeid, is_youtube: ep.is_youtube })
+                            .collect();
+                        if let Err(e) = call_reorder_queue(
+                            server_name.as_deref().unwrap_or_default(),
+                            api_key.as_ref().unwrap(),
+                            &user_id.unwrap(),
+                            order,
+                        )
+                        .await
+                        {
+                            web_sys::console::log_1(&format!("Failed to move the skipped episode: {e}").into());
+                        }
                         on_play_click(
-                            next_episode.clone(),
+                            next_episode,
                             api_key.clone().unwrap().unwrap(),
                             user_id.unwrap(),
                             server_name.clone().unwrap(),
@@ -1061,10 +1100,6 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                             None,
                         )
                         .emit(MouseEvent::new("click").unwrap());
-                    } else {
-                        audio_dispatch.reduce_mut(|state| {
-                            state.audio_playing = Some(false);
-                        });
                     }
                 } else {
                     // Handle the error, maybe log it or show a user-facing message
