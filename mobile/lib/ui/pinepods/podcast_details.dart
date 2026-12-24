@@ -87,6 +87,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
   /// Drives the app bar title only, so scrolling never rebuilds the page.
   final ValueNotifier<bool> _collapsed = ValueNotifier<bool>(false);
   Color? _artColor;
+  Brightness? _artBrightness;
   Timer? _searchDebounce;
   bool _isFavoriteLoading = false;
   String? _errorMessage;
@@ -2206,15 +2207,26 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
     return (enabled ? _artColor : null) ?? theme.primaryColor;
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The theme can change while the page is open; the colour is tuned to its background.
+    final background = Theme.of(context).scaffoldBackgroundColor;
+    if (_artBrightness != null && _artBrightness != ThemeData.estimateBrightnessForColor(background)) {
+      _resolveArtColor();
+    }
+  }
+
   void _resolveArtColor() {
     final settings = Provider.of<SettingsBloc>(context, listen: false).currentSettings;
     if (!settings.artworkAccentColors) return;
     final brightness = ThemeData.estimateBrightnessForColor(Theme.of(context).scaffoldBackgroundColor);
+    _artBrightness = brightness;
     final url = _podcast.artwork;
     _artColor = ArtworkColors.cached(url, null, brightness);
     if (_artColor != null) return;
     ArtworkColors.resolve(url, null, brightness).then((color) {
-      if (!mounted || color == null) return;
+      if (!mounted || color == null || brightness != _artBrightness) return;
       setState(() => _artColor = color);
     });
   }

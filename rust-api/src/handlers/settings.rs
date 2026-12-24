@@ -63,6 +63,46 @@ pub async fn set_theme(
     Ok(Json(serde_json::json!({ "message": "Theme updated successfully" })))
 }
 
+/// Choose whether the theme follows the device's light/dark mode, and the theme for each.
+/// Never touches the fixed theme set by `/user/set_theme`.
+#[utoipa::path(
+    put,
+    path = "/user/theme_settings",
+    tag = "settings",
+    summary = "Update match-system theme settings",
+    request_body = crate::models::UpdateThemeSettingsRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "The settings after the change", body = crate::models::ThemeSettings),
+        (status = 400, description = "A theme name is empty or too long"),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Another user's settings"),
+    ),
+)]
+pub async fn update_theme_settings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<crate::models::UpdateThemeSettingsRequest>,
+) -> Result<Json<crate::models::ThemeSettings>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+
+    let key_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    let is_web_key = state.db_pool.is_web_key(&api_key).await?;
+    if key_id != request.user_id && !is_web_key {
+        return Err(AppError::forbidden("You can only set your own theme!"));
+    }
+
+    for name in [&request.light_theme, &request.dark_theme].into_iter().flatten() {
+        if name.trim().is_empty() || name.chars().count() > 255 {
+            return Err(AppError::bad_request("Theme names must be 1 to 255 characters"));
+        }
+    }
+
+    state.db_pool.update_theme_settings(&request).await?;
+    Ok(Json(state.db_pool.get_theme_settings(request.user_id).await?))
+}
+
 // Set user playback speed - matches Python api_set_playback_speed_user function exactly
 #[utoipa::path(
     post,

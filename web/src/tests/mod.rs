@@ -8,6 +8,7 @@ wasm_bindgen_test_configure!(run_in_node_experimental);
 wasm_bindgen_test_configure!(run_in_browser);
 
 mod logic;
+mod themes;
 #[cfg(feature = "browser_tests")]
 mod pages;
 

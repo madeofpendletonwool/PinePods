@@ -577,3 +577,84 @@ async fn a_timecode_in_a_description_can_be_clicked_without_eval() {
     root.remove();
     sign_out();
 }
+
+/// Stand in for the system's light/dark setting; `__systemDark(bool)` flips it.
+fn fake_system_mode() {
+    js_sys::eval(
+        r#"const real = window.matchMedia.bind(window);
+           const query = Object.assign(new EventTarget(), { matches: false });
+           window.matchMedia = (q) => (q.includes('prefers-color-scheme') ? query : real(q));
+           window.__systemDark = (dark) => { query.matches = dark; query.dispatchEvent(new Event('change')); };"#,
+    )
+    .unwrap();
+}
+
+fn drawn(var: &str) -> String {
+    let root = web_sys::window().unwrap().document().unwrap().document_element().unwrap();
+    root.unchecked_into::<web_sys::HtmlElement>().style().get_property_value(var).unwrap()
+}
+
+#[wasm_bindgen_test]
+async fn matching_the_system_switches_live_without_changing_the_choice() {
+    use crate::components::setting_components::theme_options::ThemeOptions;
+    use crate::components::theme;
+
+    #[function_component(Options)]
+    fn options() -> Html {
+        html! { <TranslationProvider><ThemeOptions /></TranslationProvider> }
+    }
+
+    fake_system_mode();
+    answer_api_with(json!({
+        "/api/data/get_theme/2": { "theme": "Dracula", "match_system": false, "light_theme": null, "dark_theme": null },
+        "/api/data/user/custom_themes/2": { "themes": [] },
+        "/api/data/user/theme_settings": {},
+    }));
+    sign_in();
+    let storage = web_sys::window().unwrap().local_storage().unwrap().unwrap();
+    storage.clear().unwrap();
+    theme::sync(SERVER.to_string(), "test-key".to_string(), 2).await;
+    theme::start();
+    assert_eq!(drawn("--background-color"), "#282A36", "Dracula, whatever the system says");
+
+    let document = web_sys::window().unwrap().document().unwrap();
+    let root = document.create_element("div").unwrap();
+    document.body().unwrap().append_child(&root).unwrap();
+    let app = yew::Renderer::<Options>::with_root(root.clone()).render();
+    TimeoutFuture::new(200).await;
+    assert!(!text(&root).contains("Light theme"));
+    let toggle = root.query_selector("input[type=checkbox]").unwrap().unwrap();
+    toggle.unchecked_into::<web_sys::HtmlElement>().click();
+    TimeoutFuture::new(100).await;
+    assert_shows(&text(&root), "Light theme");
+    assert_shows(&text(&root), "Dark theme");
+    // Three of each are shown; each picker has only its own kind.
+    let light = crate::components::theme_palettes::THEMES.iter().filter(|t| !t.dark).count();
+    let dark = crate::components::theme_palettes::THEMES.len() - light;
+    assert_shows(&text(&root), &format!("Show {} more", light - 3));
+    assert_shows(&text(&root), &format!("Show {} more", dark - 3));
+
+    // The system is light: the default light theme, then Dracula once it turns dark.
+    assert_eq!(drawn("--background-color"), "#eceff4");
+    js_sys::eval("window.__apiCalls = []; window.__systemDark(true)").unwrap();
+    assert_eq!(drawn("--background-color"), "#282A36");
+    js_sys::eval("window.__systemDark(false)").unwrap();
+    assert_eq!(drawn("--background-color"), "#eceff4");
+    assert_eq!(js_sys::eval("window.__apiCalls.length").unwrap().as_f64(), Some(0.0), "a switch isn't a choice");
+    assert_eq!(storage.get_item("selected_theme").unwrap().as_deref(), Some("Dracula"));
+
+    // Sign-out keeps the look for the sign-in page.
+    theme::keep_through(|| storage.clear()).unwrap();
+    assert!(theme::cached().unwrap().settings.matches_system());
+
+    // The boot script draws the same thing on the next load, before the app is there.
+    js_sys::eval("document.documentElement.removeAttribute('style')").unwrap();
+    js_sys::eval(include_str!("../../static/theme_boot.js")).unwrap();
+    assert_eq!(drawn("--background-color"), "#eceff4");
+    assert_eq!(drawn("--success-color"), "#0b6e2b");
+
+    app.destroy();
+    root.remove();
+    storage.clear().unwrap();
+    sign_out();
+}

@@ -9,6 +9,7 @@ import 'package:pinepods_mobile/entities/search_providers.dart';
 import 'package:pinepods_mobile/services/settings/settings_service.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/ui/themes.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:logging/logging.dart';
 import 'package:rxdart/rxdart.dart';
 
@@ -133,6 +134,9 @@ class SettingsBloc extends Bloc {
       keepSleepTimer: _settingsService.keepSleepTimer,
       sleepTimerWindow: _settingsService.sleepTimerWindow,
       language: _settingsService.language,
+      matchSystemTheme: _settingsService.matchSystemTheme,
+      lightTheme: _settingsService.lightTheme,
+      darkTheme: _settingsService.darkTheme,
     );
 
     _settings.add(_currentSettings);
@@ -425,21 +429,50 @@ class SettingsBloc extends Bloc {
 
   AppSettings get currentSettings => _settings.value;
 
-  Future<void> _syncThemeToServer(String theme) async {
+  /// Follow the device's light/dark mode, or go back to the one fixed theme.
+  void setMatchSystemTheme(bool value) {
+    // Settle both themes when turning it on, so every device shows the same two.
+    final light = value && _currentSettings.lightTheme == null ? ThemeRegistry.lightKey(_currentSettings) : null;
+    final dark = value && _currentSettings.darkTheme == null ? ThemeRegistry.darkKey(_currentSettings) : null;
+    _updateThemeSettings(matchSystem: value, lightTheme: light, darkTheme: dark);
+  }
+
+  void setLightTheme(String theme) => _updateThemeSettings(lightTheme: theme);
+
+  void setDarkTheme(String theme) => _updateThemeSettings(darkTheme: theme);
+
+  void _updateThemeSettings({bool? matchSystem, String? lightTheme, String? darkTheme}) {
+    _currentSettings = _currentSettings.copyWith(
+      matchSystemTheme: matchSystem,
+      lightTheme: lightTheme,
+      darkTheme: darkTheme,
+    );
+    _settings.add(_currentSettings);
+    if (matchSystem != null) _settingsService.matchSystemTheme = matchSystem;
+    if (lightTheme != null) _settingsService.lightTheme = lightTheme;
+    if (darkTheme != null) _settingsService.darkTheme = darkTheme;
+
+    _sendTheme((service, userId) => service.updateThemeSettings(
+          userId,
+          matchSystem: matchSystem,
+          lightTheme: lightTheme,
+          darkTheme: darkTheme,
+        ));
+  }
+
+  Future<void> _syncThemeToServer(String theme) =>
+      _sendTheme((service, userId) => service.setUserTheme(userId, theme));
+
+  Future<void> _sendTheme(Future<bool> Function(PinepodsService service, int userId) send) async {
     try {
       // Only sync if we have PinePods credentials
-      if (_currentSettings.pinepodsServer != null &&
-          _currentSettings.pinepodsApiKey != null &&
-          _currentSettings.pinepodsUserId != null) {
-        
-        final pinepodsService = _createService();
-        pinepodsService.setCredentials(
-          _currentSettings.pinepodsServer!,
-          _currentSettings.pinepodsApiKey!,
-        );
-        
-        await pinepodsService.setUserTheme(_currentSettings.pinepodsUserId!, theme);
-        log.info('Theme synced to server: $theme');
+      final account = _account();
+      if (account == null) return;
+
+      if (await send(account.api, account.userId)) {
+        log.info('Theme synced to server');
+      } else {
+        log.warning('The server did not store the theme');
       }
     } catch (e) {
       log.warning('Failed to sync theme to server: $e');
@@ -460,15 +493,8 @@ class SettingsBloc extends Bloc {
           _currentSettings.pinepodsApiKey!,
         );
         
-        final serverTheme = await pinepodsService.getUserTheme(_currentSettings.pinepodsUserId!);
-        if (serverTheme != null && serverTheme.isNotEmpty) {
-          final theme = ThemeRegistry.normalizeKey(serverTheme);
-          // Update local theme without syncing back to server
-          _settingsService.theme = theme;
-          _currentSettings = _currentSettings.copyWith(theme: theme);
-          _settings.add(_currentSettings);
-          log.info('Theme fetched from server: $serverTheme');
-        }
+        final found = await pinepodsService.getThemeSettings(_currentSettings.pinepodsUserId!);
+        if (found != null) applyServerTheme(found);
       }
     } catch (e) {
       log.warning('Failed to fetch theme from server: $e');
@@ -535,6 +561,31 @@ class SettingsBloc extends Bloc {
       _applyAutoPlayQueue(previous);
       return false;
     }
+  }
+
+  /// Take over the account's theme choice without sending it back.
+  @visibleForTesting
+  void applyServerTheme(ServerThemeSettings found) {
+    final serverTheme = found.theme;
+    if (serverTheme != null && serverTheme.isNotEmpty) {
+      final theme = ThemeRegistry.normalizeKey(serverTheme);
+      _settingsService.theme = theme;
+      _currentSettings = _currentSettings.copyWith(theme: theme);
+    }
+    // Servers that only know one theme leave this device's own choice in place.
+    final matchSystem = found.matchSystem;
+    if (matchSystem != null) {
+      _settingsService.matchSystemTheme = matchSystem;
+      if (found.lightTheme != null) _settingsService.lightTheme = found.lightTheme;
+      if (found.darkTheme != null) _settingsService.darkTheme = found.darkTheme;
+      _currentSettings = _currentSettings.copyWith(
+        matchSystemTheme: matchSystem,
+        lightTheme: found.lightTheme,
+        darkTheme: found.darkTheme,
+      );
+    }
+    _settings.add(_currentSettings);
+    log.info('Theme fetched from server: $serverTheme');
   }
 
   @override

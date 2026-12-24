@@ -9,32 +9,91 @@ pub struct UserAutoComplete {
 }
 
 impl DatabasePool {
-    // Get theme - matches Python get_theme function
-    pub async fn get_theme(&self, user_id: i32) -> AppResult<String> {
-        dialect_match!(self, {
+    /// The user's fixed theme and match-system settings.
+    pub async fn get_theme_settings(&self, user_id: i32) -> AppResult<crate::models::ThemeSettings> {
+        type Row = (Option<String>, Option<bool>, Option<String>, Option<String>);
+        let row: Option<Row> = dialect_match!(self, {
             pg(pool) => {
-                let row = q::query(r#"SELECT theme FROM "UserSettings" WHERE userid = $1"#)
+                q::query(r#"SELECT theme, themematchsystem, lighttheme, darktheme FROM "UserSettings" WHERE userid = $1"#)
                     .bind(user_id)
                     .fetch_optional(pool)
-                    .await?;
-                
-                match row {
-                    Some(row) => Ok(row.try_get("theme").unwrap_or_else(|_| "Nordic".to_string())),
-                    None => Ok("Nordic".to_string()),
-                }
+                    .await?
+                    .map(|row| -> AppResult<Row> {
+                        Ok((
+                            row.try_get("theme")?,
+                            row.try_get("themematchsystem")?,
+                            row.try_get("lighttheme")?,
+                            row.try_get("darktheme")?,
+                        ))
+                    })
+                    .transpose()?
             },
             mysql(pool) => {
-                let row = sqlx::query("SELECT Theme FROM UserSettings WHERE UserID = ?")
+                sqlx::query("SELECT Theme, ThemeMatchSystem, LightTheme, DarkTheme FROM UserSettings WHERE UserID = ?")
                     .bind(user_id)
                     .fetch_optional(pool)
-                    .await?;
-                
-                match row {
-                    Some(row) => Ok(row.try_get("Theme").unwrap_or_else(|_| "Nordic".to_string())),
-                    None => Ok("Nordic".to_string()),
-                }
+                    .await?
+                    .map(|row| -> AppResult<Row> {
+                        Ok((
+                            row.try_get("Theme")?,
+                            row.try_get("ThemeMatchSystem")?,
+                            row.try_get("LightTheme")?,
+                            row.try_get("DarkTheme")?,
+                        ))
+                    })
+                    .transpose()?
             },
+        });
+        let (theme, match_system, light_theme, dark_theme) = row.unwrap_or_default();
+        Ok(crate::models::ThemeSettings {
+            theme: theme.unwrap_or_else(|| "Nordic".to_string()),
+            match_system: match_system.unwrap_or(false),
+            light_theme,
+            dark_theme,
         })
+    }
+
+    /// Update the match-system settings that are given; the fixed theme is left alone.
+    pub async fn update_theme_settings(&self, req: &crate::models::UpdateThemeSettingsRequest) -> AppResult<()> {
+        dialect_match!(self, {
+            pg(pool) => {
+                q::query(r#"INSERT INTO "UserSettings" (userid, theme) VALUES ($1, 'Nordic')
+                            ON CONFLICT (userid) DO NOTHING"#)
+                    .bind(req.user_id)
+                    .execute(pool)
+                    .await?;
+                q::query(r#"UPDATE "UserSettings" SET
+                                themematchsystem = COALESCE($1, themematchsystem),
+                                lighttheme = COALESCE($2, lighttheme),
+                                darktheme = COALESCE($3, darktheme)
+                            WHERE userid = $4"#)
+                    .bind(req.match_system)
+                    .bind(req.light_theme.as_deref())
+                    .bind(req.dark_theme.as_deref())
+                    .bind(req.user_id)
+                    .execute(pool)
+                    .await?;
+            },
+            mysql(pool) => {
+                sqlx::query("INSERT INTO UserSettings (UserID, Theme) VALUES (?, 'Nordic')
+                             ON DUPLICATE KEY UPDATE UserID = UserID")
+                    .bind(req.user_id)
+                    .execute(pool)
+                    .await?;
+                sqlx::query("UPDATE UserSettings SET
+                                ThemeMatchSystem = COALESCE(?, ThemeMatchSystem),
+                                LightTheme = COALESCE(?, LightTheme),
+                                DarkTheme = COALESCE(?, DarkTheme)
+                             WHERE UserID = ?")
+                    .bind(req.match_system)
+                    .bind(req.light_theme.as_deref())
+                    .bind(req.dark_theme.as_deref())
+                    .bind(req.user_id)
+                    .execute(pool)
+                    .await?;
+            },
+        });
+        Ok(())
     }
 
     // Setup timezone info - matches Python setup_timezone_info function

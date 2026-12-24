@@ -71,6 +71,7 @@ class _NowPlayingState extends State<NowPlaying> {
   StreamSubscription<AudioState>? _stoppedSubscription;
   String? _artUrl;
   Color? _artColor;
+  Brightness? _artBrightness;
 
   @override
   void initState() {
@@ -95,13 +96,16 @@ class _NowPlayingState extends State<NowPlaying> {
     if (!enabled) return theme.primaryColor;
 
     final url = episode.imageUrl;
-    if (url != null && url.isNotEmpty && url != _artUrl) {
+    final brightness = ThemeData.estimateBrightnessForColor(theme.scaffoldBackgroundColor);
+    if (url != null && url.isNotEmpty && (url != _artUrl || brightness != _artBrightness)) {
       _artUrl = url;
-      final brightness = ThemeData.estimateBrightnessForColor(theme.scaffoldBackgroundColor);
+      _artBrightness = brightness;
       _artColor = ArtworkColors.cached(url, null, brightness);
       if (_artColor == null) {
         ArtworkColors.resolve(url, null, brightness).then((color) {
-          if (mounted && color != null && url == _artUrl) setState(() => _artColor = color);
+          if (mounted && color != null && url == _artUrl && brightness == _artBrightness) {
+            setState(() => _artColor = color);
+          }
         });
       }
     }

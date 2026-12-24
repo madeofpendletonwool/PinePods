@@ -5,15 +5,22 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use web_sys::FormData;
 
-#[derive(Deserialize, Debug, PartialEq, Clone)]
-pub struct GetThemeResponse {
-    theme: String,
+/// The fixed theme, and the ones to follow the system with. Older servers send only `theme`.
+#[derive(Serialize, Deserialize, Debug, Default, PartialEq, Clone)]
+pub struct ThemeSettings {
+    pub theme: String,
+    #[serde(default)]
+    pub match_system: Option<bool>,
+    #[serde(default)]
+    pub light_theme: Option<String>,
+    #[serde(default)]
+    pub dark_theme: Option<String>,
 }
 pub async fn call_get_theme(
     server_name: String,
     api_key: String,
     user_id: &i32,
-) -> Result<String, anyhow::Error> {
+) -> Result<ThemeSettings, anyhow::Error> {
     let url = format!("{}/api/data/get_theme/{}", server_name, user_id);
     let api_key_ref = api_key.as_str();
 
@@ -24,13 +31,44 @@ pub async fn call_get_theme(
         .await?;
 
     if response.ok() {
-        let response_body = response.json::<GetThemeResponse>().await?;
-        Ok(response_body.theme)
+        Ok(response.json::<ThemeSettings>().await?)
     } else {
         Err(Error::msg(format!(
             "Error getting theme. Is the server reachable? Server Response: {}",
             response.status_text()
         )))
+    }
+}
+
+/// Changes to the match-system settings; `None` leaves a field as it is.
+#[derive(Serialize, Debug, Default, PartialEq, Clone)]
+pub struct UpdateThemeSettingsRequest {
+    pub user_id: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_system: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub light_theme: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dark_theme: Option<String>,
+}
+
+/// A server that predates the endpoint answers 404: the choice then stays in this browser.
+pub async fn call_update_theme_settings(
+    server_name: &str,
+    api_key: &str,
+    request: &UpdateThemeSettingsRequest,
+) -> Result<(), Error> {
+    let url = format!("{}/api/data/user/theme_settings", server_name);
+    let response = Request::put(&url)
+        .header("Api-Key", api_key)
+        .header("Content-Type", "application/json")
+        .body(serde_json::to_string(request)?)?
+        .send()
+        .await?;
+    if response.ok() || response.status() == 404 {
+        Ok(())
+    } else {
+        Err(Error::msg(format!("Error updating theme: {}", response.status_text())))
     }
 }
 

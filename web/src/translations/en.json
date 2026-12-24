@@ -2031,6 +2031,11 @@
   "theme_options": {
     "my_themes": "My Themes",
     "show_fewer": "Show Fewer",
+    "show_more": "Show {count} more",
+    "match_system": "Match system",
+    "match_system_description": "Switch between a light and a dark theme when your device does.",
+    "light_theme": "Light theme",
+    "dark_theme": "Dark theme",
     "art_accents": "Artwork colours",
     "art_accents_description": "Tint episode cards (play button, podcast name, progress) with colours from each episode's artwork. Saved in this browser."
   },

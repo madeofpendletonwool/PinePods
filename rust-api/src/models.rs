@@ -675,6 +675,28 @@ pub struct BulkEpisodeActionResponse {
     pub failed_count: Option<i32>,
 }
 
+/// How a user's theme is chosen. `theme` is the fixed one; with `match_system` on, clients show
+/// `light_theme` or `dark_theme` to match the device. Those two are null until first chosen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ThemeSettings {
+    pub theme: String,
+    pub match_system: bool,
+    pub light_theme: Option<String>,
+    pub dark_theme: Option<String>,
+}
+
+/// Changes to the match-system settings; fields left out stay as they are.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+pub struct UpdateThemeSettingsRequest {
+    pub user_id: i32,
+    #[serde(default)]
+    pub match_system: Option<bool>,
+    #[serde(default)]
+    pub light_theme: Option<String>,
+    #[serde(default)]
+    pub dark_theme: Option<String>,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, utoipa::ToSchema)]
 pub struct CustomTheme {
     pub themeid: i32,

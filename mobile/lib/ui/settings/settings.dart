@@ -102,73 +102,38 @@ class _SettingsState extends State<Settings> {
                   ),
                 ),
               MergeSemantics(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        L.of(context)!.settings_theme_switch_label,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        ThemeRegistry.getTheme(snapshot.data!.theme).description,
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurface.withOpacity(0.7),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          const Icon(PhosphorIconsRegular.palette, size: 20),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: DropdownButton<String>(
-                              value: snapshot.data!.theme,
-                              isExpanded: true,
-                              underline: Container(),
-                              items: ThemeRegistry.themeList.map((theme) {
-                                return DropdownMenuItem<String>(
-                                  value: theme.key,
-                                  child: Row(
-                                    children: [
-                                      Container(
-                                        width: 16,
-                                        height: 16,
-                                        decoration: BoxDecoration(
-                                          color: theme.isDark ? Colors.grey[800] : Colors.grey[200],
-                                          border: Border.all(
-                                            color: theme.themeData.colorScheme.primary,
-                                            width: 2,
-                                          ),
-                                          borderRadius: BorderRadius.circular(8),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          theme.name,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              }).toList(),
-                              onChanged: (String? newTheme) {
-                                if (newTheme != null) {
-                                  settingsBloc.setTheme(newTheme);
-                                }
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+                child: ListTile(
+                  leading: const Icon(PhosphorIconsRegular.circleHalf),
+                  title: Text(L.of(context)!.theme_match_system),
+                  subtitle: Text(L.of(context)!.theme_match_system_description),
+                  trailing: Switch.adaptive(
+                    value: snapshot.data!.matchSystemTheme,
+                    onChanged: settingsBloc.setMatchSystemTheme,
                   ),
                 ),
               ),
+              if (snapshot.data!.matchSystemTheme) ...[
+                ThemePicker(
+                  label: L.of(context)!.theme_light,
+                  icon: PhosphorIconsRegular.sun,
+                  selected: ThemeRegistry.lightKey(snapshot.data!),
+                  dark: false,
+                  onChanged: settingsBloc.setLightTheme,
+                ),
+                ThemePicker(
+                  label: L.of(context)!.theme_dark,
+                  icon: PhosphorIconsRegular.moon,
+                  selected: ThemeRegistry.darkKey(snapshot.data!),
+                  dark: true,
+                  onChanged: settingsBloc.setDarkTheme,
+                ),
+              ] else
+                ThemePicker(
+                  label: L.of(context)!.settings_theme_switch_label,
+                  icon: PhosphorIconsRegular.palette,
+                  selected: snapshot.data!.theme,
+                  onChanged: settingsBloc.setTheme,
+                ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                 child: Column(
@@ -657,6 +622,88 @@ class _WebAppInfoWidget extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// A dropdown of themes: all of them, or only the light or dark ones.
+class ThemePicker extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final String selected;
+  final bool? dark;
+  final ValueChanged<String> onChanged;
+
+  const ThemePicker({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.selected,
+    this.dark,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    // The selected theme is always listed: one chosen on the web can be dark there and light here.
+    final offered = ThemeRegistry.themeList.where((t) => dark == null || t.isDark == dark || t.key == selected);
+
+    return MergeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: theme.textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Text(
+              ThemeRegistry.getTheme(selected).description,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurface.withOpacity(0.7),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Icon(icon, size: 20),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: DropdownButton<String>(
+                    value: selected,
+                    isExpanded: true,
+                    underline: Container(),
+                    items: [
+                      for (final option in offered)
+                        DropdownMenuItem<String>(
+                          value: option.key,
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 16,
+                                height: 16,
+                                decoration: BoxDecoration(
+                                  color: option.isDark ? Colors.grey[800] : Colors.grey[200],
+                                  border: Border.all(color: option.themeData.colorScheme.primary, width: 2),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(child: Text(option.name, overflow: TextOverflow.ellipsis)),
+                            ],
+                          ),
+                        ),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) onChanged(value);
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

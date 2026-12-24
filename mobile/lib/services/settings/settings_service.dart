@@ -15,6 +15,15 @@ abstract class SettingsService {
 
   String get theme;
 
+  /// Whether the app follows the device's light/dark mode, and the theme for
+  /// each (null until chosen).
+  bool get matchSystemTheme;
+  set matchSystemTheme(bool value);
+  String? get lightTheme;
+  set lightTheme(String? value);
+  String? get darkTheme;
+  set darkTheme(String? value);
+
   set theme(String value);
 
   bool get markDeletedEpisodesAsPlayed;

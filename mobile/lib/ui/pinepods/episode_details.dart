@@ -61,6 +61,7 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
   // episode but the audio system hasn't yet acknowledged it as now-playing.
   bool _isStartingPlayback = false;
   Color? _artColor;
+  Brightness? _artBrightness;
   AudioPlayerService? _audioPlayerService;
   StreamSubscription? _episodeSub;
   StreamSubscription? _stateSub;
@@ -84,6 +85,11 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // The theme can change while the page is open; the colour is tuned to its background.
+    final background = Theme.of(context).scaffoldBackgroundColor;
+    if (_artBrightness != null && _artBrightness != ThemeData.estimateBrightnessForColor(background)) {
+      _resolveArtColor();
+    }
     if (_audioPlayerService != null) return;
     _resolveArtColor();
     final aps = Provider.of<AudioPlayerService>(context, listen: false);
@@ -886,11 +892,12 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
     final settings = Provider.of<SettingsBloc>(context, listen: false).currentSettings;
     if (!settings.artworkAccentColors || _episode == null) return;
     final brightness = ThemeData.estimateBrightnessForColor(Theme.of(context).scaffoldBackgroundColor);
+    _artBrightness = brightness;
     final url = _episode!.episodeArtwork;
     _artColor = ArtworkColors.cached(url, null, brightness);
     if (_artColor != null) return;
     ArtworkColors.resolve(url, null, brightness).then((color) {
-      if (!mounted || color == null || url != _episode?.episodeArtwork) return;
+      if (!mounted || color == null || url != _episode?.episodeArtwork || brightness != _artBrightness) return;
       setState(() => _artColor = color);
     });
   }

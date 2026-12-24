@@ -156,6 +156,22 @@
   "@settings_theme_switch_label": {
     "description": "Label for the theme picker"
   },
+  "theme_match_system": "Match system",
+  "@theme_match_system": {
+    "description": "Switch: follow the device's light/dark mode"
+  },
+  "theme_match_system_description": "Switch between a light and a dark theme when your device does",
+  "@theme_match_system_description": {
+    "description": "Explains the match system switch"
+  },
+  "theme_light": "Light theme",
+  "@theme_light": {
+    "description": "Label for the picker of the theme used in the device's light mode"
+  },
+  "theme_dark": "Dark theme",
+  "@theme_dark": {
+    "description": "Label for the picker of the theme used in the device's dark mode"
+  },
   "playback_speed_label": "Playback speed",
   "@playback_speed_label": {
     "description": "Set playback speed icon label"

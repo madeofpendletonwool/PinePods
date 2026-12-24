@@ -385,6 +385,7 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::podcasts::get_rss_key))
         .routes(routes!(handlers::podcasts::mark_episode_uncompleted))
         .routes(routes!(handlers::settings::set_theme))
+        .routes(routes!(handlers::settings::update_theme_settings))
         .routes(routes!(handlers::settings::get_custom_themes))
         .routes(routes!(handlers::settings::create_custom_theme, handlers::settings::delete_custom_theme))
         .routes(routes!(handlers::settings::get_user_info))
