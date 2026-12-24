@@ -3249,5 +3249,76 @@
         "type": "int"
       }
     }
+  },
+  "ask_title": "Ask your library",
+  "ask_subtitle": "Ask about anything said in your podcasts. Every part of the answer links to the moment it was said.",
+  "ask_placeholder": "Who talked about…",
+  "ask_follow_up": "Ask a follow-up",
+  "ask_send": "Ask",
+  "ask_all_podcasts": "All podcasts",
+  "ask_example_1": "Who talked about sourdough starters?",
+  "ask_example_2": "What did they say about buying a used car?",
+  "ask_example_3": "Which episodes mention the Moon landing?",
+  "ask_earlier": "Earlier questions",
+  "ask_history_private": "Only you can see your questions.",
+  "ask_new_question": "New question",
+  "ask_delete": "Delete",
+  "ask_delete_all": "Delete all",
+  "ask_delete_title": "Delete this conversation?",
+  "ask_delete_all_title": "Delete all your questions?",
+  "ask_delete_message": "The questions and their answers are removed from the server.",
+  "ask_sources": "Where it was said",
+  "ask_source_gone": "This episode isn't in your library anymore.",
+  "ask_check": "Written by AI from transcripts, which can be wrong. Listen to be sure.",
+  "ask_nothing_found": "Nothing found on that",
+  "ask_no_transcripts": "No transcripts here yet",
+  "ask_no_transcripts_hint": "Only episodes with a transcript can be asked about.",
+  "ask_stage_waiting": "Waiting for the AI to be free",
+  "ask_stage_searching": "Searching transcripts",
+  "ask_stage_reading": "Reading what was said",
+  "ask_stage_writing": "Writing",
+  "ask_failed": "That didn't work. Ask again.",
+  "ask_failed_unreachable": "The AI didn't answer.",
+  "ask_failed_refused": "The AI service refused the request. An admin can check its settings.",
+  "ask_failed_timeout": "This took too long and was stopped.",
+  "ask_failed_stopped": "This was stopped before it finished.",
+  "ask_request_failed": "That didn't work. Try again.",
+  "ask_remote_notice": "Your question and matching transcript passages are sent to the external AI service your admin set up.",
+  "ask_summary": "Summary",
+  "ask_summarise": "Summarise",
+  "ask_try_again": "Try again",
+  "ask_summary_hint": "Get the key points of this episode, each with the time it comes up.",
+  "ask_summary_note": "Written by AI from the transcript, which can be wrong.",
+  "ask_summary_yours": "Written by AI from the transcript you uploaded. Only you can see it.",
+  "ask_episode": "Ask about this episode",
+  "ask_podcast": "Ask about this podcast",
+  "ask_catch_up": "Catch me up",
+  "ask_catch_up_hint": "The latest episodes you haven't played, in short.",
+  "ask_all_caught_up": "You've played everything here.",
+  "ask_no_transcript": "This episode has no transcript.",
+  "ask_search_hint": "Get an answer from what was said in your podcasts",
+  "ask_follow_ups": "{count, plural, =1{1 follow-up} other{{count} follow-ups}}",
+  "@ask_follow_ups": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "ask_searched": "{count, plural, =1{1 transcript was searched, and it doesn't answer this. Other words might help.} other{{count} transcripts were searched, and none answers this. Other words might help.}}",
+  "@ask_searched": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "ask_summarise_episodes": "{count, plural, =1{Summarise 1 episode} other{Summarise {count} episodes}}",
+  "@ask_summarise_episodes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   }
 }

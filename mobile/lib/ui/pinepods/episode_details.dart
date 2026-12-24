@@ -17,6 +17,7 @@ import 'package:pinepods_mobile/ui/widgets/episode_description.dart';
 import 'package:pinepods_mobile/ui/pinepods/podcast_details.dart';
 import 'package:pinepods_mobile/ui/pinepods/podcast_nav.dart';
 import 'package:pinepods_mobile/ui/pinepods/episode_ai_section.dart';
+import 'package:pinepods_mobile/ui/pinepods/ask.dart';
 import 'package:pinepods_mobile/ui/pinepods/listening_notes.dart';
 import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/ui/pinepods/people/add_people_sheet.dart';
@@ -861,6 +862,12 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
                             EpisodeDescription(
                               content: _episode!.episodeDescription,
                               onTimestampTap: _handleTimestampTap,
+                            ),
+                          if (_userId != null && _episode!.episodeId > 0 && !_episode!.isYoutube)
+                            EpisodeSummarySection(
+                              episodeId: _episode!.episodeId,
+                              title: _episode!.episodeTitle,
+                              onPlayFrom: (t) => _handleTimestampTap(Duration(milliseconds: (t * 1000).round())),
                             ),
                           if (_userId != null && _episode!.episodeId > 0)
                             NotesSection(

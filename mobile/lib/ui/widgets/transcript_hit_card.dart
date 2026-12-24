@@ -147,7 +147,7 @@ class _TranscriptHitCardState extends State<TranscriptHitCard> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (m.start != null)
-                          _MomentButton(
+                          MomentButton(
                             label: formatTranscriptTime(m.start!),
                             accent: accent,
                             onTap: () => widget.onPlayFrom(m.start!),
@@ -184,12 +184,13 @@ class _TranscriptHitCardState extends State<TranscriptHitCard> {
   }
 }
 
-class _MomentButton extends StatelessWidget {
+/// A time that plays from there.
+class MomentButton extends StatelessWidget {
   final String label;
   final Color accent;
   final VoidCallback onTap;
 
-  const _MomentButton({required this.label, required this.accent, required this.onTap});
+  const MomentButton({super.key, required this.label, required this.accent, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
