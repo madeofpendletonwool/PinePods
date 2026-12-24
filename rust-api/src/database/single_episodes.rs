@@ -107,7 +107,7 @@ impl DatabasePool {
                     None => {
                         sqlx::query(
                             "INSERT INTO Episodes
-                             (PodcastID, FeedID, EpisodeTitle, EpisodeDescription, EpisodeURL, EpisodeArtwork, EpisodePubDate, EpisodeDuration, is_video, DescriptionText)
+                             (PodcastID, FeedID, EpisodeTitle, EpisodeDescription, EpisodeURL, EpisodeArtwork, EpisodePubDate, EpisodeDuration, IsVideo, DescriptionText)
                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         )
                         .bind(podcast_id)
@@ -147,7 +147,7 @@ impl DatabasePool {
             },
             mysql(pool) => {
                 sqlx::query_as(
-                    "SELECT e.EpisodeTitle, e.EpisodeDescription, e.EpisodeURL, e.EpisodeArtwork, CAST(e.EpisodePubDate AS DATETIME), e.EpisodeDuration, e.is_video
+                    "SELECT e.EpisodeTitle, e.EpisodeDescription, e.EpisodeURL, e.EpisodeArtwork, CAST(e.EpisodePubDate AS DATETIME), e.EpisodeDuration, e.IsVideo
                      FROM Episodes e JOIN Podcasts p ON p.FeedID = e.FeedID
                      WHERE p.UserID = ? AND p.FeedURL = ? ORDER BY e.EpisodeID DESC",
                 )
