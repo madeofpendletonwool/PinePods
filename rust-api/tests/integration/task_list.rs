@@ -17,6 +17,8 @@ async fn finished_tasks_are_dismissed_and_cleared_on_the_server() {
     let app = TestApp::new().await;
     let user = app.user("tasks_done").await;
     let other = app.user("tasks_other").await;
+    // An earlier run may have used this user id and left tasks in the shared Valkey.
+    app.state.redis_client.delete(&format!("task:index:{}", user.id)).await.unwrap();
     let tm = &app.state.task_manager;
 
     let done = tm.create_task("feed_refresh".into(), user.id).await.unwrap();
