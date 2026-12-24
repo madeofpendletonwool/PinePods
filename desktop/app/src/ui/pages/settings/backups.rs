@@ -518,7 +518,7 @@ impl Render for Backups {
                 let detail = format!(
                     "{} · {}",
                     when(file.modified as i64),
-                    crate::ui::file_size(file.size)
+                    crate::downloads::format_bytes(file.size)
                 );
                 let (restore, delete) = (file.filename.clone(), file.filename.clone());
                 row(

@@ -277,7 +277,7 @@ fn confirm_unsubscribe(podcast: Podcast, window: &mut Window, cx: &mut App) {
 
 // Editing the details
 
-fn edit(podcast: Podcast, window: &mut Window, cx: &mut App) {
+pub fn edit(podcast: Podcast, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| Edit::new(podcast, window, cx));
     window.open_dialog(cx, move |dialog, _, cx| {
         dialog

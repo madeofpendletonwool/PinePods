@@ -174,6 +174,9 @@ impl ConnectionSection {
 
 /// An address as it's saved: with a scheme, without a trailing slash.
 fn tidy(typed: &str) -> Option<String> {
+    if typed.ends_with("://") {
+        return None;
+    }
     let typed = typed.trim_end_matches('/');
     let with_scheme = if typed.contains("://") {
         typed.to_string()

@@ -1167,6 +1167,30 @@ fn playlist_header(playlist: &Playlist, count: Option<usize>, cx: &App) -> AnyEl
                         }),
                 ),
         )
+        .child(div().flex_1())
+        .when(!playlist.is_system_playlist, |row| {
+            let (edited, deleted) = (playlist.clone(), playlist.clone());
+            row.child(
+                Button::new("edit-playlist")
+                    .icon(Ph::PencilSimple)
+                    .label(t(cx, "menu.edit"))
+                    .outline()
+                    .small()
+                    .on_click(move |_, window, cx| {
+                        crate::ui::playlist_edit::open(Some(edited.clone()), window, cx)
+                    }),
+            )
+            .child(
+                Button::new("delete-playlist")
+                    .icon(Ph::Trash)
+                    .ghost()
+                    .small()
+                    .labelled(t(cx, "playlist_edit.delete"))
+                    .on_click(move |_, window, cx| {
+                        crate::ui::playlist_edit::confirm_delete(deleted.clone(), window, cx)
+                    }),
+            )
+        })
         .into_any_element()
 }
 

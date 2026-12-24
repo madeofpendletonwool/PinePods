@@ -12,6 +12,10 @@ use crate::ui::shell::Route;
 const WIDTH: Pixels = px(232.);
 const COLLAPSED_WIDTH: Pixels = px(60.);
 
+pub fn width(collapsed: bool) -> Pixels {
+    if collapsed { COLLAPSED_WIDTH } else { WIDTH }
+}
+
 /// One page in the sidebar.
 pub struct Entry {
     pub route: Route,
@@ -187,7 +191,7 @@ impl RenderOnce for Sidebar {
         v_flex()
             .id("sidebar")
             .h_full()
-            .w(if collapsed { COLLAPSED_WIDTH } else { WIDTH })
+            .w(width(collapsed))
             .flex_shrink_0()
             .bg(theme.sidebar)
             .border_r_1()

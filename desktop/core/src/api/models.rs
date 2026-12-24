@@ -138,6 +138,10 @@ pub struct Podcast {
     /// It has videos among its episodes.
     #[serde(default, deserialize_with = "flexible_bool")]
     pub is_video: bool,
+    #[serde(default, deserialize_with = "null_default")]
+    pub newest_episode_date: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub play_count: i64,
     /// Episodes not played yet; `None` from servers that don't count them.
     #[serde(default)]
     pub unplayed_count: Option<i64>,

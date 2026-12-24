@@ -1,12 +1,14 @@
 //! The windows' views.
 
 pub mod actions;
+pub mod add_link;
 pub mod collections;
 pub mod complete;
 pub mod controls;
 pub mod cover;
 pub mod devices;
 pub mod episode_row;
+pub mod grid;
 pub mod headers;
 pub mod labels;
 pub mod login;
@@ -17,6 +19,7 @@ pub mod pages;
 pub mod people;
 pub mod player;
 pub mod player_bar;
+pub mod playlist_edit;
 pub mod podcast_menu;
 pub mod podcast_settings;
 pub mod request;
@@ -317,22 +320,6 @@ pub fn segmented(
     _cx: &App,
 ) -> AnyElement {
     segmented::Segmented::new(id, labels, selected, on_select).into_any_element()
-}
-
-/// A file's size, as people read one.
-pub fn file_size(bytes: u64) -> String {
-    let units = ["B", "KB", "MB", "GB", "TB"];
-    let mut size = bytes as f64;
-    let mut unit = 0;
-    while size >= 1000.0 && unit < units.len() - 1 {
-        size /= 1000.0;
-        unit += 1;
-    }
-    if unit == 0 || size >= 100.0 {
-        format!("{size:.0} {}", units[unit])
-    } else {
-        format!("{size:.1} {}", units[unit])
-    }
 }
 
 #[cfg(test)]

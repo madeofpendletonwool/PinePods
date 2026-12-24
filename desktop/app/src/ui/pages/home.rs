@@ -630,13 +630,19 @@ fn episode_tile(
     motion::lift(("tile-lift", id), px(10.), tile).into_any_element()
 }
 
-pub fn podcast_card(podcast: &Podcast, shell: WeakEntity<Shell>, cx: &App) -> AnyElement {
+/// A cover with its name, `width` wide.
+pub fn podcast_card(
+    podcast: &Podcast,
+    width: Pixels,
+    shell: WeakEntity<Shell>,
+    cx: &App,
+) -> AnyElement {
     let id = podcast.podcastid as u64;
     let theme = cx.theme();
     let target = podcast.clone();
     let card = v_flex()
         .id(("podcast-card", id))
-        .w(px(168.))
+        .w(width)
         .flex_shrink_0()
         .gap_2()
         .p_2()
@@ -652,14 +658,14 @@ pub fn podcast_card(podcast: &Podcast, shell: WeakEntity<Shell>, cx: &App) -> An
         .child(cover(
             ("podcast-card-art", id),
             &podcast.artworkurl,
-            px(152.),
+            width - px(16.),
             cx,
         ))
         .child(
             div()
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
-                .line_clamp(2)
+                .truncate()
                 .child(podcast.podcastname.clone()),
         )
         .when(!podcast.author.is_empty(), |card| {
@@ -739,7 +745,7 @@ impl Render for HomePage {
             let items = overview
                 .top_podcasts
                 .iter()
-                .map(|p| podcast_card(p, self.shell.clone(), cx))
+                .map(|p| podcast_card(p, px(168.), self.shell.clone(), cx))
                 .collect();
             sections.push(self.shelf(
                 Shelf::Podcasts,

@@ -285,7 +285,10 @@ fn dev_open(window: &mut Window, cx: &mut App) {
                     .into_iter()
                     .max_by_key(|c| !c.is_default)?,
             )),
-            _ => return None,
+            page => {
+                std::env::var_os("PINEPODS_DEV_DIALOG")?;
+                Route::from_name(page)?
+            }
         })
     });
     window
@@ -323,6 +326,16 @@ fn dev_dialog(route: &Route, window: &mut Window, cx: &mut App) {
         }
         ("podcast-settings", Route::Podcast(podcast)) => {
             crate::ui::podcast_settings::open((**podcast).clone(), window, cx)
+        }
+        ("playlist", Route::Playlist(playlist)) => {
+            crate::ui::playlist_edit::open(Some((**playlist).clone()), window, cx)
+        }
+        ("playlist", _) => crate::ui::playlist_edit::open(None, window, cx),
+        ("podcast-edit", Route::Podcast(podcast)) => {
+            crate::ui::podcast_menu::edit((**podcast).clone(), window, cx)
+        }
+        ("add-link", _) => {
+            crate::ui::add_link::open(std::env::var("PINEPODS_DEV_LINK").ok(), window, cx)
         }
         ("rename-collection", Route::Collection(collection)) => crate::ui::collections::edit(
             Some((**collection).clone()),
@@ -721,6 +734,8 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let collapsed = self.collapsed(window, cx);
+        let room = window.viewport_size().width - crate::ui::sidebar::width(collapsed);
+        crate::ui::grid::set_page_width(room, cx);
         let narrow = window.viewport_size().width < NARROW_WINDOW;
         let can_go_back = !self.back.is_empty();
         let full = self.overlay != Overlay::Hidden && self.now_playing.read(cx).is_full();

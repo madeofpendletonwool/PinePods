@@ -27,6 +27,10 @@ pub struct Settings {
     pub start_page: Option<String>,
     /// Sidebar pages left out of the sidebar, by name.
     pub hidden_pages: Vec<String>,
+    /// How the Podcasts page is sorted, by name; `None` is alphabetical.
+    pub podcast_sort: Option<String>,
+    /// The Podcasts page only lists favorites.
+    pub only_favorites: bool,
     /// Look for a new release at startup (release builds only).
     pub check_for_updates: bool,
 }
@@ -45,6 +49,8 @@ impl Default for Settings {
             reduce_motion: false,
             start_page: None,
             hidden_pages: Vec::new(),
+            podcast_sort: None,
+            only_favorites: false,
             check_for_updates: true,
         }
     }

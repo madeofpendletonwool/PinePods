@@ -24,6 +24,7 @@ pub fn avatar(id: impl Into<ElementId>, url: Option<&str>, size: Pixels, cx: &Ap
         img(SharedString::from(url.to_string()))
             .id(id)
             .size_full()
+            .rounded_full()
             .object_fit(ObjectFit::Cover)
             .with_loading(placeholder)
             .with_fallback(placeholder)

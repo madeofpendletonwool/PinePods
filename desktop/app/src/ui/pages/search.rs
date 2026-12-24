@@ -1,5 +1,5 @@
-//! Search: episodes in your library, or new podcasts from Podcast Index, iTunes and
-//! YouTube to subscribe to.
+//! Search: episodes in your library, what was said in them, people, or new podcasts
+//! from Podcast Index, iTunes and YouTube to subscribe to.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -11,26 +11,33 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use pinepods_core::api::{Directory, DirectoryPodcast, Episode, Podcast, YouTubeChannel};
+use pinepods_core::api::{
+    Directory, DirectoryPodcast, Episode, PersonHit, Podcast, TranscriptHit, YouTubeChannel,
+};
 
 use crate::i18n::{t, tf, tn};
 use crate::icons::{Fill, Ph};
 use crate::runtime;
 use crate::session::Session;
 use crate::ui::episode_row::{self, EpisodeRow};
+use crate::ui::request;
 use crate::ui::shell::{self, Route};
 use crate::ui::{Loadable, cover, empty, failed, page_header, segmented};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Scope {
     Library,
+    Transcripts,
+    People,
     PodcastIndex,
     Itunes,
     YouTube,
 }
 
-const SCOPES: [Scope; 4] = [
+const SCOPES: [Scope; 6] = [
     Scope::Library,
+    Scope::Transcripts,
+    Scope::People,
     Scope::PodcastIndex,
     Scope::Itunes,
     Scope::YouTube,
@@ -40,6 +47,8 @@ impl Scope {
     fn label(self) -> &'static str {
         match self {
             Scope::Library => "search.library",
+            Scope::Transcripts => "search.transcripts",
+            Scope::People => "search.people",
             Scope::PodcastIndex => "search.podcast_index",
             Scope::Itunes => "search.itunes",
             Scope::YouTube => "search.youtube",
@@ -51,6 +60,8 @@ enum Results {
     Episodes(Vec<Episode>),
     Podcasts(Vec<DirectoryPodcast>),
     Channels(Vec<YouTubeChannel>),
+    Transcripts(Vec<TranscriptHit>),
+    People(Vec<PersonHit>),
 }
 
 impl Results {
@@ -59,6 +70,8 @@ impl Results {
             Results::Episodes(e) => e.is_empty(),
             Results::Podcasts(p) => p.is_empty(),
             Results::Channels(c) => c.is_empty(),
+            Results::Transcripts(t) => t.is_empty(),
+            Results::People(p) => p.is_empty(),
         }
     }
 }
@@ -70,6 +83,7 @@ pub struct SearchPage {
     results: HashMap<Scope, (String, Loadable<Results>)>,
     /// Subscribed podcasts by feed URL, to show which results you already follow.
     subscribed: HashMap<String, Podcast>,
+    following: Vec<PersonHit>,
     /// Subscriptions underway, by feed URL or channel id.
     adding: Vec<String>,
     tasks: HashMap<Scope, Task<()>>,
@@ -96,18 +110,21 @@ impl SearchPage {
             scope: Scope::Library,
             results: HashMap::new(),
             subscribed: HashMap::new(),
+            following: Vec::new(),
             adding: Vec::new(),
             tasks: HashMap::new(),
             _subscribed_task: Task::ready(()),
             _subscription,
         };
         page.load_subscribed(cx);
+        page.load_followed(cx);
         page.dev_search(window, cx);
         page
     }
 
     /// `PINEPODS_SEARCH=itunes:some words` searches on opening, for development and
-    /// screenshots. Scopes: library, podcastindex, itunes, youtube.
+    /// screenshots. Scopes: library, transcripts, people,
+    /// podcastindex, itunes, youtube.
     fn dev_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(spec) = std::env::var("PINEPODS_SEARCH") else {
             return;
@@ -117,6 +134,8 @@ impl SearchPage {
             "podcastindex" => Scope::PodcastIndex,
             "itunes" => Scope::Itunes,
             "youtube" => Scope::YouTube,
+            "transcripts" => Scope::Transcripts,
+            "people" => Scope::People,
             _ => Scope::Library,
         };
         let query = query.to_string();
@@ -140,6 +159,114 @@ impl SearchPage {
                 .ok();
             }
         });
+    }
+
+    fn load_followed(&mut self, cx: &mut Context<Self>) {
+        let http = request::http(cx);
+        request::load(
+            cx,
+            async move { http.followed_people().await },
+            |page: &mut Self, result, _| page.following = result.unwrap_or_default(),
+        )
+        .detach();
+    }
+
+    /// The people you follow, before anything is searched for.
+    fn followed(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.following.is_empty() {
+            return empty(
+                Ph::User,
+                t(cx, "search.people_hint_title"),
+                t(cx, "search.people_hint_body"),
+                cx,
+            );
+        }
+        self.people(self.following.clone(), cx)
+    }
+
+    fn people(&self, people: Vec<PersonHit>, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("search-people")
+            .size_full()
+            .overflow_y_scroll()
+            .pb_8()
+            .child(
+                v_flex().gap_1().children(
+                    people
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, person)| self.person_row(i, person, cx)),
+                ),
+            )
+            .into_any_element()
+    }
+
+    fn person_row(&self, index: usize, person: PersonHit, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let followed = match person.person_id {
+            Some(id) => self.following.iter().any(|p| p.person_id == Some(id)),
+            None => false,
+        };
+        let (opened, changed) = (person.clone(), person.clone());
+        h_flex()
+            .id(("person", index))
+            .w_full()
+            .gap_4()
+            .p_3()
+            .rounded(theme.radius_lg)
+            .cursor_pointer()
+            .hover(|row| row.bg(theme.list_hover))
+            .on_click(move |_, window, cx| {
+                with_person(&opened, window, cx, |id, window, cx| {
+                    shell::go(Route::Person(id), window, cx)
+                })
+            })
+            .child(crate::ui::people::avatar(
+                ("person-photo", index),
+                person.img.as_deref(),
+                px(56.),
+                cx,
+            ))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(person.name),
+                    )
+                    .when_some(person.known_for, |col, known| {
+                        col.child(
+                            div()
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .truncate()
+                                .child(known),
+                        )
+                    }),
+            )
+            .child(
+                Button::new(("follow-person", index))
+                    .label(t(
+                        cx,
+                        if followed {
+                            "people.unfollow"
+                        } else {
+                            "people.follow"
+                        },
+                    ))
+                    .outline()
+                    .on_click(cx.listener(move |_, _, window, cx| {
+                        cx.stop_propagation();
+                        let page = cx.entity().downgrade();
+                        with_person(&changed, window, cx, move |id, window, cx| {
+                            follow(id, !followed, page.clone(), window, cx)
+                        });
+                    })),
+            )
+            .into_any_element()
     }
 
     fn query(&self, cx: &App) -> String {
@@ -172,6 +299,10 @@ impl SearchPage {
                         })
                         .collect(),
                 ),
+                Scope::Transcripts => {
+                    Results::Transcripts(api.http().search_transcripts(&term).await?)
+                }
+                Scope::People => Results::People(api.http().search_people(&term).await?),
                 Scope::PodcastIndex => {
                     Results::Podcasts(api.search_directory(&term, Directory::PodcastIndex).await?)
                 }
@@ -345,6 +476,7 @@ impl SearchPage {
                     .loading(adding)
                     .disabled(adding)
                     .on_click(cx.listener(move |page, _, window, cx| {
+                        cx.stop_propagation();
                         page.subscribe(target.clone(), window, cx)
                     }))
             }
@@ -356,10 +488,16 @@ impl SearchPage {
             .p_3()
             .rounded(theme.radius_lg)
             .hover(|row| row.bg(theme.list_hover))
-            .when_some(followed, |row, followed| {
-                row.cursor_pointer().on_click(move |_, window, cx| {
-                    shell::go(Route::Podcast(Box::new(followed.clone())), window, cx)
-                })
+            .cursor_pointer()
+            .on_click({
+                let feed = podcast.feed_url.clone();
+                move |_, window, cx| match &followed {
+                    Some(podcast) => {
+                        shell::go(Route::Podcast(Box::new(podcast.clone())), window, cx)
+                    }
+                    // Its newest episodes, to add one without following the podcast.
+                    None => crate::ui::add_link::open(Some(feed.clone()), window, cx),
+                }
             })
             .child(cover(("result-art", index), &podcast.artwork, px(72.), cx))
             .child(
@@ -506,6 +644,11 @@ impl SearchPage {
         let Some((_, results)) = self.results.get(&self.scope) else {
             let (title, body) = match self.scope {
                 Scope::Library => ("search.library_hint_title", "search.library_hint_body"),
+                Scope::Transcripts => (
+                    "search.transcripts_hint_title",
+                    "search.transcripts_hint_body",
+                ),
+                Scope::People => return self.followed(cx),
                 _ => ("search.directory_hint_title", "search.directory_hint_body"),
             };
             return empty(Ph::MagnifyingGlass, t(cx, title), t(cx, body), cx);
@@ -564,6 +707,21 @@ impl SearchPage {
                     )
                     .into_any_element()
             }
+            Loadable::Ready(Results::Transcripts(hits)) => div()
+                .id("search-transcripts")
+                .size_full()
+                .overflow_y_scroll()
+                .pb_8()
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .children(hits.iter().map(|hit| transcript_hit(hit, cx))),
+                )
+                .into_any_element(),
+            Loadable::Ready(Results::People(people)) => {
+                let people = people.clone();
+                self.people(people, cx)
+            }
             Loadable::Ready(Results::Channels(channels)) => {
                 let channels = channels.clone();
                 div()
@@ -583,6 +741,109 @@ impl SearchPage {
             }
         }
     }
+}
+
+/// Hands on the person's id, looking it up when only the directory knows them.
+fn with_person(
+    person: &PersonHit,
+    window: &mut Window,
+    cx: &mut App,
+    then: impl FnOnce(i64, &mut Window, &mut App) + 'static,
+) {
+    match (person.person_id, person.podpeople_id) {
+        (Some(id), _) => then(id, window, cx),
+        (None, Some(id)) => {
+            let http = request::http(cx);
+            request::ask(
+                window,
+                cx,
+                async move { http.look_up_person(id).await },
+                then,
+            )
+        }
+        (None, None) => {}
+    }
+}
+
+fn follow(id: i64, on: bool, page: WeakEntity<SearchPage>, window: &mut Window, cx: &mut App) {
+    let http = request::http(cx);
+    request::ask(
+        window,
+        cx,
+        async move { http.follow_person(id, on).await },
+        move |(), _, cx| {
+            page.update(cx, |page, cx| {
+                page.load_followed(cx);
+                // Someone who was only in the directory has an id now.
+                page.search(page.scope, true, cx);
+            })
+            .ok();
+        },
+    );
+}
+
+/// An episode and the moments the words were said; a moment plays from there.
+fn transcript_hit(hit: &TranscriptHit, cx: &App) -> AnyElement {
+    let theme = cx.theme().clone();
+    let id = hit.episode.episode_id;
+    v_flex()
+        .p_2()
+        .rounded(theme.radius_lg)
+        .bg(theme.secondary)
+        .child(EpisodeRow::new(hit.episode.clone()))
+        .child(
+            v_flex()
+                .pl(px(76.))
+                .pb_2()
+                .gap_1()
+                .children(hit.moments.iter().take(4).enumerate().map(|(i, moment)| {
+                    let episode = hit.episode.clone();
+                    let start = moment.start.map(|s| s.max(0.));
+                    h_flex()
+                        .id(SharedString::from(format!("moment-{id}-{i}")))
+                        .items_start()
+                        .gap_3()
+                        .px_2()
+                        .py_1()
+                        .rounded(theme.radius)
+                        .when_some(start, |row, start| {
+                            row.cursor_pointer()
+                                .hover(|row| row.bg(theme.list_hover))
+                                .on_click(move |_, _, cx| {
+                                    let _ = cx.global::<Session>().playback().play_episode_from(
+                                        episode.clone(),
+                                        std::time::Duration::from_secs_f64(start),
+                                    );
+                                })
+                        })
+                        .child(
+                            div()
+                                .w(px(56.))
+                                .flex_shrink_0()
+                                .text_sm()
+                                .text_color(crate::theme::accent(cx))
+                                .child(start.map_or(String::new(), |s| crate::ui::clock(s as u64))),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .line_clamp(2)
+                                .child(moment.text.clone()),
+                        )
+                }))
+                .when(hit.mentions > 4, |col| {
+                    col.child(
+                        div()
+                            .px_2()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(tn(cx, "search.mentions", hit.mentions)),
+                    )
+                }),
+        )
+        .into_any_element()
 }
 
 /// Feed URLs compared loosely: scheme, `www.` and a trailing slash don't matter.
@@ -614,6 +875,14 @@ impl Render for SearchPage {
                                 .cleanable(true)
                                 .prefix(Icon::new(Ph::MagnifyingGlass)),
                         ),
+                    )
+                    .child(
+                        Button::new("add-link")
+                            .icon(Ph::Link)
+                            .label(t(cx, "add_link.open"))
+                            .large()
+                            .outline()
+                            .on_click(|_, window, cx| crate::ui::add_link::open(None, window, cx)),
                     )
                     .child(
                         Button::new("go")

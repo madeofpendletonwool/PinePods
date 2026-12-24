@@ -244,6 +244,60 @@ pub struct PlaylistRules {
     pub podcast_order: Option<String>,
 }
 
+/// The rules as the server tells them: lengths in seconds, nothing missing.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct PlaylistRulesInfo {
+    #[serde(deserialize_with = "null_default")]
+    name: String,
+    description: Option<String>,
+    podcast_ids: Option<Vec<i64>>,
+    label_ids: Option<Vec<i64>>,
+    include_unplayed: bool,
+    include_partially_played: bool,
+    include_played: bool,
+    play_progress_min: Option<f64>,
+    play_progress_max: Option<f64>,
+    time_filter_hours: Option<i64>,
+    min_duration: Option<i64>,
+    max_duration: Option<i64>,
+    #[serde(deserialize_with = "null_default")]
+    sort_order: String,
+    group_by_podcast: bool,
+    max_episodes: Option<i64>,
+    #[serde(deserialize_with = "null_default")]
+    icon_name: String,
+    podcast_order: Option<String>,
+}
+
+impl From<PlaylistRulesInfo> for PlaylistRules {
+    fn from(i: PlaylistRulesInfo) -> Self {
+        Self {
+            name: i.name,
+            description: i.description.filter(|d| !d.is_empty()),
+            podcast_ids: i.podcast_ids.filter(|ids| !ids.is_empty()),
+            label_ids: i.label_ids.filter(|ids| !ids.is_empty()),
+            include_unplayed: i.include_unplayed,
+            include_partially_played: i.include_partially_played,
+            include_played: i.include_played,
+            play_progress_min: i.play_progress_min,
+            play_progress_max: i.play_progress_max,
+            time_filter_hours: i.time_filter_hours,
+            min_duration: i.min_duration.map(|s| s / 60),
+            max_duration: i.max_duration.map(|s| s / 60),
+            sort_order: if i.sort_order.is_empty() {
+                "date_desc".into()
+            } else {
+                i.sort_order
+            },
+            group_by_podcast: i.group_by_podcast,
+            max_episodes: i.max_episodes,
+            icon_name: i.icon_name,
+            podcast_order: i.podcast_order,
+        }
+    }
+}
+
 impl Default for PlaylistRules {
     fn default() -> Self {
         Self {
@@ -1115,6 +1169,21 @@ impl HttpApi {
     }
 
     // Smart playlists
+
+    /// A playlist with all its rules; the list of playlists leaves some out.
+    pub async fn playlist_rules(&self, playlist_id: i64) -> ApiResult<PlaylistRules> {
+        #[derive(Deserialize)]
+        struct R {
+            playlist_info: PlaylistRulesInfo,
+        }
+        let query = [
+            ("user_id", self.me().to_string()),
+            ("playlist_id", playlist_id.to_string()),
+            ("limit", "1".to_string()),
+        ];
+        let r: R = self.get("/api/data/get_playlist_episodes", &query).await?;
+        Ok(r.playlist_info.into())
+    }
 
     pub async fn create_playlist(&self, rules: &PlaylistRules) -> ApiResult<i64> {
         #[derive(Deserialize)]

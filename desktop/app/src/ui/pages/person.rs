@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -16,11 +16,14 @@ use crate::session::Session;
 use crate::ui::episode_row::{self, EpisodeRow};
 use crate::ui::people::{avatar, role_label};
 use crate::ui::player::Player;
+use crate::ui::request;
 use crate::ui::shell;
 use crate::ui::{Loadable, cover, empty, failed, loading};
 
 pub struct PersonPage {
     profile: Loadable<PersonProfile>,
+    /// `None` until it's known.
+    followed: Option<bool>,
     player: Entity<Player>,
     scroll: UniformListScrollHandle,
     _task: Task<()>,
@@ -44,13 +47,46 @@ impl PersonPage {
             })
             .ok();
         });
+        let http = request::http(cx);
+        request::load(
+            cx,
+            async move { http.followed_people().await },
+            move |page: &mut Self, result, _| {
+                page.followed = result
+                    .ok()
+                    .map(|p| p.iter().any(|p| p.person_id == Some(person_id)));
+            },
+        )
+        .detach();
         Self {
             profile: Loadable::Loading,
+            followed: None,
             player,
             scroll: UniformListScrollHandle::new(),
             _task,
             _observe,
         }
+    }
+
+    fn follow(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Loadable::Ready(profile) = &self.profile else {
+            return;
+        };
+        let id = profile.person.id;
+        self.followed = Some(on);
+        cx.notify();
+        let http = request::http(cx);
+        request::send(
+            window,
+            cx,
+            async move { http.follow_person(id, on).await },
+            move |page: &mut Self, result, window, cx| {
+                if let Err(e) = result {
+                    page.followed = Some(!on);
+                    request::notify_error(e, window, cx);
+                }
+            },
+        );
     }
 
     fn changed(&mut self, id: i64, change: crate::ui::actions::Change, cx: &mut Context<Self>) {
@@ -151,7 +187,16 @@ impl Render for PersonPage {
                             ),
                         )
                     }),
-            );
+            )
+            .when_some(self.followed, |row, on| {
+                let button = Button::new("follow-person")
+                    .on_click(cx.listener(move |page, _, window, cx| page.follow(!on, window, cx)));
+                row.child(if on {
+                    button.label(t(cx, "people.unfollow")).outline()
+                } else {
+                    button.label(t(cx, "people.follow")).primary()
+                })
+            });
         let shows = (!profile.podcasts.is_empty()).then(|| {
             h_flex()
                 .flex_wrap()

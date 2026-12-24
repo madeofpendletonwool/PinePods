@@ -1,7 +1,8 @@
 //! The account's playlists as cards. Their episodes are queries the server runs, so
 //! opening one lists what it matches right now.
 
-use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use pinepods_core::api::Playlist;
@@ -68,7 +69,7 @@ pub fn card(playlist: &Playlist, cx: &App) -> AnyElement {
     let target = playlist.clone();
     let card = v_flex()
         .id(("playlist", playlist.playlist_id as u64))
-        .w(px(240.))
+        .w_full()
         .h(px(148.))
         .p_4()
         .gap_2()
@@ -140,20 +141,31 @@ impl Render for PlaylistsPage {
                 .size_full()
                 .overflow_y_scroll()
                 .pb_8()
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .items_start()
-                        .gap_4()
-                        .children(playlists.iter().map(|p| card(p, cx))),
-                )
+                .child(crate::ui::grid::cards(
+                    playlists.iter().map(|p| card(p, cx)),
+                    px(240.),
+                    cx,
+                ))
                 .into_any_element(),
         };
         v_flex()
             .size_full()
             .px_8()
             .pt_6()
-            .child(page_header(t(cx, "nav.playlists"), cx))
+            .child(
+                page_header(t(cx, "nav.playlists"), cx)
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("new-playlist")
+                            .icon(Ph::Plus)
+                            .label(t(cx, "playlist_edit.new"))
+                            .small()
+                            .primary()
+                            .on_click(|_, window, cx| {
+                                crate::ui::playlist_edit::open(None, window, cx)
+                            }),
+                    ),
+            )
             .child(div().flex_1().min_h_0().child(body))
     }
 }

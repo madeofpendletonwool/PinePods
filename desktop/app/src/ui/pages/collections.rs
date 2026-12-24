@@ -162,7 +162,7 @@ fn card(collection: &Collection, cx: &App) -> AnyElement {
     let description = collection.description.clone().unwrap_or_default();
     v_flex()
         .id(("collection", collection.collection_id as u64))
-        .w(px(240.))
+        .w_full()
         .h(px(148.))
         .p_4()
         .gap_2()
@@ -229,13 +229,11 @@ impl Render for CollectionsPage {
                 .size_full()
                 .overflow_y_scroll()
                 .pb_8()
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .items_start()
-                        .gap_4()
-                        .children(collections.iter().map(|c| card(c, cx))),
-                )
+                .child(crate::ui::grid::cards(
+                    collections.iter().map(|c| card(c, cx)),
+                    px(240.),
+                    cx,
+                ))
                 .into_any_element(),
         };
         v_flex()
