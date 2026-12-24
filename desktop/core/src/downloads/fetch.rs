@@ -34,7 +34,7 @@ pub struct Fetched {
 /// `url` may carry the API key (the server's stream URL), so errors are reported
 /// without it.
 pub async fn fetch(
-    http: &reqwest::Client,
+    http: &crate::net::Client,
     url: &str,
     part: &Path,
     mut progress: impl FnMut(u64, Option<u64>),
@@ -116,7 +116,7 @@ pub async fn fetch(
             Err(e) => {
                 // Keep what arrived, so the next attempt picks up from here.
                 let _ = file.flush().await;
-                return Err(FetchError::new(network_message(e), true));
+                return Err(FetchError::new(network_message(e.into()), true));
             }
         };
         file.write_all(&chunk)
@@ -142,6 +142,6 @@ pub async fn fetch(
     })
 }
 
-fn network_message(e: reqwest::Error) -> String {
+fn network_message(e: crate::net::NetError) -> String {
     format!("couldn't reach the audio: {}", e.without_url())
 }

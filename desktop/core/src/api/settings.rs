@@ -505,7 +505,7 @@ impl HttpApi {
         PinepodsApi::user_id(self)
     }
 
-    async fn text(&self, req: reqwest::RequestBuilder, endpoint: &str) -> ApiResult<String> {
+    async fn text(&self, req: crate::net::RequestBuilder, endpoint: &str) -> ApiResult<String> {
         let body = self.send(req, endpoint).await?;
         Ok(String::from_utf8_lossy(&body).into_owned())
     }

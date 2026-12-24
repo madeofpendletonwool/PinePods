@@ -11,6 +11,7 @@ pub mod auth;
 pub mod downloads;
 pub mod identity;
 pub mod mediakeys;
+pub mod net;
 pub mod nowplaying;
 pub mod opml;
 pub mod outbox;

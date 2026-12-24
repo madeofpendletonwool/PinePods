@@ -1,12 +1,14 @@
 use thiserror::Error;
 
+use crate::net::NetError;
+
 pub type ApiResult<T> = Result<T, ApiError>;
 
 #[derive(Debug, Error)]
 pub enum ApiError {
     /// The request never got a response: DNS, TLS, refused connection or timeout.
     #[error("couldn't reach the server: {0}")]
-    Network(#[source] reqwest::Error),
+    Network(#[source] NetError),
 
     /// 401/403. The key was revoked or never valid.
     #[error("the server rejected the API key")]
@@ -45,6 +47,12 @@ impl ApiError {
 
 impl From<reqwest::Error> for ApiError {
     fn from(err: reqwest::Error) -> Self {
+        NetError::from(err).into()
+    }
+}
+
+impl From<NetError> for ApiError {
+    fn from(err: NetError) -> Self {
         // Media URLs carry the API key as a query parameter, so never let one reach a
         // log line through the error's Display.
         Self::Network(err.without_url())

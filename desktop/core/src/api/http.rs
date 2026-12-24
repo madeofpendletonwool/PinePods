@@ -1,14 +1,15 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use reqwest::{Client, Method, RequestBuilder, StatusCode};
+use reqwest::{Method, StatusCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::models::*;
 use super::{ApiError, ApiResult, PinepodsApi};
+use crate::net::{Client, Connection, RequestBuilder};
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How much of a long list to ask for. History and playlists are capped at 200 by
@@ -26,11 +27,13 @@ const YOUTUBE_RESULTS: usize = 10;
 /// Builds the HTTP client every part of the client shares, so TLS setup and timeouts
 /// live in one place.
 pub fn build_client() -> reqwest::Result<Client> {
-    Client::builder()
-        .user_agent(crate::identity::user_agent())
-        .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(REQUEST_TIMEOUT)
-        .build()
+    Client::build(
+        reqwest::Client::builder()
+            .user_agent(crate::identity::user_agent())
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT),
+        Connection::global(),
+    )
 }
 
 /// A client for episode audio. Long episodes stream for hours, so it has no overall
@@ -38,12 +41,14 @@ pub fn build_client() -> reqwest::Result<Client> {
 /// It also refuses compression: some proxies gzip MP3s when offered, which hides the
 /// file's length and makes byte ranges meaningless.
 pub fn build_media_client() -> reqwest::Result<Client> {
-    Client::builder()
-        .user_agent(crate::identity::user_agent())
-        .connect_timeout(CONNECT_TIMEOUT)
-        .read_timeout(REQUEST_TIMEOUT)
-        .no_gzip()
-        .build()
+    Client::build(
+        reqwest::Client::builder()
+            .user_agent(crate::identity::user_agent())
+            .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(REQUEST_TIMEOUT)
+            .no_gzip(),
+        Connection::global(),
+    )
 }
 
 /// Normalizes user input like `pods.example.com/` to `https://pods.example.com`.
@@ -182,6 +187,10 @@ impl PinepodsApi for HttpApi {
         self.user_id
     }
 
+    fn http(&self) -> &HttpApi {
+        self
+    }
+
     fn stream_url(&self, episode: EpisodeKey) -> String {
         let mut url = format!(
             "{}/api/data/stream/{}?api_key={}&user_id={}",
@@ -197,7 +206,8 @@ impl PinepodsApi for HttpApi {
     }
 
     fn web_url(&self, path: &str) -> String {
-        format!("{}{}", self.server, path)
+        let address = Connection::global().public_address(&self.server);
+        format!("{address}{path}")
     }
 
     async fn share_episode(&self, episode_id: i64) -> ApiResult<String> {

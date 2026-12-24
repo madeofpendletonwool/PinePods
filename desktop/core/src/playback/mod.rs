@@ -150,7 +150,7 @@ impl Playback {
     /// request timeout. Episodes `local` has a file for play from that file.
     pub fn start(
         api: Arc<dyn PinepodsApi>,
-        http: reqwest::Client,
+        http: crate::net::Client,
         config: PlaybackConfig,
         local: Option<Arc<dyn LocalAudio>>,
         outbox: Outbox,
@@ -353,7 +353,7 @@ enum Internal {
 
 struct Controller {
     api: Arc<dyn PinepodsApi>,
-    http: reqwest::Client,
+    http: crate::net::Client,
     local: Option<Arc<dyn LocalAudio>>,
     /// Progress goes here first, so none is lost while the server is away.
     outbox: Outbox,

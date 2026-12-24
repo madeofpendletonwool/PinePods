@@ -12,6 +12,7 @@ use crate::art::Artwork;
 use crate::auth::AuthState;
 use crate::downloads::{self, Downloads};
 use crate::mediakeys;
+use crate::net::{self, Connection};
 use crate::nowplaying::{self, NowPlaying};
 use crate::outbox::{ApiSink, Outbox};
 use crate::playback::{self as playback, LocalAudio, Playback, PlaybackConfig};
@@ -52,18 +53,22 @@ pub struct Services {
     pub downloads: Downloads,
     /// Changes waiting for the server.
     pub outbox: Outbox,
+    /// Keeps the second server address recognizable.
+    upkeep: tokio::task::JoinHandle<()>,
 }
 
 impl Services {
     /// Opens the audio device and starts the background tasks. Must be called inside
     /// a Tokio runtime.
     pub fn start(auth: &AuthState, config: ServicesConfig) -> Result<Self> {
-        let api: Arc<dyn PinepodsApi> = Arc::new(HttpApi::new(
+        let http = HttpApi::new(
             build_client()?,
             &auth.server_name,
             auth.api_key.clone(),
             i64::from(auth.user_details.UserID),
-        ));
+        );
+        let upkeep = tokio::spawn(net::link::maintain(Connection::global(), http.clone()));
+        let api: Arc<dyn PinepodsApi> = Arc::new(http);
         let user_id = i64::from(auth.user_details.UserID);
         let downloads_dir = downloads::account_dir(&auth.server_name, user_id)
             .context("couldn't find a folder for downloads")?;
@@ -123,6 +128,7 @@ impl Services {
             artwork,
             downloads,
             outbox,
+            upkeep,
         })
     }
 
@@ -130,5 +136,6 @@ impl Services {
     pub async fn shutdown(&self) {
         tokio::join!(self.remote.shutdown(), self.playback.shutdown());
         self.downloads.flush();
+        self.upkeep.abort();
     }
 }

@@ -75,7 +75,7 @@ fn by_feed_url() -> UrlFor {
 fn start(dir: &std::path::Path) -> Downloads {
     Downloads::start(
         dir.to_path_buf(),
-        reqwest::Client::new(),
+        crate::api::http::build_media_client().unwrap(),
         by_feed_url(),
         None,
     )
@@ -165,7 +165,7 @@ async fn resumes_a_partial_file_with_a_range_request() {
 
     let mut seen = Vec::new();
     let fetched = fetch(
-        &reqwest::Client::new(),
+        &crate::api::http::build_media_client().unwrap(),
         &format!("{}/ep1.mp3", server.uri()),
         &part,
         |received, total| seen.push((received, total)),
@@ -191,9 +191,14 @@ async fn a_server_without_ranges_starts_the_file_over() {
     let dir = tempfile::tempdir().unwrap();
     let part = dir.path().join("ep-1.part");
     std::fs::write(&part, [9u8; 1000]).unwrap();
-    let fetched = fetch(&reqwest::Client::new(), &server.uri(), &part, |_, _| {})
-        .await
-        .unwrap();
+    let fetched = fetch(
+        &crate::api::http::build_media_client().unwrap(),
+        &server.uri(),
+        &part,
+        |_, _| {},
+    )
+    .await
+    .unwrap();
     assert_eq!(fetched.bytes, 50_000);
     assert_eq!(std::fs::read(&part).unwrap(), data);
 }
@@ -213,7 +218,7 @@ async fn web_pages_and_missing_files_fail_for_good() {
         .await;
     let dir = tempfile::tempdir().unwrap();
     let part = dir.path().join("x.part");
-    let http = reqwest::Client::new();
+    let http = crate::api::http::build_media_client().unwrap();
     let page = fetch(&http, &format!("{}/page", server.uri()), &part, |_, _| {})
         .await
         .unwrap_err();

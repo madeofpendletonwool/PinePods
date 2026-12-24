@@ -16,6 +16,7 @@ use super::oidc::{self, Callback, OidcProvider, OidcProviders, PendingOidc};
 use super::session_storage::SessionStorage;
 use crate::api::ApiError;
 use crate::api::http::normalize_server_url;
+use crate::net::Connection;
 
 /// How long starting up waits to hear from the server before going on offline.
 const RESTORE_TIMEOUT: Duration = Duration::from_secs(6);
@@ -277,6 +278,7 @@ impl LoginFlow {
                 return Restored::None;
             }
         };
+        Connection::global().open(&auth_state.server_name, true);
         let verify = self
             .auth
             .verify_key(&auth_state.server_name, &auth_state.api_key);
@@ -291,6 +293,7 @@ impl LoginFlow {
                 if let Err(e) = SessionStorage::clear_session() {
                     tracing::warn!("couldn't clear the session: {e:#}");
                 }
+                Connection::global().close(&auth_state.server_name);
                 return Restored::Rejected {
                     server: auth_state.server_name,
                 };

@@ -1,7 +1,7 @@
 //! The signed-in account's own details: names, password, MFA and API keys, through
 //! the same endpoints the web app's account settings use.
 
-use reqwest::{Client, Method, StatusCode};
+use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -10,6 +10,7 @@ use super::AuthState;
 use super::auth_manager::hash_password;
 use crate::api::http::build_client;
 use crate::api::{ApiError, ApiResult};
+use crate::net::Client;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ApiKeyInfo {

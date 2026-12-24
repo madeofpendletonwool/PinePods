@@ -88,7 +88,7 @@ pub struct Artwork {
 }
 
 struct Inner {
-    http: reqwest::Client,
+    http: crate::net::Client,
     server: String,
     dir: Option<PathBuf>,
     /// Covers saved with downloaded episodes: read like the cache, never trimmed.
@@ -100,13 +100,13 @@ struct Inner {
 impl Artwork {
     /// Must be called inside a Tokio runtime. `server` is the PinePods server, for its
     /// image proxy.
-    pub fn new(http: reqwest::Client, server: &str) -> Self {
+    pub fn new(http: crate::net::Client, server: &str) -> Self {
         Self::with_saved(http, server, None)
     }
 
     /// Like [`new`](Self::new), also answering from `saved`, a folder of covers named
     /// by [`cache_file_name`], so downloaded episodes have art offline.
-    pub fn with_saved(http: reqwest::Client, server: &str, saved: Option<PathBuf>) -> Self {
+    pub fn with_saved(http: crate::net::Client, server: &str, saved: Option<PathBuf>) -> Self {
         let dir = crate::paths::cache_dir().ok().map(|d| d.join("art"));
         if let Some(dir) = dir.clone() {
             tokio::task::spawn_blocking(move || {

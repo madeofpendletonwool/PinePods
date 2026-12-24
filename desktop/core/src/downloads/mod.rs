@@ -122,7 +122,7 @@ pub struct Downloads {
 
 struct Inner {
     dir: PathBuf,
-    http: reqwest::Client,
+    http: crate::net::Client,
     url_for: UrlFor,
     artwork: Option<Artwork>,
     permits: Arc<Semaphore>,
@@ -154,7 +154,7 @@ impl Downloads {
     /// [`build_media_client`](crate::api::http::build_media_client).
     pub fn start(
         dir: PathBuf,
-        http: reqwest::Client,
+        http: crate::net::Client,
         url_for: UrlFor,
         artwork: Option<Artwork>,
     ) -> std::io::Result<Self> {

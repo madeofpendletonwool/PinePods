@@ -82,6 +82,12 @@ pub struct Episode {
     pub downloaded: bool,
     #[serde(default, deserialize_with = "flexible_bool")]
     pub is_youtube: bool,
+    /// The file has a picture.
+    #[serde(default, deserialize_with = "flexible_bool")]
+    pub is_video: bool,
+    /// The user hid it; only lists that keep hidden episodes send this.
+    #[serde(alias = "is_hidden", default, deserialize_with = "flexible_bool")]
+    pub hidden: bool,
 }
 
 impl Episode {
@@ -127,6 +133,11 @@ pub struct Podcast {
     pub podcastindexid: Option<i64>,
     #[serde(default, deserialize_with = "flexible_bool")]
     pub is_youtube: bool,
+    #[serde(default, deserialize_with = "flexible_bool")]
+    pub is_favorite: bool,
+    /// Episodes not played yet; `None` from servers that don't count them.
+    #[serde(default)]
+    pub unplayed_count: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -233,6 +244,29 @@ pub struct Playlist {
     /// One of the playlists every account starts with.
     #[serde(default, deserialize_with = "flexible_bool")]
     pub is_system_playlist: bool,
+    #[serde(default)]
+    pub podcast_ids: Option<Vec<i64>>,
+    #[serde(default)]
+    pub label_ids: Option<Vec<i64>>,
+    #[serde(default)]
+    pub podcast_order: Option<String>,
+    #[serde(default, deserialize_with = "flexible_bool")]
+    pub include_unplayed: bool,
+    #[serde(default, deserialize_with = "flexible_bool")]
+    pub include_partially_played: bool,
+    #[serde(default, deserialize_with = "flexible_bool")]
+    pub include_played: bool,
+    /// Seconds.
+    #[serde(default)]
+    pub min_duration: Option<i64>,
+    #[serde(default)]
+    pub max_duration: Option<i64>,
+    #[serde(default, deserialize_with = "null_default")]
+    pub sort_order: String,
+    #[serde(default, deserialize_with = "flexible_bool")]
+    pub group_by_podcast: bool,
+    #[serde(default)]
+    pub max_episodes: Option<i64>,
 }
 
 /// A named set of episodes. Every account has a default one, which is its saved
@@ -293,6 +327,9 @@ pub struct TranscriptLink {
 /// A transcript the server made itself (with its AI features turned on).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct StoredTranscript {
+    /// `upload` for one the user added.
+    #[serde(default, deserialize_with = "null_default")]
+    pub source: String,
     #[serde(default, deserialize_with = "null_default")]
     pub status: String,
     #[serde(default)]
@@ -482,6 +519,9 @@ pub struct PlayDetails {
     /// The podcast has its own speed, rather than the account default.
     #[serde(default)]
     pub playback_speed_customized: bool,
+    /// Play this podcast's videos without their picture.
+    #[serde(default)]
+    pub audio_only: bool,
 }
 
 impl Default for PlayDetails {
@@ -491,6 +531,7 @@ impl Default for PlayDetails {
             start_skip: 0,
             end_skip: 0,
             playback_speed_customized: false,
+            audio_only: false,
         }
     }
 }

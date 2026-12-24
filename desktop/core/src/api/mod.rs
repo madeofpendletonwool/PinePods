@@ -6,6 +6,7 @@
 mod de;
 pub mod error;
 pub mod http;
+pub mod library;
 pub mod models;
 pub mod settings;
 #[cfg(test)]
@@ -17,6 +18,7 @@ use async_trait::async_trait;
 
 pub use error::{ApiError, ApiResult};
 pub use http::HttpApi;
+pub use library::*;
 pub use models::*;
 pub use settings::*;
 
@@ -26,6 +28,9 @@ pub type Api = Arc<dyn PinepodsApi>;
 #[async_trait]
 pub trait PinepodsApi: SettingsApi + Send + Sync {
     fn user_id(&self) -> i64;
+
+    /// The client itself, for the endpoints in [`library`].
+    fn http(&self) -> &HttpApi;
 
     /// The server's `/stream` URL for an episode it has a copy of. It carries the API
     /// key in the query (the endpoint takes no header), so never log it.

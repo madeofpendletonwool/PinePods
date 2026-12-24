@@ -481,7 +481,7 @@ async fn progress_posts_with_timestamps_and_falls_back_on_old_servers() {
         .await;
 
     let api = Arc::new(HttpApi::new(
-        reqwest::Client::new(),
+        crate::api::http::build_media_client().unwrap(),
         &server.uri(),
         "k".into(),
         5,

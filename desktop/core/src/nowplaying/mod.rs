@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::{self, Message};
@@ -368,8 +369,17 @@ impl Service {
             self.device_id.as_str(),
             &self.device_name,
         );
+        let (url, headers) = crate::net::Connection::global()
+            .socket_route(&url)
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut request = url
+            .into_client_request()
+            .map_err(|e| self.redact(&describe_connect_error(&e)))?;
+        request.headers_mut().extend(headers);
         let connector = self.tls.clone().map(Connector::Rustls);
-        let attempt = tokio_tungstenite::connect_async_tls_with_config(url, None, false, connector);
+        let attempt =
+            tokio_tungstenite::connect_async_tls_with_config(request, None, false, connector);
         match tokio::time::timeout(CONNECT_TIMEOUT, attempt).await {
             Ok(Ok((socket, _))) => Ok(socket),
             Ok(Err(err)) => Err(self.redact(&describe_connect_error(&err))),

@@ -14,9 +14,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use reqwest::header::{CONTENT_RANGE, CONTENT_TYPE, RANGE};
-use reqwest::{Client, Response, StatusCode};
+use reqwest::{Response, StatusCode};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
+
+use crate::net::{Client, NetError};
 
 /// A read this close ahead of the download just waits for it; further away, the
 /// download restarts at the read. About 15 s of a typical episode.
@@ -39,7 +41,7 @@ const READ_WAIT: Duration = Duration::from_millis(200);
 #[derive(Debug)]
 pub enum OpenFailure {
     /// The request never got an answer.
-    Network(reqwest::Error),
+    Network(NetError),
     /// The server answered with an error status.
     Status(StatusCode),
     Storage(io::Error),
@@ -550,7 +552,9 @@ mod tests {
     async fn reads_the_whole_file_and_reports_its_headers() {
         let data = body(300_000);
         let (_server, url) = serve(Ranged(data.clone())).await;
-        let opened = open(Client::new(), url).await.unwrap();
+        let opened = open(crate::api::http::build_media_client().unwrap(), url)
+            .await
+            .unwrap();
         assert_eq!(opened.len, Some(300_000));
         assert_eq!(opened.mime_type.as_deref(), Some("audio/mpeg"));
         let mut reader = opened.reader;
@@ -567,7 +571,9 @@ mod tests {
     async fn seeking_reads_the_right_bytes() {
         let data = body(2_000_000);
         let (server, url) = serve(Ranged(data.clone())).await;
-        let opened = open(Client::new(), url).await.unwrap();
+        let opened = open(crate::api::http::build_media_client().unwrap(), url)
+            .await
+            .unwrap();
         let mut reader = opened.reader;
         let expected = data.clone();
         blocking(move || {
@@ -600,7 +606,9 @@ mod tests {
                 .set_body_bytes(data.clone()),
         )
         .await;
-        let opened = open(Client::new(), url).await.unwrap();
+        let opened = open(crate::api::http::build_media_client().unwrap(), url)
+            .await
+            .unwrap();
         let mut reader = opened.reader;
         blocking(move || {
             reader.seek(SeekFrom::Start(400_000)).unwrap();
@@ -620,7 +628,9 @@ mod tests {
                 .set_body_bytes(data.clone()),
         )
         .await;
-        let opened = open(Client::new(), url).await.unwrap();
+        let opened = open(crate::api::http::build_media_client().unwrap(), url)
+            .await
+            .unwrap();
         assert_eq!(opened.len, Some(500_000));
         let mut reader = opened.reader;
         blocking(move || {
@@ -637,7 +647,7 @@ mod tests {
     #[tokio::test]
     async fn error_status_fails_the_open() {
         let (_server, url) = serve(ResponseTemplate::new(404)).await;
-        match open(Client::new(), url).await {
+        match open(crate::api::http::build_media_client().unwrap(), url).await {
             Err(OpenFailure::Status(status)) => assert_eq!(status, StatusCode::NOT_FOUND),
             other => panic!("expected a 404, got {:?}", other.err()),
         }
@@ -647,7 +657,9 @@ mod tests {
     async fn cancelling_wakes_a_blocked_read() {
         let data = body(100);
         let (_server, url) = serve(Ranged(data)).await;
-        let opened = open(Client::new(), url).await.unwrap();
+        let opened = open(crate::api::http::build_media_client().unwrap(), url)
+            .await
+            .unwrap();
         let mut reader = opened.reader;
         let handle = opened.handle;
         // Past the end of a known-length file reads as EOF, so ask the reader for a

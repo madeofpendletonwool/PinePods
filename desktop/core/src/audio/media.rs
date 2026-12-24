@@ -34,7 +34,7 @@ pub struct Media {
 impl Media {
     /// Starts streaming `url`. Returns once the server has answered, before the body
     /// arrives.
-    pub async fn open_http(client: &reqwest::Client, url: &str) -> Result<Self, OpenError> {
+    pub async fn open_http(client: &crate::net::Client, url: &str) -> Result<Self, OpenError> {
         let parsed = reqwest::Url::parse(url).map_err(|_| OpenError {
             message: "the episode's audio URL isn't valid".into(),
             retryable: false,

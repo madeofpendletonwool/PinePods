@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result, anyhow};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use reqwest::{Client, RequestBuilder, StatusCode};
+use reqwest::StatusCode;
 use serde::de::DeserializeOwned;
 
 use super::error::LoginError;
@@ -11,6 +11,7 @@ use super::models::*;
 use super::oidc::{self, OidcProvider, OidcProviders, PendingOidc};
 use crate::api::ApiError;
 use crate::api::http::build_client;
+use crate::net::{Client, RequestBuilder};
 
 #[derive(Clone)]
 pub struct AuthManager {
