@@ -14,6 +14,7 @@ public class AudioPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     private var audioPlayer: PinepodsAudioPlayer?
     private var isInitialized = false
     private let picture = VideoPictureFactory()
+    private let turns = TurnWatcher()
 
     public static func register(with registrar: FlutterPluginRegistrar) {
         let instance = AudioPlayerPlugin()
@@ -126,6 +127,9 @@ public class AudioPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         case "play":
             player.play()
             result(nil)
+
+        case "waitForTurn":
+            turns.next { result($0) }
 
         case "pause":
             player.pause()

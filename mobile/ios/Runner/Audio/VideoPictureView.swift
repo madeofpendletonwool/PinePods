@@ -65,6 +65,39 @@ final class VideoPictureFactory: NSObject, FlutterPlatformViewFactory {
     }
 }
 
+/// Tells when the phone is next turned.
+final class TurnWatcher {
+    private var waiting: ((Bool) -> Void)?
+    private var observer: NSObjectProtocol?
+
+    /// Calls back with true once the phone is turned, or false when asked again before that.
+    func next(_ callback: @escaping (Bool) -> Void) {
+        finish(false)
+        waiting = callback
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        var last = UIDevice.current.orientation
+        observer = NotificationCenter.default.addObserver(
+            forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            // Lying flat is not a turn, and the first reading only says how it is held.
+            let now = UIDevice.current.orientation
+            guard now.isValidInterfaceOrientation, now != last else { return }
+            let known = last.isValidInterfaceOrientation
+            last = now
+            if known { self?.finish(true) }
+        }
+    }
+
+    private func finish(_ turned: Bool) {
+        guard let callback = waiting else { return }
+        waiting = nil
+        if let observer = observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        UIDevice.current.endGeneratingDeviceOrientationNotifications()
+        callback(turned)
+    }
+}
+
 private final class PictureView: UIView {
     var onWindowChanged: (() -> Void)?
 
