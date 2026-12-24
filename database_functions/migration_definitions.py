@@ -9723,3 +9723,159 @@ def migration_151_youtube_waiting_videos(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "156",
+    "cast_devices",
+    "CastDevices: speakers and TVs the server can play on; the admin's switch and server address for them; Users.CastAllowed",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_156_cast_devices(conn, db_type: str) -> None:
+    cursor = conn.cursor()
+    try:
+        columns = [
+            ("AppSettings", "CastEnabled", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("AppSettings", "CastServerUrl", "VARCHAR(255)"),
+            ("Users", "CastAllowed", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ]
+        for table, column, kind in columns:
+            if db_type == "sqlite":
+                cursor.execute(f'PRAGMA table_info("{table}")')
+                exists = any(row[1].lower() == column.lower() for row in cursor.fetchall())
+                kind = kind.replace("FALSE", "0").replace("VARCHAR(255)", "TEXT")
+                column = column.lower()
+            else:
+                exists = _column_exists(cursor, db_type, table, column)
+            if not exists:
+                name = table if db_type not in ("postgresql", "sqlite") else f'"{table}"'
+                cursor.execute(f"ALTER TABLE {name} ADD COLUMN {column} {kind}")
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "CastDevices" (
+                    CastDeviceID SERIAL PRIMARY KEY,
+                    Kind VARCHAR(16) NOT NULL,
+                    UniqueKey VARCHAR(191) NOT NULL UNIQUE,
+                    Name VARCHAR(255) NOT NULL,
+                    CustomName VARCHAR(255),
+                    Model VARCHAR(255),
+                    Address VARCHAR(512) NOT NULL,
+                    HasVideo BOOLEAN NOT NULL DEFAULT FALSE,
+                    Manual BOOLEAN NOT NULL DEFAULT FALSE,
+                    Enabled BOOLEAN NOT NULL DEFAULT TRUE
+                )
+            """)
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "CastDevices" (
+                    castdeviceid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    kind TEXT NOT NULL,
+                    uniquekey TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    customname TEXT,
+                    model TEXT,
+                    address TEXT NOT NULL,
+                    hasvideo BOOLEAN NOT NULL DEFAULT 0,
+                    manual BOOLEAN NOT NULL DEFAULT 0,
+                    enabled BOOLEAN NOT NULL DEFAULT 1,
+                    UNIQUE (uniquekey)
+                )
+            """)
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS CastDevices (
+                    CastDeviceID INT AUTO_INCREMENT PRIMARY KEY,
+                    Kind VARCHAR(16) NOT NULL,
+                    UniqueKey VARCHAR(191) NOT NULL UNIQUE,
+                    Name VARCHAR(255) NOT NULL,
+                    CustomName VARCHAR(255),
+                    Model VARCHAR(255),
+                    Address VARCHAR(512) NOT NULL,
+                    HasVideo BOOLEAN NOT NULL DEFAULT FALSE,
+                    Manual BOOLEAN NOT NULL DEFAULT FALSE,
+                    Enabled BOOLEAN NOT NULL DEFAULT TRUE
+                )
+            """)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "157",
+    "cast_sessions",
+    "CastSessions: what each speaker or TV is playing and for whom, so a restarted server can carry on",
+    requires=["156"],
+    sqlite=True,
+)
+def migration_157_cast_sessions(conn, db_type: str) -> None:
+    """TokenHash is the SHA-256 of the key in the link the device plays from. Times are Unix
+    seconds."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "CastSessions" (
+                    CastDeviceID INT PRIMARY KEY REFERENCES "CastDevices"(CastDeviceID) ON DELETE CASCADE,
+                    UserID INT NOT NULL REFERENCES "Users"(UserID) ON DELETE CASCADE,
+                    EpisodeID INT NOT NULL,
+                    IsYouTube BOOLEAN NOT NULL DEFAULT FALSE,
+                    PlaylistID INT,
+                    TokenHash VARCHAR(64) NOT NULL,
+                    SoundOnly BOOLEAN NOT NULL DEFAULT FALSE,
+                    AppSession VARCHAR(255),
+                    PositionSec INT NOT NULL DEFAULT 0,
+                    DurationSec INT NOT NULL DEFAULT 0,
+                    SpeedPercent INT NOT NULL DEFAULT 100,
+                    SleepTimer VARCHAR(255),
+                    UpdatedAt BIGINT NOT NULL
+                )
+            """)
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "CastSessions" (
+                    castdeviceid INTEGER PRIMARY KEY REFERENCES "CastDevices"(castdeviceid) ON DELETE CASCADE,
+                    userid INTEGER NOT NULL REFERENCES "Users"(userid) ON DELETE CASCADE,
+                    episodeid INTEGER NOT NULL,
+                    isyoutube BOOLEAN NOT NULL DEFAULT 0,
+                    playlistid INTEGER,
+                    tokenhash TEXT NOT NULL,
+                    soundonly BOOLEAN NOT NULL DEFAULT 0,
+                    appsession TEXT,
+                    positionsec INTEGER NOT NULL DEFAULT 0,
+                    durationsec INTEGER NOT NULL DEFAULT 0,
+                    speedpercent INTEGER NOT NULL DEFAULT 100,
+                    sleeptimer TEXT,
+                    updatedat BIGINT NOT NULL
+                )
+            """)
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS CastSessions (
+                    CastDeviceID INT PRIMARY KEY,
+                    UserID INT NOT NULL,
+                    EpisodeID INT NOT NULL,
+                    IsYouTube BOOLEAN NOT NULL DEFAULT FALSE,
+                    PlaylistID INT,
+                    TokenHash VARCHAR(64) NOT NULL,
+                    SoundOnly BOOLEAN NOT NULL DEFAULT FALSE,
+                    AppSession VARCHAR(255),
+                    PositionSec INT NOT NULL DEFAULT 0,
+                    DurationSec INT NOT NULL DEFAULT 0,
+                    SpeedPercent INT NOT NULL DEFAULT 100,
+                    SleepTimer VARCHAR(255),
+                    UpdatedAt BIGINT NOT NULL,
+                    FOREIGN KEY (CastDeviceID) REFERENCES CastDevices(CastDeviceID) ON DELETE CASCADE,
+                    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE
+                )
+            """)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
