@@ -624,27 +624,38 @@ pub struct VideoDetails {
     /// Seconds.
     pub duration: i32,
     pub channel: String,
+    /// Live, still to start, or just ended with no recording yet.
+    pub waiting: bool,
 }
 
 impl VideoDetails {
     fn from_json(entry: &serde_json::Value) -> Option<VideoDetails> {
         let id = entry.get("id").and_then(|v| v.as_str())?.to_string();
         let text = |key: &str| entry.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        // A stream or premiere counts from when it went out, not from when its page was made.
         let published = entry
-            .get("timestamp")
+            .get("release_timestamp")
             .and_then(|v| v.as_i64())
+            .or_else(|| entry.get("timestamp")?.as_i64())
             .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
             .or_else(|| {
                 let date = chrono::NaiveDate::parse_from_str(entry.get("upload_date")?.as_str()?, "%Y%m%d").ok()?;
                 Some(date.and_hms_opt(0, 0, 0)?.and_utc())
             })
             .unwrap_or_else(chrono::Utc::now);
+        let duration = entry.get("duration").and_then(|v| v.as_f64()).unwrap_or(0.0) as i32;
+        let waiting = match entry.get("live_status").and_then(|v| v.as_str()) {
+            Some("is_live" | "is_upcoming" | "post_live") => true,
+            Some("was_live") => duration <= 0,
+            _ => entry.get("is_live").and_then(|v| v.as_bool()).unwrap_or(false),
+        };
         Some(VideoDetails {
+            waiting,
             thumbnail: video_thumbnail(entry, &id),
             title: text("title"),
             description: text("description"),
             published,
-            duration: entry.get("duration").and_then(|v| v.as_f64()).unwrap_or(0.0) as i32,
+            duration,
             channel: entry.get("channel").or_else(|| entry.get("uploader")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
             id,
         })
@@ -657,36 +668,71 @@ const DETAILS_CACHE_SIZE: usize = 10_000;
 static DETAILS_CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, VideoDetails>>> =
     std::sync::LazyLock::new(Default::default);
 
-/// Details of these videos from a single yt-dlp run. Videos yt-dlp can't read (members-only,
-/// private, upcoming premieres) are left out; Err only when yt-dlp itself failed.
-async fn fetch_video_details(ids: &[String]) -> Result<HashMap<String, VideoDetails>, AppError> {
+/// A video that can't be added yet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Waiting {
+    /// Live or still to come.
+    Live,
+    /// Over, with no recording. Some never get one.
+    Ended,
+}
+
+/// The videos yt-dlp reported as errors because they haven't started or have no recording yet.
+fn waiting_ids(stderr: &str) -> HashMap<String, Waiting> {
+    const UPCOMING: &[&str] = &["live event will begin", "premieres in", "premiere will begin"];
+    const ENDED: &[&str] = &["live event has ended", "recording is not available"];
+    stderr
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("ERROR: [youtube] ")?.split_once(": "))
+        .filter_map(|(id, reason)| {
+            let reason = reason.to_lowercase();
+            let is = |list: &[&str]| list.iter().any(|r| reason.contains(r));
+            let why = if is(UPCOMING) {
+                Waiting::Live
+            } else if is(ENDED) {
+                Waiting::Ended
+            } else {
+                return None;
+            };
+            Some((id.to_string(), why))
+        })
+        .collect()
+}
+
+/// Details of these videos from a single yt-dlp run, and the ones that are live or still to come.
+/// Other videos yt-dlp can't read (members-only, private) are left out; Err only when yt-dlp
+/// itself failed.
+async fn fetch_video_details(ids: &[String]) -> Result<(HashMap<String, VideoDetails>, HashMap<String, Waiting>), AppError> {
     let mut details: HashMap<String, VideoDetails> = {
         let cache = DETAILS_CACHE.lock().unwrap();
         ids.iter().filter_map(|id| cache.get(id).map(|d| (id.clone(), d.clone()))).collect()
     };
     let ids: Vec<&String> = ids.iter().filter(|id| !details.contains_key(*id)).collect();
     if ids.is_empty() {
-        return Ok(details);
+        return Ok((details, HashMap::new()));
     }
     let urls: Vec<String> = ids.iter().map(|id| format!("https://www.youtube.com/watch?v={}", id)).collect();
     let mut args = vec!["--quiet", "--no-warnings", "--skip-download", "--ignore-errors", "--socket-timeout", "30", "--dump-json"];
     args.extend(urls.iter().map(String::as_str));
     let _permit = crate::services::ytdlp::refresh_permit().await;
     let output = run_ytdlp(&args).await?;
-    let fetched: Vec<VideoDetails> = json_lines(&output.stdout).iter().filter_map(VideoDetails::from_json).collect();
     let stderr = String::from_utf8_lossy(&output.stderr);
+    let (live, fetched): (Vec<VideoDetails>, Vec<VideoDetails>) =
+        json_lines(&output.stdout).iter().filter_map(VideoDetails::from_json).partition(|d| d.waiting);
+    let mut waiting = waiting_ids(&stderr);
+    waiting.extend(live.into_iter().map(|d| (d.id, Waiting::Live)));
     // A failing video makes yt-dlp exit non-zero; only a run with no per-video errors to show for
     // it is a broken yt-dlp. Nothing read because YouTube is blocking this server fails too, so the
     // refresh is retried instead of caching a feed that added nothing. Members-only videos and
     // premieres alone are skipped.
-    if fetched.is_empty() && ytdlp_blocked(&stderr) {
+    if fetched.is_empty() && waiting.is_empty() && ytdlp_blocked(&stderr) {
         return Err(ytdlp_failure("Couldn't read the channel's new videos", &stderr));
     }
-    if !output.status.success() && fetched.is_empty() && !stderr.contains("ERROR: [youtube]") {
+    if !output.status.success() && fetched.is_empty() && waiting.is_empty() && !stderr.contains("ERROR: [youtube]") {
         return Err(AppError::external_error(&format!("yt-dlp video fetch failed: {}", stderr.trim())));
     }
-    if fetched.len() < ids.len() {
-        debug!("yt-dlp skipped {} of {} videos: {}", ids.len() - fetched.len(), ids.len(), stderr.trim());
+    if fetched.len() + waiting.len() < ids.len() {
+        debug!("yt-dlp skipped {} of {} videos: {}", ids.len() - fetched.len() - waiting.len(), ids.len(), stderr.trim());
     }
     {
         let mut cache = DETAILS_CACHE.lock().unwrap();
@@ -696,7 +742,7 @@ async fn fetch_video_details(ids: &[String]) -> Result<HashMap<String, VideoDeta
         cache.extend(fetched.iter().map(|d| (d.id.clone(), d.clone())));
     }
     details.extend(fetched.into_iter().map(|d| (d.id.clone(), d)));
-    Ok(details)
+    Ok((details, waiting))
 }
 
 /// Which new videos a channel subscription adds. `None` means no limit.
@@ -754,10 +800,16 @@ pub struct ChannelSubscriber {
     pub filter: YouTubeVideoFilter,
 }
 
+/// How long a stream yt-dlp can't read any more is still asked for: recordings can take a while.
+const WAITING_GRACE_SECS: i64 = 7 * 24 * 3600;
+
 /// Bring a channel's subscriptions up to date with its newest videos: drop videos past each
 /// subscriber's cutoff, fetch the details of the listed videos a subscriber is missing and would
 /// take (one yt-dlp run, never past the longest cutoff), insert the ones its filter lets through,
 /// and download their audio. Returns the inserted rows.
+///
+/// Live streams and premieres aren't added until their recording is up. They're remembered
+/// meanwhile (`YouTubeWaitingVideos`), so they aren't lost when the channel's list moves on.
 pub async fn process_youtube_channel(
     state: &AppState,
     subscribers: &[ChannelSubscriber],
@@ -774,6 +826,15 @@ pub async fn process_youtube_channel(
         }
         have.push(state.db_pool.youtube_video_ids(sub.podcast_id).await?);
     }
+    let Some(first_sub) = subscribers.first() else { return Ok(Vec::new()) };
+    let feed_id = state.db_pool.feed_of_podcast(first_sub.podcast_id).await?;
+    let waiting = state.db_pool.waiting_youtube_videos(feed_id).await?;
+    // A waiting video goes by the date it aired, not the one its page was made on.
+    let listed: Vec<ListedVideo> = waiting
+        .keys()
+        .map(|id| ListedVideo { id: id.clone(), title: None, published: None })
+        .chain(listed.iter().filter(|v| !waiting.contains_key(&v.id)).cloned())
+        .collect();
     let missing = |video: &ListedVideo, sub: &ChannelSubscriber, have: &HashSet<String>| {
         !have.contains(&video.id)
             && video.published.map_or(true, |p| in_cutoff(sub, p))
@@ -784,7 +845,7 @@ pub async fn process_youtube_channel(
         .filter(|v| subscribers.iter().zip(&have).any(|(sub, have)| missing(v, sub, have)))
         .map(|v| v.id.clone())
         .collect();
-    let details = if wanted.is_empty() { HashMap::new() } else { fetch_video_details(&wanted).await? };
+    let (details, still_waiting) = if wanted.is_empty() { Default::default() } else { fetch_video_details(&wanted).await? };
 
     let mut new_episodes = Vec::new();
     let mut stored: HashSet<String> = have.iter().flatten().cloned().collect();
@@ -804,6 +865,23 @@ pub async fn process_youtube_channel(
         }
         state.db_pool.update_episode_count(sub.podcast_id).await?;
     }
+
+    let given_up = now.timestamp() - WAITING_GRACE_SECS;
+    let settled: Vec<&str> = waiting
+        .iter()
+        .filter(|(id, last_live)| {
+            still_waiting.get(*id) != Some(&Waiting::Live)
+                && (details.contains_key(*id) || !wanted.contains(id) || **last_live < given_up)
+        })
+        .map(|(id, _)| id.as_str())
+        .collect();
+    let recent = |id: &str| listed.iter().any(|v| v.id == id && v.published.map_or(true, |p| p.timestamp() >= given_up));
+    let live: Vec<&str> = still_waiting
+        .iter()
+        .filter(|(id, why)| **why == Waiting::Live || (!waiting.contains_key(*id) && recent(id)))
+        .map(|(id, _)| id.as_str())
+        .collect();
+    state.db_pool.update_waiting_youtube_videos(feed_id, &live, &settled, now.timestamp()).await?;
 
     // Audio of the listed videos a subscriber keeps (so never past the longest cutoff).
     let keep: Vec<&str> = listed.iter().map(|v| v.id.as_str()).filter(|id| stored.contains(*id)).collect();
@@ -1116,6 +1194,30 @@ mod tests {
         };
         assert_eq!(channel_feed_hash(&feed(1, "A")), channel_feed_hash(&feed(999, "A")));
         assert_ne!(channel_feed_hash(&feed(1, "A")), channel_feed_hash(&feed(1, "B")));
+    }
+
+    #[test]
+    fn waits_for_recordings() {
+        let video = |extra: serde_json::Value| {
+            let mut v = serde_json::json!({ "id": "v", "title": "T", "timestamp": 100 });
+            v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            VideoDetails::from_json(&v).unwrap()
+        };
+        assert!(video(serde_json::json!({ "live_status": "is_live", "is_live": true })).waiting);
+        assert!(video(serde_json::json!({ "live_status": "is_upcoming" })).waiting);
+        assert!(video(serde_json::json!({ "live_status": "post_live", "duration": 60 })).waiting);
+        assert!(video(serde_json::json!({ "live_status": "was_live" })).waiting);
+        assert!(!video(serde_json::json!({ "live_status": "not_live", "duration": 60 })).waiting);
+        assert!(!video(serde_json::json!({})).waiting);
+        let done = video(serde_json::json!({ "live_status": "was_live", "duration": 60, "release_timestamp": 200 }));
+        assert!(!done.waiting);
+        assert_eq!((done.duration, done.published.timestamp()), (60, 200));
+
+        let stderr = "ERROR: [youtube] aa: Premieres in 5 hours\nERROR: [youtube] bb: This live event will begin in 3 days.\n\
+            ERROR: [youtube] cc: Join this channel to get access\nERROR: [youtube] dd: This live stream recording is not available.";
+        let found = waiting_ids(stderr);
+        assert_eq!(found.len(), 3);
+        assert_eq!((found["aa"], found["bb"], found["dd"]), (Waiting::Live, Waiting::Live, Waiting::Ended));
     }
 
     #[test]

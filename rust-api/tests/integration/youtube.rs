@@ -480,3 +480,100 @@ async fn downloading_a_video_lists_it_and_deleting_it_keeps_the_shared_audio() {
     assert_eq!(int(&app, &counted).await, Some(0));
     assert!(audio.exists(), "the audio other subscribers stream from stays");
 }
+
+async fn waiting(app: &TestApp) -> i64 {
+    int(app, r#"SELECT COUNT(*) FROM "YouTubeWaitingVideos""#).await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_stream_is_added_once_its_recording_is_up() {
+    let app = TestApp::new().await;
+    let user = app.user("watcher").await;
+    let other = app.user("other").await;
+    let channel = app.youtube_channel("live").video(1, 3).video(2, 0);
+    app.publish_channel(&channel);
+    app.patch_video(&channel, 2, json!({ "live_status": "is_live", "is_live": true, "duration": null }));
+
+    let pod = app.subscribe_channel(&user, &channel, 30).await;
+    let other_pod = app.subscribe_channel(&other, &channel, 30).await;
+    assert_eq!(app.video_ids(pod).await, vec![channel.video_id(1)], "a running stream isn't an episode");
+    assert!(app.ytdlp_calls(&channel).iter().all(|c| !(c.contains("--extract-audio") && c.contains(&channel.video_id(2)))), "nor is it recorded");
+    assert_eq!(waiting(&app).await, 1);
+
+    // It ends; the channel's feed says nothing new, and the recording takes a moment.
+    app.patch_video(&channel, 2, json!({ "live_status": "post_live", "duration": 100 }));
+    app.refresh().await;
+    app.fail_video(&channel.video_id(2), "This live event has ended.");
+    app.refresh().await;
+    assert_eq!(app.video_ids(pod).await.len(), 1);
+
+    let aired = chrono::Utc::now() - chrono::Duration::hours(5);
+    app.patch_video(&channel, 2, json!({ "live_status": "was_live", "duration": 7200, "release_timestamp": aired.timestamp() }));
+    app.refresh().await;
+    for pod in [pod, other_pod] {
+        assert_eq!(app.video_ids(pod).await, vec![channel.video_id(1), channel.video_id(2)]);
+        let row = |column: &str| format!(r#"SELECT {column} FROM "YouTubeVideos" WHERE PodcastID = {pod} AND YouTubeVideoID = '{}'"#, channel.video_id(2));
+        assert_eq!(int(&app, &row("Duration")).await, Some(7200));
+        let expected = aired.format("%Y-%m-%d %H:%M:%S");
+        assert_eq!(int(&app, &format!("{} AND PublishedAt = '{expected}'", row("COUNT(*)"))).await, Some(1), "dated when it aired");
+    }
+    assert_eq!(waiting(&app).await, 0);
+
+    // Later refreshes don't add it again or ask about it.
+    let asked = app.ytdlp_detail_requests(&channel).len();
+    app.refresh().await;
+    let channel = channel.video(3, 0);
+    app.fixtures().serve(&format!("youtube/{}.xml", channel.id), Fixture::new("application/atom+xml", channel.to_atom()));
+    app.refresh().await;
+    let rows = format!(r#"SELECT COUNT(*) FROM "YouTubeVideos" WHERE PodcastID = {pod} AND YouTubeVideoID = '{}'"#, channel.video_id(2));
+    assert_eq!(int(&app, &rows).await, Some(1));
+    assert!(app.ytdlp_detail_requests(&channel)[asked..].iter().all(|r| !r.contains(&channel.video_id(2))));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_premiere_is_not_lost_when_the_channel_list_moves_on() {
+    let app = TestApp::new().await;
+    let user = app.user("watcher").await;
+    // Its page was made 20 days ago; by the time it airs that is before the cutoff.
+    let mut channel = app.youtube_channel("premiere").video(1, 3).video(2, 20);
+    app.publish_channel(&channel);
+    app.fail_video(&channel.video_id(2), "Premieres in 20 days");
+    let pod = app.subscribe_channel(&user, &channel, 30).await;
+    assert_eq!(app.video_ids(pod).await, vec![channel.video_id(1)]);
+    assert_eq!(waiting(&app).await, 1);
+
+    // Newer uploads push it out of the feed; one failed look doesn't drop it.
+    let premiere = channel.clone();
+    channel.videos.retain(|v| v.id != premiere.video_id(2));
+    app.publish_channel(&channel);
+    app.fail_video(&premiere.video_id(2), "Something went wrong");
+    app.refresh().await;
+    assert_eq!(waiting(&app).await, 1);
+
+    let aired = chrono::Utc::now() - chrono::Duration::hours(1);
+    app.patch_video(&premiere, 2, json!({
+        "live_status": "not_live", "duration": 300,
+        "timestamp": (aired - chrono::Duration::days(40)).timestamp(), "release_timestamp": aired.timestamp(),
+    }));
+    app.refresh().await;
+    assert_eq!(app.video_ids(pod).await, vec![channel.video_id(1), premiere.video_id(2)]);
+    assert_eq!(waiting(&app).await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stream_without_a_recording_is_given_up() {
+    let app = TestApp::new().await;
+    let user = app.user("watcher").await;
+    let channel = app.youtube_channel("gone").video(1, 3).video(2, 0);
+    app.publish_channel(&channel);
+    app.patch_video(&channel, 2, json!({ "live_status": "is_live", "duration": null }));
+    let pod = app.subscribe_channel(&user, &channel, 30).await;
+    app.fail_video(&channel.video_id(2), "This live stream recording is not available.");
+    app.refresh().await;
+    assert_eq!(waiting(&app).await, 1);
+    exec(&app, r#"UPDATE "YouTubeWaitingVideos" SET LastLiveAt = LastLiveAt - 604900"#).await;
+    app.refresh().await;
+    assert_eq!(waiting(&app).await, 0);
+    assert_eq!(app.video_ids(pod).await, vec![channel.video_id(1)]);
+    assert_eq!(failures(&app, pod).await, Some(0));
+}

@@ -27,6 +27,7 @@ for a in "$@"; do
     *watch\?v=*)
       id="${a##*v=}"
       if [ -f "$dir/videos/$id.json" ]; then cat "$dir/videos/$id.json"; echo
+      elif [ -f "$dir/videos/$id.error" ]; then echo "ERROR: [youtube] $id: $(cat "$dir/videos/$id.error")" >&2; status=1
       elif [ -f "$dir/videos/$id.blocked" ]; then echo "ERROR: [youtube] $id: Sign in to confirm you're not a bot. Use --cookies-from-browser or --cookies for the authentication." >&2; status=1
       else echo "ERROR: [youtube] $id: Video unavailable" >&2; status=1; fi ;;
     */@*)
@@ -196,6 +197,22 @@ impl TestApp {
     /// Make yt-dlp unable to read this video (members-only, removed, ...).
     pub fn hide_video(&self, video_id: &str) {
         let _ = std::fs::remove_file(self.ytdlp_dir().join("videos").join(format!("{video_id}.json")));
+    }
+
+    /// Make yt-dlp fail this video with `message`.
+    pub fn fail_video(&self, video_id: &str, message: &str) {
+        self.hide_video(video_id);
+        std::fs::write(self.ytdlp_dir().join("videos").join(format!("{video_id}.error")), message).unwrap();
+    }
+
+    /// Replace fields of what yt-dlp says about a published video.
+    pub fn patch_video(&self, channel: &Channel, n: u32, fields: serde_json::Value) {
+        let video = channel.videos.iter().find(|v| v.id == channel.video_id(n)).unwrap();
+        let mut json = channel.video_json(video);
+        json.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        let dir = self.ytdlp_dir().join("videos");
+        std::fs::write(dir.join(format!("{}.json", video.id)), json.to_string()).unwrap();
+        let _ = std::fs::remove_file(dir.join(format!("{}.error", video.id)));
     }
 
     /// Make yt-dlp fail this video with YouTube's bot check.
