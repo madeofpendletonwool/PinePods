@@ -12,9 +12,11 @@ import 'package:pinepods_mobile/l10n/L.dart';
 import 'package:pinepods_mobile/l10n/app_localizations.dart';
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
 import 'package:pinepods_mobile/services/global_services.dart';
+import 'package:pinepods_mobile/services/notes/clip_preview.dart';
 import 'package:pinepods_mobile/services/notes/listening_notes_store.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
+import 'package:pinepods_mobile/ui/pinepods/clips.dart';
 import 'package:pinepods_mobile/ui/pinepods/episode_details.dart';
 import 'package:pinepods_mobile/ui/widgets/lazy_network_image.dart';
 import 'package:pinepods_mobile/ui/widgets/soft_ui.dart';
@@ -23,7 +25,7 @@ import 'package:share_plus/share_plus.dart';
 
 ListeningNotesStore get _store => ListeningNotesStore.instance;
 
-void _snack(ScaffoldMessengerState? messenger, String text, {bool error = false}) =>
+void noteSnack(ScaffoldMessengerState? messenger, String text, {bool error = false}) =>
     messenger?.showSnackBar(SnackBar(content: Text(text), backgroundColor: error ? Colors.red : null));
 
 /// The episode in the player, when it's one the server knows.
@@ -66,7 +68,7 @@ Future<void> markCurrentMoment(BuildContext context) async {
   try {
     await _store.add(note);
   } catch (e) {
-    _snack(messenger, L.current.listening_notes_not_saved('$e'), error: true);
+    noteSnack(messenger, L.current.listening_notes_not_saved('$e'), error: true);
     return;
   }
   if (context.mounted) await showNoteEditor(context, note, mode: NoteEditorMode.justMarked);
@@ -90,17 +92,17 @@ Future<void> _play(BuildContext context, ListeningNote note, double seconds) asy
     if (episode == null) throw Exception(L.current.listening_notes_gone);
     await audio.playFrom(episode, seconds);
   } catch (e) {
-    _snack(messenger, L.current.failed_to_play_episode(e.toString()), error: true);
+    noteSnack(messenger, L.current.failed_to_play_episode(e.toString()), error: true);
   }
 }
 
-Rect? _shareOrigin(BuildContext context) {
+Rect? shareOrigin(BuildContext context) {
   final box = context.findRenderObject() as RenderBox?;
   return box == null || !box.hasSize ? null : box.localToGlobal(Offset.zero) & box.size;
 }
 
 /// Hand [bytes] to the system's share sheet as a file. Only the last export is kept on the device.
-Future<void> _shareFile(List<int> bytes, String name, String mimeType, Rect? origin) async {
+Future<void> shareNoteFile(List<int> bytes, String name, String mimeType, Rect? origin) async {
   final folder = Directory('${(await getTemporaryDirectory()).path}/notes_export');
   if (await folder.exists()) await folder.delete(recursive: true);
   await folder.create(recursive: true);
@@ -327,24 +329,24 @@ class _NoteTileState extends State<NoteTile> {
       await _store.delete(widget.note);
       widget.onChanged?.call();
     } catch (e) {
-      _snack(messenger, L.current.listening_notes_not_saved('$e'), error: true);
+      noteSnack(messenger, L.current.listening_notes_not_saved('$e'), error: true);
     }
   }
 
   Future<void> _shareAudio() async {
     final messenger = ScaffoldMessenger.maybeOf(context);
-    final origin = _shareOrigin(context);
+    final origin = shareOrigin(context);
     final service = GlobalServices.pinepodsService;
     if (service == null || _cutting) return;
     setState(() => _cutting = true);
-    _snack(messenger, L.of(context)!.listening_notes_preparing_audio);
+    noteSnack(messenger, L.of(context)!.listening_notes_preparing_audio);
     try {
       final audio = await service.highlightAudio(widget.note.id!);
-      await _shareFile(audio, 'highlight-${widget.note.id}.mp3', 'audio/mpeg', origin);
+      await shareNoteFile(audio, 'highlight-${widget.note.id}.mp3', 'audio/mpeg', origin);
     } on TimeoutException {
-      _snack(messenger, L.current.listening_notes_audio_timeout, error: true);
+      noteSnack(messenger, L.current.listening_notes_audio_timeout, error: true);
     } catch (e) {
-      _snack(messenger, L.current.listening_notes_export_failed('$e'), error: true);
+      noteSnack(messenger, L.current.listening_notes_export_failed('$e'), error: true);
     } finally {
       if (mounted) setState(() => _cutting = false);
     }
@@ -374,7 +376,9 @@ class _NoteTileState extends State<NoteTile> {
             Padding(
               padding: const EdgeInsets.only(top: 10),
               child: Icon(
-                note.isHighlight
+                note.isClip
+                    ? PhosphorIconsRegular.scissors
+                    : note.isHighlight
                     ? PhosphorIconsRegular.highlighter
                     : note.isTimed
                         ? PhosphorIconsRegular.flag
@@ -399,6 +403,8 @@ class _NoteTileState extends State<NoteTile> {
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
+                    if (note.isClip && note.title != note.episodeTitle && note.title!.isNotEmpty)
+                      Text(note.title!, style: theme.textTheme.bodyMedium!.copyWith(fontWeight: FontWeight.w600)),
                     if (note.text.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
@@ -437,11 +443,18 @@ class _NoteTileState extends State<NoteTile> {
                 itemBuilder: (context) => [
                   PopupMenuItem(
                     value: () async {
-                      await showNoteEditor(this.context, note, mode: NoteEditorMode.edit);
+                      note.isClip
+                          ? await showClipEditor(this.context, note)
+                          : await showNoteEditor(this.context, note, mode: NoteEditorMode.edit);
                       widget.onChanged?.call();
                     },
-                    child: Text(l.listening_notes_edit),
+                    child: Text(note.isClip ? l.clips_edit : l.listening_notes_edit),
                   ),
+                  if (note.isHighlight && note.available && !note.pending && _store.clips)
+                    PopupMenuItem(
+                      value: () => note.isClip ? showClipShare(this.context, note) : clipFromHighlight(this.context, note),
+                      child: Text(note.isClip ? l.clips_share : l.clips_make_from_highlight),
+                    ),
                   if (note.isHighlight && note.available && !note.pending)
                     PopupMenuItem(value: _shareAudio, child: Text(l.listening_notes_share_audio)),
                   PopupMenuItem(value: _delete, child: Text(l.listening_notes_delete)),
@@ -567,6 +580,7 @@ class _ListeningNotesPageState extends State<ListeningNotesPage> {
   Timer? _typing;
   List<ListeningNote> _notes = const [];
   int _total = 0;
+  bool _clipsOnly = false;
   bool _loading = true;
   bool _unsupported = false;
   String? _error;
@@ -586,6 +600,7 @@ class _ListeningNotesPageState extends State<ListeningNotesPage> {
     _store.removeListener(_onStore);
     _typing?.cancel();
     _search.dispose();
+    unawaited(ClipPreview.instance.stop());
     super.dispose();
   }
 
@@ -601,6 +616,7 @@ class _ListeningNotesPageState extends State<ListeningNotesPage> {
     try {
       final page = await _store.search(
         _search.text,
+        clips: _clipsOnly,
         limit: more ? _pageSize : _notes.length.clamp(_pageSize, 500),
         offset: more ? _notes.length : 0,
       );
@@ -622,6 +638,17 @@ class _ListeningNotesPageState extends State<ListeningNotesPage> {
     }
   }
 
+  void _show({required bool clips}) {
+    if (clips == _clipsOnly) return;
+    unawaited(ClipPreview.instance.stop());
+    setState(() {
+      _clipsOnly = clips;
+      _notes = const [];
+      _loading = true;
+    });
+    unawaited(_load());
+  }
+
   void _onSearch(String _) {
     _typing?.cancel();
     _typing = Timer(const Duration(milliseconds: 300), _load);
@@ -629,14 +656,14 @@ class _ListeningNotesPageState extends State<ListeningNotesPage> {
 
   Future<void> _export(BuildContext anchor, String format) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
-    final origin = _shareOrigin(anchor);
+    final origin = shareOrigin(anchor);
     try {
       final bytes = await GlobalServices.pinepodsService!.exportNotes(format);
       final markdown = format == 'markdown';
-      await _shareFile(bytes, markdown ? 'listening-notes.md' : 'listening-notes.json',
+      await shareNoteFile(bytes, markdown ? 'listening-notes.md' : 'listening-notes.json',
           markdown ? 'text/markdown' : 'application/json', origin);
     } catch (e) {
-      _snack(messenger, L.current.listening_notes_export_failed('$e'), error: true);
+      noteSnack(messenger, L.current.listening_notes_export_failed('$e'), error: true);
     }
   }
 
@@ -652,7 +679,7 @@ class _ListeningNotesPageState extends State<ListeningNotesPage> {
       if (episode == null) throw Exception(L.current.listening_notes_gone);
       await navigator.push(MaterialPageRoute<void>(builder: (_) => PinepodsEpisodeDetails(initialEpisode: episode)));
     } catch (e) {
-      _snack(messenger, '$e', error: true);
+      noteSnack(messenger, '$e', error: true);
     }
   }
 
@@ -712,7 +739,10 @@ class _ListeningNotesPageState extends State<ListeningNotesPage> {
   @override
   Widget build(BuildContext context) {
     final l = L.of(context)!;
-    final waiting = {for (final n in _store.pendingMatching(_search.text)) n.clientId: n};
+    final waiting = {
+      if (!_clipsOnly)
+        for (final n in _store.pendingMatching(_search.text)) n.clientId: n,
+    };
     final notes = [...waiting.values, for (final n in _notes) if (!waiting.containsKey(n.clientId)) n];
     final groups = groupNotes(notes);
 
@@ -732,14 +762,19 @@ class _ListeningNotesPageState extends State<ListeningNotesPage> {
                 child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
               ),
             if (groups.isEmpty && _error == null)
-              _search.text.trim().isEmpty
+              _clipsOnly && _search.text.trim().isEmpty
+                  ? SoftEmptyState(icon: PhosphorIconsRegular.scissors, title: l.clips_empty_title, body: l.clips_empty_body)
+                  : _search.text.trim().isEmpty
                   ? SoftEmptyState(
                       icon: PhosphorIconsRegular.notePencil,
                       title: l.listening_notes_empty_title,
                       body: l.listening_notes_empty_body,
                     )
                   : SoftEmptyState(icon: PhosphorIconsRegular.magnifyingGlass, title: l.listening_notes_no_matches),
-            for (final group in groups) _group(context, group),
+            if (_clipsOnly)
+              for (final clip in notes) ClipTile(key: ValueKey(clip.clientId), clip: clip)
+            else
+              for (final group in groups) _group(context, group),
             if (_notes.length < _total)
               Center(child: TextButton(onPressed: () => _load(more: true), child: Text(l.listening_notes_more))),
           ],
@@ -765,18 +800,43 @@ class _ListeningNotesPageState extends State<ListeningNotesPage> {
             ),
         ],
         bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(64),
+          preferredSize: Size.fromHeight(_store.clips ? 108 : 64),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: TextField(
-              controller: _search,
-              onChanged: _onSearch,
-              textInputAction: TextInputAction.search,
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: l.listening_notes_search,
-                prefixIcon: const Icon(PhosphorIconsRegular.magnifyingGlass, size: 20),
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: _search,
+                  onChanged: _onSearch,
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: l.listening_notes_search,
+                    prefixIcon: const Icon(PhosphorIconsRegular.magnifyingGlass, size: 20),
+                  ),
+                ),
+                if (_store.clips) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      FilterPill(
+                        icon: PhosphorIconsRegular.notePencil,
+                        label: l.clips_all_notes,
+                        selected: !_clipsOnly,
+                        onTap: () => _show(clips: false),
+                      ),
+                      const SizedBox(width: 8),
+                      FilterPill(
+                        icon: PhosphorIconsRegular.scissors,
+                        label: l.clips,
+                        selected: _clipsOnly,
+                        onTap: () => _show(clips: true),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
             ),
           ),
         ),

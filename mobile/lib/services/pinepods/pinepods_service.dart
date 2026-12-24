@@ -696,13 +696,15 @@ class PinepodsService {
       ListeningNote.fromJson(jsonDecode(utf8.decode(_notesOk(response).bodyBytes)) as Map<String, dynamic>);
 
   /// The user's notes: those on [target], or all of them matching [search], grouped by episode.
-  Future<NotesPage> getNotes({NoteTarget? target, String search = '', int limit = 100, int offset = 0}) async {
+  Future<NotesPage> getNotes(
+      {NoteTarget? target, String search = '', bool clips = false, int limit = 100, int offset = 0}) async {
     _requireAuth();
     final url = Uri.parse('$_server/api/data/notes').replace(queryParameters: {
       if (target != null && target.isPodcast) ...{'podcast_id': '${target.id}', 'podcasts_only': 'true'},
       if (target != null && !target.isPodcast) 'episode_id': '${target.id}',
       if (target != null && target.isYoutube) 'is_youtube': 'true',
       if (search.trim().isNotEmpty) 'search': search.trim(),
+      if (clips) 'clips': 'true',
       'transcript': 'true',
       'limit': '$limit',
       'offset': '$offset',
@@ -714,6 +716,7 @@ class PinepodsService {
         for (final n in data['notes'] as List? ?? const []) ListeningNote.fromJson(n as Map<String, dynamic>),
       ],
       total: (data['total'] as num?)?.toInt() ?? 0,
+      clips: data['clips'] as bool? ?? false,
     );
   }
 
@@ -747,6 +750,67 @@ class PinepodsService {
   Future<Uint8List> highlightAudio(int noteId) async {
     _requireAuth();
     final url = Uri.parse('$_server/api/data/notes/audio/$noteId');
+    return _notesOk(await _client.get(url, headers: _jsonHeaders).timeout(_highlightTimeout)).bodyBytes;
+  }
+
+  /// Change a clip, or make a highlight one. An empty [title] stands for the episode's.
+  Future<ListeningNote> updateClip(ListeningNote note,
+      {required double start, required double end, required String title}) async {
+    _requireAuth();
+    return _noteFrom(await _put(Uri.parse('$_server/api/data/notes/${note.id}'),
+        headers: _jsonHeaders,
+        body: jsonEncode({'start': start, 'end': end, 'text': note.text, 'clip': true, 'title': title})));
+  }
+
+  /// Give a clip a link that works for [days], or for good.
+  Future<ListeningNote> shareClip(int noteId, {int? days, bool allowPrivate = false}) async {
+    _requireAuth();
+    return _noteFrom(await _put(Uri.parse('$_server/api/data/notes/share/$noteId'),
+        headers: _jsonHeaders,
+        body: jsonEncode({'expires_days': days, 'never_expires': days == null, 'allow_private': allowPrivate})));
+  }
+
+  Future<ListeningNote> unshareClip(int noteId) async {
+    _requireAuth();
+    return _noteFrom(await _delete(Uri.parse('$_server/api/data/notes/share/$noteId'), headers: _jsonHeaders));
+  }
+
+  /// The transcript's lines between two times; empty without a transcript.
+  Future<List<ClipLine>> clipLines(NoteTarget target, double from, double to) async {
+    _requireAuth();
+    final url = Uri.parse('$_server/api/data/notes/lines').replace(queryParameters: {
+      'episode_id': '${target.id}',
+      if (target.isYoutube) 'is_youtube': 'true',
+      'from': '$from',
+      'to': '$to',
+    });
+    final data = jsonDecode(utf8.decode(_notesOk(await _get(url, headers: _jsonHeaders)).bodyBytes)) as Map;
+    return [
+      for (final l in data['lines'] as List? ?? const [])
+        (start: (l['start'] as num).toDouble(), end: (l['end'] as num).toDouble(), text: l['text'] as String),
+    ];
+  }
+
+  /// Which captions a clip's video can have.
+  Future<({bool transcript, bool uploaded})> clipCaptions(int noteId) async {
+    _requireAuth();
+    final response = _notesOk(await _get(Uri.parse('$_server/api/data/notes/captions/$noteId'), headers: _jsonHeaders));
+    final data = jsonDecode(response.body) as Map;
+    return (transcript: data['transcript'] == true, uploaded: data['uploaded'] == true);
+  }
+
+  /// Start making a clip's video, or see how far it is. [status] is `ready`, `rendering` or `failed`.
+  Future<({String status, int progress})> makeClipVideo(int noteId, {required String shape, required String captions}) async {
+    _requireAuth();
+    final response = _notesOk(await _post(Uri.parse('$_server/api/data/notes/video/$noteId'),
+        headers: _jsonHeaders, body: jsonEncode({'shape': shape, 'captions': captions})));
+    final data = jsonDecode(response.body) as Map;
+    return (status: data['status'] as String? ?? 'failed', progress: (data['progress'] as num?)?.toInt() ?? 0);
+  }
+
+  Future<Uint8List> clipVideo(int noteId, {required String shape, required String captions}) async {
+    _requireAuth();
+    final url = Uri.parse('$_server/api/data/notes/video/$noteId?shape=$shape&captions=$captions');
     return _notesOk(await _client.get(url, headers: _jsonHeaders).timeout(_highlightTimeout)).bodyBytes;
   }
 

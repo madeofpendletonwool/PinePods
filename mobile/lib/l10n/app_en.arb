@@ -3249,5 +3249,91 @@
         "type": "int"
       }
     }
+  },
+  "clips": "Clips",
+  "clips_all_notes": "All notes",
+  "clips_clip": "Clip",
+  "clips_clip_now": "Clip what you just heard",
+  "clips_make": "Make clip",
+  "clips_make_from_highlight": "Make a clip of this",
+  "clips_added": "Clip saved",
+  "clips_edit": "Edit clip",
+  "clips_private": "Only you can see it until you share it",
+  "clips_is_shared": "Shared with a link. Changes show there too.",
+  "clips_title": "Title",
+  "clips_play": "Play the clip",
+  "clips_stop": "Stop",
+  "clips_earlier": "One second earlier",
+  "clips_later": "One second later",
+  "clips_not_live": "A live stream can't be clipped",
+  "clips_cant_play": "The clip can't be played here right now",
+  "clips_share": "Share clip",
+  "clips_shared": "Shared",
+  "clips_lasts": "Link works for",
+  "clips_a_year": "1 year",
+  "clips_no_end": "No end date",
+  "clips_create_link": "Create link",
+  "clips_remove_link": "Remove link",
+  "clips_link_explained": "Anyone with the link can listen to this clip, without an account. Your name and notes aren't shown.",
+  "clips_private_feed": "Share a clip of this private podcast",
+  "clips_private_feed_note": "It looks like a paid, private or local podcast. Check that you may share it. The page won't link to it.",
+  "clips_audio": "Audio",
+  "clips_video": "Video",
+  "clips_video_note": "For social media, with the title and artwork",
+  "clips_video_failed": "The video couldn't be made. Try again later.",
+  "clips_square": "Square",
+  "clips_vertical": "Vertical",
+  "clips_captions": "With captions",
+  "clips_captions_uploaded": "Captions from my transcript",
+  "clips_delete_title": "Delete this clip?",
+  "clips_delete_shared": "Its link stops working. This can't be undone.",
+  "clips_empty_title": "No clips yet",
+  "clips_pick_lines": "Tap a line to start or end there",
+  "clips_empty_body": "Tap the scissors in the player to clip what you just heard.",
+  "clips_delete": "Delete clip",
+  "clips_share_link": "Share link",
+  "clips_copy": "Copy link",
+  "clips_copied": "Link copied",
+  "clips_save_file": "Save or send",
+  "clips_saved_offline": "No connection, so this was kept as a highlight. Make a clip of it later from your notes.",
+  "clips_seconds": "{count} s",
+  "@clips_seconds": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "clips_days": "{count, plural, one{{count} day} other{{count} days}}",
+  "@clips_days": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "clips_until": "Works until {date}",
+  "@clips_until": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "clips_too_long": "A clip can be up to {minutes} minutes long",
+  "@clips_too_long": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "clips_video_limit": "Clips of up to {minutes} minutes can be a video",
+  "@clips_video_limit": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
   }
 }

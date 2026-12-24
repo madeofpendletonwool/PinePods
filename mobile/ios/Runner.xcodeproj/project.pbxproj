@@ -11,6 +11,7 @@
 		5E2C7A104F3B4D61A90C11D1 /* ServerConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E2C7A104F3B4D61A90C11D2 /* ServerConnection.swift */; };
 		5E2C7A104F3B4D61A90C11D3 /* ServerStreamLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E2C7A104F3B4D61A90C11D4 /* ServerStreamLoader.swift */; };
 		5E2C7A104F3B4D61A90C11D5 /* VideoPicture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E2C7A104F3B4D61A90C11D6 /* VideoPicture.swift */; };
+		C11BDA104F3B4D61A90C11D7 /* ClipPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = C11BDA104F3B4D61A90C11D8 /* ClipPreview.swift */; };
 		5E2C7A104F3B4D61A90C11D7 /* VideoPictureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E2C7A104F3B4D61A90C11D8 /* VideoPictureView.swift */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */ = {isa = PBXBuildFile; fileRef = 3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */; };
@@ -68,6 +69,7 @@
 		5E2C7A104F3B4D61A90C11D2 /* ServerConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../PlaybackSupport/Sources/PlaybackSupport/ServerConnection.swift; sourceTree = "<group>"; };
 		5E2C7A104F3B4D61A90C11D4 /* ServerStreamLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../PlaybackSupport/Sources/PlaybackSupport/ServerStreamLoader.swift; sourceTree = "<group>"; };
 		5E2C7A104F3B4D61A90C11D6 /* VideoPicture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../PlaybackSupport/Sources/PlaybackSupport/VideoPicture.swift; sourceTree = "<group>"; };
+		C11BDA104F3B4D61A90C11D8 /* ClipPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipPreview.swift; sourceTree = "<group>"; };
 		5E2C7A104F3B4D61A90C11D8 /* VideoPictureView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoPictureView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6A7B8C9D0E1F7 /* NowPlayingManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingManager.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6A7B8C9D0E1F9 /* RemoteCommandManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteCommandManager.swift; sourceTree = "<group>"; };
@@ -169,6 +171,7 @@
 				5E2C7A104F3B4D61A90C11D2 /* ServerConnection.swift */,
 				5E2C7A104F3B4D61A90C11D4 /* ServerStreamLoader.swift */,
 				5E2C7A104F3B4D61A90C11D6 /* VideoPicture.swift */,
+				C11BDA104F3B4D61A90C11D8 /* ClipPreview.swift */,
 				5E2C7A104F3B4D61A90C11D8 /* VideoPictureView.swift */,
 				A1B2C3D4E5F6A7B8C9D0E1F5 /* AudioPlayerPlugin.swift */,
 				A1B2C3D4E5F6A7B8C9D0E1F7 /* NowPlayingManager.swift */,
@@ -349,6 +352,7 @@
 				5E2C7A104F3B4D61A90C11D1 /* ServerConnection.swift in Sources */,
 				5E2C7A104F3B4D61A90C11D3 /* ServerStreamLoader.swift in Sources */,
 				5E2C7A104F3B4D61A90C11D5 /* VideoPicture.swift in Sources */,
+				C11BDA104F3B4D61A90C11D7 /* ClipPreview.swift in Sources */,
 				5E2C7A104F3B4D61A90C11D7 /* VideoPictureView.swift in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E1F4 /* AudioPlayerPlugin.swift in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E1F6 /* NowPlayingManager.swift in Sources */,

@@ -1114,6 +1114,9 @@ class NativeAudioPlayerService extends AudioPlayerService {
 
   // Private helper methods
 
+  /// Where [episode]'s sound is: a path on this device, or an address to stream from.
+  Future<String?> sourceOf(Episode episode) => _generateEpisodeUri(episode);
+
   Future<String?> _generateEpisodeUri(Episode episode) async {
     if (episode.downloadState == DownloadState.downloaded) {
       if (await hasStoragePermission()) {

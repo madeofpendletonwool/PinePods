@@ -22,6 +22,7 @@ import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
 import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:pinepods_mobile/services/notes/listening_notes_store.dart';
 import 'package:pinepods_mobile/entities/listening_note.dart';
+import 'package:pinepods_mobile/ui/pinepods/clips.dart';
 import 'package:pinepods_mobile/ui/pinepods/listening_notes.dart';
 import 'package:pinepods_mobile/ui/podcast/player_position_controls.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
@@ -931,6 +932,18 @@ class _ActionRow extends StatelessWidget {
                   onTap: () => _showTranscriptSheet(context, episode),
                 ),
         ),
+        ListenableBuilder(
+          listenable: ListeningNotesStore.instance,
+          builder: (context, _) => !ListeningNotesStore.instance.clips || playingNoteTarget() == null
+              ? const SizedBox.shrink()
+              : _Action(
+                  label: l.clips_clip,
+                  semanticLabel: l.clips_clip_now,
+                  accent: accent,
+                  icon: const Icon(PhosphorIconsRegular.scissors, size: 22),
+                  onTap: () => clipCurrentMoment(context),
+                ),
+        ),
         _Action(
           label: l.up_next_queue_label,
           accent: accent,
@@ -1324,6 +1337,13 @@ class _TranscriptListState extends State<_TranscriptList> {
     );
   }
 
+  void _makeClip(double start, double end) {
+    final target = playingNoteTarget();
+    setState(() => _picked = null);
+    if (target == null || end <= start) return;
+    unawaited(createClip(context, target, start, end));
+  }
+
   static String _plainText(String data) => data
       .replaceAll('{{HTMLFULL}}', '')
       .replaceAll(RegExp(r'<[^>]*>'), ' ')
@@ -1440,8 +1460,10 @@ class _TranscriptListState extends State<_TranscriptList> {
             bottom: 16,
             left: 12,
             right: 12,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 FilterPill(
                   label: L.of(context)!.cancel_button_label,
@@ -1449,13 +1471,19 @@ class _TranscriptListState extends State<_TranscriptList> {
                   selected: false,
                   onTap: () => setState(() => _picked = null),
                 ),
-                const SizedBox(width: 8),
                 FilterPill(
                   label: L.of(context)!.listening_notes_make_highlight(last - first + 1),
                   icon: PhosphorIconsRegular.highlighter,
                   selected: true,
                   onTap: () => _makeHighlight(cues[first].start, cues[last].end),
                 ),
+                if (ListeningNotesStore.instance.clips)
+                  FilterPill(
+                    label: L.of(context)!.clips_make,
+                    icon: PhosphorIconsRegular.scissors,
+                    selected: true,
+                    onTap: () => _makeClip(cues[first].start, cues[last].end),
+                  ),
               ],
             ),
           )
