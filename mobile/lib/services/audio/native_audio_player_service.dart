@@ -448,7 +448,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
         episode.position = last.position.inMilliseconds;
       }
       log.info('Restarting the stream at the current server address');
-      await playEpisode(episode: episode, resume: true, playbackSpeed: _playbackSpeed);
+      await _reload(episode);
     }());
     return true;
   }
@@ -630,6 +630,17 @@ class NativeAudioPlayerService extends AudioPlayerService {
     unawaited(_persist(_currentEpisode!));
   }
 
+  /// Start the current episode again from its position. Loading clears native's skip ranges and
+  /// silence trimming, so apply the ones it had.
+  Future<void> _reload(Episode episode) async {
+    final skips = _skips;
+    await playEpisode(episode: episode, resume: true, playbackSpeed: _playbackSpeed);
+    if (skips != null && identical(skips.episode, episode) && identical(_currentEpisode, episode)) {
+      await applyEpisodeSkipSegments(
+          silenceEnabled: skips.silenceEnabled, silenceRanges: skips.silence, adRanges: skips.ads);
+    }
+  }
+
   @override
   Future<void> play() async {
     log.info('play');
@@ -641,7 +652,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
     if (current != null &&
         (state == AudioState.error || state == AudioState.stopped || state == AudioState.none)) {
       log.info('play: no healthy item loaded (state $state), reloading current episode');
-      await playEpisode(episode: current, resume: true);
+      await _reload(current);
       return;
     }
 
@@ -801,6 +812,9 @@ class NativeAudioPlayerService extends AudioPlayerService {
     }
   }
 
+  /// What [applyEpisodeSkipSegments] last set, and for which episode.
+  ({Episode? episode, bool silenceEnabled, List<Map<String, double>> silence, List<Map<String, double>> ads})? _skips;
+
   @override
   Future<void> applyEpisodeSkipSegments({
     required bool silenceEnabled,
@@ -809,6 +823,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
   }) async {
     log.info('applyEpisodeSkipSegments: silenceEnabled=$silenceEnabled, '
         'silence=${silenceRanges.length}, ads=${adRanges.length}');
+    _skips = (episode: _currentEpisode, silenceEnabled: silenceEnabled, silence: silenceRanges, ads: adRanges);
     // Session-only: unlike trimSilence(), this does NOT persist to the global
     // settingsService, so a per-podcast value never overwrites the user default.
     if (Platform.isAndroid) {
