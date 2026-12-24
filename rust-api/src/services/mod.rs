@@ -7,6 +7,7 @@ pub mod audio_duration;
 pub mod audio_processing;
 pub mod auth;
 pub mod auto_processing;
+pub mod cast;
 pub mod demo;
 pub mod download_metadata;
 pub mod episode_aliases;

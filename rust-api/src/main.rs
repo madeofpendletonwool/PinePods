@@ -102,6 +102,7 @@ async fn main() -> AppResult<()> {
         restore_in_progress: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         ai_available: services::ai_client::AiAvailability::new(),
         merged_episodes: Default::default(),
+        cast: services::cast::CastHub::new(config.cast.clone()),
     };
 
     // Apply the admin's AI on/off switch before anything can queue AI work.
@@ -135,6 +136,9 @@ async fn main() -> AppResult<()> {
 
     // Refresh feeds Podping announces, when an admin turned it on.
     services::podping::init(app_state.clone());
+
+    // Speakers and TVs, when an admin turned casting on.
+    services::cast::spawn(app_state.clone());
 
     // Build the application with routes
     let app = create_app(app_state.clone());
@@ -171,7 +175,11 @@ async fn main() -> AppResult<()> {
     // The startup refresh runs in the background once requests are accepted.
     tokio::spawn(BackgroundScheduler::run_startup_refresh(scheduler_state.clone()));
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            // Speakers play on; the next process picks them up where this one left them.
+            app_state.cast.detach().await;
+        })
         .await?;
 
     Ok(())

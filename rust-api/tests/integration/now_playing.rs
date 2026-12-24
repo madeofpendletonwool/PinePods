@@ -10,9 +10,11 @@ use crate::harness::*;
 
 type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-struct Device {
+pub struct Device {
     id: String,
     socket: Socket,
+    /// The list as last heard.
+    pub latest: Vec<Value>,
 }
 
 fn url(port: u16, user: &TestUser, device: &str) -> String {
@@ -23,12 +25,12 @@ fn url(port: u16, user: &TestUser, device: &str) -> String {
 }
 
 impl Device {
-    async fn connect(port: u16, user: &TestUser, id: &str) -> Device {
+    pub async fn connect(port: u16, user: &TestUser, id: &str) -> Device {
         let (socket, _) = tokio_tungstenite::connect_async(url(port, user, id)).await.expect("connect");
-        Device { id: id.to_string(), socket }
+        Device { id: id.to_string(), socket, latest: Vec::new() }
     }
 
-    async fn send(&mut self, message: Value) {
+    pub async fn send(&mut self, message: Value) {
         self.socket.send(Message::text(message.to_string())).await.unwrap();
     }
 
@@ -47,12 +49,15 @@ impl Device {
     }
 
     /// The next server message of `kind` that satisfies `check`, skipping anything else.
-    async fn expect(&mut self, kind: &str, check: impl Fn(&Value) -> bool) -> Value {
+    pub async fn expect(&mut self, kind: &str, check: impl Fn(&Value) -> bool) -> Value {
         let wait = async {
             loop {
                 match self.socket.next().await {
                     Some(Ok(Message::Text(text))) => {
                         let value: Value = serde_json::from_str(text.as_str()).unwrap();
+                        if let Some(devices) = value["devices"].as_array() {
+                            self.latest = devices.clone();
+                        }
                         if value["type"] == kind && check(&value) {
                             return value;
                         }
@@ -67,9 +72,17 @@ impl Device {
             .unwrap_or_else(|_| panic!("{}: timed out waiting for {kind}", self.id))
     }
 
-    async fn expect_devices(&mut self, check: impl Fn(&[Value]) -> bool) -> Vec<Value> {
+    pub async fn expect_devices(&mut self, check: impl Fn(&[Value]) -> bool) -> Vec<Value> {
         let msg = self.expect("devices", |m| check(m["devices"].as_array().unwrap())).await;
         msg["devices"].as_array().unwrap().clone()
+    }
+
+    /// The list once it looks like this, which it may already do.
+    pub async fn until_devices(&mut self, check: impl Fn(&[Value]) -> bool) -> Vec<Value> {
+        if check(&self.latest) {
+            return self.latest.clone();
+        }
+        self.expect_devices(check).await
     }
 
     /// The close code the server ended this socket with.
@@ -88,11 +101,11 @@ impl Device {
     }
 }
 
-fn has(devices: &[Value], id: &str) -> bool {
+pub fn has(devices: &[Value], id: &str) -> bool {
     devices.iter().any(|d| d["device_id"] == id)
 }
 
-fn find<'a>(devices: &'a [Value], id: &str) -> &'a Value {
+pub fn find<'a>(devices: &'a [Value], id: &str) -> &'a Value {
     devices.iter().find(|d| d["device_id"] == id).unwrap_or_else(|| panic!("{id} not in {devices:?}"))
 }
 

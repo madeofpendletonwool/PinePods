@@ -417,7 +417,7 @@ pub struct ClearQueueRequest {
 /// a TTL so other devices can see it and send remote-control commands. This is a
 /// best-effort mirror, never the source of truth for playback (see the
 /// "aware, not owns" principle) — the device's local player stays authoritative.
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct NowPlayingSnapshot {
     pub device_id: String,
     pub device_name: String,
@@ -444,6 +444,28 @@ pub struct NowPlayingSnapshot {
     /// parameter). Empty means it didn't say: assume the original action set.
     #[serde(default)]
     pub capabilities: Vec<String>,
+    /// Someone else is playing on it, or another app is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_use: bool,
+    /// 0-100, for devices whose volume can be set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_level: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_muted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sleep_timer: Option<SleepTimer>,
+}
+
+/// When a speaker stops by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum SleepTimer {
+    /// At this Unix time (seconds).
+    Minutes { ends_at: i64 },
+    /// When the current episode ends.
+    EndOfEpisode,
+    /// When this many more episodes have ended, the current one included.
+    Episodes { left: u32 },
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]

@@ -52,6 +52,8 @@ const BLOCKED_ANY_METHOD: &[&str] = &[
     "add_single_episode",
     "refresh_gpodder_subscriptions",
     "generate_mfa_secret",
+    // Devices on the server's own network.
+    "cast",
     // Fetches a whole episode and runs ffmpeg.
     "notes/audio",
 ];

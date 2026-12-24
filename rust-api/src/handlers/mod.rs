@@ -6,6 +6,7 @@ pub mod podcasts;
 pub mod progress;
 pub mod episodes;
 pub mod playlists;
+pub mod cast;
 pub mod collections;
 pub mod websocket;
 pub mod notifications;

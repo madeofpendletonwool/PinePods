@@ -14,6 +14,7 @@ mod audio_only;
 mod auth_coverage;
 mod auto_queue_default;
 mod backups;
+mod cast;
 mod cross_user;
 mod demo;
 mod download_retention;

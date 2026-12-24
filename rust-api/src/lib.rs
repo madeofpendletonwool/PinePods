@@ -66,6 +66,8 @@ pub struct AppState {
     pub ai_available: crate::services::ai_client::AiAvailability,
     /// Whether episode ids of merged copies exist, for following them in requests.
     pub merged_episodes: crate::services::episode_aliases::MergedEpisodes,
+    /// The speakers and TVs this process runs.
+    pub cast: crate::services::cast::CastHub,
 }
 
 impl AppState {
@@ -212,6 +214,12 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::trusted_networks::list_trusted_networks, handlers::trusted_networks::add_trusted_network))
         .routes(routes!(handlers::trusted_networks::remove_trusted_network))
         .routes(routes!(handlers::trusted_networks::check_trusted_url))
+        .routes(routes!(handlers::cast::get_cast, handlers::cast::update_cast))
+        .routes(routes!(handlers::cast::search_cast))
+        .routes(routes!(handlers::cast::add_cast_device))
+        .routes(routes!(handlers::cast::update_cast_device, handlers::cast::remove_cast_device))
+        .routes(routes!(handlers::cast::update_cast_user))
+        .routes(routes!(handlers::cast::cast_media))
         // Durable in-app notifications (Activity center messages)
         .routes(routes!(handlers::notifications::list_notifications))
         .routes(routes!(handlers::notifications::mark_notification_read))

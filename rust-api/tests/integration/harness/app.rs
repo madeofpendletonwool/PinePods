@@ -156,6 +156,7 @@ impl TestApp {
                 sponsorblock_api_url: fixtures.url("sponsorblock"),
             },
             demo: Default::default(),
+            cast: Default::default(),
         };
         tweak(&mut config, &fixtures);
 
@@ -171,7 +172,9 @@ impl TestApp {
             task_manager.clone(),
             db_pool.clone(),
         ).with_demo(config.demo.enabled));
+        let cast = pinepods_api::services::cast::CastHub::new(config.cast.clone());
         let state = AppState {
+            cast,
             db_pool,
             redis_client: redis_client.clone(),
             config,
