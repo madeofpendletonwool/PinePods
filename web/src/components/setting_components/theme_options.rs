@@ -60,6 +60,10 @@ pub fn theme(props: &ThemeOptionsProps) -> Html {
     let i18n_show_fewer = i18n.t("theme_options.show_fewer").to_string();
     let i18n_my_themes = i18n.t("theme_options.my_themes").to_string();
     let (state, dispatch) = use_store::<AppState>();
+    // Opened directly, the page mounts before the sign-in is restored.
+    let creds = state.auth_details.as_ref().and_then(|auth| {
+        Some((auth.api_key.clone()?, state.user_details.as_ref()?.UserID, auth.server_name.clone()))
+    });
     let selected_theme = use_state(|| "".to_string());
     let loading = use_state(|| true);
     let expanded = use_state(|| false);
@@ -81,14 +85,9 @@ pub fn theme(props: &ThemeOptionsProps) -> Html {
     {
         let selected_theme = selected_theme.clone();
         let loading = loading.clone();
-        let state = state.clone();
 
-        use_effect_with((), move |_| {
-            if let (Some(api_key), Some(user_id), Some(server_name)) = (
-                state.auth_details.as_ref().and_then(|d| d.api_key.clone()),
-                state.user_details.as_ref().map(|d| d.UserID),
-                state.auth_details.as_ref().map(|d| d.server_name.clone()),
-            ) {
+        use_effect_with(creds.clone(), move |creds| {
+            if let Some((api_key, user_id, server_name)) = creds.clone() {
                 spawn_local(async move {
                     match call_get_theme(server_name, api_key, &user_id).await {
                         Ok(theme) => {
@@ -111,15 +110,10 @@ pub fn theme(props: &ThemeOptionsProps) -> Html {
     // Fetch custom themes on mount and whenever refresh_trigger changes
     {
         let custom_themes = custom_themes.clone();
-        let state = state.clone();
         let refresh_trigger = props.refresh_trigger;
 
-        use_effect_with(refresh_trigger, move |_| {
-            if let (Some(api_key), Some(user_id), Some(server_name)) = (
-                state.auth_details.as_ref().and_then(|d| d.api_key.clone()),
-                state.user_details.as_ref().map(|d| d.UserID),
-                state.auth_details.as_ref().map(|d| d.server_name.clone()),
-            ) {
+        use_effect_with((creds.clone(), refresh_trigger), move |(creds, _)| {
+            if let Some((api_key, user_id, server_name)) = creds.clone() {
                 spawn_local(async move {
                     match call_get_custom_themes(&server_name, &api_key, user_id).await {
                         Ok(themes) => custom_themes.set(themes),

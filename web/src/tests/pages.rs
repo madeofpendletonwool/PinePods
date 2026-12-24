@@ -12,6 +12,9 @@ use yew_router::prelude::*;
 use yewdux::prelude::*;
 
 use crate::components::context::AppState;
+use crate::components::setting_components::shared_links::SharedLinks;
+use crate::components::setting_components::start_page_options::StartPageOptions;
+use crate::components::setting_components::theme_options::ThemeOptions;
 use crate::pages::discover::Discover;
 use crate::pages::downloads::Downloads;
 use crate::pages::feed::Feed;
@@ -45,6 +48,7 @@ enum Page {
     Saved,
     Search,
     Settings,
+    SettingsCards,
     Stats,
 }
 
@@ -69,6 +73,13 @@ fn harness(props: &HarnessProps) -> Html {
         Page::Saved => html! { <Saved /> },
         Page::Search => html! { <SearchNew /> },
         Page::Settings => html! { <Settings /> },
+        Page::SettingsCards => html! {
+            <>
+                <StartPageOptions />
+                <ThemeOptions refresh_trigger={0} />
+                <SharedLinks />
+            </>
+        },
         Page::Stats => html! { <UserStats /> },
     };
     html! {
@@ -577,4 +588,40 @@ fn settings_text_gets_the_full_width_on_phones() {
         return { below: control.top >= text.bottom, full: text.width >= row.width - 41, inside: control.right <= row.right };";
     assert_eq!(measured(375, row, script), json!({ "below": true, "full": true, "inside": true }));
     assert_eq!(measured(1200, row, script), json!({ "below": false, "full": false, "inside": true }));
+}
+
+/// On a page opened directly, the sign-in is restored after the settings are on it.
+#[wasm_bindgen_test]
+async fn settings_load_once_the_sign_in_is_restored() {
+    answer_api_with(json!({
+        "/api/data/startpage": { "StartPage": "queue" },
+        "/api/data/get_podcast_count_display/2": { "user_id": 2, "display": "unplayed" },
+        "/api/data/user/get_podcast_cover_preference": { "use_podcast_covers": true },
+        "/api/data/collection_add_ui": { "collection_add_ui": "submenu" },
+        "/api/data/get_theme/2": { "theme": "Nordic" },
+    }));
+    sign_out();
+    let (root, app) = render(Page::SettingsCards).await;
+    let count = |selector: &str| root.query_selector_all(selector).unwrap().length();
+    let waiting = count(".ph-spinner, .animate-spin");
+    sign_in();
+    for _ in 0..50 {
+        if count(".ph-spinner, .animate-spin") == 0 {
+            break;
+        }
+        TimeoutFuture::new(100).await;
+    }
+    let left = count(".ph-spinner, .animate-spin");
+    let chosen: Vec<String> = ["queue", "unplayed", "submenu"]
+        .iter()
+        .filter(|v| root.query_selector(&format!("option[value={v}]:checked")).unwrap().is_some())
+        .map(|v| v.to_string())
+        .collect();
+    let calls = js_sys::eval("window.__apiCalls.join(' ')").unwrap().as_string().unwrap();
+    close(root, app);
+    sign_out();
+    assert!(waiting > 0, "nothing to load before the sign-in");
+    assert_eq!(left, 0, "still loading: {calls}");
+    assert_eq!(chosen, ["queue", "unplayed", "submenu"]);
+    assert!(calls.contains("shared"), "the shared links are asked for: {calls}");
 }
