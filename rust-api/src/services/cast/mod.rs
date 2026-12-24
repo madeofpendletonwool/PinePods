@@ -392,13 +392,24 @@ async fn cast_at(state: &AppState, host: &str, port: Option<u16>) -> Option<Foun
     Some(Found { kind: Kind::Cast, key: format!("cast@{address}"), name, model, address, video: true })
 }
 
+/// Where common players keep their description, for those that only answer multicast.
+const DESCRIPTIONS: [(u16, &str); 5] = [
+    (49494, "/description.xml"),
+    (49152, "/description.xml"),
+    (1400, "/xml/device_description.xml"),
+    (8080, "/description.xml"),
+    (9197, "/dmr"),
+];
+
 async fn renderer_at(state: &AppState, host: &str, port: Option<u16>) -> Option<Found> {
     let ip = device_ip(host).await?;
     let to = SocketAddr::new(ip, port.unwrap_or(state.cast.config().ssdp_port));
-    for location in discovery::find_renderers(to, Duration::from_secs(3)).await.ok()? {
+    for location in discovery::find_renderers(to, Duration::from_secs(3)).await.unwrap_or_default() {
         if let Ok(found) = upnp::identify(&location).await {
             return Some(found);
         }
     }
-    None
+    let usual = DESCRIPTIONS.iter().map(|(usual, path)| (port.unwrap_or(*usual), path));
+    let looked = usual.map(|(port, path)| async move { upnp::identify(&format!("http://{}{path}", SocketAddr::new(ip, port))).await.ok() });
+    futures::future::join_all(looked).await.into_iter().flatten().next()
 }

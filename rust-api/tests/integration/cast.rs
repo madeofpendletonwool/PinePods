@@ -690,6 +690,16 @@ async fn hostile_devices_get_nowhere() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_speaker_that_only_answers_multicast_is_added_by_its_address() {
+    let speaker = renderer("Speaker").await;
+    let s = Scene::new(|_| {}).await;
+    // Its web server's port: a search sent there gets no answer.
+    let address = speaker.address.strip_prefix("http://").unwrap().split('/').next().unwrap();
+    s.add(address).await;
+    assert_eq!(s.settings().await["devices"][0]["name"], "Speaker");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_server_that_is_not_a_chromecast_is_not_added() {
     let s = Scene::new(|_| {}).await;
     let admin = s.app.admin().await;
