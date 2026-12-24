@@ -317,6 +317,9 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::podcasts::update_episode_duration))
         // Bulk episode operations
         .routes(routes!(handlers::episodes::bulk_mark_episodes_completed))
+        .routes(routes!(handlers::episodes::bulk_mark_episodes_uncompleted))
+        .routes(routes!(handlers::podcast_bulk::bulk_update_podcasts))
+        .routes(routes!(handlers::podcast_bulk::bulk_remove_podcasts))
         .routes(routes!(handlers::episodes::bulk_save_episodes))
         .routes(routes!(handlers::episodes::bulk_queue_episodes))
         .routes(routes!(handlers::episodes::bulk_download_episodes))

@@ -11,6 +11,7 @@ pub(crate) mod episode_list_view;
 pub(crate) mod transcript_hits;
 pub(crate) mod people;
 pub(crate) mod player_ui;
+pub(crate) mod podcast_bulk_bar;
 pub(crate) mod media_session;
 pub(crate) mod progress;
 pub(crate) mod loading;

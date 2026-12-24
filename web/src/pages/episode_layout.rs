@@ -22,7 +22,7 @@ use crate::requests::pod_req::{
     call_get_auto_delete_on_complete, call_set_podcast_auto_delete_on_complete,
     call_get_ad_skip_auto_activate, call_adjust_ad_skip_auto_activate,
     call_bulk_download_episodes, call_bulk_transcribe_episodes,
-    call_bulk_mark_episodes_completed, call_bulk_queue_episodes, call_bulk_save_episodes,
+    call_bulk_mark_episodes_completed, call_bulk_mark_episodes_uncompleted, call_bulk_queue_episodes, call_bulk_save_episodes,
     call_check_podcast, call_clear_playback_speed, call_download_all_podcast,
     call_enable_auto_download, call_enable_auto_play_next, call_enable_auto_queue,
     call_fetch_podcasting_2_pod_data, call_get_auto_download_status,
@@ -525,6 +525,7 @@ pub fn episode_layout() -> Html {
     let i18n_select_unplayed = i18n.t("episodes_layout.select_unplayed").to_string();
     let i18n_select_in_progress = i18n.t("episodes_layout.select_in_progress").to_string();
     let i18n_mark_complete = i18n.t("episodes_layout.mark_complete").to_string();
+    let i18n_mark_incomplete = i18n.t("episodes_layout.mark_incomplete").to_string();
     let i18n_queue_episodes = i18n.t("episodes_layout.queue_episodes").to_string();
     let i18n_download_episodes = i18n.t("episodes_layout.download_episodes").to_string();
     let i18n_no_episodes_found = i18n.t("episodes_layout.no_episodes_found").to_string();
@@ -5447,6 +5448,54 @@ pub fn episode_layout() -> Html {
                                                         >
                                                             <i class="ph ph-check-circle"></i>
                                                             {&i18n_mark_complete}
+                                                        </button>
+
+                                                        // Mark Incomplete button
+                                                        <button
+                                                            onclick={
+                                                                let selected_ids = selected_ids.clone();
+                                                                let api_key = api_key.clone();
+                                                                let server_name = server_name.clone();
+                                                                let selected_episodes = selected_episodes.clone();
+                                                                Callback::from(move |_| {
+                                                                    let selected_ids = selected_ids.clone();
+                                                                    let api_key = api_key.clone();
+                                                                    let server_name = server_name.clone();
+                                                                    let selected_episodes = selected_episodes.clone();
+                                                                    spawn_local(async move {
+                                                                        let request = BulkEpisodeActionRequest {
+                                                                            episode_ids: selected_ids,
+                                                                            user_id: user_id_value,
+                                                                            is_youtube: Some(is_youtube_feed),
+                                                                            position: None,
+                                                                        };
+                                                                        match call_bulk_mark_episodes_uncompleted(
+                                                                            &server_name.unwrap_or_default(),
+                                                                            &api_key.flatten(),
+                                                                            &request
+                                                                        ).await {
+                                                                            Ok(message) => {
+                                                                                Dispatch::<EpisodeStatusState>::global().reduce_mut(|state| {
+                                                                                    state.completed_episodes.retain(|id| !request.episode_ids.contains(id));
+                                                                                });
+                                                                                Dispatch::<NotificationState>::global().reduce_mut(|state| {
+                                                                                    state.info_message = Some(message);
+                                                                                });
+                                                                                selected_episodes.set(HashSet::new());
+                                                                            }
+                                                                            Err(e) => {
+                                                                                Dispatch::<NotificationState>::global().reduce_mut(|state| {
+                                                                                    state.error_message = Some(format!("Error: {}", e));
+                                                                                });
+                                                                            }
+                                                                        }
+                                                                    });
+                                                                })
+                                                            }
+                                                            class="btn btn-secondary"
+                                                        >
+                                                            <i class="ph ph-circle"></i>
+                                                            {&i18n_mark_incomplete}
                                                         </button>
 
                                                         // Save button

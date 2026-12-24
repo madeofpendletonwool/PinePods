@@ -393,6 +393,52 @@ async fn the_podcasts_page_counts_unplayed_episodes_when_chosen() {
     assert!(!shown.contains("742"), "total shown instead of unplayed: {shown}");
 }
 
+/// Click the first button under `selector` whose text contains `label` ("" for any).
+async fn click(root: &web_sys::Element, selector: &str, label: &str) {
+    let found = root.query_selector_all(selector).unwrap();
+    let button = (0..found.length())
+        .filter_map(|i| found.item(i)?.dyn_into::<web_sys::HtmlElement>().ok())
+        .find(|b| b.inner_text().contains(label))
+        .unwrap_or_else(|| panic!("no {selector} saying {label:?}"));
+    button.click();
+    TimeoutFuture::new(50).await;
+}
+
+#[wasm_bindgen_test]
+async fn podcasts_can_be_ticked_and_unsubscribed_together() {
+    let mut pods = podcast_with_counts();
+    let mut other = pods["pods"][0].clone();
+    other["podcastid"] = json!(6);
+    other["podcastname"] = json!("Kept Show");
+    pods["pods"].as_array_mut().unwrap().push(other);
+    answer_api_with(json!({
+        "/api/data/return_pods/2": pods,
+        "/api/data/podcasts/bulk_remove": { "podcast_ids": [5] },
+    }));
+    sign_in();
+    let (root, app) = render(Page::Podcasts).await;
+    text_once_shown(&root, &["Counted Show", "Kept Show"]).await;
+
+    click(&root, ".sp-chip", "Select").await;
+    assert_shows(&text(&root), "0 selected");
+    click(&root, ".podcast-bulk-bar button", "Select all").await;
+    assert_shows(&text(&root), "2 selected");
+    click(&root, ".podcast-bulk-bar button", "Select none").await;
+    click(&root, ".podcast-tick-btn[aria-label='Counted Show']", "").await;
+    assert_shows(&text(&root), "1 selected");
+
+    click(&root, ".podcast-bulk-bar button", "Unsubscribe").await;
+    let body: web_sys::Element = web_sys::window().unwrap().document().unwrap().body().unwrap().into();
+    assert_shows(&text(&body), "Unsubscribe from the selected podcasts (1)?");
+    click(&body, "[role=dialog] button, [role=alertdialog] button", "Unsubscribe").await;
+    TimeoutFuture::new(300).await;
+    let shown = text(&root);
+    close(root, app);
+    sign_out();
+    assert_shows(&shown, "Kept Show");
+    assert!(!shown.contains("Counted Show"), "still listed: {shown}");
+}
+
 // Signing in.
 
 async fn set_input(input: &web_sys::HtmlInputElement, value: &str) {

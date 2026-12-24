@@ -38,6 +38,7 @@ mod opml;
 mod people;
 mod pinepods_feeds;
 mod playback;
+mod podcast_bulk;
 mod podcast_details;
 mod podcast_refresh;
 mod podcasting20;

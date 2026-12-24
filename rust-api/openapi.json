@@ -1216,6 +1216,45 @@
         ]
       }
     },
+    "/api/data/bulk_mark_episodes_uncompleted": {
+      "post": {
+        "tags": [
+          "episodes"
+        ],
+        "summary": "Bulk mark episodes uncompleted",
+        "operationId": "bulk_mark_episodes_uncompleted",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkEpisodeActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkEpisodeActionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/bulk_queue_episodes": {
       "post": {
         "tags": [
@@ -9070,6 +9109,93 @@
         ]
       }
     },
+    "/api/data/podcasts/bulk_remove": {
+      "post": {
+        "tags": [
+          "podcasts"
+        ],
+        "summary": "Unsubscribe from several podcasts",
+        "operationId": "bulk_remove_podcasts",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkPodcastIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkPodcastResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "One of the podcasts isn't yours; nothing was removed"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/podcasts/bulk_update": {
+      "post": {
+        "tags": [
+          "podcasts"
+        ],
+        "summary": "Change settings of several podcasts",
+        "operationId": "bulk_update_podcasts",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkPodcastUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkPodcastResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid category"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "One of the podcasts isn't yours; nothing was changed"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/podpeople/discover": {
       "get": {
         "tags": [
@@ -16172,6 +16298,101 @@
               "null"
             ],
             "format": "int32"
+          }
+        }
+      },
+      "BulkPodcastIds": {
+        "type": "object",
+        "required": [
+          "podcast_ids"
+        ],
+        "properties": {
+          "podcast_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        }
+      },
+      "BulkPodcastResult": {
+        "type": "object",
+        "required": [
+          "podcast_ids"
+        ],
+        "properties": {
+          "podcast_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "The podcasts that were changed or removed."
+          }
+        }
+      },
+      "BulkPodcastUpdate": {
+        "type": "object",
+        "description": "The podcasts to change and what to change. Settings left out stay as they are.",
+        "required": [
+          "podcast_ids"
+        ],
+        "properties": {
+          "podcast_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          "favorite": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "add_category": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Added to the podcasts that don't have it yet."
+          },
+          "auto_download": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Download new episodes to the server."
+          },
+          "auto_queue": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Add new episodes to the queue."
+          },
+          "auto_refresh": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Refresh the podcasts on schedule."
+          },
+          "inbox": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Show new episodes in the inbox."
+          },
+          "notifications": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Send notifications for new episodes."
           }
         }
       },

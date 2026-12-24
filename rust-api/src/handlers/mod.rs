@@ -25,6 +25,7 @@ pub mod feed;
 pub mod local_podcast;
 pub mod episode_details;
 pub mod audio_only;
+pub mod podcast_bulk;
 pub mod nowplaying;
 pub mod people;
 pub mod transcript_search;

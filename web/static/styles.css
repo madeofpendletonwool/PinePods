@@ -9545,6 +9545,21 @@ body.search-takeover-open .drawer-icon { display: none; }
 .pfb-chips::-webkit-scrollbar { display: none; }
 .pfb-discover { margin-top: 8px; }
 
+/* Selecting podcasts */
+.podcast-bulk-bar { position: sticky; top: 8px; z-index: 20; margin-top: 1rem; }
+.podcast-tick-btn {
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    padding: 4px; border: none; background: none; color: var(--text-secondary-color);
+    font-size: 24px; line-height: 1; cursor: pointer;
+}
+.podcast-tick-btn--cover {
+    position: absolute; top: 4px; left: 4px; z-index: 10;
+    border-radius: 9999px; background: rgba(0, 0, 0, .65); color: #fff;
+}
+.podcast-tick.is-ticked { color: var(--accent-color); }
+.podcast-grid-item.is-ticked { outline: 3px solid var(--accent-color); outline-offset: -3px; }
+.ep-row.is-ticked { background: var(--hover-color); }
+
 /* Collections tab row — extra breathing room above the search bar below it */
 .collections-tabs { margin-bottom: 14px; }
 
