@@ -67,6 +67,20 @@ async fn several_podcasts_can_be_unsubscribed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn too_many_podcasts_are_refused() {
+    let app = TestApp::new().await;
+    let user = app.user("tidy").await;
+    let pod = follow(&app, &user, "a").await;
+    let ids = |count: usize| json!({ "podcast_ids": vec![pod; count], "favorite": true });
+    for path in ["bulk_update", "bulk_remove"] {
+        app.post(&format!("/api/data/podcasts/{path}")).key(&user).json(&ids(1001)).send().await.assert_status(400);
+    }
+    assert_eq!(flag(&app, pod, "IsFavorite").await, 0);
+    update(&app, &user, ids(1000)).await.assert_ok();
+    assert_eq!(flag(&app, pod, "IsFavorite").await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn someone_elses_podcast_stops_the_whole_change() {
     let app = TestApp::new().await;
     let user = app.user("tidy").await;

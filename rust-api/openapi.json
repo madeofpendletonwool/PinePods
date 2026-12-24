@@ -9137,6 +9137,9 @@
               }
             }
           },
+          "400": {
+            "description": "More than 1000 podcasts"
+          },
           "401": {
             "description": "Invalid or missing API key"
           },
@@ -9180,7 +9183,7 @@
             }
           },
           "400": {
-            "description": "Invalid category"
+            "description": "Invalid category, or more than 1000 podcasts"
           },
           "401": {
             "description": "Invalid or missing API key"

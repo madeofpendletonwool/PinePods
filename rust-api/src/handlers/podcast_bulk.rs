@@ -11,6 +11,7 @@ use crate::{
 };
 
 const MAX_CATEGORY_CHARS: usize = 100;
+const MAX_PODCASTS: usize = 1000;
 
 /// The podcasts to change and what to change. Settings left out stay as they are.
 #[derive(Deserialize, Default, utoipa::ToSchema)]
@@ -42,12 +43,15 @@ pub struct BulkPodcastResult {
     pub podcast_ids: Vec<i32>,
 }
 
-/// The caller, and the podcasts without repeats. 404 before anything changes when one of them isn't
+/// The caller, and the podcasts without repeats. 400 for too many, and 404 before anything changes when one of them isn't
 /// the caller's.
 async fn check(state: &AppState, headers: &HeaderMap, mut podcast_ids: Vec<i32>) -> AppResult<(i32, Vec<i32>)> {
     let api_key = extract_api_key(headers)?;
     require_valid_api_key(state, &api_key).await?;
     let user_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    if podcast_ids.len() > MAX_PODCASTS {
+        return Err(AppError::bad_request(format!("At most {MAX_PODCASTS} podcasts at once")));
+    }
     podcast_ids.sort_unstable();
     podcast_ids.dedup();
     for &id in &podcast_ids {
@@ -65,7 +69,7 @@ async fn check(state: &AppState, headers: &HeaderMap, mut podcast_ids: Vec<i32>)
     security(("api_key" = [])),
     responses(
         (status = 200, description = "Success", body = BulkPodcastResult),
-        (status = 400, description = "Invalid category"),
+        (status = 400, description = "Invalid category, or more than 1000 podcasts"),
         (status = 401, description = "Invalid or missing API key"),
         (status = 404, description = "One of the podcasts isn't yours; nothing was changed"),
     ),
@@ -120,6 +124,7 @@ pub async fn bulk_update_podcasts(
     security(("api_key" = [])),
     responses(
         (status = 200, description = "Success", body = BulkPodcastResult),
+        (status = 400, description = "More than 1000 podcasts"),
         (status = 401, description = "Invalid or missing API key"),
         (status = 404, description = "One of the podcasts isn't yours; nothing was removed"),
     ),
