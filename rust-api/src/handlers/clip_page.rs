@@ -257,7 +257,7 @@ impl Page<'_> {
         let title = clip.title.clone().unwrap_or_default();
         let episode = clip.episode_title.clone().unwrap_or_default();
         let start = clip.start.unwrap_or(0.0);
-        let seconds = clip.end.unwrap_or(start) - start;
+        let seconds = ((clip.end.unwrap_or(start) - start) * 10.0).round() / 10.0;
         let summary = [episode.as_str(), clip.podcast_name.as_str(), &clock(seconds)]
             .into_iter()
             .filter(|s| !s.is_empty() && *s != title)
