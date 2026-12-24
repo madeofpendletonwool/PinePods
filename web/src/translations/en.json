@@ -2651,7 +2651,7 @@
   "cast": {
     "title": "Speakers & TVs",
     "description": "Play on Chromecast and UPnP/DLNA devices.",
-    "intro": "Speakers and TVs on this server's network show up under Devices and in \"Play on\", next to your phones and computers. PinePods talks to them itself, so nothing has to stay open while they play.",
+    "intro": "Speakers and TVs on this server's network show up under Other devices and in \"Play on\", next to your phones and computers. PinePods talks to them itself, so nothing has to stay open while they play.",
     "enable": "Play on speakers and TVs",
     "enable_desc": "Finds Chromecast and UPnP/DLNA devices and lets the people chosen below use them.",
     "devices": "Devices",

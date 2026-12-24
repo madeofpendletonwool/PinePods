@@ -6375,10 +6375,10 @@ input:checked + .notification-toggle-slider:before {
   display: inline-flex; align-items: center; gap: 2px;
   border: none; cursor: pointer; font-family: inherit; font-size: 12px; font-weight: 600;
   padding: 7px 12px; border-radius: var(--radius-full);
-  color: var(--accent-color); background: color-mix(in srgb, var(--accent-color) 16%, transparent);
+  color: var(--text-color); background: color-mix(in srgb, var(--accent-color) 24%, transparent);
   transition: background-color 130ms ease;
 }
-.rd-play-here:hover { background: color-mix(in srgb, var(--accent-color) 26%, transparent); }
+.rd-play-here:hover { background: color-mix(in srgb, var(--accent-color) 36%, transparent); }
 .rd-play-here i { font-size: 15px; }
 .rd-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .rd-name > span { overflow: hidden; text-overflow: ellipsis; }
@@ -6397,7 +6397,7 @@ input:checked + .notification-toggle-slider:before {
 .rd-sleep-more { grid-template-columns: 1fr 1fr; margin-bottom: 0; }
 .rd-bar .rd-seek { width: 100%; }
 .rd-bar .rd-on { display: flex; align-items: center; gap: 5px; }
-.rd-bar .rd-on i { font-size: 14px; color: var(--accent-color); }
+.rd-bar .rd-on i { font-size: 14px; }
 .rd-bar .pp-bar-volume { width: 150px; }
 .cast-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .cast-status { margin-left: 8px; font-weight: 500; }
@@ -11038,10 +11038,13 @@ body.search-takeover-open .drawer-icon { display: none; }
 /* ============================================================
    PLAYER — pointer-driven seek/sliders and the drag-to-open sheet
    ============================================================ */
-.audio-player {
+.audio-player,
+.rd-row {
     --pp-ease: cubic-bezier(.22, 1, .36, 1);
     --pp-track: color-mix(in srgb, var(--text-color) 16%, transparent);
     --pp-fill: var(--prog-bar-color);
+}
+.audio-player {
     transition: height 420ms var(--pp-ease), transform 420ms var(--pp-ease) !important;
 }
 
