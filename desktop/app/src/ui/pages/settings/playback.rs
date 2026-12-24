@@ -305,30 +305,6 @@ impl Render for PlaybackSection {
                         None,
                         skip_menu("skip-back", settings.skip_back_secs, false, cx),
                         cx,
-                    ))
-                    .child(row(
-                        t(cx, "settings.media_keys"),
-                        Some(t(cx, "settings.media_keys_description")),
-                        Switch::new("media-keys")
-                            .checked(settings.media_keys)
-                            .on_click(|checked, _, cx| {
-                                let on = *checked;
-                                Settings::update(cx, |s| s.media_keys = on);
-                                cx.refresh_windows();
-                            }),
-                        cx,
-                    ))
-                    .child(row(
-                        t(cx, "settings.keep_playing"),
-                        Some(t(cx, "settings.keep_playing_description")),
-                        Switch::new("keep-playing")
-                            .checked(settings.keep_playing_on_close)
-                            .on_click(|checked, _, cx| {
-                                let on = *checked;
-                                Settings::update(cx, |s| s.keep_playing_on_close = on);
-                                cx.refresh_windows();
-                            }),
-                        cx,
                     )),
             )
             .child(

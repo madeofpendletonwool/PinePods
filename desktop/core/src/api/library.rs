@@ -17,7 +17,7 @@ use super::models::{
     CreditedPerson, Episode, EpisodeKey, EpisodesEnvelope, QueueEnvelope, QueueItem, ShareLink,
     StoredTranscript,
 };
-use super::settings::ListeningReport;
+use super::settings::{ListeningReport, ReportEpisode, ReportPodcast};
 use super::{ApiError, ApiResult, HttpApi, PinepodsApi, TaskInfo, http::decode};
 
 /// Cutting a clip or taking in a large upload can take a while.
@@ -401,6 +401,11 @@ pub struct BackupFiles {
 pub struct Rewind {
     pub period: String,
     pub report: ListeningReport,
+    /// The period before's listening, to compare with.
+    pub previous_seconds: i64,
+    pub first_play: Option<ReportEpisode>,
+    pub new_podcasts: Vec<ReportPodcast>,
+    pub new_podcast_count: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]

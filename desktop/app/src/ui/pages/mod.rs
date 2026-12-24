@@ -24,4 +24,5 @@ pub use playlists::{PlaylistsPage, named_icon};
 pub use podcasts::PodcastsPage;
 pub use search::SearchPage;
 pub use settings::SettingsPage;
+pub use settings::tasks::task_label;
 pub use stats::StatsPage;

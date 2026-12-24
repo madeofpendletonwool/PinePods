@@ -55,7 +55,7 @@ impl TasksSection {
 }
 
 /// A job's kind, as people would say it.
-fn task_label(task: &TaskInfo, cx: &App) -> SharedString {
+pub fn task_label(task: &TaskInfo, cx: &App) -> SharedString {
     let key = match task.task_type.as_str() {
         "download_episode" | "download_youtube_video" => "settings.task_download",
         "add_podcast_episodes" => "settings.task_add_podcast",

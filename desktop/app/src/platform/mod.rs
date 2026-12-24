@@ -3,8 +3,11 @@
 //! About window and keeping to one running copy.
 
 pub mod about;
+pub mod autostart;
+pub mod background;
 pub mod deep_link;
 mod menus;
+pub mod mini;
 pub mod single_instance;
 mod tray;
 pub mod updates;
@@ -15,7 +18,7 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 use pinepods_core::playback::{PlaybackState, PlayerState};
 
-use crate::i18n::I18n;
+use crate::i18n::{I18n, t};
 use crate::session::Session;
 use crate::settings::Settings;
 use crate::ui::actions::{
@@ -46,6 +49,7 @@ gpui_kit::actions!(
         Zoom,
         CloseWindow,
         ToggleSidebar,
+        OpenMiniPlayer,
         OpenWebsite,
         OpenDocs,
         ReportIssue,
@@ -110,6 +114,7 @@ pub fn init(
     // Closing the window doesn't quit: `on_window_closed` decides.
     cx.set_quit_mode(QuitMode::Explicit);
     register_actions(cx);
+    background::listen(cx);
     updates::init(cx);
     menus::set_menus(cx);
     cx.observe_global::<I18n>(refresh).detach();
@@ -122,6 +127,8 @@ pub fn init(
             .is_some_and(|main| main.handle.window_id() == id);
         if was_main && !keeps_running(cx) {
             cx.quit();
+        } else if was_main {
+            tell_about_tray(cx);
         }
     })
     .detach();
@@ -144,7 +151,17 @@ pub fn init(
         }
     })
     .detach();
-    open_main_window(cx);
+    // Started by the system at sign-in: stay in the tray, where there is one.
+    open_main_window(!(autostart::starts_hidden() && keeps_running(cx)), cx);
+    if std::env::var_os("PINEPODS_DEV_MINI").is_some() {
+        cx.spawn(async move |cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(3))
+                .await;
+            cx.update(mini::open);
+        })
+        .detach();
+    }
 }
 
 /// Whether the app stays running once its window closes: only when asked to, and
@@ -154,19 +171,34 @@ fn keeps_running(cx: &App) -> bool {
         && (cfg!(target_os = "macos") || cx.has_global::<tray::Tray>())
 }
 
-/// The dock icon was clicked (macOS) with no window open.
-pub fn on_reopen(cx: &mut App) {
-    if main_window(cx).is_none() {
-        open_main_window(cx);
+/// The first time the window closes, says where the app went.
+fn tell_about_tray(cx: &mut App) {
+    if cx.global::<Settings>().told_about_tray {
+        return;
     }
+    Settings::update(cx, |s| s.told_about_tray = true);
+    cx.show_system_notification(SystemNotification {
+        tag: "tray".into(),
+        title: t(cx, "desktop.still_running"),
+        body: t(cx, "settings.keep_playing_description"),
+        actions: Vec::new(),
+    });
 }
 
-fn open_main_window(cx: &mut App) {
+/// The dock icon was clicked (macOS) with no window showing.
+pub fn on_reopen(cx: &mut App) {
+    show_window(cx);
+}
+
+/// Opens the window; one that isn't shown still signs in and plays.
+fn open_main_window(show: bool, cx: &mut App) {
     let mut options = TitleBar::window_options();
     options.window_bounds = Some(window_state::restore(cx));
     let (min_width, min_height) = window_state::MIN_SIZE;
     options.window_min_size = Some(size(px(min_width), px(min_height)));
     options.app_id = Some(APP_ID.into());
+    options.show = show;
+    options.focus = show;
     let opened = gpui_kit::open_window(options, cx, |window, cx| {
         window.on_window_should_close(cx, |window, cx| {
             window_state::save_bounds(window, cx);
@@ -185,7 +217,7 @@ fn open_main_window(cx: &mut App) {
         return;
     }
     // `PINEPODS_DEV_BACKGROUND` opens behind other windows, for screenshots.
-    if std::env::var_os("PINEPODS_DEV_BACKGROUND").is_none() {
+    if show && std::env::var_os("PINEPODS_DEV_BACKGROUND").is_none() {
         cx.activate(true);
     }
 }
@@ -208,7 +240,7 @@ pub fn show_window(cx: &mut App) {
                     .update(cx, |_, window, _| window.activate_window())
                     .ok();
             }
-            None => open_main_window(cx),
+            None => open_main_window(true, cx),
         }
         cx.activate(true);
     });
@@ -280,6 +312,7 @@ fn register_actions(cx: &mut App) {
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &ShowWindow, cx| show_window(cx));
+    cx.on_action(|_: &OpenMiniPlayer, cx| mini::open(cx));
     cx.on_action(|_: &Minimize, cx| with_main_window(cx, |window, _| window.minimize_window()));
     cx.on_action(|_: &Zoom, cx| with_main_window(cx, |window, _| window.zoom_window()));
     cx.on_action(|_: &CloseWindow, cx| {
@@ -349,10 +382,13 @@ pub fn session_started(cx: &mut App) {
         cx.update(|cx| show(NowPlaying::default(), cx));
     });
     cx.set_global(PlaybackWatch(task));
+    background::start(cx);
 }
 
 /// Signed out: nothing is playing any more.
 pub fn session_ended(cx: &mut App) {
+    background::stop(cx);
+    mini::close(cx);
     if cx.has_global::<PlaybackWatch>() {
         cx.remove_global::<PlaybackWatch>();
     }

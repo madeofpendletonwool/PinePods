@@ -84,6 +84,7 @@ pub fn set_menus(cx: &mut App) {
         item("menu.zoom", &Zoom, cx),
         item("menu.close_window", &CloseWindow, cx),
         MenuItem::separator(),
+        item("mini.title", &OpenMiniPlayer, cx),
         item("menu.show_window", &ShowWindow, cx),
     ];
 

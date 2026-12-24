@@ -139,15 +139,79 @@ pub fn init(saved: Option<&str>, cx: &mut App) {
         .and_then(resolve)
         .or_else(|| sys_locale::get_locale().as_deref().and_then(resolve))
         .unwrap_or("en");
+    write_dates_in(language);
     cx.set_global(I18n { language });
 }
 
 /// Switches language and redraws every window. Unknown codes are ignored.
 pub fn set_language(code: &str, cx: &mut App) {
     if let Some(language) = resolve(code) {
+        write_dates_in(language);
         cx.set_global(I18n { language });
         cx.refresh_windows();
     }
+}
+
+/// The language's names for days and months.
+fn locale(language: &str) -> chrono::Locale {
+    use chrono::Locale;
+    let region = match language {
+        "ar" => "ar_EG",
+        "be" => "be_BY",
+        "bn" => "bn_BD",
+        "ca" => "ca_ES",
+        "cs" => "cs_CZ",
+        "da" => "da_DK",
+        "et" => "et_EE",
+        "eu" => "eu_ES",
+        "fa" => "fa_IR",
+        "gu" => "gu_IN",
+        "he" => "he_IL",
+        "hi" => "hi_IN",
+        "ja" => "ja_JP",
+        "ko" => "ko_KR",
+        "nb" => "nb_NO",
+        "pt-BR" => "pt_BR",
+        "sl" => "sl_SI",
+        "sv" => "sv_SE",
+        "uk" => "uk_UA",
+        "vi" => "vi_VN",
+        "zh-Hans" => "zh_CN",
+        "zh-Hant" => "zh_TW",
+        // The rest are named after their country.
+        code => &format!("{code}_{}", code.to_uppercase()),
+    };
+    Locale::try_from(region).unwrap_or(Locale::en_US)
+}
+
+/// The language dates are written in; `ui::date` has no `App` to ask.
+static DATES: std::sync::RwLock<&str> = std::sync::RwLock::new("en");
+
+fn write_dates_in(language: &'static str) {
+    *DATES.write().unwrap_or_else(|e| e.into_inner()) = language;
+}
+
+/// `day` in a strftime `format`, with the language's names for months and days.
+pub fn date_in(_: &App, day: chrono::NaiveDate, format: &str) -> String {
+    let language = *DATES.read().unwrap_or_else(|e| e.into_inner());
+    day.format_localized(format, locale(language)).to_string()
+}
+
+/// `May 1, 2024`, the way the language writes it.
+pub fn friendly_date(day: chrono::NaiveDate) -> String {
+    let language = *DATES.read().unwrap_or_else(|e| e.into_inner());
+    friendly_date_in(language, day)
+}
+
+fn friendly_date_in(language: &str, day: chrono::NaiveDate) -> String {
+    let format = match language {
+        "en" => "%b %-d, %Y",
+        "ja" | "zh-Hans" | "zh-Hant" => "%Y年%-m月%-d日",
+        "ko" => "%Y년 %-m월 %-d일",
+        "hu" | "lt" => "%Y. %b %-d.",
+        _ => "%-d %b %Y",
+    };
+    day.format_localized(format, locale(language)).to_string()
 }
 
 /// `t(cx, "nav.home")`
@@ -180,6 +244,18 @@ pub fn tn(cx: &App, key: &str, count: impl Into<i64>) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dates_read_naturally() {
+        let day = chrono::NaiveDate::from_ymd_opt(2024, 5, 1).unwrap();
+        assert_eq!(friendly_date_in("en", day), "May 1, 2024");
+        assert_eq!(friendly_date_in("de", day), "1 Mai 2024");
+        assert_eq!(friendly_date_in("ja", day), "2024年5月1日");
+        // Every language but English has month names of its own.
+        for (code, _) in LANGUAGE_NAMES.iter().filter(|(code, _)| *code != "en") {
+            assert_ne!(locale(code), chrono::Locale::en_US, "{code}");
+        }
+    }
 
     #[test]
     fn every_language_parses_and_english_has_every_key() {

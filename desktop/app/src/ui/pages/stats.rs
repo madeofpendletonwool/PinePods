@@ -6,7 +6,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use pinepods_core::api::{LibraryStats, ListeningReport};
 
-use crate::i18n::{t, tf};
+use crate::i18n::{t, tf, tn};
 use crate::icons::Ph;
 use crate::runtime;
 use crate::session::Session;
@@ -235,7 +235,7 @@ impl StatsPage {
             ))
             .child(tile(
                 Ph::Fire,
-                tf(cx, "stats.days", &[("count", &report.longest_streak)]),
+                tn(cx, "stats.days", report.longest_streak),
                 t(cx, "stats.longest_streak"),
                 cx,
             ))
@@ -581,6 +581,11 @@ impl Render for StatsPage {
                     .child(div().flex_1())
                     .child(switcher),
             )
-            .child(div().max_w(px(1100.)).child(body))
+            .child(
+                div()
+                    .max_w(px(1100.))
+                    .child(crate::ui::rewind::banner(cx))
+                    .child(body),
+            )
     }
 }

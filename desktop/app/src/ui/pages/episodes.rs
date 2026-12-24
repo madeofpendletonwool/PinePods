@@ -1456,11 +1456,7 @@ fn played_note(episode: &Episode, today: chrono::NaiveDate, cx: &App) -> Option<
     Some(match played {
         PlayedOn::Today => t(cx, "episode.played_today"),
         PlayedOn::Yesterday => t(cx, "episode.played_yesterday"),
-        PlayedOn::Day(day) => tf(
-            cx,
-            "episode.played_on",
-            &[("date", &day.format("%b %-d, %Y"))],
-        ),
+        PlayedOn::Day(day) => tf(cx, "episode.played_on", &[("date", &crate::ui::day(day))]),
     })
 }
 

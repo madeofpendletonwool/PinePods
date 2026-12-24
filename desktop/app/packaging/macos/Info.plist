@@ -36,6 +36,19 @@
 				<string>pinepods</string>
 			</array>
 		</dict>
+		<!-- Links on websites that open a podcast in a podcast app. -->
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.gooseberrydevelopment.pinepods.desktop.subscribe</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>pinepods-subscribe</string>
+				<string>podcast</string>
+				<string>itpc</string>
+			</array>
+		</dict>
 	</array>
 </dict>
 </plist>

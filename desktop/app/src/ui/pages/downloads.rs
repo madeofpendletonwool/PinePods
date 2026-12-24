@@ -254,6 +254,37 @@ fn open_folder(cx: &mut App) {
     }
 }
 
+/// Asks for a folder to keep downloads in. The files move at the next start, when
+/// nothing is using them.
+fn choose_folder(window: &mut Window, cx: &mut App) {
+    let picked = cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: None,
+    });
+    window
+        .spawn(cx, async move |cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(folder) = paths.into_iter().next() else {
+                return;
+            };
+            cx.update(|window, cx| {
+                let now = pinepods_core::paths::downloads_dir().ok();
+                Settings::update(cx, |s| {
+                    s.downloads_moving_from = now.filter(|now| *now != folder);
+                    s.downloads_folder = Some(folder);
+                });
+                crate::ui::request::notify_done("downloads.moves_later", window, cx);
+                cx.refresh_windows();
+            })
+            .ok();
+        })
+        .detach();
+}
+
 /// The Downloads section of Settings: where the files are, and whether to delete
 /// them after playing.
 pub fn settings_rows(
@@ -263,17 +294,40 @@ pub fn settings_rows(
     let folder = pinepods_core::paths::downloads_dir()
         .map(|d| d.display().to_string())
         .unwrap_or_default();
+    let settings = cx.global::<Settings>();
+    let folder = match (&settings.downloads_folder, &settings.downloads_moving_from) {
+        (Some(next), Some(_)) => tf(
+            cx,
+            "downloads.folder_next",
+            &[("folder", &folder), ("next", &next.display())],
+        ),
+        _ => folder.into(),
+    };
     let delete_after = cx.global::<Settings>().delete_downloads_after_playing;
     vec![
         row(
             t(cx, "downloads.folder"),
-            Some(folder.into()),
-            Button::new("open-downloads-folder")
-                .icon(Ph::FolderOpen)
-                .label(t(cx, "downloads.open_folder"))
-                .small()
-                .outline()
-                .on_click(|_, _, cx| open_folder(cx))
+            Some(folder),
+            h_flex()
+                .gap_2()
+                .child(
+                    Button::new("open-downloads-folder")
+                        .icon(Ph::FolderOpen)
+                        .label(t(cx, "downloads.open_folder"))
+                        .small()
+                        .outline()
+                        .on_click(|_, _, cx| open_folder(cx)),
+                )
+                // `PINEPODS_DATA_DIR` decides when it's set.
+                .when(pinepods_core::paths::data_dir_override().is_none(), |row| {
+                    row.child(
+                        Button::new("choose-downloads-folder")
+                            .label(t(cx, "downloads.change_folder"))
+                            .small()
+                            .outline()
+                            .on_click(|_, window, cx| choose_folder(window, cx)),
+                    )
+                })
                 .into_any_element(),
             cx,
         ),

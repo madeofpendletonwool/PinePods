@@ -16,7 +16,7 @@ use pinepods_core::api::{
     ApiError, ApiResult, AutoDelete, AutoQueue, KeepLatest, Podcast, SilenceTrim,
 };
 
-use crate::i18n::{t, tf};
+use crate::i18n::{t, tf, tn};
 use crate::icons::Ph;
 use crate::runtime;
 use crate::session::Session;
@@ -97,6 +97,9 @@ const PRIORITIES: [(i64, &str); 5] = [
     (-2, "podcast_settings.priority_lowest"),
 ];
 
+/// How many of its newest episodes a podcast can keep on this computer.
+const HERE_CHOICES: [u32; 6] = [0, 1, 3, 5, 10, 20];
+
 /// How many downloads there are to choose from; 0 keeps them all.
 pub const KEEP_CHOICES: [i64; 7] = [0, 1, 3, 5, 10, 20, 50];
 
@@ -135,6 +138,45 @@ pub struct PodcastSettings {
 }
 
 impl PodcastSettings {
+    /// How many of its newest episodes to keep on this computer.
+    fn keep_here(&self, cx: &mut Context<Self>) -> Div {
+        let downloads = cx
+            .global::<crate::session::Session>()
+            .services
+            .downloads
+            .clone();
+        let podcast = self.podcast.podcastid;
+        let current = downloads.keep_newest(podcast);
+        let choices = HERE_CHOICES
+            .iter()
+            .map(|n| {
+                let label = match n {
+                    0 => t(cx, "podcast_settings.here_none"),
+                    n => tn(cx, "podcast_settings.here_newest", i64::from(*n)),
+                };
+                (label, *n == current)
+            })
+            .collect();
+        let view = cx.entity().downgrade();
+        v_flex()
+            .child(section(t(cx, "settings.this_computer"), cx))
+            .child(row(
+                t(cx, "podcast_settings.here"),
+                Some(t(cx, "podcast_settings.here_body")),
+                choice("keep-here", choices, move |i, _, cx| {
+                    downloads.set_keep_newest(podcast, HERE_CHOICES[i]);
+                    let api = cx.global::<crate::session::Session>().api();
+                    let downloads = downloads.clone();
+                    let _ =
+                        crate::runtime::spawn(
+                            async move { downloads.sync_newest(api.as_ref()).await },
+                        );
+                    view.update(cx, |_, cx| cx.notify()).ok();
+                }),
+                cx,
+            ))
+    }
+
     fn new(podcast: Podcast, cx: &mut Context<Self>) -> Self {
         let api = cx.global::<Session>().api();
         let (id, is_youtube) = (podcast.podcastid, podcast.is_youtube);
@@ -655,6 +697,7 @@ impl Render for PodcastSettings {
                     })
                 },
             )
+            .child(self.keep_here(cx))
             .when(!self.podcast.is_youtube, |col| {
                 col.child(section(t(cx, "podcast_settings.server_downloads"), cx))
                     .child(row(

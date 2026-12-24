@@ -65,7 +65,8 @@ fn main() {
             tracing::warn!("couldn't load the bundled fonts: {e:#}");
         }
         icons::init(cx);
-        let settings = Settings::load();
+        let mut settings = Settings::load();
+        settings.apply_downloads_folder();
         i18n::init(settings.language.as_deref(), cx);
         cx.set_reduce_motion(settings.reduce_motion);
         cx.set_global(settings);

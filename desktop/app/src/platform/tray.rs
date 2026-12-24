@@ -25,15 +25,17 @@ enum Command {
     TogglePlay,
     SkipBack,
     SkipForward,
+    Mini,
     Show,
     Quit,
 }
 
 impl Command {
-    const ALL: [Command; 5] = [
+    const ALL: [Command; 6] = [
         Command::TogglePlay,
         Command::SkipBack,
         Command::SkipForward,
+        Command::Mini,
         Command::Show,
         Command::Quit,
     ];
@@ -43,6 +45,7 @@ impl Command {
             Command::TogglePlay => "toggle-play",
             Command::SkipBack => "skip-back",
             Command::SkipForward => "skip-forward",
+            Command::Mini => "mini",
             Command::Show => "show",
             Command::Quit => "quit",
         }
@@ -57,6 +60,7 @@ impl Command {
             Command::TogglePlay => actions::toggle_play(cx),
             Command::SkipBack => actions::skip_back(cx),
             Command::SkipForward => actions::skip_forward(cx),
+            Command::Mini => super::mini::open(cx),
             Command::Show => super::show_window(cx),
             Command::Quit => cx.quit(),
         }
@@ -180,6 +184,7 @@ fn menu(now: &NowPlaying, cx: &App) -> Menu {
         playing,
     )));
     items.push(Box::new(PredefinedMenuItem::separator()));
+    items.push(Box::new(item(Command::Mini, "mini.title", true)));
     items.push(Box::new(item(Command::Show, "tray.show", true)));
     items.push(Box::new(item(Command::Quit, "tray.quit", true)));
     let menu = Menu::new();

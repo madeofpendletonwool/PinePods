@@ -29,8 +29,14 @@ pub struct ImportExportSection {
     _poll: Option<Task<()>>,
 }
 
+/// An OPML file dropped on the window, waiting for this section to open.
+#[derive(Default)]
+pub struct DroppedOpml(pub Option<PathBuf>);
+
+impl Global for DroppedOpml {}
+
 impl ImportExportSection {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut section = Self {
             exporting: false,
             importing: None,
@@ -51,6 +57,11 @@ impl ImportExportSection {
                         .ok();
                 }
             });
+        }
+        // A file dropped on the window.
+        if let Some(path) = cx.default_global::<DroppedOpml>().0.take() {
+            let page = cx.entity().downgrade();
+            cx.defer_in(window, move |_, window, cx| preview(path, page, window, cx));
         }
         section
     }

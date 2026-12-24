@@ -1,6 +1,7 @@
 //! Settings that belong to this computer rather than the account: language, volume,
 //! skip lengths. Account settings (theme, for one) live on the server.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::{App, Global};
@@ -31,6 +32,15 @@ pub struct Settings {
     pub podcast_sort: Option<String>,
     /// The Podcasts page only lists favorites.
     pub only_favorites: bool,
+    /// Tell about new episodes, and about finished downloads, through the system.
+    pub notify_new_episodes: bool,
+    pub notify_downloads: bool,
+    /// Where downloads go; `None` is the app's own folder.
+    pub downloads_folder: Option<PathBuf>,
+    /// The folder downloads are still in, to move them from at the next start.
+    pub downloads_moving_from: Option<PathBuf>,
+    /// Whether it's been said that closing the window leaves the app running.
+    pub told_about_tray: bool,
     /// Look for a new release at startup (release builds only).
     pub check_for_updates: bool,
 }
@@ -51,6 +61,11 @@ impl Default for Settings {
             hidden_pages: Vec::new(),
             podcast_sort: None,
             only_favorites: false,
+            notify_new_episodes: false,
+            notify_downloads: false,
+            downloads_folder: None,
+            downloads_moving_from: None,
+            told_about_tray: false,
             check_for_updates: true,
         }
     }
@@ -90,6 +105,29 @@ impl Settings {
 
     pub fn skip_back(&self) -> Duration {
         Duration::from_secs(self.skip_back_secs)
+    }
+
+    /// Points downloads at the chosen folder, moving the ones made before. Files that
+    /// can't be moved keep downloads where they were.
+    pub fn apply_downloads_folder(&mut self) {
+        paths::set_downloads_dir(self.downloads_folder.clone());
+        let Some(from) = self.downloads_moving_from.take() else {
+            return;
+        };
+        if from.is_dir() {
+            let moved = paths::downloads_dir().and_then(|to| {
+                if to == from {
+                    return Ok(());
+                }
+                paths::move_contents(&from, &to)
+            });
+            if let Err(e) = moved {
+                tracing::warn!("couldn't move the downloads: {e}");
+                self.downloads_folder = Some(from);
+                paths::set_downloads_dir(self.downloads_folder.clone());
+            }
+        }
+        self.save();
     }
 
     /// Changes the settings and saves them.

@@ -76,6 +76,38 @@ impl Results {
     }
 }
 
+/// Podcasts to look through without searching.
+#[derive(Default)]
+struct Discover {
+    asked: bool,
+    recommended: Vec<DirectoryPodcast>,
+    trending: Vec<DirectoryPodcast>,
+    categories: Vec<String>,
+    category: Option<String>,
+    loading: bool,
+    _tasks: Vec<Task<()>>,
+}
+
+/// Categories offered; the directory has over a hundred.
+const CATEGORIES: [&str; 16] = [
+    "News",
+    "Comedy",
+    "True Crime",
+    "Technology",
+    "Science",
+    "History",
+    "Business",
+    "Society",
+    "Culture",
+    "Health",
+    "Sports",
+    "Music",
+    "Arts",
+    "Education",
+    "Politics",
+    "Fiction",
+];
+
 pub struct SearchPage {
     input: Entity<InputState>,
     scope: Scope,
@@ -84,6 +116,8 @@ pub struct SearchPage {
     /// Subscribed podcasts by feed URL, to show which results you already follow.
     subscribed: HashMap<String, Podcast>,
     following: Vec<PersonHit>,
+    /// Shown before a search for new podcasts.
+    discover: Discover,
     /// Subscriptions underway, by feed URL or channel id.
     adding: Vec<String>,
     tasks: HashMap<Scope, Task<()>>,
@@ -111,6 +145,7 @@ impl SearchPage {
             results: HashMap::new(),
             subscribed: HashMap::new(),
             following: Vec::new(),
+            discover: Discover::default(),
             adding: Vec::new(),
             tasks: HashMap::new(),
             _subscribed_task: Task::ready(()),
@@ -169,6 +204,137 @@ impl SearchPage {
             |page: &mut Self, result, _| page.following = result.unwrap_or_default(),
         )
         .detach();
+    }
+
+    fn load_discover(&mut self, cx: &mut Context<Self>) {
+        if self.discover.asked {
+            return;
+        }
+        self.discover.asked = true;
+        let http = request::http(cx);
+        let recommended = request::load(
+            cx,
+            {
+                let http = http.clone();
+                async move { http.recommendations().await }
+            },
+            |page: &mut Self, result, _| {
+                page.discover.recommended = result.unwrap_or_default();
+                page.discover.recommended.truncate(12);
+            },
+        );
+        let categories = request::load(
+            cx,
+            async move { http.directory_categories().await },
+            |page: &mut Self, result, _| {
+                let known = result.unwrap_or_default();
+                page.discover.categories = CATEGORIES
+                    .iter()
+                    .filter(|c| known.iter().any(|k| k == *c))
+                    .map(|c| c.to_string())
+                    .collect();
+            },
+        );
+        self.discover._tasks = vec![recommended, categories];
+        self.load_trending(None, cx);
+    }
+
+    fn load_trending(&mut self, category: Option<String>, cx: &mut Context<Self>) {
+        self.discover.category = category.clone();
+        self.discover.loading = true;
+        cx.notify();
+        let http = request::http(cx);
+        let wanted = category.clone();
+        let task = request::load(
+            cx,
+            async move { http.trending(wanted.as_deref()).await },
+            move |page: &mut Self, result, _| {
+                if page.discover.category == category {
+                    page.discover.trending = result.unwrap_or_default();
+                    page.discover.loading = false;
+                }
+            },
+        );
+        self.discover._tasks.push(task);
+    }
+
+    /// What suits the library and what's popular; `None` when the server offers neither.
+    fn discover(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let discover = &self.discover;
+        if discover.trending.is_empty() && discover.recommended.is_empty() && !discover.loading {
+            return None;
+        }
+        let (recommended, trending) = (discover.recommended.clone(), discover.trending.clone());
+        let chosen = discover.category.clone();
+        let loading = discover.loading;
+        let mut chips: Vec<Option<String>> = vec![None];
+        chips.extend(discover.categories.iter().cloned().map(Some));
+        let heading = |key: &str, cx: &App| {
+            div()
+                .pt_4()
+                .pb_2()
+                .text_lg()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(t(cx, key))
+        };
+        let count = recommended.len();
+        Some(
+            div()
+                .id("discover")
+                .size_full()
+                .overflow_y_scroll()
+                .pb_8()
+                .when(!recommended.is_empty(), |col| {
+                    col.child(heading("discover.for_you", cx)).children(
+                        recommended
+                            .iter()
+                            .enumerate()
+                            .map(|(i, p)| self.podcast_row(i, p, cx))
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .child(heading("discover.trending", cx))
+                .when(chips.len() > 1, |col| {
+                    col.child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .pb_3()
+                            .children(chips.into_iter().map(|category| {
+                                let label = match &category {
+                                    Some(name) => name.clone().into(),
+                                    None => t(cx, "discover.all_categories"),
+                                };
+                                let button =
+                                    Button::new(SharedString::from(format!("category-{label}")))
+                                        .label(label)
+                                        .small()
+                                        .rounded_full();
+                                if category == chosen {
+                                    button.primary()
+                                } else {
+                                    button.outline()
+                                }
+                                .on_click(cx.listener(
+                                    move |page, _, _, cx| page.load_trending(category.clone(), cx),
+                                ))
+                            })),
+                    )
+                })
+                .map(|col| {
+                    if loading {
+                        return col.child(crate::ui::skeleton::episode_rows(5, cx));
+                    }
+                    col.children(
+                        trending
+                            .iter()
+                            .enumerate()
+                            .map(|(i, p)| self.podcast_row(count + i, p, cx))
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .into_any_element(),
+        )
     }
 
     /// The people you follow, before anything is searched for.
@@ -641,6 +807,13 @@ impl SearchPage {
     }
 
     fn body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let new_podcasts = matches!(self.scope, Scope::PodcastIndex | Scope::Itunes);
+        if new_podcasts && (self.query(cx).is_empty() || !self.results.contains_key(&self.scope)) {
+            self.load_discover(cx);
+            if let Some(discover) = self.discover(cx) {
+                return discover;
+            }
+        }
         let Some((_, results)) = self.results.get(&self.scope) else {
             let (title, body) = match self.scope {
                 Scope::Library => ("search.library_hint_title", "search.library_hint_body"),

@@ -334,6 +334,9 @@ fn dev_dialog(route: &Route, window: &mut Window, cx: &mut App) {
         ("podcast-edit", Route::Podcast(podcast)) => {
             crate::ui::podcast_menu::edit((**podcast).clone(), window, cx)
         }
+        ("rewind", _) => {
+            crate::ui::rewind::open(chrono::Local::now().format("%Y").to_string(), window, cx)
+        }
         ("add-link", _) => {
             crate::ui::add_link::open(std::env::var("PINEPODS_DEV_LINK").ok(), window, cx)
         }
@@ -424,6 +427,7 @@ impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let player = cx.new(Player::new);
         crate::ui::devices::Devices::start(window, cx);
+        crate::ui::activity::ActivityPanel::start(cx);
         let player_bar = cx.new(|cx| PlayerBar::new(player.clone(), window, cx));
         let now_playing = cx.new(|cx| NowPlaying::new(player.clone(), window, cx));
         cx.observe(&now_playing, |_, _, cx| cx.notify()).detach();
@@ -749,6 +753,16 @@ impl Render for Shell {
             .on_action(|_: &TogglePlay, _, cx| actions::toggle_play(cx))
             .on_action(|_: &SkipForward, _, cx| actions::skip_forward(cx))
             .on_action(|_: &SkipBack, _, cx| actions::skip_back(cx))
+            .on_drop(|dropped: &ExternalPaths, window, cx| {
+                let opml = dropped.paths().iter().find(|path| {
+                    path.extension().is_some_and(|e| {
+                        e.eq_ignore_ascii_case("opml") || e.eq_ignore_ascii_case("xml")
+                    })
+                });
+                if let Some(path) = opml {
+                    crate::ui::pages::settings::import_opml(path.clone(), window, cx);
+                }
+            })
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .font_family(crate::theme::FONT_FAMILY);
@@ -785,7 +799,8 @@ impl Render for Shell {
                                 .on_click(cx.listener(|shell, _, window, cx| {
                                     shell.go_back(&GoBack, window, cx)
                                 })),
-                        ),
+                        )
+                        .children(crate::ui::activity::button(cx)),
                 ),
             )
             .child(
@@ -840,6 +855,7 @@ macro_rules! secondary {
 pub fn bind_keys(cx: &mut App) {
     use crate::platform::*;
     actions::bind_focus_keys(cx);
+    crate::ui::rewind::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new(secondary!("p"), TogglePlay, None),
         KeyBinding::new(secondary!("right"), SkipForward, None),

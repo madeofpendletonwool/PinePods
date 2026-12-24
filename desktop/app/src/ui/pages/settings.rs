@@ -7,6 +7,7 @@ mod appearance;
 mod backups;
 mod clock;
 mod connection;
+mod desktop;
 mod email;
 mod import_export;
 mod library;
@@ -17,7 +18,7 @@ mod server;
 pub mod sharing;
 mod sponsorblock;
 mod sync;
-mod tasks;
+pub mod tasks;
 mod users;
 mod ytdlp;
 
@@ -34,6 +35,12 @@ use crate::ui::page_header;
 use crate::ui::request::{load, notify_done, notify_error, send};
 use crate::ui::shell::Shell;
 
+/// Offers the podcasts in an OPML file dropped on the window.
+pub fn import_opml(file: std::path::PathBuf, window: &mut Window, cx: &mut App) {
+    cx.set_global(import_export::DroppedOpml(Some(file)));
+    crate::ui::shell::go(crate::ui::shell::Route::Settings, window, cx);
+}
+
 /// A section of the settings, in the order listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -43,6 +50,7 @@ pub enum Section {
     Library,
     Downloads,
     Notifications,
+    Desktop,
     Sharing,
     Connection,
     Sync,
@@ -61,6 +69,7 @@ const PERSONAL: &[Section] = &[
     Section::Library,
     Section::Downloads,
     Section::Notifications,
+    Section::Desktop,
     Section::Sharing,
     Section::Connection,
     Section::Sync,
@@ -86,6 +95,7 @@ impl Section {
             Section::Sharing => "sharing",
             Section::Downloads => "downloads",
             Section::Notifications => "notifications",
+            Section::Desktop => "desktop",
             Section::Sync => "sync",
             Section::ImportExport => "import-export",
             Section::About => "about",
@@ -110,6 +120,7 @@ impl Section {
             Section::Sharing => "settings.section_sharing",
             Section::Downloads => "downloads.settings_section",
             Section::Notifications => "settings.section_notifications",
+            Section::Desktop => "settings.this_computer",
             Section::Sync => "settings.section_sync",
             Section::ImportExport => "settings.section_import_export",
             Section::About => "settings.about",
@@ -130,6 +141,7 @@ impl Section {
             Section::Sharing => Ph::ShareNetwork,
             Section::Downloads => Ph::DownloadSimple,
             Section::Notifications => Ph::BellRinging,
+            Section::Desktop => Ph::Monitor,
             Section::Sync => Ph::ArrowsClockwise,
             Section::ImportExport => Ph::UploadSimple,
             Section::About => Ph::Info,
@@ -151,15 +163,24 @@ pub struct SettingsPage {
     is_admin: bool,
     shell: WeakEntity<Shell>,
     _task: Task<()>,
+    _dropped: Subscription,
 }
 
 impl SettingsPage {
     pub fn new(shell: WeakEntity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // `PINEPODS_DEV_SETTINGS=users` opens on a section, for screenshots.
+        let dropped = cx
+            .default_global::<import_export::DroppedOpml>()
+            .0
+            .is_some();
         let section = std::env::var("PINEPODS_DEV_SETTINGS")
             .ok()
             .and_then(|id| Section::from_id(&id))
-            .unwrap_or(Section::Account);
+            .unwrap_or(if dropped {
+                Section::ImportExport
+            } else {
+                Section::Account
+            });
         let _task = load(
             cx,
             {
@@ -168,6 +189,14 @@ impl SettingsPage {
             },
             |page: &mut Self, result, _| page.is_admin = result.unwrap_or(false),
         );
+        let _dropped =
+            cx.observe_global_in::<import_export::DroppedOpml>(window, |page, window, cx| {
+                if cx.global::<import_export::DroppedOpml>().0.is_some() {
+                    page.section = Section::ImportExport;
+                    page.view = build(page.section, page.shell.clone(), window, cx);
+                    cx.notify();
+                }
+            });
         let view = build(section, shell.clone(), window, cx);
         Self {
             section,
@@ -175,6 +204,7 @@ impl SettingsPage {
             is_admin: false,
             shell,
             _task,
+            _dropped,
         }
     }
 
@@ -235,11 +265,14 @@ fn build(section: Section, shell: WeakEntity<Shell>, window: &mut Window, cx: &m
             .new(|cx| connection::ConnectionSection::new(window, cx))
             .into(),
         Section::Downloads => cx.new(|_| DownloadsSection).into(),
+        Section::Desktop => cx.new(|_| desktop::DesktopSection::new()).into(),
         Section::Notifications => cx
             .new(|cx| notifications::NotificationsSection::new(window, cx))
             .into(),
         Section::Sync => cx.new(|cx| sync::SyncSection::new(window, cx)).into(),
-        Section::ImportExport => cx.new(import_export::ImportExportSection::new).into(),
+        Section::ImportExport => cx
+            .new(|cx| import_export::ImportExportSection::new(window, cx))
+            .into(),
         Section::About => cx.new(|_| about::AboutSection).into(),
         Section::Users => cx.new(users::UsersSection::new).into(),
         Section::Server => cx.new(|cx| server::ServerSection::new(window, cx)).into(),
@@ -434,9 +467,12 @@ fn failed(message: &SharedString, cx: &App) -> AnyElement {
 fn when(unix: i64) -> String {
     chrono::DateTime::from_timestamp(unix, 0)
         .map(|d| {
-            d.with_timezone(&chrono::Local)
-                .format("%b %-d, %Y %H:%M")
-                .to_string()
+            let local = d.with_timezone(&chrono::Local);
+            format!(
+                "{} {}",
+                crate::ui::day(local.date_naive()),
+                local.format("%H:%M")
+            )
         })
         .unwrap_or_default()
 }

@@ -109,6 +109,8 @@ struct Editor {
     max_progress: Entity<InputState>,
     max_episodes: Entity<InputState>,
     podcasts: Vec<Podcast>,
+    /// The names of the user's other playlists; the server wants them unique.
+    taken: Vec<String>,
     filter: Entity<InputState>,
     problem: Option<&'static str>,
     busy: bool,
@@ -148,9 +150,18 @@ impl Editor {
         let api = cx.global::<Session>().api();
         let _load = load(
             cx,
-            async move { api.get_podcasts().await },
-            |view: &mut Self, result, _| {
-                view.podcasts = result.unwrap_or_default();
+            async move {
+                let playlists = api.get_playlists().await.unwrap_or_default();
+                Ok::<_, ApiError>((api.get_podcasts().await?, playlists))
+            },
+            move |view: &mut Self, result, _| {
+                let (podcasts, playlists) = result.unwrap_or_default();
+                view.podcasts = podcasts;
+                view.taken = playlists
+                    .into_iter()
+                    .filter(|p| Some(p.playlist_id) != id)
+                    .map(|p| p.name)
+                    .collect();
                 view.podcasts.sort_by_key(|p| p.podcastname.to_lowercase());
             },
         );
@@ -165,6 +176,7 @@ impl Editor {
             max_progress,
             max_episodes,
             podcasts: Vec::new(),
+            taken: Vec::new(),
             filter,
             problem: None,
             busy: false,
@@ -180,6 +192,9 @@ impl Editor {
         rules.name = text(&self.name);
         if rules.name.is_empty() {
             return Err("playlist_edit.need_name");
+        }
+        if self.taken.contains(&rules.name) {
+            return Err("playlist_edit.name_taken");
         }
         if !(rules.include_unplayed || rules.include_partially_played || rules.include_played) {
             return Err("playlist_edit.need_state");

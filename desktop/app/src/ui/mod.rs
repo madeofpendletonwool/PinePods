@@ -1,6 +1,7 @@
 //! The windows' views.
 
 pub mod actions;
+pub mod activity;
 pub mod add_link;
 pub mod collections;
 pub mod complete;
@@ -23,6 +24,7 @@ pub mod playlist_edit;
 pub mod podcast_menu;
 pub mod podcast_settings;
 pub mod request;
+pub mod rewind;
 pub mod root;
 pub mod segmented;
 pub mod share;
@@ -98,15 +100,22 @@ fn length_parts(seconds: i64) -> Option<(&'static str, i64, i64)> {
 
 /// A release date from the server (`2024-05-01T10:00:00` and friends) as `May 1, 2024`.
 pub fn date(raw: &str) -> String {
-    let format = DATE_FORMATS[DATE_FORMAT.load(Ordering::Relaxed)].1;
     let raw = raw.trim();
     let parsed = chrono::DateTime::parse_from_rfc3339(raw)
         .map(|d| d.naive_local())
         .or_else(|_| chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S"))
         .or_else(|_| chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S"));
     match parsed {
-        Ok(d) => d.format(format).to_string(),
+        Ok(d) => day(d.date()),
         Err(_) => raw.split('T').next().unwrap_or(raw).to_string(),
+    }
+}
+
+/// A day the way the account writes dates.
+pub fn day(day: chrono::NaiveDate) -> String {
+    match DATE_FORMAT.load(Ordering::Relaxed) {
+        0 => crate::i18n::friendly_date(day),
+        chosen => day.format(DATE_FORMATS[chosen].1).to_string(),
     }
 }
 
