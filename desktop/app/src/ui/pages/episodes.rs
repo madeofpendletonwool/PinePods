@@ -1221,101 +1221,12 @@ fn podcast_header(
                             .child(description),
                     )
                 })
-                .child(podcast_actions(podcast, cx)),
+                .child(crate::ui::podcast_menu::actions(podcast, cx)),
         );
     div()
         .pb_4()
         .child(crate::ui::hero_backdrop(wash, cx.theme()).child(header))
         .into_any_element()
-}
-
-fn podcast_actions(podcast: &Podcast, cx: &App) -> impl IntoElement {
-    let website = podcast.websiteurl.trim().to_string();
-    let target = podcast.clone();
-    h_flex()
-        .gap_2()
-        .pt_3()
-        .when(!website.is_empty(), |row| {
-            row.child(
-                Button::new("website")
-                    .icon(Ph::Globe)
-                    .label(t(cx, "podcast.website"))
-                    .outline()
-                    .small()
-                    .on_click(move |_, _, cx| cx.open_url(&website)),
-            )
-        })
-        .child({
-            let podcast = podcast.clone();
-            Button::new("podcast-settings")
-                .icon(Ph::SlidersHorizontal)
-                .label(t(cx, "podcast_settings.open"))
-                .outline()
-                .small()
-                .on_click(move |_, window, cx| {
-                    crate::ui::podcast_settings::open(podcast.clone(), window, cx)
-                })
-        })
-        .child(
-            Button::new("unsubscribe")
-                .icon(Ph::XCircle)
-                .label(t(cx, "podcast.unsubscribe"))
-                .outline()
-                .small()
-                .on_click(move |_, window, cx| confirm_unsubscribe(target.clone(), window, cx)),
-        )
-}
-
-fn confirm_unsubscribe(podcast: Podcast, window: &mut Window, cx: &mut App) {
-    window.open_alert_dialog(cx, move |alert, _, cx| {
-        let podcast = podcast.clone();
-        alert
-            .confirm()
-            .title(t(cx, "podcast.unsubscribe_title"))
-            .description(tf(
-                cx,
-                "podcast.unsubscribe_body",
-                &[("name", &podcast.podcastname)],
-            ))
-            .button_props(
-                DialogButtonProps::default()
-                    .ok_text(t(cx, "podcast.unsubscribe"))
-                    .ok_variant(ButtonVariant::Danger)
-                    .cancel_text(t(cx, "common.cancel")),
-            )
-            .on_ok(move |_, window, cx| {
-                unsubscribe(podcast.clone(), window, cx);
-                true
-            })
-    });
-}
-
-fn unsubscribe(podcast: Podcast, window: &mut Window, cx: &mut App) {
-    let api = cx.global::<Session>().api();
-    let name = podcast.podcastname.clone();
-    let request = runtime::spawn(async move { api.remove_podcast(&podcast).await });
-    window
-        .spawn(cx, async move |cx| {
-            let result = request
-                .await
-                .map_err(|e| e.to_string())
-                .and_then(|r| r.map_err(|e| e.to_string()));
-            cx.update(|window, cx| match result {
-                Ok(()) => {
-                    window.push_notification(
-                        Notification::success(tf(cx, "podcast.unsubscribed", &[("name", &name)])),
-                        cx,
-                    );
-                    crate::ui::shell::go(crate::ui::shell::Route::Podcasts, window, cx);
-                }
-                Err(e) => window.push_notification(
-                    Notification::error(e).title(t(cx, "common.something_went_wrong")),
-                    cx,
-                ),
-            })
-            .ok();
-        })
-        .detach();
 }
 
 /// A queued episode being dragged to a new place.

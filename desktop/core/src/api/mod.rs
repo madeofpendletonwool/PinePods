@@ -7,6 +7,7 @@ mod de;
 pub mod error;
 pub mod http;
 pub mod library;
+pub mod manage;
 pub mod models;
 pub mod settings;
 #[cfg(test)]
@@ -19,6 +20,7 @@ use async_trait::async_trait;
 pub use error::{ApiError, ApiResult};
 pub use http::HttpApi;
 pub use library::*;
+pub use manage::*;
 pub use models::*;
 pub use settings::*;
 

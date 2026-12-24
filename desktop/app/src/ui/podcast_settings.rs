@@ -1,17 +1,20 @@
-//! One podcast's settings, in a dialog from its page: playback speed, intro and outro
-//! skips, trimmed silence, server auto-download and new-episode notifications. Each
-//! change is saved as it's made; the player picks them up when an episode starts.
+//! One podcast's settings, in a dialog from its page: how it plays, where its episodes
+//! show up, what happens to new ones, and what the server keeps. Each change is saved as
+//! it's made; the player picks them up when an episode starts.
 
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use pinepods_core::api::{ApiError, ApiResult, Podcast, SilenceTrim};
+use pinepods_core::api::{
+    ApiError, ApiResult, AutoDelete, AutoQueue, KeepLatest, Podcast, SilenceTrim,
+};
 
 use crate::i18n::{t, tf};
 use crate::icons::Ph;
@@ -36,8 +39,15 @@ pub fn open(podcast: Podcast, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |dialog, _, cx| {
         dialog
             .title(title.clone())
-            .w(px(520.))
-            .child(view.clone())
+            .w(px(560.))
+            .child(
+                div()
+                    .id("podcast-settings-body")
+                    .max_h(px(560.))
+                    .overflow_y_scroll()
+                    .pr_3()
+                    .child(view.clone()),
+            )
             .footer(
                 DialogFooter::new().child(
                     Button::new("podcast-settings-done")
@@ -60,7 +70,41 @@ struct Values {
     trim: Option<SilenceTrim>,
     auto_download: bool,
     notifications: bool,
+    favorite: bool,
+    more: More,
 }
+
+/// Settings newer than some servers; `None` hides one.
+#[derive(Clone, Copy, Default)]
+struct More {
+    in_feed: Option<bool>,
+    in_inbox: Option<bool>,
+    audio_only: Option<bool>,
+    auto_refresh: Option<bool>,
+    auto_queue: Option<AutoQueue>,
+    play_next: Option<bool>,
+    covers: Option<bool>,
+    keep: Option<KeepLatest>,
+    auto_delete: Option<AutoDelete>,
+}
+
+/// Highest first, as the server numbers them.
+const PRIORITIES: [(i64, &str); 5] = [
+    (2, "podcast_settings.priority_highest"),
+    (1, "podcast_settings.priority_high"),
+    (0, "podcast_settings.priority_normal"),
+    (-1, "podcast_settings.priority_low"),
+    (-2, "podcast_settings.priority_lowest"),
+];
+
+/// How many downloads there are to choose from; 0 keeps them all.
+pub const KEEP_CHOICES: [i64; 7] = [0, 1, 3, 5, 10, 20, 50];
+
+const TRIM_LEVELS: [&str; 3] = [
+    "podcast_settings.trim_low",
+    "podcast_settings.trim_medium",
+    "podcast_settings.trim_high",
+];
 
 /// A setting change to send.
 #[derive(Clone, Copy)]
@@ -70,6 +114,18 @@ enum Save {
     Trim(SilenceTrim),
     AutoDownload(bool),
     Notifications(bool),
+    Favorite(bool),
+    InFeed(bool),
+    InInbox(bool),
+    AudioOnly(bool),
+    AutoRefresh(bool),
+    AutoQueue(bool),
+    Priority(i64),
+    PlayNext(bool),
+    Covers(bool),
+    /// `None` goes back to the account's.
+    Keep(Option<i64>),
+    AutoDelete(Option<bool>),
 }
 
 pub struct PodcastSettings {
@@ -82,11 +138,26 @@ impl PodcastSettings {
     fn new(podcast: Podcast, cx: &mut Context<Self>) -> Self {
         let api = cx.global::<Session>().api();
         let (id, is_youtube) = (podcast.podcastid, podcast.is_youtube);
+        let favorite = podcast.is_favorite;
         let request = runtime::spawn(async move {
             let details = api.get_play_details(id, is_youtube).await?;
             let trim = api.get_silence_trim(id).await.ok();
             let auto_download = api.get_auto_download(id).await.unwrap_or(false);
             let notifications = api.get_podcast_notifications(id).await.unwrap_or(false);
+            let http = api.http();
+            let (in_feed, in_inbox, audio_only, auto_refresh, auto_queue) = futures::join!(
+                http.shown_in_feed(id),
+                http.shown_in_inbox(id),
+                http.plays_audio_only(id),
+                http.auto_refresh(id),
+                http.auto_queue(id),
+            );
+            let (play_next, covers, keep, auto_delete) = futures::join!(
+                http.auto_play_next(id),
+                http.uses_podcast_covers(Some(id)),
+                http.keep_latest(Some(id)),
+                http.auto_delete(Some(id)),
+            );
             Ok::<_, ApiError>(Values {
                 speed: details.playback_speed,
                 custom_speed: details.playback_speed_customized,
@@ -95,6 +166,18 @@ impl PodcastSettings {
                 trim,
                 auto_download,
                 notifications,
+                favorite,
+                more: More {
+                    in_feed: in_feed.ok(),
+                    in_inbox: in_inbox.ok(),
+                    audio_only: audio_only.ok(),
+                    auto_refresh: auto_refresh.ok(),
+                    auto_queue: auto_queue.ok(),
+                    play_next: play_next.ok(),
+                    covers: covers.ok(),
+                    keep: keep.ok(),
+                    auto_delete: auto_delete.ok(),
+                },
             })
         });
         let _load = cx.spawn(async move |this, cx| {
@@ -122,6 +205,7 @@ impl PodcastSettings {
             return;
         };
         let before = *values;
+        let more = &mut values.more;
         match save {
             Save::Speed(Some(speed)) => {
                 values.speed = speed;
@@ -135,6 +219,35 @@ impl PodcastSettings {
             Save::Trim(trim) => values.trim = Some(trim),
             Save::AutoDownload(on) => values.auto_download = on,
             Save::Notifications(on) => values.notifications = on,
+            Save::Favorite(on) => values.favorite = on,
+            Save::InFeed(on) => more.in_feed = Some(on),
+            Save::InInbox(on) => more.in_inbox = Some(on),
+            Save::AudioOnly(on) => more.audio_only = Some(on),
+            Save::AutoRefresh(on) => more.auto_refresh = Some(on),
+            Save::AutoQueue(on) => {
+                if let Some(queue) = &mut more.auto_queue {
+                    queue.auto_queue = on;
+                }
+            }
+            Save::Priority(priority) => {
+                if let Some(queue) = &mut more.auto_queue {
+                    queue.priority = Some(priority);
+                }
+            }
+            Save::PlayNext(on) => more.play_next = Some(on),
+            Save::Covers(on) => more.covers = Some(on),
+            Save::Keep(count) => {
+                if let Some(keep) = &mut more.keep {
+                    keep.customized = count.is_some();
+                    keep.count = count.unwrap_or(keep.count);
+                }
+            }
+            Save::AutoDelete(on) => {
+                if let Some(delete) = &mut more.auto_delete {
+                    delete.customized = on.is_some();
+                    delete.enabled = on.unwrap_or(delete.enabled);
+                }
+            }
         }
         cx.notify();
         let api = cx.global::<Session>().api();
@@ -146,6 +259,17 @@ impl PodcastSettings {
                 Save::Trim(trim) => api.set_silence_trim(id, trim).await,
                 Save::AutoDownload(on) => api.set_auto_download(id, on).await,
                 Save::Notifications(on) => api.set_podcast_notifications(id, on).await,
+                Save::Favorite(on) => api.http().set_favorite(id, on).await,
+                Save::InFeed(on) => api.http().show_in_feed(id, on).await,
+                Save::InInbox(on) => api.http().show_in_inbox(id, on).await,
+                Save::AudioOnly(on) => api.http().play_audio_only(id, on).await,
+                Save::AutoRefresh(on) => api.http().set_auto_refresh(id, on).await,
+                Save::AutoQueue(on) => api.http().set_auto_queue(id, on).await,
+                Save::Priority(p) => api.http().set_priority(id, p).await,
+                Save::PlayNext(on) => api.http().set_auto_play_next(id, on).await,
+                Save::Covers(on) => api.http().use_podcast_covers(Some(id), on).await,
+                Save::Keep(count) => api.http().set_podcast_keep_latest(id, count).await,
+                Save::AutoDelete(on) => api.http().set_podcast_auto_delete(id, on).await,
             };
             // Going back to the default speed: show the speed it falls back to.
             let fallback = match (&result, save) {
@@ -166,7 +290,10 @@ impl PodcastSettings {
             this.update_in(cx, |view, window, cx| {
                 // An episode of this podcast that's playing picks the change up now.
                 if result.is_ok()
-                    && matches!(save, Save::Speed(_) | Save::Skips(..) | Save::Trim(_))
+                    && matches!(
+                        save,
+                        Save::Speed(_) | Save::Skips(..) | Save::Trim(_) | Save::AudioOnly(_)
+                    )
                 {
                     let _ = cx
                         .global::<Session>()
@@ -222,6 +349,45 @@ fn row(
                 }),
         )
         .child(control)
+}
+
+/// A button that names the current choice and drops down the others.
+pub fn choice(
+    id: &'static str,
+    choices: Vec<(SharedString, bool)>,
+    on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let on_pick = std::rc::Rc::new(on_pick);
+    let current = choices
+        .iter()
+        .find(|(_, on)| *on)
+        .map(|(label, _)| label.clone())
+        .unwrap_or_default();
+    Button::new(id)
+        .label(current)
+        .small()
+        .outline()
+        .dropdown_menu(move |menu, _, _| {
+            choices
+                .iter()
+                .enumerate()
+                .fold(menu, |menu, (i, (label, on))| {
+                    let on_pick = on_pick.clone();
+                    menu.item(
+                        PopupMenuItem::new(label.clone())
+                            .checked(*on)
+                            .on_click(move |_, window, cx| on_pick(i, window, cx)),
+                    )
+                })
+        })
+}
+
+pub fn keep_label(count: i64, cx: &App) -> SharedString {
+    if count == 0 {
+        t(cx, "podcast_settings.keep_all")
+    } else {
+        crate::i18n::tn(cx, "podcast_settings.keep_count", count)
+    }
 }
 
 /// − value +, for numbers changed in steps.
@@ -356,6 +522,8 @@ impl Render for PodcastSettings {
                 .on_click(move |checked: &bool, window, cx| send(save(*checked))(window, cx))
         };
 
+        let more = values.more;
+        let trim_on = values.trim.is_some_and(|trim| trim.enabled);
         v_flex()
             .gap_1()
             .child(section(t(cx, "podcast_settings.playback"), cx))
@@ -402,12 +570,55 @@ impl Render for PodcastSettings {
                     cx,
                 ))
             })
-            .child(section(t(cx, "podcast_settings.new_episodes"), cx))
-            .when(!self.podcast.is_youtube, |col| {
+            .when(trim_on, |col| {
+                let send = send.clone();
+                let trim = values.trim.unwrap_or(SilenceTrim {
+                    enabled: true,
+                    threshold: 2,
+                });
+                let levels = TRIM_LEVELS
+                    .iter()
+                    .enumerate()
+                    .map(|(i, key)| (t(cx, key), trim.threshold == i as i64 + 1))
+                    .collect();
                 col.child(row(
-                    t(cx, "podcast_settings.auto_download"),
-                    Some(t(cx, "podcast_settings.auto_download_body")),
-                    toggle("auto-download", values.auto_download, Save::AutoDownload),
+                    t(cx, "podcast_settings.trim_level"),
+                    None,
+                    choice("trim-level", levels, move |i, window, cx| {
+                        send(Save::Trim(SilenceTrim {
+                            threshold: i as i64 + 1,
+                            ..trim
+                        }))(window, cx)
+                    }),
+                    cx,
+                ))
+            })
+            .when_some(more.play_next, |col, on| {
+                col.child(row(
+                    t(cx, "podcast_settings.play_next"),
+                    Some(t(cx, "podcast_settings.play_next_body")),
+                    toggle("play-next", on, Save::PlayNext),
+                    cx,
+                ))
+            })
+            .when_some(
+                more.audio_only
+                    .filter(|_| self.podcast.is_video || self.podcast.is_youtube),
+                |col, on| {
+                    col.child(row(
+                        t(cx, "podcast_settings.audio_only"),
+                        Some(t(cx, "podcast_settings.audio_only_body")),
+                        toggle("audio-only", on, Save::AudioOnly),
+                        cx,
+                    ))
+                },
+            )
+            .child(section(t(cx, "podcast_settings.new_episodes"), cx))
+            .when_some(more.auto_refresh, |col, on| {
+                col.child(row(
+                    t(cx, "podcast_settings.auto_refresh"),
+                    Some(t(cx, "podcast_settings.auto_refresh_body")),
+                    toggle("auto-refresh", on, Save::AutoRefresh),
                     cx,
                 ))
             })
@@ -417,6 +628,120 @@ impl Render for PodcastSettings {
                 toggle("notifications", values.notifications, Save::Notifications),
                 cx,
             ))
+            .when_some(
+                more.auto_queue.filter(|_| !self.podcast.is_youtube),
+                |col, queue| {
+                    let send = send.clone();
+                    col.child(row(
+                        t(cx, "podcast_settings.auto_queue"),
+                        Some(t(cx, "podcast_settings.auto_queue_body")),
+                        toggle("auto-queue", queue.auto_queue, Save::AutoQueue),
+                        cx,
+                    ))
+                    .when_some(queue.priority, |col, priority| {
+                        let choices = PRIORITIES
+                            .iter()
+                            .map(|(value, key)| (t(cx, key), *value == priority))
+                            .collect();
+                        col.child(row(
+                            t(cx, "podcast_settings.priority"),
+                            Some(t(cx, "podcast_settings.priority_body")),
+                            choice("priority", choices, move |i, window, cx| {
+                                send(Save::Priority(PRIORITIES[i].0))(window, cx)
+                            }),
+                            cx,
+                        ))
+                    })
+                },
+            )
+            .when(!self.podcast.is_youtube, |col| {
+                col.child(section(t(cx, "podcast_settings.server_downloads"), cx))
+                    .child(row(
+                        t(cx, "podcast_settings.auto_download"),
+                        Some(t(cx, "podcast_settings.auto_download_body")),
+                        toggle("auto-download", values.auto_download, Save::AutoDownload),
+                        cx,
+                    ))
+                    .when_some(more.keep, |col, keep| {
+                        let send = send.clone();
+                        let mut choices =
+                            vec![(t(cx, "podcast_settings.account_choice"), !keep.customized)];
+                        choices.extend(
+                            KEEP_CHOICES
+                                .iter()
+                                .map(|&n| (keep_label(n, cx), keep.customized && keep.count == n)),
+                        );
+                        if keep.customized && !KEEP_CHOICES.contains(&keep.count) {
+                            choices.push((keep_label(keep.count, cx), true));
+                        }
+                        col.child(row(
+                            t(cx, "podcast_settings.keep"),
+                            Some(t(cx, "podcast_settings.keep_body")),
+                            choice("keep", choices, move |i, window, cx| {
+                                let count = i
+                                    .checked_sub(1)
+                                    .map(|i| KEEP_CHOICES.get(i).copied().unwrap_or(keep.count));
+                                send(Save::Keep(count))(window, cx)
+                            }),
+                            cx,
+                        ))
+                    })
+                    .when_some(more.auto_delete, |col, delete| {
+                        let send = send.clone();
+                        let choices = vec![
+                            (t(cx, "podcast_settings.account_choice"), !delete.customized),
+                            (
+                                t(cx, "podcast_settings.delete_yes"),
+                                delete.customized && delete.enabled,
+                            ),
+                            (
+                                t(cx, "podcast_settings.delete_no"),
+                                delete.customized && !delete.enabled,
+                            ),
+                        ];
+                        col.child(row(
+                            t(cx, "podcast_settings.delete"),
+                            Some(t(cx, "podcast_settings.delete_body")),
+                            choice("auto-delete", choices, move |i, window, cx| {
+                                send(Save::AutoDelete([None, Some(true), Some(false)][i]))(
+                                    window, cx,
+                                )
+                            }),
+                            cx,
+                        ))
+                    })
+            })
+            .child(section(t(cx, "podcast_settings.library"), cx))
+            .child(row(
+                t(cx, "podcast_settings.favorite"),
+                Some(t(cx, "podcast_settings.favorite_body")),
+                toggle("favorite", values.favorite, Save::Favorite),
+                cx,
+            ))
+            .when_some(more.in_feed, |col, on| {
+                col.child(row(
+                    t(cx, "podcast_settings.in_feed"),
+                    Some(t(cx, "podcast_settings.in_feed_body")),
+                    toggle("in-feed", on, Save::InFeed),
+                    cx,
+                ))
+            })
+            .when_some(more.in_inbox, |col, on| {
+                col.child(row(
+                    t(cx, "podcast_settings.in_inbox"),
+                    Some(t(cx, "podcast_settings.in_inbox_body")),
+                    toggle("in-inbox", on, Save::InInbox),
+                    cx,
+                ))
+            })
+            .when_some(more.covers, |col, on| {
+                col.child(row(
+                    t(cx, "podcast_settings.covers"),
+                    Some(t(cx, "podcast_settings.covers_body")),
+                    toggle("covers", on, Save::Covers),
+                    cx,
+                ))
+            })
             .into_any_element()
     }
 }

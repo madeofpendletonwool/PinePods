@@ -575,15 +575,6 @@ impl NotesSection {
             },
         );
     }
-
-    /// False on a server without notes, or before they've arrived.
-    pub fn available(&self) -> bool {
-        matches!(self.notes, Loadable::Ready(_))
-    }
-
-    pub fn is_empty(&self) -> bool {
-        !matches!(&self.notes, Loadable::Ready(n) if !n.is_empty())
-    }
 }
 
 impl Render for NotesSection {

@@ -135,6 +135,9 @@ pub struct Podcast {
     pub is_youtube: bool,
     #[serde(default, deserialize_with = "flexible_bool")]
     pub is_favorite: bool,
+    /// It has videos among its episodes.
+    #[serde(default, deserialize_with = "flexible_bool")]
+    pub is_video: bool,
     /// Episodes not played yet; `None` from servers that don't count them.
     #[serde(default)]
     pub unplayed_count: Option<i64>,

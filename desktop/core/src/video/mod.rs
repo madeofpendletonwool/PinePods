@@ -314,9 +314,9 @@ mod tests {
     /// This one has a single frame to start from, so getting to the end takes a while.
     #[test]
     fn asking_again_and_again_does_not_start_it_over() {
-        let long = include_bytes!("../audio/testdata/video.mp4");
+        let long: &'static [u8] = include_bytes!("../audio/testdata/video.mp4");
         let video = Video::open(
-            &VideoFile::new(|| Ok(Box::new(Cursor::new(long)))),
+            &VideoFile::new(move || Ok(Box::new(Cursor::new(long)))),
             Duration::from_millis(2500),
         );
         wait(&video, 2.5);

@@ -16,6 +16,7 @@ pub mod pages;
 pub mod people;
 pub mod player;
 pub mod player_bar;
+pub mod podcast_menu;
 pub mod podcast_settings;
 pub mod request;
 pub mod root;
