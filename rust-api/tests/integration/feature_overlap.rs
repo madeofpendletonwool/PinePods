@@ -284,7 +284,6 @@ async fn the_december_columns_are_added_to_an_older_database() {
         ("Podcasts", "VideoExcludeShorts"),
         ("YouTubeVideos", "IsShort"),
         ("UserEpisodeState", "Hidden"),
-        ("UserEpisodeState", "NotListened"),
         ("YouTubeVideos", "Hidden"),
         ("Podcasts", "FeedEnabled"),
         ("UserSettings", "ThemeMatchSystem"),

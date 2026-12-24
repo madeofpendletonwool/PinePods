@@ -2745,7 +2745,7 @@
   "podcast_feed_on": "This podcast shows in your feed",
   "podcast_feed_off": "This podcast stays out of your feed",
   "complete_episodes": "Mark episodes as completed",
-  "complete_episodes_description": "Covers the whole podcast. They don't count as listened to in your statistics.",
+  "complete_episodes_description": "Covers the whole podcast. They count as finished in your statistics, but add no listening time.",
   "complete_all_episodes": "All episodes",
   "complete_episodes_before": "Published before",
   "counting_episodes": "Counting episodes…",

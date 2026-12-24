@@ -220,7 +220,7 @@ async fn a_podcast_can_be_left_out_of_the_feed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_back_catalogue_is_completed_without_counting_as_listened() {
+async fn a_completed_back_catalogue_counts_as_finished_but_not_as_listening() {
     let app = TestApp::new().await;
     let user = app.user("late").await;
     let now = chrono::Utc::now();
@@ -261,18 +261,14 @@ async fn a_back_catalogue_is_completed_without_counting_as_listened() {
     assert_eq!(unplayed(&app, &user, pod).await, 0);
     complete(json!({ "before": "yesterday" })).send().await.assert_status(422);
 
-    assert_eq!(finished(None).await, 1, "only the one really finished");
-    assert_eq!(finished(Some(now.format("%Y").to_string())).await, 1);
+    assert_eq!(finished(None).await, 129, "all but the hidden one");
+    assert_eq!(finished(Some(now.format("%Y").to_string())).await, 129);
+    assert_eq!(finished(Some(now.format("%Y-%m").to_string())).await, 129);
     assert_eq!(int(&app, &history).await, plays, "no plays recorded");
-
-    // Finishing one properly later does count.
-    let e3 = app.episode_id(&user, pod, "Episode 3").await;
-    app.post("/api/data/mark_episode_completed").key(&user).json(&json!({ "episode_id": e3, "user_id": user.id, "is_youtube": false })).send().await.assert_ok();
-    assert_eq!(finished(None).await, 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn bulk_completed_episodes_leave_playlists_and_statistics_alone() {
+async fn bulk_completed_episodes_leave_playlists_and_add_no_listening_time() {
     let app = TestApp::new().await;
     let (user, pod, eps) = setup(&app, "bulk").await;
     let list = new_playlist(&app, &user, json!({ "podcast_ids": [pod] })).await;
@@ -283,7 +279,16 @@ async fn bulk_completed_episodes_leave_playlists_and_statistics_alone() {
         .json(&json!({ "episode_ids": &eps[..3], "user_id": user.id, "is_youtube": false })).send().await.assert_ok();
     assert_eq!(playlist(&app, &user, list).await, &eps[3..], "a started episode marked completed is done");
     let report = app.get("/api/data/listening_report").key(&user).query("user_id", user.id).send().await.ok_json();
-    assert_eq!((report["finished"].clone(), report["seconds"].clone()), (json!(0), json!(60)));
+    let week = home(&app, &user).await["weekly_stats"].clone();
+    assert_eq!((week["episodes_completed"].clone(), week["seconds_listened"].clone()), (json!(1), json!(60)), "of the ones played");
+    // One that was completed already keeps its date.
+    let date = format!(r#"UPDATE "UserEpisodeState" SET CompletedAt = '2020-01-02 03:04:05' WHERE UserID = {} AND EpisodeID = {}"#, user.id, eps[0]);
+    exec(&app, &date).await;
+    app.post("/api/data/bulk_mark_episodes_completed").key(&user)
+        .json(&json!({ "episode_ids": eps, "user_id": user.id, "is_youtube": false })).send().await.assert_ok();
+    let old = format!(r#"SELECT COUNT(*) FROM "UserEpisodeState" WHERE UserID = {} AND CompletedAt < '2021-01-01'"#, user.id);
+    assert_eq!(int(&app, &old).await, Some(1));
+    assert_eq!((report["finished"].clone(), report["seconds"].clone()), (json!(3), json!(60)));
 }
 
 #[tokio::test(flavor = "multi_thread")]
