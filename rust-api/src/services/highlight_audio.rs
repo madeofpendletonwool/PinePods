@@ -1,4 +1,4 @@
-//! A highlight as an audio file, cut on demand and never kept.
+//! A highlight as an audio file, cut on demand. Only clips are kept, see [`super::clips`].
 //!
 //! The audio comes from a server copy when there is one: a file that doesn't change, so the times
 //! match. Otherwise the episode is fetched from the feed to a temp file first; ffmpeg is never
@@ -61,8 +61,15 @@ impl Source {
     }
 }
 
+/// A highlight's MP3.
+pub struct Cut {
+    pub audio: Vec<u8>,
+    /// Cut from a file on the server, so cutting it again gives the same.
+    pub from_server: bool,
+}
+
 /// The highlight as MP3. The caller has checked the note is the user's.
-pub async fn cut(db: &DatabasePool, user_id: i32, note: &ListeningNote) -> AppResult<Vec<u8>> {
+pub async fn cut(db: &DatabasePool, user_id: i32, note: &ListeningNote) -> AppResult<Cut> {
     let (Some(start), Some(end)) = (note.start, note.end) else {
         return Err(AppError::bad_request("Only highlights can be exported as audio"));
     };
@@ -79,29 +86,39 @@ pub async fn cut(db: &DatabasePool, user_id: i32, note: &ListeningNote) -> AppRe
         .map_err(|e| AppError::internal(e.to_string()))?;
     tokio::time::timeout(TIMEOUT, async {
         let source = source(db, user_id, episode_id, note.item == NoteItem::Video).await?;
-        let title = note.episode_title.as_deref().unwrap_or_default();
-        run_ffmpeg(source.path(), start, end - start, title, &note.podcast_name).await
+        let title = note.title.as_ref().or(note.episode_title.as_ref()).map(String::as_str).unwrap_or_default();
+        let audio = run_ffmpeg(source.path(), start, end - start, title, &note.podcast_name).await?;
+        Ok(Cut { audio, from_server: matches!(source, Source::Server(_)) })
     })
     .await
     .map_err(|_| AppError::service_unavailable("Exporting the highlight took too long"))?
 }
 
-async fn source(db: &DatabasePool, user_id: i32, episode_id: i32, is_youtube: bool) -> AppResult<Source> {
+/// The episode's file on the server, if there is one.
+pub async fn server_copy(db: &DatabasePool, user_id: i32, episode_id: i32, is_youtube: bool) -> AppResult<Option<PathBuf>> {
     let existing = |path: String| Some(PathBuf::from(path)).filter(|p| p.is_file());
     if is_youtube {
-        return db
+        return Ok(db
             .get_youtube_video_location(episode_id, user_id)
             .await?
-            .and_then(existing)
-            .map(Source::Server)
-            .ok_or_else(|| AppError::not_found("This video's audio isn't on the server"));
+            .and_then(existing));
     }
     // The user's own download, else anyone's: the episode is the same.
     if let Some(path) = db.get_download_location(episode_id, user_id).await?.and_then(existing) {
-        return Ok(Source::Server(path));
+        return Ok(Some(path));
     }
     if let Some(path) = audio_processing::episode_downloads(db, episode_id).await.map_err(AppError::internal)?.into_iter().next() {
-        return Ok(Source::Server(PathBuf::from(path.path)));
+        return Ok(Some(PathBuf::from(path.path)));
+    }
+    Ok(None)
+}
+
+async fn source(db: &DatabasePool, user_id: i32, episode_id: i32, is_youtube: bool) -> AppResult<Source> {
+    if let Some(path) = server_copy(db, user_id, episode_id, is_youtube).await? {
+        return Ok(Source::Server(path));
+    }
+    if is_youtube {
+        return Err(AppError::not_found("This video's audio isn't on the server"));
     }
     let url = db
         .get_episode_url_for_stream(episode_id, user_id)

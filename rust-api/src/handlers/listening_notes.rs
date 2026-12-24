@@ -11,17 +11,17 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    database::listening_notes::{ListeningNote, NewNote, NoteFilter, NoteItem, NOTES_MAX_PAGE, NOTE_MAX_CHARS},
+    database::listening_notes::{ListeningNote, NewNote, NoteFilter, NoteItem, CLIP_TITLE_MAX_CHARS, NOTES_MAX_PAGE, NOTE_MAX_CHARS},
     error::{AppError, AppResult},
     handlers::{extract_api_key, require_valid_api_key},
-    services::{highlight_audio, note_text},
+    services::{clips, highlight_audio, note_text},
     AppState,
 };
 
 /// Times beyond this (a week) are mistakes.
 const MAX_TIME: f64 = 7.0 * 24.0 * 3600.0;
 
-async fn caller(state: &AppState, headers: &HeaderMap) -> AppResult<i32> {
+pub(super) async fn caller(state: &AppState, headers: &HeaderMap) -> AppResult<i32> {
     let api_key = extract_api_key(headers)?;
     require_valid_api_key(state, &api_key).await?;
     state.db_pool.get_user_id_from_api_key(&api_key).await
@@ -38,6 +38,9 @@ pub struct NotesQuery {
     /// Only notes on whole podcasts, not on episodes.
     #[serde(default)]
     pub podcasts_only: bool,
+    /// Only clips (highlights with a title), the newest first.
+    #[serde(default)]
+    pub clips: bool,
     /// Only notes with this in their text, the episode's title or the podcast's name.
     pub search: Option<String>,
     /// Include the words of the transcript around each note, where there is one.
@@ -59,6 +62,7 @@ impl NotesQuery {
             item_id: self.episode_id,
             podcast_id: self.podcast_id,
             search: self.search.clone(),
+            clips: self.clips,
         }
     }
 }
@@ -76,7 +80,7 @@ async fn add_transcripts(state: &AppState, user_id: i32, notes: &mut [ListeningN
             previous = Some(key);
         }
         if let std::collections::hash_map::Entry::Vacant(slot) = loaded.entry(key) {
-            let segments = state.db_pool.transcript_segments(user_id, key.0, key.1).await?;
+            let segments = state.db_pool.transcript_segments(Some(user_id), key.0, key.1).await?;
             slot.insert(segments.map(|s| note_text::lines(&s)).unwrap_or_default());
         }
         note.transcript = note_text::excerpt(&loaded[&key], start, note.end);
@@ -89,6 +93,8 @@ pub struct NotesResponse {
     pub notes: Vec<ListeningNote>,
     /// How many match in all.
     pub total: i64,
+    /// True: this server can make clips. Older ones leave it out.
+    pub clips: bool,
 }
 
 #[utoipa::path(
@@ -116,7 +122,7 @@ pub async fn list_notes(
     if query.transcript {
         add_transcripts(&state, user_id, &mut notes).await?;
     }
-    Ok(Json(NotesResponse { notes, total }))
+    Ok(Json(NotesResponse { notes, total, clips: true }))
 }
 
 fn checked_times(start: Option<f64>, end: Option<f64>) -> AppResult<()> {
@@ -127,6 +133,29 @@ fn checked_times(start: Option<f64>, end: Option<f64>) -> AppResult<()> {
         (Some(s), Some(e)) if !valid(e) || e <= s => Err(AppError::bad_request("A highlight must end after it starts")),
         _ => Ok(()),
     }
+}
+
+/// A clip needs an end and a length that can be cut.
+fn checked_clip(start: Option<f64>, end: Option<f64>) -> AppResult<()> {
+    match (start, end) {
+        (Some(s), Some(e)) if e - s > clips::MAX_SECONDS => {
+            Err(AppError::bad_request(format!("A clip can be at most {} minutes", clips::MAX_SECONDS as i64 / 60)))
+        }
+        // Times are typed and rounded, so allow a hair under.
+        (Some(s), Some(e)) if e - s >= clips::MIN_SECONDS - 0.001 => Ok(()),
+        (Some(_), Some(_)) => Err(AppError::bad_request("A clip must be at least a second long")),
+        _ => Err(AppError::bad_request("A clip needs a start and an end")),
+    }
+}
+
+/// One line without control characters. Empty means the episode's title.
+fn checked_title(title: Option<&str>) -> AppResult<String> {
+    let title: String = title.unwrap_or_default().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if title.chars().count() > CLIP_TITLE_MAX_CHARS {
+        return Err(AppError::bad_request(format!("Titles can be at most {CLIP_TITLE_MAX_CHARS} characters")));
+    }
+    Ok(title)
 }
 
 fn checked_text(text: Option<&str>, start: Option<f64>) -> AppResult<String> {
@@ -157,6 +186,15 @@ pub struct CreateNoteRequest {
     /// Where a highlight ends; leave out to mark a moment.
     pub end: Option<f64>,
     pub text: Option<String>,
+    /// Make it a clip: a highlight with a title that can be shared.
+    #[serde(default)]
+    pub clip: bool,
+    /// The clip's title; the episode's when left out.
+    pub title: Option<String>,
+    /// Move the clip's start and end a few seconds to whole lines of the transcript, where there
+    /// is one with times.
+    #[serde(default)]
+    pub snap: bool,
     /// When it was made (unix seconds), for notes sent later. Now if left out.
     pub created_at: Option<i64>,
 }
@@ -190,6 +228,20 @@ pub async fn create_note(
         return Err(AppError::bad_request("A note on a podcast has no time"));
     }
     checked_times(request.start, request.end)?;
+    let (mut start, mut end) = (request.start, request.end);
+    let clip_title = if request.clip {
+        checked_clip(start, end)?;
+        if let (true, Some(s), Some(e)) = (request.snap, start, end) {
+            let segments = state.db_pool.transcript_segments(Some(user_id), item_id, item == NoteItem::Video).await?;
+            let (s, e) = segments.map(|json| note_text::snap(&note_text::lines(&json), s, e)).unwrap_or((s, e));
+            if e - s <= clips::MAX_SECONDS {
+                (start, end) = (Some(s), Some(e));
+            }
+        }
+        Some(checked_title(request.title.as_deref())?)
+    } else {
+        None
+    };
     let client_id = request.client_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     if client_id.is_empty() || client_id.len() > 64 || !client_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
         return Err(AppError::bad_request("client_id must be 1 to 64 letters, digits, - or _"));
@@ -199,8 +251,9 @@ pub async fn create_note(
         client_id,
         item,
         item_id,
-        start: request.start,
-        end: request.end,
+        start,
+        end,
+        clip_title,
         text: checked_text(request.text.as_deref(), request.start)?,
         created_at: request
             .created_at
@@ -222,6 +275,11 @@ pub struct UpdateNoteRequest {
     pub end: Option<f64>,
     /// Replaces the text; leave out to remove it.
     pub text: Option<String>,
+    /// Turn a highlight into a clip, or a clip back into a highlight, which ends its link. Left
+    /// out, a clip stays one as long as it has an end.
+    pub clip: Option<bool>,
+    /// Replaces a clip's title; an empty one becomes the episode's. Left out, it stays.
+    pub title: Option<String>,
 }
 
 #[utoipa::path(
@@ -253,8 +311,31 @@ pub async fn update_note(
     }
     checked_times(request.start, request.end)?;
     let text = checked_text(request.text.as_deref(), request.start)?;
+    let is_clip = match request.clip {
+        Some(clip) => clip,
+        None => note.title.is_some() && request.end.is_some(),
+    };
+    let title = if is_clip {
+        checked_clip(request.start, request.end)?;
+        Some(match &request.title {
+            Some(title) => checked_title(Some(title))?,
+            None => note.title.clone().unwrap_or_default(),
+        })
+    } else {
+        None
+    };
     state.db_pool.update_note(user_id, note_id, request.start, request.end, &text).await?;
-    state.db_pool.get_note(user_id, note_id).await?.map(Json).ok_or_else(missing)
+    if title.is_some() || note.title.is_some() {
+        state.db_pool.set_clip_title(user_id, note_id, title.as_deref()).await?;
+    }
+    let changed = state.db_pool.get_note(user_id, note_id).await?.ok_or_else(missing)?;
+    if note.title.is_some() && (changed.title.is_none() || (changed.start, changed.end) != (note.start, note.end)) {
+        clips::forget(&note).await;
+        if changed.share.is_some() {
+            super::clips::prepare(&state, user_id, &changed);
+        }
+    }
+    Ok(Json(changed))
 }
 
 #[utoipa::path(
@@ -276,8 +357,13 @@ pub async fn delete_note(
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let user_id = caller(&state, &headers).await?;
+    let missing = || AppError::not_found("Note not found");
+    let note = state.db_pool.get_note(user_id, note_id).await?.ok_or_else(missing)?;
     if !state.db_pool.delete_note(user_id, note_id).await? {
-        return Err(AppError::not_found("Note not found"));
+        return Err(missing());
+    }
+    if note.title.is_some() {
+        clips::forget(&note).await;
     }
     Ok(Json(serde_json::json!({ "detail": "Note deleted" })))
 }
@@ -338,6 +424,8 @@ pub async fn export_notes(
     match query.format {
         NotesFormat::Markdown => download("text/markdown; charset=utf-8", "listening-notes.md", note_text::markdown(&notes).into_bytes()),
         NotesFormat::Json => {
+            // Whoever gets the file shouldn't get the clips' links with it.
+            notes.iter_mut().for_each(|n| n.share = None);
             let body = serde_json::json!({ "exported_at": chrono::Utc::now().timestamp(), "notes": notes });
             download("application/json", "listening-notes.json", serde_json::to_vec_pretty(&body)?)
         }
@@ -345,10 +433,11 @@ pub async fn export_notes(
 }
 
 /// An ASCII file name for a highlight, e.g. `Episode_title_12-05.mp3`.
-fn audio_filename(note: &ListeningNote) -> String {
+pub(super) fn media_filename(note: &ListeningNote, extension: &str) -> String {
     let title: String = note
-        .episode_title
+        .title
         .as_deref()
+        .or(note.episode_title.as_deref())
         .unwrap_or_default()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
@@ -356,8 +445,8 @@ fn audio_filename(note: &ListeningNote) -> String {
         .collect();
     let time = note_text::clock(note.start.unwrap_or(0.0)).replace(':', "-");
     match title.trim_matches('_') {
-        "" => format!("highlight_{time}.mp3"),
-        title => format!("{title}_{time}.mp3"),
+        "" => format!("highlight_{time}.{extension}"),
+        title => format!("{title}_{time}.{extension}"),
     }
 }
 
@@ -366,7 +455,7 @@ fn audio_filename(note: &ListeningNote) -> String {
     path = "/notes/audio/{note_id}",
     tag = "notes",
     summary = "Download a highlight as an MP3",
-    description = "Cut when asked for and not kept. Uses the server's download of the episode when there is one; otherwise the episode is fetched from its feed, and ads inserted on the fly can shift the times. Highlights up to 10 minutes; two are cut at a time.",
+    description = "Cut when asked for; a clip's is kept for a while and can be read in ranges. Uses the server's download of the episode when there is one; otherwise the episode is fetched from its feed, and ads inserted on the fly can shift the times. Highlights up to 10 minutes; two are cut at a time.",
     params(("note_id" = i32, Path)),
     security(("api_key" = [])),
     responses(
@@ -385,13 +474,28 @@ pub async fn highlight_audio(
 ) -> Result<Response, AppError> {
     let user_id = caller(&state, &headers).await?;
     let note = state.db_pool.get_note(user_id, note_id).await?.ok_or_else(|| AppError::not_found("Note not found"))?;
-    let audio = highlight_audio::cut(&state.db_pool, user_id, &note).await?;
-    download("audio/mpeg", &audio_filename(&note), audio)
+    if note.title.is_some() {
+        let audio = clips::audio(&state.db_pool, user_id, &note, clips::Asker::Owner).await?;
+        return super::clips::attachment(&audio, axum::http::Method::GET, &headers, "audio/mpeg", &media_filename(&note, "mp3")).await;
+    }
+    let cut = highlight_audio::cut(&state.db_pool, user_id, &note).await?;
+    download("audio/mpeg", &media_filename(&note, "mp3"), cut.audio)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clips_need_a_length_and_a_plain_title() {
+        assert!(checked_clip(Some(5.0), Some(35.0)).is_ok());
+        for (s, e) in [(None, None), (Some(5.0), None), (Some(5.0), Some(5.5)), (Some(0.0), Some(601.0))] {
+            assert!(checked_clip(s, e).is_err(), "{s:?} {e:?}");
+        }
+        assert_eq!(checked_title(Some(" a\n b\0 ")).unwrap(), "a b");
+        assert_eq!(checked_title(None).unwrap(), "");
+        assert!(checked_title(Some(&"x".repeat(CLIP_TITLE_MAX_CHARS + 1))).is_err());
+    }
 
     #[test]
     fn times_and_text_are_checked() {

@@ -354,11 +354,12 @@ async fn the_december_columns_are_added_to_an_older_database() {
         ("Playlists", "PodcastOrder"),
         ("Episodes", "EditedMetadata"),
         ("Podcasts", "AudioOnly"),
+        ("Episodes", "EpisodeLink"),
     ];
     for (table, column) in columns {
         exec(&l.app, &format!(r#"ALTER TABLE "{table}" DROP COLUMN {column}"#)).await;
     }
-    let versions = ["130", "132", "133", "135", "136", "137", "138", "140", "141", "142", "143", "144", "145", "148", "149", "151"];
+    let versions = ["130", "132", "133", "135", "136", "137", "138", "140", "141", "142", "143", "144", "145", "148", "149", "151", "152", "153"];
     exec(&l.app, r#"DROP TABLE "ListeningNotes""#).await;
     exec(&l.app, r#"DROP TABLE "YouTubeWaitingVideos""#).await;
     rerun_migrations(&l.app, &versions).await;
@@ -366,7 +367,7 @@ async fn the_december_columns_are_added_to_an_older_database() {
         assert_eq!(int(&l.app, &format!(r#"SELECT COUNT({column}) FROM "{table}" WHERE 1 = 0"#)).await, Some(0), "{table}.{column}");
     }
 
-    assert_eq!(int(&l.app, r#"SELECT COUNT(*) FROM "ListeningNotes""#).await, Some(0));
+    assert_eq!(int(&l.app, r#"SELECT COUNT(ShareKey) + COUNT(ShareExpires) + COUNT(ClipTitle) FROM "ListeningNotes""#).await, Some(0));
     assert_eq!(int(&l.app, r#"SELECT COUNT(*) FROM "YouTubeWaitingVideos""#).await, Some(0));
 
     // The settings work, and running them again keeps what was chosen.
