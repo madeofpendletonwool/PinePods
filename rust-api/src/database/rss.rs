@@ -832,7 +832,7 @@ impl DatabasePool {
                 ("History".to_string(), "Your recently played episodes from Pinepods".to_string(), items)
             }
             FeedSource::Playlist(playlist_id) => {
-                let value = self.get_playlist_episodes(user_id, playlist_id).await?;
+                let value = serde_json::to_value(self.get_playlist_episodes_dynamic(playlist_id, user_id, lim, 0).await?)?;
                 let name = value
                     .get("playlist_info")
                     .and_then(|p| p.get("name"))
@@ -1010,7 +1010,13 @@ impl DatabasePool {
                     JOIN "Podcasts" pp ON e.feedid = pp.feedid
                     LEFT JOIN "DownloadedEpisodes" de ON e.episodeid = de.episodeid
                     WHERE pp.userid = $3 AND pp.subscribed = TRUE
+                    AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" hs WHERE hs.episodeid = e.episodeid AND hs.userid = pp.userid AND hs.hidden = TRUE)
                 "#.to_string();
+                // The feed of every podcast follows the main feed.
+                let in_feed = !(podcast_filter && !podcast_ids.is_empty());
+                if in_feed {
+                    base_query.push_str(" AND pp.feedenabled = TRUE");
+                }
 
                 let mut param_count = 3;
                 if podcast_filter && !podcast_ids.is_empty() {
@@ -1039,8 +1045,11 @@ impl DatabasePool {
                             1 AS isyoutube
                         FROM "YouTubeVideos" y
                         JOIN "Podcasts" pv on y.podcastid = pv.podcastid
-                        WHERE pv.userid = $3
+                        WHERE pv.userid = $3 AND y.hidden = FALSE
                     "#);
+                    if in_feed {
+                        base_query.push_str(" AND pv.feedenabled = TRUE");
+                    }
 
                     if podcast_filter && !podcast_ids.is_empty() {
                         base_query.push_str(&format!(" AND pv.podcastid = ANY(${})", param_count));
@@ -1125,7 +1134,12 @@ impl DatabasePool {
                     JOIN Podcasts pp ON e.FeedID = pp.FeedID
                     LEFT JOIN DownloadedEpisodes de ON e.EpisodeID = de.EpisodeID
                     WHERE pp.UserID = ? AND pp.Subscribed = 1
+                    AND NOT EXISTS (SELECT 1 FROM UserEpisodeState hs WHERE hs.EpisodeID = e.EpisodeID AND hs.UserID = pp.UserID AND hs.Hidden = 1)
                 "#.to_string();
+                let in_feed = !(podcast_filter && !podcast_ids.is_empty());
+                if in_feed {
+                    base_query.push_str(" AND pp.FeedEnabled = 1");
+                }
 
                 if podcast_filter && !podcast_ids.is_empty() {
                     let placeholders = vec!["?"; podcast_ids.len()].join(",");
@@ -1153,8 +1167,11 @@ impl DatabasePool {
                             1 AS IsYouTube
                         FROM YouTubeVideos y
                         JOIN Podcasts pv on y.PodcastID = pv.PodcastID
-                        WHERE pv.UserID = ?
+                        WHERE pv.UserID = ? AND y.Hidden = 0
                     "#);
+                    if in_feed {
+                        base_query.push_str(" AND pv.FeedEnabled = 1");
+                    }
 
                     if podcast_filter && !podcast_ids.is_empty() {
                         let placeholders = vec!["?"; podcast_ids.len()].join(",");

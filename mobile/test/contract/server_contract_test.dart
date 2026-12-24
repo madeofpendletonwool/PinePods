@@ -87,6 +87,23 @@ void main() {
       expect(await service.getPodcastFavoriteStatus(_podcastId, _userId), isFalse);
     });
 
+    test('an episode can be hidden and brought back', () async {
+      expect(await service.setEpisodesHidden([(episodes.first, false)], true), 1);
+      expect((await service.getRecentEpisodes(_userId)).total, 2);
+      final hidden = await service.getPodcastEpisodes(_userId, _podcastId, hidden: true);
+      expect(hidden.map((e) => e.episodeId), [episodes.first]);
+      expect(await service.setEpisodesHidden([(episodes.first, false)], false), 1);
+      expect((await service.getRecentEpisodes(_userId)).total, 3);
+    });
+
+    test('a podcast can be left out of the feed, and its episodes counted', () async {
+      await service.setPodcastFeedEnabled(_podcastId, false);
+      expect(await service.getPodcastFeedEnabled(_podcastId), isFalse);
+      expect((await service.getRecentEpisodes(_userId)).total, 0);
+      await service.setPodcastFeedEnabled(_podcastId, true);
+      expect(await service.completePodcast(_podcastId, preview: true), 3);
+    });
+
     test('the home page loads', () async {
       await service.getHomeOverview(_userId);
     });

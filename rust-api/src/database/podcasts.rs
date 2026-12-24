@@ -1023,9 +1023,9 @@ impl DatabasePool {
                         (SELECT COUNT(*) FROM "Episodes" e
                          WHERE e.feedid = "Podcasts".feedid
                            AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" s
-                                           WHERE s.userid = $1 AND s.episodeid = e.episodeid AND s.completed = TRUE))
+                                           WHERE s.userid = $1 AND s.episodeid = e.episodeid AND (s.completed = TRUE OR s.hidden = TRUE)))
                         + (SELECT COUNT(*) FROM "YouTubeVideos" v
-                           WHERE v.podcastid = "Podcasts".podcastid AND COALESCE(v.completed, FALSE) = FALSE) as unplayed_count
+                           WHERE v.podcastid = "Podcasts".podcastid AND COALESCE(v.completed, FALSE) = FALSE AND v.hidden = FALSE) as unplayed_count
                     FROM "Podcasts"
                     WHERE userid = $1 AND COALESCE(displaypodcast, TRUE) = TRUE AND subscribed = TRUE
                     ORDER BY podcastname"#
@@ -1092,9 +1092,9 @@ impl DatabasePool {
                         (SELECT COUNT(*) FROM Episodes e
                          WHERE e.FeedID = Podcasts.FeedID
                            AND NOT EXISTS (SELECT 1 FROM UserEpisodeState s
-                                           WHERE s.UserID = ? AND s.EpisodeID = e.EpisodeID AND s.Completed = 1))
+                                           WHERE s.UserID = ? AND s.EpisodeID = e.EpisodeID AND (s.Completed = 1 OR s.Hidden = 1)))
                         + (SELECT COUNT(*) FROM YouTubeVideos v
-                           WHERE v.PodcastID = Podcasts.PodcastID AND COALESCE(v.Completed, 0) = 0) as unplayed_count
+                           WHERE v.PodcastID = Podcasts.PodcastID AND COALESCE(v.Completed, 0) = 0 AND v.Hidden = 0) as unplayed_count
                     FROM Podcasts
                     WHERE UserID = ? AND COALESCE(DisplayPodcast, 1) = 1 AND Subscribed = 1
                     ORDER BY PodcastName"

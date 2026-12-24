@@ -274,6 +274,11 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::inbox::list_label_assignments))
         .routes(routes!(handlers::inbox::update_label, handlers::inbox::delete_label))
         .routes(routes!(handlers::inbox::set_label_episodes))
+        // Hidden episodes, podcasts left out of the feed, back catalogues
+        .routes(routes!(handlers::triage::hide_episodes))
+        .routes(routes!(handlers::triage::unhide_episodes))
+        .routes(routes!(handlers::triage::get_podcast_feed, handlers::triage::set_podcast_feed))
+        .routes(routes!(handlers::triage::complete_podcast))
         .routes(routes!(handlers::podcasts::merge_podcasts))
         .routes(routes!(handlers::podcasts::unmerge_podcast))
         .routes(routes!(handlers::podcasts::get_merged_podcasts))

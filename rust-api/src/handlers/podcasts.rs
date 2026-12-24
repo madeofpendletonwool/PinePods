@@ -116,6 +116,9 @@ pub struct PodcastEpisode {
     pub downloaded: bool,
     pub is_youtube: bool,
     pub is_video: bool,
+    /// The user hid the episode; only returned with the `hidden` filter.
+    #[serde(default)]
+    pub hidden: bool,
     /// With a search: 0 when every term is in the title, 1 when some are, 2 when it matched on
     /// the description alone. Results come in this order. Absent without a search.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1648,7 +1651,9 @@ pub struct PodcastEpisodesQuery {
     /// Words (or "quoted phrases") that must each appear in the title or the description's text.
     /// Episodes with them in the title come first.
     pub search: Option<String>,
-    pub filter: Option<String>,     // "all" | "completed" | "in_progress" (downloads also: "unplayed")
+    /// `all` (default), `completed`, `incomplete`, `in_progress`, or `hidden` for only the episodes
+    /// the user hid, which the others leave out.
+    pub filter: Option<String>,
 }
 
 // Get episodes for a specific podcast - matches Python podcast_episodes endpoint

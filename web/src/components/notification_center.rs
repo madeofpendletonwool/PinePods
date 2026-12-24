@@ -936,6 +936,9 @@ struct ToastItem {
 
 #[function_component(ToastNotification)]
 pub fn toast_notification() -> Html {
+    let (i18n, _) = use_translation();
+    let hidden_undo = use_selector(|s: &crate::components::triage::HiddenState| s.undo.clone());
+    let unhidden_message = i18n.t("triage.episodes_unhidden").to_string();
     let (state, dispatch) = use_store::<NotificationState>();
     let toast_queue = use_state(|| vec![]);
     let counter = use_state(|| 0);
@@ -1113,6 +1116,19 @@ pub fn toast_notification() -> Html {
                                             {toast.content.clone()}
                                         </p>
                                     </div>
+                                    if let Some((_, episodes)) = hidden_undo.as_ref().as_ref().filter(|(message, _)| *message == toast.content) {
+                                        <button
+                                            class="toast-undo ml-2"
+                                            onclick={
+                                                let (episodes, message) = (episodes.clone(), unhidden_message.clone());
+                                                Callback::from(move |_: MouseEvent| {
+                                                    crate::components::triage::set_hidden(episodes.clone(), false, message.clone());
+                                                })
+                                            }
+                                        >
+                                            { i18n.t("inbox.undo") }
+                                        </button>
+                                    }
                                     <button
                                         class="toast-dismiss text-lg ml-2"
                                         onclick={

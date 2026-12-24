@@ -26,6 +26,9 @@ void _devLog(Object? message) {
 
 Object? _decodeJson(String body) => jsonDecode(body);
 
+/// The server predates the endpoint that was called.
+class ServerTooOldException implements Exception {}
+
 class PinepodsService {
   String? _server;
   String? _apiKey;
@@ -743,6 +746,51 @@ class PinepodsService {
     final response = await _put(Uri.parse('$_server/api/data/podcast/$podcastId/inbox'),
         headers: _jsonHeaders, body: jsonEncode({'inbox': inbox}));
     if (response.statusCode != 200) throw _httpError(response);
+  }
+
+  /// The response of an endpoint older servers don't have, decoded.
+  Map<String, dynamic> _triageBody(http.Response response) {
+    if (response.statusCode == 200) return jsonDecode(response.body) as Map<String, dynamic>;
+    final error = _httpError(response);
+    // A route the server doesn't know has no error message in its body.
+    if ((response.statusCode == 404 || response.statusCode == 405) && '$error' == 'Exception: HTTP ${response.statusCode}') {
+      throw ServerTooOldException();
+    }
+    throw error;
+  }
+
+  /// Hide episodes the user won't listen to, or bring them back.
+  Future<int> setEpisodesHidden(List<(int, bool)> episodes, bool hidden) async {
+    _requireAuth();
+    final response = await _post(Uri.parse('$_server/api/data/episodes/${hidden ? 'hide' : 'unhide'}'),
+        headers: _jsonHeaders, body: jsonEncode({'episodes': _refs(episodes)}));
+    return (_triageBody(response)['changed'] as num?)?.toInt() ?? 0;
+  }
+
+  /// Whether a podcast's episodes show in the main feed.
+  Future<bool> getPodcastFeedEnabled(int podcastId) async {
+    _requireAuth();
+    final response = await _get(Uri.parse('$_server/api/data/podcast/$podcastId/feed'), headers: _jsonHeaders);
+    return _triageBody(response)['feed'] as bool? ?? true;
+  }
+
+  Future<void> setPodcastFeedEnabled(int podcastId, bool feed) async {
+    _requireAuth();
+    final response = await _put(Uri.parse('$_server/api/data/podcast/$podcastId/feed'),
+        headers: _jsonHeaders, body: jsonEncode({'feed': feed}));
+    _triageBody(response);
+  }
+
+  /// Mark a podcast's episodes as completed: all of them, or those published before the day
+  /// [before]. With [preview], only count them.
+  Future<int> completePodcast(int podcastId, {DateTime? before, bool preview = false}) async {
+    _requireAuth();
+    final day = before == null
+        ? null
+        : '${before.year.toString().padLeft(4, '0')}-${before.month.toString().padLeft(2, '0')}-${before.day.toString().padLeft(2, '0')}';
+    final response = await _post(Uri.parse('$_server/api/data/podcast/$podcastId/complete'),
+        headers: _jsonHeaders, body: jsonEncode({'before': day, 'preview': preview}));
+    return (_triageBody(response)['changed'] as num?)?.toInt() ?? 0;
   }
 
   Future<List<EpisodeLabel>> getLabels() async {
@@ -2967,10 +3015,12 @@ class PinepodsService {
   }
 
   // Get episodes for an added podcast
+  // The server leaves out hidden episodes; with [hidden], only they come back.
   Future<List<PinepodsEpisode>> getPodcastEpisodes(
     int userId,
-    int podcastId,
-  ) async {
+    int podcastId, {
+    bool hidden = false,
+  }) async {
     if (_server == null || _apiKey == null) {
       throw Exception('Not authenticated');
     }
@@ -2979,6 +3029,7 @@ class PinepodsService {
       queryParameters: {
         'user_id': userId.toString(),
         'podcast_id': podcastId.toString(),
+        if (hidden) 'filter': 'hidden',
       },
     );
 
@@ -2987,7 +3038,8 @@ class PinepodsService {
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        final episodes = data['episodes'] as List;
+        // Older servers ignore the filter and send every episode.
+        final episodes = (data['episodes'] as List).where((e) => !hidden || e['hidden'] == true);
         return episodes.map((episodeData) {
           // Add default values only for fields not provided by this endpoint
           final episodeWithDefaults = Map<String, dynamic>.from(episodeData);

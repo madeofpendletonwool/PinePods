@@ -3520,6 +3520,85 @@
         ]
       }
     },
+    "/api/data/episodes/hide": {
+      "post": {
+        "tags": [
+          "episodes"
+        ],
+        "summary": "Hide episodes",
+        "description": "For episodes the user won't listen to. They leave the feed, the queue, the inbox, smart playlists, unplayed counts and RSS feeds, without counting as completed. `/podcast_episodes` lists them with `filter=hidden`. Episodes that aren't the user's are skipped.",
+        "operationId": "hide_episodes",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HideEpisodesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpisodesChanged"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/episodes/unhide": {
+      "post": {
+        "tags": [
+          "episodes"
+        ],
+        "summary": "Show hidden episodes again",
+        "operationId": "unhide_episodes",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HideEpisodesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpisodesChanged"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/extend_shared_link": {
       "put": {
         "tags": [
@@ -6272,7 +6351,7 @@
           "inbox"
         ],
         "summary": "List the inbox",
-        "description": "Episodes of subscribed podcasts released in the last `days` days (see the inbox settings) that the user hasn't played, finished, queued, saved, downloaded or dismissed. Podcasts with their inbox turned off are left out. Newest first unless `sort=oldest`.",
+        "description": "Episodes of subscribed podcasts released in the last `days` days (see the inbox settings) that the user hasn't played, finished, hidden, queued, saved, downloaded or dismissed. Podcasts with their inbox turned off are left out. Newest first unless `sort=oldest`.",
         "operationId": "get_inbox",
         "parameters": [
           {
@@ -8597,6 +8676,155 @@
         ]
       }
     },
+    "/api/data/podcast/{podcast_id}/complete": {
+      "post": {
+        "tags": [
+          "podcasts"
+        ],
+        "summary": "Mark a podcast's episodes as completed",
+        "description": "Covers the whole podcast, however many episodes it has. Hidden episodes and ones already completed are left as they are. Statistics and Rewind don't count the episodes as listened to.",
+        "operationId": "complete_podcast",
+        "parameters": [
+          {
+            "name": "podcast_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompletePodcastRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "How many episodes were marked, or would be with `preview`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpisodesChanged"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such podcast"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/podcast/{podcast_id}/feed": {
+      "get": {
+        "tags": [
+          "podcasts"
+        ],
+        "summary": "Whether a podcast's episodes show in the main feed",
+        "operationId": "get_podcast_feed",
+        "parameters": [
+          {
+            "name": "podcast_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PodcastFeed"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such podcast"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "podcasts"
+        ],
+        "summary": "Show a podcast in the main feed or leave it out",
+        "description": "A podcast left out is still refreshed. Its episodes stay out of the feed, the recent episodes on the home page, the RSS feed of all podcasts, and smart playlists that cover every podcast (except episodes already started). The inbox and notifications have their own settings.",
+        "operationId": "set_podcast_feed",
+        "parameters": [
+          {
+            "name": "podcast_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PodcastFeed"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PodcastFeed"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such podcast"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/podcast/{podcast_id}/inbox": {
       "get": {
         "tags": [
@@ -9049,6 +9277,7 @@
           {
             "name": "filter",
             "in": "query",
+            "description": "`all` (default), `completed`, `incomplete`, `in_progress`, or `hidden` for only the episodes\nthe user hid, which the others leave out.",
             "required": false,
             "schema": {
               "type": [
@@ -16809,6 +17038,23 @@
           }
         }
       },
+      "CompletePodcastRequest": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Only episodes published before this day (`YYYY-MM-DD`, in the user's timezone). Without\nit, every episode."
+          },
+          "preview": {
+            "type": "boolean",
+            "description": "Only count the episodes; change nothing."
+          }
+        }
+      },
       "ConfigResponse": {
         "type": "object",
         "required": [
@@ -18170,6 +18416,20 @@
           }
         }
       },
+      "EpisodesChanged": {
+        "type": "object",
+        "required": [
+          "changed"
+        ],
+        "properties": {
+          "changed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many episodes changed.",
+            "minimum": 0
+          }
+        }
+      },
       "EpisodesResponse": {
         "type": "object",
         "required": [
@@ -18676,6 +18936,20 @@
           "timestamp": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "HideEpisodesRequest": {
+        "type": "object",
+        "required": [
+          "episodes"
+        ],
+        "properties": {
+          "episodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EpisodeRef"
+            }
           }
         }
       },
@@ -20268,6 +20542,10 @@
           "is_video": {
             "type": "boolean"
           },
+          "hidden": {
+            "type": "boolean",
+            "description": "The user hid the episode; only returned with the `hidden` filter."
+          },
           "match_rank": {
             "type": [
               "integer",
@@ -20427,6 +20705,18 @@
           "podcast_id": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "PodcastFeed": {
+        "type": "object",
+        "required": [
+          "feed"
+        ],
+        "properties": {
+          "feed": {
+            "type": "boolean",
+            "description": "The podcast's episodes show in the main feed."
           }
         }
       },

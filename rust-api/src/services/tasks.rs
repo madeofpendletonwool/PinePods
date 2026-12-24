@@ -1163,6 +1163,7 @@ impl TaskSpawner {
                             FROM "Episodes" e
                             LEFT JOIN "DownloadedEpisodes" de ON e.episodeid = de.episodeid AND de.userid = $2
                             WHERE e.feedid = (SELECT feedid FROM "Podcasts" WHERE podcastid = $1) AND de.episodeid IS NULL
+                              AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" hs WHERE hs.episodeid = e.episodeid AND hs.userid = $2 AND hs.hidden = TRUE)
                             ORDER BY e.episodepubdate DESC
                         "#)
                             .bind(podcast_id)
@@ -1180,10 +1181,12 @@ impl TaskSpawner {
                             FROM Episodes e
                             LEFT JOIN DownloadedEpisodes de ON e.EpisodeID = de.EpisodeID AND de.UserID = ?
                             WHERE e.FeedID = (SELECT FeedID FROM Podcasts WHERE PodcastID = ?) AND de.EpisodeID IS NULL
+                              AND NOT EXISTS (SELECT 1 FROM UserEpisodeState hs WHERE hs.EpisodeID = e.EpisodeID AND hs.UserID = ? AND hs.Hidden = 1)
                             ORDER BY e.EpisodePubDate DESC
                         ")
                             .bind(user_id)
                             .bind(podcast_id)
+                            .bind(user_id)
                             .fetch_all(pool)
                             .await?;
                         

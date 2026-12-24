@@ -414,14 +414,16 @@ pub(crate) fn build_report(input: &ReportInput, range: Option<(NaiveDate, NaiveD
     }
 }
 
+/// When `day` starts in `tz`, in UTC.
+pub(super) fn local_midnight(day: NaiveDate, tz: Tz) -> NaiveDateTime {
+    let local = day.and_hms_opt(0, 0, 0).unwrap();
+    tz.from_local_datetime(&local).earliest().map(|t| t.naive_utc()).unwrap_or(local)
+}
+
 /// UTC bounds of local days `start..=end`.
 fn utc_bounds(range: Option<(NaiveDate, NaiveDate)>, tz: Tz) -> (NaiveDateTime, NaiveDateTime) {
-    let midnight = |d: NaiveDate| {
-        let local = d.and_hms_opt(0, 0, 0).unwrap();
-        tz.from_local_datetime(&local).earliest().map(|t| t.naive_utc()).unwrap_or(local)
-    };
     match range {
-        Some((s, e)) => (midnight(s), midnight(e + Duration::days(1))),
+        Some((s, e)) => (local_midnight(s, tz), local_midnight(e + Duration::days(1), tz)),
         None => (NaiveDate::from_ymd_opt(1900, 1, 1).unwrap().into(), NaiveDate::from_ymd_opt(9999, 1, 1).unwrap().into()),
     }
 }
@@ -581,10 +583,10 @@ impl DatabasePool {
                     input.sessions.push((r.try_get("startedat")?, r.try_get("secs")?));
                 }
                 let finished = if range.is_some() {
-                    q::query_scalar::<i64>(r#"SELECT COUNT(*) FROM "UserEpisodeState" WHERE userid = $1 AND completed = TRUE AND completedat >= $2 AND completedat < $3"#)
+                    q::query_scalar::<i64>(r#"SELECT COUNT(*) FROM "UserEpisodeState" WHERE userid = $1 AND completed = TRUE AND notlistened = FALSE AND completedat >= $2 AND completedat < $3"#)
                         .bind(user_id).bind(start_utc).bind(end_utc).fetch_one(pool).await?
                 } else {
-                    q::query_scalar::<i64>(r#"SELECT COUNT(*) FROM "UserEpisodeState" WHERE userid = $1 AND completed = TRUE"#)
+                    q::query_scalar::<i64>(r#"SELECT COUNT(*) FROM "UserEpisodeState" WHERE userid = $1 AND completed = TRUE AND notlistened = FALSE"#)
                         .bind(user_id).fetch_one(pool).await?
                 };
                 input.finished = finished;
@@ -692,10 +694,10 @@ impl DatabasePool {
                     input.sessions.push((r.try_get("startedat")?, r.try_get("secs")?));
                 }
                 input.finished = if range.is_some() {
-                    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM UserEpisodeState WHERE UserID = ? AND Completed = 1 AND CompletedAt >= ? AND CompletedAt < ?")
+                    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM UserEpisodeState WHERE UserID = ? AND Completed = 1 AND NotListened = 0 AND CompletedAt >= ? AND CompletedAt < ?")
                         .bind(user_id).bind(start_utc).bind(end_utc).fetch_one(pool).await?
                 } else {
-                    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM UserEpisodeState WHERE UserID = ? AND Completed = 1")
+                    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM UserEpisodeState WHERE UserID = ? AND Completed = 1 AND NotListened = 0")
                         .bind(user_id).fetch_one(pool).await?
                 };
                 input.podcasts = sqlx::query_scalar::<_, i64>("SELECT CAST(PodcastID AS SIGNED) FROM Podcasts WHERE UserID = ?")

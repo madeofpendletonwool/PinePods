@@ -273,17 +273,18 @@ impl DatabasePool {
                 // Terms are bound from $2 and shared by both UNION branches.
                 let ep_search = pg_term_clauses("e.episodetitle", "ep.podcastname", 2, terms.len());
                 let yt_search = pg_term_clauses("yv.videotitle", "yp.podcastname", 2, terms.len());
+                let ep_open = "NOT EXISTS (SELECT 1 FROM \"UserEpisodeState\" ues WHERE ues.episodeid = e.episodeid AND ues.userid = de.userid AND (ues.completed = TRUE OR ues.hidden = TRUE))";
                 let ep_done = "COALESCE((SELECT ues.completed FROM \"UserEpisodeState\" ues WHERE ues.episodeid = e.episodeid AND ues.userid = de.userid), FALSE)";
                 let ep_filter = match filter {
                     "completed"   => format!(" AND {ep_done} = TRUE"),
-                    "in_progress" => format!(" AND {ep_done} = FALSE AND ueh.listenduration IS NOT NULL AND ueh.listenduration > 0"),
-                    "unplayed"    => format!(" AND {ep_done} = FALSE AND COALESCE(ueh.listenduration, 0) = 0"),
+                    "in_progress" => format!(" AND {ep_open} AND ueh.listenduration IS NOT NULL AND ueh.listenduration > 0"),
+                    "unplayed"    => format!(" AND {ep_open} AND COALESCE(ueh.listenduration, 0) = 0"),
                     _             => String::new(),
                 };
                 let yt_filter = match filter {
                     "completed"   => " AND yv.completed = TRUE",
-                    "in_progress" => " AND yv.completed = FALSE AND yv.listenposition IS NOT NULL AND yv.listenposition > 0",
-                    "unplayed"    => " AND yv.completed = FALSE AND COALESCE(yv.listenposition, 0) = 0",
+                    "in_progress" => " AND yv.completed = FALSE AND yv.hidden = FALSE AND yv.listenposition IS NOT NULL AND yv.listenposition > 0",
+                    "unplayed"    => " AND yv.completed = FALSE AND yv.hidden = FALSE AND COALESCE(yv.listenposition, 0) = 0",
                     _             => "",
                 };
                 let sql = format!(
@@ -338,17 +339,18 @@ impl DatabasePool {
                 // `?` can't be reused: each branch binds user id, then every term twice.
                 let ep_search = mysql_term_clauses("Episodes.EpisodeTitle", "ep.PodcastName", terms.len());
                 let yt_search = mysql_term_clauses("YouTubeVideos.VideoTitle", "yp.PodcastName", terms.len());
+                let ep_open = "NOT EXISTS (SELECT 1 FROM UserEpisodeState ues WHERE ues.EpisodeID = Episodes.EpisodeID AND ues.UserID = DownloadedEpisodes.UserID AND (ues.Completed = 1 OR ues.Hidden = 1))";
                 let ep_done = "COALESCE((SELECT ues.Completed FROM UserEpisodeState ues WHERE ues.EpisodeID = Episodes.EpisodeID AND ues.UserID = DownloadedEpisodes.UserID), 0)";
                 let ep_filter = match filter {
                     "completed"   => format!(" AND {ep_done} = 1"),
-                    "in_progress" => format!(" AND {ep_done} = 0 AND UserEpisodeHistory.ListenDuration IS NOT NULL AND UserEpisodeHistory.ListenDuration > 0"),
-                    "unplayed"    => format!(" AND {ep_done} = 0 AND COALESCE(UserEpisodeHistory.ListenDuration, 0) = 0"),
+                    "in_progress" => format!(" AND {ep_open} AND UserEpisodeHistory.ListenDuration IS NOT NULL AND UserEpisodeHistory.ListenDuration > 0"),
+                    "unplayed"    => format!(" AND {ep_open} AND COALESCE(UserEpisodeHistory.ListenDuration, 0) = 0"),
                     _             => String::new(),
                 };
                 let yt_filter = match filter {
                     "completed"   => " AND YouTubeVideos.Completed = 1",
-                    "in_progress" => " AND YouTubeVideos.Completed = 0 AND YouTubeVideos.ListenPosition IS NOT NULL AND YouTubeVideos.ListenPosition > 0",
-                    "unplayed"    => " AND YouTubeVideos.Completed = 0 AND COALESCE(YouTubeVideos.ListenPosition, 0) = 0",
+                    "in_progress" => " AND YouTubeVideos.Completed = 0 AND YouTubeVideos.Hidden = 0 AND YouTubeVideos.ListenPosition IS NOT NULL AND YouTubeVideos.ListenPosition > 0",
+                    "unplayed"    => " AND YouTubeVideos.Completed = 0 AND YouTubeVideos.Hidden = 0 AND COALESCE(YouTubeVideos.ListenPosition, 0) = 0",
                     _             => "",
                 };
                 let sql = format!(
@@ -422,8 +424,8 @@ impl DatabasePool {
         // Applied to the merged set, so the aliases cover episodes and videos alike.
         let filter_clause = match filter {
             "completed"   => " WHERE completed = TRUE",
-            "in_progress" => " WHERE completed = FALSE AND listenduration IS NOT NULL AND listenduration > 0",
-            "unplayed"    => " WHERE completed = FALSE AND COALESCE(listenduration, 0) = 0",
+            "in_progress" => " WHERE completed = FALSE AND hidden = FALSE AND listenduration IS NOT NULL AND listenduration > 0",
+            "unplayed"    => " WHERE completed = FALSE AND hidden = FALSE AND COALESCE(listenduration, 0) = 0",
             _             => "",
         };
         dialect_match!(self, {
@@ -454,6 +456,7 @@ impl DatabasePool {
                             "DownloadedEpisodes".downloadeddate as downloadeddate,
                             "UserEpisodeHistory".listenduration as listenduration,
                             COALESCE((SELECT ues.completed FROM "UserEpisodeState" ues WHERE ues.episodeid = "Episodes".episodeid AND ues.userid = "Podcasts".userid), FALSE) as completed,
+                            EXISTS (SELECT 1 FROM "UserEpisodeState" hs WHERE hs.episodeid = "Episodes".episodeid AND hs.userid = "Podcasts".userid AND hs.hidden = TRUE) as hidden,
                             CASE WHEN "SavedEpisodes".episodeid IS NOT NULL THEN TRUE ELSE FALSE END AS saved,
                             CASE WHEN "EpisodeQueue".episodeid IS NOT NULL THEN TRUE ELSE FALSE END AS queued,
                             TRUE as downloaded,
@@ -499,6 +502,7 @@ impl DatabasePool {
                             "DownloadedVideos".downloadeddate as downloadeddate,
                             "YouTubeVideos".listenposition as listenduration,
                             "YouTubeVideos".completed as completed,
+                            "YouTubeVideos".hidden as hidden,
                             CASE WHEN "SavedVideos".videoid IS NOT NULL THEN TRUE ELSE FALSE END AS saved,
                             CASE WHEN "EpisodeQueue".episodeid IS NOT NULL AND "EpisodeQueue".is_youtube = TRUE THEN TRUE ELSE FALSE END AS queued,
                             TRUE as downloaded,
@@ -596,6 +600,7 @@ impl DatabasePool {
                             DownloadedEpisodes.DownloadedDate as downloadeddate,
                             UserEpisodeHistory.ListenDuration as listenduration,
                             COALESCE((SELECT ues.Completed FROM UserEpisodeState ues WHERE ues.EpisodeID = Episodes.EpisodeID AND ues.UserID = Podcasts.UserID), 0) as completed,
+                            EXISTS (SELECT 1 FROM UserEpisodeState hs WHERE hs.EpisodeID = Episodes.EpisodeID AND hs.UserID = Podcasts.UserID AND hs.Hidden = 1) as hidden,
                             CASE WHEN SavedEpisodes.EpisodeID IS NOT NULL THEN TRUE ELSE FALSE END AS saved,
                             CASE WHEN EpisodeQueue.EpisodeID IS NOT NULL THEN TRUE ELSE FALSE END AS queued,
                             TRUE as downloaded,
@@ -641,6 +646,7 @@ impl DatabasePool {
                             DownloadedVideos.DownloadedDate as downloadeddate,
                             YouTubeVideos.ListenPosition as listenduration,
                             YouTubeVideos.Completed as completed,
+                            YouTubeVideos.Hidden as hidden,
                             CASE WHEN SavedVideos.VideoID IS NOT NULL THEN TRUE ELSE FALSE END AS saved,
                             CASE WHEN EpisodeQueue.EpisodeID IS NOT NULL AND EpisodeQueue.is_youtube = TRUE THEN TRUE ELSE FALSE END AS queued,
                             TRUE as downloaded,

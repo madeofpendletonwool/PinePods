@@ -19,6 +19,9 @@ class PinepodsEpisode {
   final String? listenDate;
   final String? saveDate;
 
+  /// The user hid the episode. Older servers don't say.
+  final bool hidden;
+
   /// Absolute path to a locally-cached copy of [episodeArtwork], if one was
   /// downloaded alongside the audio. Lets the artwork render with no network
   /// (offline). Null for server/streamed episodes.
@@ -43,6 +46,7 @@ class PinepodsEpisode {
     this.listenDate,
     this.saveDate,
     this.localImagePath,
+    this.hidden = false,
   });
 
   factory PinepodsEpisode.fromJson(Map<String, dynamic> json) {
@@ -64,6 +68,7 @@ class PinepodsEpisode {
       podcastId: json['Podcastid'] ?? json['podcastid'],
       listenDate: json['listendate'],
       saveDate: json['savedate'],
+      hidden: json['hidden'] == true,
     );
   }
 
@@ -89,6 +94,7 @@ class PinepodsEpisode {
       listenDate: listenDate,
       saveDate: saveDate,
       localImagePath: localImagePath,
+      hidden: hidden,
     );
   }
 

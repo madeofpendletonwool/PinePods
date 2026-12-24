@@ -16,8 +16,8 @@ impl DatabasePool {
                     format!("AND ({})", conds.join(" OR "))
                 };
                 let filter_clause = match filter {
-                    "unplayed"    => " WHERE listenduration = 0 AND completed = false",
-                    "in_progress" => " WHERE listenduration > 0 AND completed = false",
+                    "unplayed"    => " WHERE listenduration = 0 AND completed = false AND hidden = false",
+                    "in_progress" => " WHERE listenduration > 0 AND completed = false AND hidden = false",
                     "saved"       => " WHERE saved = true",
                     "downloaded"  => " WHERE downloaded = true",
                     _             => "",
@@ -51,6 +51,7 @@ impl DatabasePool {
                             e.episodeduration,
                             COALESCE(h.listenduration, 0) as listenduration,
                             COALESCE((SELECT ues.completed FROM "UserEpisodeState" ues WHERE ues.episodeid = e.episodeid AND ues.userid = p.userid), FALSE) as completed,
+                            EXISTS (SELECT 1 FROM "UserEpisodeState" hs WHERE hs.episodeid = e.episodeid AND hs.userid = p.userid AND hs.hidden = TRUE) as hidden,
                             CASE WHEN se.episodeid IS NOT NULL THEN true ELSE false END as saved,
                             CASE WHEN eq.episodeid IS NOT NULL THEN true ELSE false END as queued,
                             CASE WHEN de.episodeid IS NOT NULL THEN true ELSE false END as downloaded
@@ -124,6 +125,7 @@ impl DatabasePool {
                         "episodeduration": row.try_get::<i32, _>("episodeduration").unwrap_or(0),
                         "listenduration": row.try_get::<i32, _>("listenduration").unwrap_or(0),
                         "completed": row.try_get::<bool, _>("completed").unwrap_or(false),
+                        "hidden": row.try_get::<bool, _>("hidden").unwrap_or(false),
                         "saved": row.try_get::<bool, _>("saved").unwrap_or(false),
                         "queued": row.try_get::<bool, _>("queued").unwrap_or(false),
                         "downloaded": row.try_get::<bool, _>("downloaded").unwrap_or(false),
@@ -141,8 +143,8 @@ impl DatabasePool {
                     format!("AND ({})", conds.join(" OR "))
                 };
                 let filter_clause = match filter {
-                    "unplayed"    => " WHERE listenduration = 0 AND completed = 0",
-                    "in_progress" => " WHERE listenduration > 0 AND completed = 0",
+                    "unplayed"    => " WHERE listenduration = 0 AND completed = 0 AND hidden = 0",
+                    "in_progress" => " WHERE listenduration > 0 AND completed = 0 AND hidden = 0",
                     "saved"       => " WHERE saved = 1",
                     "downloaded"  => " WHERE downloaded = 1",
                     _             => "",
@@ -176,6 +178,7 @@ impl DatabasePool {
                             e.EpisodeDuration as episodeduration,
                             COALESCE(h.ListenDuration, 0) as listenduration,
                             COALESCE((SELECT ues.Completed FROM UserEpisodeState ues WHERE ues.EpisodeID = e.EpisodeID AND ues.UserID = p.UserID), 0) as completed,
+                            CAST(EXISTS (SELECT 1 FROM UserEpisodeState hs WHERE hs.EpisodeID = e.EpisodeID AND hs.UserID = p.UserID AND hs.Hidden = 1) AS SIGNED) as hidden,
                             CASE WHEN se.EpisodeID IS NOT NULL THEN true ELSE false END as saved,
                             CASE WHEN eq.EpisodeID IS NOT NULL THEN true ELSE false END as queued,
                             CASE WHEN de.EpisodeID IS NOT NULL THEN true ELSE false END as downloaded
@@ -255,6 +258,7 @@ impl DatabasePool {
                         "episodeduration": row.try_get::<i32, _>("episodeduration").unwrap_or(0),
                         "listenduration": row.try_get::<i32, _>("listenduration").unwrap_or(0),
                         "completed": row.try_get::<bool, _>("completed").unwrap_or(false),
+                        "hidden": row.try_get::<i64, _>("hidden").unwrap_or(0) != 0,
                         "saved": row.try_get::<bool, _>("saved").unwrap_or(false),
                         "queued": row.try_get::<bool, _>("queued").unwrap_or(false),
                         "downloaded": row.try_get::<bool, _>("downloaded").unwrap_or(false),
@@ -331,7 +335,8 @@ impl DatabasePool {
                     LEFT JOIN "DownloadedEpisodes" ON
                         "Episodes".episodeid = "DownloadedEpisodes".episodeid
                         AND "DownloadedEpisodes".userid = $4
-                    WHERE "Podcasts".userid = $5 AND "Podcasts".subscribed = TRUE
+                    WHERE "Podcasts".userid = $5 AND "Podcasts".subscribed = TRUE AND "Podcasts".feedenabled = TRUE
+                        AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" hs WHERE hs.episodeid = "Episodes".episodeid AND hs.userid = "Podcasts".userid AND hs.hidden = TRUE)
                         AND "Episodes".episodepubdate >= NOW() - INTERVAL '7 days'
                     ORDER BY "Episodes".episodepubdate DESC
                     LIMIT 10
@@ -390,7 +395,7 @@ impl DatabasePool {
                         AND "DownloadedEpisodes".userid = $3
                     WHERE "UserEpisodeHistory".userid = $4
                     AND "UserEpisodeHistory".listenduration > 0
-                    AND COALESCE((SELECT ues.completed FROM "UserEpisodeState" ues WHERE ues.episodeid = "Episodes".episodeid AND ues.userid = "Podcasts".userid), FALSE) = FALSE
+                    AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" ues WHERE ues.episodeid = "Episodes".episodeid AND ues.userid = "Podcasts".userid AND (ues.completed = TRUE OR ues.hidden = TRUE))
                     ORDER BY "UserEpisodeHistory".listendate DESC
                     LIMIT 10
                 "#;
@@ -565,7 +570,7 @@ impl DatabasePool {
                         r#"SELECT
                             COALESCE(SUM("UserEpisodeHistory".listenedseconds), 0)::bigint AS seconds_listened,
                             COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM "UserEpisodeState" ues
-                                WHERE ues.episodeid = "Episodes".episodeid AND ues.userid = "UserEpisodeHistory".userid AND ues.completed)) AS episodes_completed
+                                WHERE ues.episodeid = "Episodes".episodeid AND ues.userid = "UserEpisodeHistory".userid AND ues.completed AND NOT ues.notlistened)) AS episodes_completed
                         FROM "UserEpisodeHistory"
                         JOIN "Episodes" ON "UserEpisodeHistory".episodeid = "Episodes".episodeid
                         WHERE "UserEpisodeHistory".userid = $1
@@ -672,7 +677,8 @@ impl DatabasePool {
                     LEFT JOIN DownloadedEpisodes ON
                         Episodes.EpisodeID = DownloadedEpisodes.EpisodeID
                         AND DownloadedEpisodes.UserID = ?
-                    WHERE Podcasts.UserID = ? AND Podcasts.Subscribed = 1
+                    WHERE Podcasts.UserID = ? AND Podcasts.Subscribed = 1 AND Podcasts.FeedEnabled = 1
+                        AND NOT EXISTS (SELECT 1 FROM UserEpisodeState hs WHERE hs.EpisodeID = Episodes.EpisodeID AND hs.UserID = Podcasts.UserID AND hs.Hidden = 1)
                         AND Episodes.EpisodePubDate >= DATE_SUB(NOW(), INTERVAL 7 DAY)
                     ORDER BY Episodes.EpisodePubDate DESC
                     LIMIT 10
@@ -731,7 +737,7 @@ impl DatabasePool {
                         AND DownloadedEpisodes.UserID = ?
                     WHERE UserEpisodeHistory.UserID = ?
                     AND UserEpisodeHistory.ListenDuration > 0
-                    AND COALESCE((SELECT ues.Completed FROM UserEpisodeState ues WHERE ues.EpisodeID = Episodes.EpisodeID AND ues.UserID = Podcasts.UserID), 0) = 0
+                    AND NOT EXISTS (SELECT 1 FROM UserEpisodeState ues WHERE ues.EpisodeID = Episodes.EpisodeID AND ues.UserID = Podcasts.UserID AND (ues.Completed = 1 OR ues.Hidden = 1))
                     ORDER BY UserEpisodeHistory.ListenDate DESC
                     LIMIT 10
                 "#;
@@ -907,7 +913,7 @@ impl DatabasePool {
                         "SELECT \
                             CAST(COALESCE(SUM(UserEpisodeHistory.ListenedSeconds), 0) AS SIGNED) AS seconds_listened, \
                             CAST(COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM UserEpisodeState ues \
-                                WHERE ues.EpisodeID = Episodes.EpisodeID AND ues.UserID = UserEpisodeHistory.UserID AND ues.Completed = 1) \
+                                WHERE ues.EpisodeID = Episodes.EpisodeID AND ues.UserID = UserEpisodeHistory.UserID AND ues.Completed = 1 AND ues.NotListened = 0) \
                                 THEN 1 ELSE 0 END), 0) AS SIGNED) AS episodes_completed \
                         FROM UserEpisodeHistory \
                         JOIN Episodes ON UserEpisodeHistory.EpisodeID = Episodes.EpisodeID \

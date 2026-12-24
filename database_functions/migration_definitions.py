@@ -9289,6 +9289,43 @@ def migration_136_youtube_exclude_shorts(conn, db_type: str) -> None:
 
 
 @register_migration(
+    "137",
+    "hidden_episodes",
+    "UserEpisodeState.Hidden and YouTubeVideos.Hidden: episodes the user won't listen to; UserEpisodeState.NotListened: marked as completed in bulk",
+    requires=["005", "081"],
+    sqlite=True,
+)
+def migration_137_hidden_episodes(conn, db_type: str) -> None:
+    """A hidden episode stays out of the feed, the inbox, smart playlists and unplayed counts
+    without being completed. NotListened marks episodes completed in bulk (a back catalogue), which
+    statistics and Rewind don't count as finished."""
+    _add_missing_columns(conn, db_type, [
+        ("UserEpisodeState", "Hidden", _OFF_BY_DEFAULT),
+        ("UserEpisodeState", "NotListened", _OFF_BY_DEFAULT),
+        ("YouTubeVideos", "Hidden", _OFF_BY_DEFAULT),
+    ])
+
+
+@register_migration(
+    "138",
+    "podcast_feed_enabled",
+    "Podcasts.FeedEnabled: whether a podcast's episodes show in the main feed",
+    requires=["005"],
+    sqlite=True,
+)
+def migration_138_podcast_feed_enabled(conn, db_type: str) -> None:
+    """Off keeps a podcast out of the feed, the home page's recent episodes, smart playlists that
+    cover every podcast and the all-podcasts RSS feed. It is still refreshed. On by default."""
+    _add_missing_columns(conn, db_type, [
+        ("Podcasts", "FeedEnabled", {
+            "postgresql": "BOOLEAN NOT NULL DEFAULT TRUE",
+            "sqlite": "BOOLEAN NOT NULL DEFAULT 1",
+            "mysql": "BOOLEAN NOT NULL DEFAULT TRUE",
+        }),
+    ])
+
+
+@register_migration(
     "140",
     "user_theme_match_system",
     "UserSettings: follow the system's light/dark mode, with a theme for each",

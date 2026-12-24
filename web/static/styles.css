@@ -6024,6 +6024,16 @@ input:checked + .notification-toggle-slider:before {
   color: var(--text-color);
 }
 
+.toast-undo {
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
 .toast-dismiss:hover {
   opacity: 1;
 }
