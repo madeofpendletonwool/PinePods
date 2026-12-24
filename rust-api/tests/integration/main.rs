@@ -17,6 +17,7 @@ mod cross_user;
 mod demo;
 mod downloads;
 mod email;
+mod episode_link;
 mod episode_search;
 mod feed_health;
 mod feeds;

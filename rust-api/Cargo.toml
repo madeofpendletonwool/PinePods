@@ -71,6 +71,9 @@ regex = "1.13.2"
 # Audio metadata tagging
 id3 = "1.17.6"
 quick-xml = "0.42.0"
+# Finding an episode in a web page the user linked to
+html5ever = "0.40.0"
+encoding_rs = "0.8.44"
 unicode-normalization = "0.1.26"
 sha2 = "0.11.3"
 hex = "0.4.3"

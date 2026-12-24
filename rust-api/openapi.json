@@ -440,6 +440,51 @@
         ]
       }
     },
+    "/api/data/add_single_episode": {
+      "post": {
+        "tags": [
+          "podcasts"
+        ],
+        "summary": "Add an episode without a podcast",
+        "operationId": "add_single_episode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddSingleEpisodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddSingleEpisodeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a usable audio address"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not your user"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/add_user": {
       "post": {
         "tags": [
@@ -3873,6 +3918,49 @@
           },
           "401": {
             "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/find_linked_episode": {
+      "post": {
+        "tags": [
+          "podcasts"
+        ],
+        "summary": "Find the episode behind a link",
+        "description": "Opens the address and looks for one episode: the file itself, an item of a podcast feed, or the audio a web page names. Nothing is stored. Keep an episode that has a `feed_url` with `resolve_feed_episode`, any other with `add_single_episode`.",
+        "operationId": "find_linked_episode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FindLinkedEpisodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FindLinkedEpisodeResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not your user"
           }
         },
         "security": [
@@ -15233,6 +15321,89 @@
           }
         }
       },
+      "AddSingleEpisodeRequest": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "audio_url",
+          "title"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "audio_url": {
+            "type": "string",
+            "description": "The audio or video address (http or https)."
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain text."
+          },
+          "podcast_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The show it's from, when known."
+          },
+          "artwork_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "page_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The page it was found on."
+          },
+          "duration": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Seconds."
+          },
+          "pub_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339; now when missing."
+          },
+          "is_video": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AddSingleEpisodeResponse": {
+        "type": "object",
+        "required": [
+          "episode_id",
+          "podcast_id"
+        ],
+        "properties": {
+          "episode_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "podcast_id": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "AddTrustedNetwork": {
         "type": "object",
         "required": [
@@ -17919,6 +18090,46 @@
           }
         }
       },
+      "FindLinkedEpisodeRequest": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "url"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "url": {
+            "type": "string",
+            "description": "An audio or video file, a podcast feed, or a web page about an episode."
+          }
+        }
+      },
+      "FindLinkedEpisodeResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/LinkResult"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "problem": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/LinkProblem"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What a link leads to. When it couldn't be opened, `kind` is `nothing` and `problem` says why."
+      },
       "GetAutoDeleteOnCompleteRequest": {
         "type": "object",
         "required": [
@@ -18478,6 +18689,108 @@
           },
           "language": {
             "type": "string"
+          }
+        }
+      },
+      "LinkKind": {
+        "type": "string",
+        "description": "What a link turned out to be.",
+        "enum": [
+          "episode",
+          "podcast",
+          "nothing"
+        ]
+      },
+      "LinkProblem": {
+        "type": "string",
+        "enum": [
+          "invalid",
+          "blocked",
+          "unreachable"
+        ]
+      },
+      "LinkResult": {
+        "type": "object",
+        "required": [
+          "kind",
+          "episodes"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/LinkKind"
+          },
+          "episodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LinkedEpisode"
+            }
+          }
+        }
+      },
+      "LinkedEpisode": {
+        "type": "object",
+        "description": "An episode a link leads to. All text is plain text.",
+        "required": [
+          "title",
+          "audio_url",
+          "is_video"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "podcast_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "artwork_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "audio_url": {
+            "type": "string"
+          },
+          "duration": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Seconds, when known."
+          },
+          "pub_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it was published (RFC 3339), when known."
+          },
+          "is_video": {
+            "type": "boolean"
+          },
+          "feed_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The podcast's feed, when the episode is in one: keep it with `resolve_feed_episode`.\nOtherwise keep it with `add_single_episode`."
+          },
+          "page_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The page or file the link led to."
           }
         }
       },

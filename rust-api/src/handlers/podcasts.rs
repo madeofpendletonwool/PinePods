@@ -696,6 +696,12 @@ pub async fn resolve_feed_episode(
 
     let db = &state.db_pool;
     let existing = db.podcast_row_for_feed(user_id, feed_url).await?;
+    if feed_url == crate::services::episode_link::SINGLE_EPISODES_FEED {
+        let podcast_id = existing.ok_or_else(|| AppError::not_found("Episode not found"))?;
+        let episode_id = db.find_podcast_episode(podcast_id, &request.episode_url, &request.episode_title).await?;
+        let episode_id = episode_id.ok_or_else(|| AppError::not_found("Episode not found"))?;
+        return Ok(Json(ResolveFeedEpisodeResponse { episode_id, podcast_id, subscribed: false }));
+    }
     let podcast_id = match existing {
         Some(id) => {
             db.mark_subscription_use(id, user_id, false, crate::services::sync::SyncOrigin::Pinepods).await?;

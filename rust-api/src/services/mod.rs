@@ -8,6 +8,7 @@ pub mod auth;
 pub mod demo;
 pub mod download_metadata;
 pub mod episode_aliases;
+pub mod episode_link;
 pub mod feed_health;
 pub mod feed_privacy;
 pub mod feed_metadata;
