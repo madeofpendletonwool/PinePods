@@ -20,6 +20,7 @@ use crate::components::audio::on_play_click;
 use crate::components::player_ui::{Slider, SpeedControl};
 use crate::components::context::{AppState, UIState};
 use crate::requests::now_playing::{
+    connect_now_playing_ws,
     send_command, send_playback_to, NowPlayingDevice, NowPlayingState, PendingRemotePlay, SleepTimer,
 };
 use crate::requests::notify::{toast_error, toast_info};
@@ -430,6 +431,16 @@ pub fn remote_devices_panel() -> Html {
     let i18n_other_devices = i18n.t("remote_devices.other_devices").to_string();
     let i18n_no_other_devices = i18n.t("remote_devices.no_other_devices").to_string();
     let i18n_no_devices_description = i18n.t("remote_devices.no_devices_description").to_string();
+
+    // Open the persistent now-playing socket once credentials are available.
+    let creds = app_state.auth_details.as_ref().zip(app_state.user_details.as_ref()).and_then(|(ad, ud)| {
+        Some((ad.server_name.clone(), ud.UserID, ad.api_key.clone()?))
+    });
+    use_effect_with(creds, move |creds| {
+        if let Some((server_name, user_id, api_key)) = creds.clone() {
+            connect_now_playing_ws(server_name, user_id, api_key);
+        }
+    });
 
     // Observe "Play here" / inbound remote-play requests and start playback on THIS
     // device. This lives here (not in AudioPlayer) because AudioPlayer only mounts
