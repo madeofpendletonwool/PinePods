@@ -2160,6 +2160,7 @@
     "download_waiting": "Waiting to download",
     "click_to_cancel": "Click to cancel",
     "download_complete": "Episode downloaded to this computer",
+    "download_is_stream": "This episode is a stream. It can be played, but not downloaded.",
     "download_failed": "Download failed",
     "download_deleted": "Deleted from this computer",
     "deleted_count": "Deleted {count} episode(s) from this computer",
