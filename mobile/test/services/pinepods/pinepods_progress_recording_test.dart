@@ -69,6 +69,7 @@ void main() {
           pinepodsServer: 'https://pods.example.com',
           pinepodsApiKey: 'key',
         ));
+    when(() => settingsBloc.syncAutoPlayQueue()).thenAnswer((_) async {});
     when(() => api.setCredentials(any(), any())).thenReturn(null);
     when(() => audio.findDownloadedEpisode(any())).thenAnswer((_) async => null);
     when(() => audio.playEpisode(
@@ -201,6 +202,27 @@ void main() {
     await service.playPinepodsEpisode(pinepodsEpisode: buildPinepodsEpisode(episodeId: 202));
 
     expect((await recorded())!.position, 308);
+  });
+
+  test('a live stream counts as listened to, but has no position and never finishes', () async {
+    await start(0);
+    Future<void> live() async {
+      positions.add(PositionState(position: Duration.zero, length: Duration.zero, percentage: 0, live: true));
+      await pumpEventQueue();
+    }
+
+    await live();
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    await live();
+    await state(AudioState.pausing);
+
+    final entry = (await recorded())!;
+    expect(entry.position, 0);
+    expect(entry.duration, isNull);
+    expect(entry.listened, greaterThan(1));
+    expect(service.markCurrentEpisodeCompleted(), isFalse);
+    await pumpEventQueue();
+    expect((await recorded())!.finished, isFalse);
   });
 
   test('the end of an episode goes through the outbox with its position', () async {

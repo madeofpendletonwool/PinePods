@@ -123,7 +123,7 @@ async fn download_episode_and_wait(
         if !response.status().is_success() {
             return Err(crate::error::AppError::Internal(format!("Server returned error: {}", response.status())));
         }
-        ensure_not_web_page(&response)?;
+        ensure_episode_file(&response)?;
     
         // A leftover here may be a link other users play from: replace it, don't write into it.
         let _ = std::fs::remove_file(&file_path);
@@ -640,7 +640,7 @@ impl TaskSpawner {
                     if !response.status().is_success() {
                         return Err(crate::error::AppError::internal(&format!("Server returned error: {}", response.status())));
                     }
-                    ensure_not_web_page(&response)?;
+                    ensure_episode_file(&response)?;
 
                     let total_size = response.content_length().unwrap_or(0);
                     let mut downloaded = 0;
@@ -1527,18 +1527,36 @@ fn is_web_page(content_type: &str) -> bool {
     media_type.eq_ignore_ascii_case("text/html") || media_type.eq_ignore_ascii_case("application/xhtml+xml")
 }
 
-/// A web page is never an episode, however the feed labels it.
-fn ensure_not_web_page(response: &reqwest::Response) -> Result<(), crate::error::AppError> {
+/// An HLS stream: a list of short pieces, not a file, and endless when it's live.
+fn is_stream(content_type: &str, url: &reqwest::Url) -> bool {
+    let media_type = content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+    matches!(media_type.as_str(), "application/vnd.apple.mpegurl" | "application/x-mpegurl" | "audio/mpegurl" | "audio/x-mpegurl")
+        || url.path().to_ascii_lowercase().ends_with(".m3u8")
+}
+
+/// A web page or a stream is never an episode's file, however the feed labels it.
+pub(crate) fn ensure_episode_file(response: &reqwest::Response) -> Result<(), crate::error::AppError> {
     let content_type = response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok());
     if content_type.is_some_and(is_web_page) {
         return Err(crate::error::AppError::Internal(format!("Episode URL returned a web page: {}", response.url())));
+    }
+    if is_stream(content_type.unwrap_or_default(), response.url()) {
+        return Err(crate::error::AppError::Internal("This episode is a stream (HLS), which can be played but not downloaded".to_string()));
     }
     Ok(())
 }
 
 #[cfg(test)]
-mod web_page_tests {
-    use super::is_web_page;
+mod episode_file_tests {
+    use super::{is_stream, is_web_page};
+
+    #[test]
+    fn recognises_streams() {
+        let url = |u: &str| reqwest::Url::parse(u).unwrap();
+        assert!(is_stream("", &url("https://radio.example/live.m3u8?token=1")));
+        assert!(is_stream("application/vnd.apple.mpegURL", &url("https://radio.example/live")));
+        assert!(!is_stream("audio/mpeg", &url("https://radio.example/show.mp3")));
+    }
 
     #[test]
     fn recognises_web_pages_only() {

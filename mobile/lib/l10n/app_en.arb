@@ -481,6 +481,10 @@
   "@now_playing_episode_position": {
     "description": "Episode position slider control label"
   },
+  "now_playing_live": "Live",
+  "@now_playing_live": {
+    "description": "Shown in place of the position slider while a live stream plays"
+  },
   "now_playing_episode_time_remaining": "Time remaining",
   "@now_playing_episode_time_remaining": {
     "description": "Episode time remaining slider control label"
@@ -1706,6 +1710,23 @@
   "play_here": "Play here",
   "podcasts": "Podcasts",
   "search_podcasts": "Search podcasts",
+  "link_episode_title": "Add an episode from a link",
+  "link_episode_label": "Link",
+  "link_episode_hint": "An audio file, a podcast feed, or a web page about an episode. Its podcast isn't followed.",
+  "link_episode_find": "Find",
+  "link_episode_nothing_title": "No episode found at that link",
+  "link_episode_nothing_message": "The page doesn't say where its audio is. Try the link to the audio itself, or search for the podcast.",
+  "link_episode_search": "Search instead",
+  "link_episode_invalid": "That isn't a web address.",
+  "link_episode_blocked": "The server isn't allowed to open that address.",
+  "link_episode_unreachable": "The server couldn't open that address.",
+  "link_episode_old_server": "This needs a newer PinePods server.",
+  "link_episode_failed": "That didn't work. Please try again.",
+  "link_episode_pick": "This is a whole podcast. Pick an episode:",
+  "link_episode_back": "Back",
+  "link_episode_standalone": "This isn't in a podcast feed, so it's kept under Single episodes.",
+  "link_episode_saved": "Saved",
+  "link_episode_queued": "Added to the queue",
   "sort_most_episodes": "Most episodes",
   "sort_fewest_episodes": "Fewest episodes",
   "sort_recently_followed": "Recently followed",

@@ -5,6 +5,7 @@
 //! so the big player component never re-renders mid-gesture.
 
 use crate::components::context::UIState;
+use crate::components::hls;
 use gloo::events::{EventListener, EventListenerOptions, EventListenerPhase};
 use crate::components::i18n::use_translation;
 use std::cell::{Cell, RefCell};
@@ -47,6 +48,9 @@ fn playhead() -> Option<(f64, f64, f64)> {
 
 /// Seek whatever is playing and keep the shared state in step.
 pub fn seek_to(seconds: f64) {
+    if hls::playing_live() {
+        return;
+    }
     let seconds = seconds.max(0.0);
     if with_media(|m| m.set_current_time(seconds)).is_some() {
         Dispatch::<UIState>::global().reduce_mut(|s| s.update_current_time(seconds));
@@ -62,6 +66,10 @@ pub fn position_and_rate() -> Option<(f64, f64, f64)> {
 /// Play or pause whatever is loaded. The element's play/pause events update
 /// `audio_playing`, as for the on-screen button.
 pub fn set_playing(play: bool) {
+    if let Some(m) = Dispatch::<UIState>::global().get().media_element.as_ref() {
+        let _ = if play { m.play().map(|_| ()) } else { m.pause() };
+        return;
+    }
     with_media(|m| {
         if play {
             let _ = m.play();
@@ -219,6 +227,7 @@ pub fn seek_bar(props: &SeekBarProps) -> Html {
     let media_dur = use_state(|| 0.0f64);
     let remaining = use_state(|| false);
     let dragging = use_mut_ref(|| false);
+    let (i18n, _) = use_translation();
 
     let duration = if *media_dur > 0.0 { *media_dur } else { props.duration.max(0.0) };
     let long = duration >= 3600.0;
@@ -416,6 +425,14 @@ pub fn seek_bar(props: &SeekBarProps) -> Html {
         <button type="button" class="pp-seek-time pp-seek-time--end" onclick={toggle_remaining}
             title="Show remaining time">{ end_label }</button>
     };
+
+    if hls::playing_live() {
+        return html! {
+            <div ref={root} class={classes!("pp-seek", "pp-seek--live", props.class.clone())}>
+                <span class="pp-live"><span class="pp-live-dot" />{ i18n.t("audio.live") }</span>
+            </div>
+        };
+    }
 
     html! {
         <div ref={root} class={classes!(

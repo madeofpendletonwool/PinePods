@@ -118,6 +118,9 @@ fn tenths(seconds: f64) -> f64 {
 /// or an end while the episode plays on.
 pub fn mark_now() {
     let Some((target, position)) = now_playing() else { return };
+    if crate::components::hls::playing_live() {
+        return open_new(target, None, None);
+    }
     let Some((server, api_key, _)) = creds() else { return };
     let (client_id, start) = (new_client_id(), tenths(position));
     spawn_local(async move {

@@ -314,4 +314,7 @@ Hills.
 > Hills for open-sourcing Anytime — it accelerated PinePods' mobile development
 > enormously.
 
+The web player bundles [hls.js](https://github.com/video-dev/hls.js) (Apache License 2.0, see
+`web/static/hls/LICENSE`) to play HLS streams.
+
 ARM container images are made possible by [Runs-On](https://runs-on.com).

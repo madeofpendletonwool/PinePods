@@ -8,6 +8,29 @@ import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+/// Shown where a live stream would otherwise have its position.
+class LiveLabel extends StatelessWidget {
+  const LiveLabel({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.circle, size: 10, color: Theme.of(context).colorScheme.error),
+          const SizedBox(width: 8),
+          Text(
+            L.of(context)!.now_playing_live,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// This class handles the rendering of the positional controls: the current playback
 /// time, time remaining and the time [Slider].
 class PlayerPositionControls extends StatefulWidget {
@@ -41,6 +64,10 @@ class _PlayerPositionControlsState extends State<PlayerPositionControls> {
     return StreamBuilder<PositionState>(
         stream: audioBloc.playPosition,
         builder: (context, snapshot) {
+          if (snapshot.data?.live ?? false) {
+            return const LiveLabel();
+          }
+
           var position = snapshot.hasData ? snapshot.data!.position.inSeconds : 0;
           episodeLength = snapshot.hasData ? snapshot.data!.length.inSeconds : 0;
           var divisions = episodeLength == 0 ? 1 : episodeLength;

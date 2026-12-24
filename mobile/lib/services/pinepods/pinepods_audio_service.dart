@@ -735,7 +735,11 @@ class PinepodsAudioService {
       userId: userId,
       isYoutube: _isYoutube,
       position: state.position.inMilliseconds / 1000.0,
-      duration: state.length.inSeconds > 0 ? state.length.inMilliseconds / 1000.0 : (_currentEpisodeDuration ?? 0).toDouble(),
+      duration: state.live
+          ? 0
+          : state.length.inSeconds > 0
+              ? state.length.inMilliseconds / 1000.0
+              : (_currentEpisodeDuration ?? 0).toDouble(),
       playing: _audible,
       rate: _audioPlayerService.playbackSpeed?.valueOrNull ?? 1.0,
       downloaded: _audioPlayerService.nowPlaying?.downloadState == DownloadState.downloaded,
@@ -854,6 +858,9 @@ class PinepodsAudioService {
       settings.pinepodsServer!,
       settings.pinepodsApiKey!,
     );
+
+    // A live stream that stops wasn't finished.
+    if (_audioPlayerService.playPosition?.valueOrNull?.live ?? false) return false;
 
     _completedEpisodes.add((episodeId: episodeId, isYoutube: _isYoutube));
     // Through the outbox with the positions, so it arrives in order and

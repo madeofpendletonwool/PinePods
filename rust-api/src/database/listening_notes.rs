@@ -153,7 +153,7 @@ impl Sql {
             NoteItem::Episode => format!(
                 "SELECT n.noteid AS noteid, MIN(e.episodeid) AS itemid, MIN(p.podcastid) AS podcastid
                  FROM {n} n JOIN {p} p ON p.userid = n.userid AND p.feedurl = n.feedurl
-                 JOIN {e} e ON e.feedid = p.feedid AND e.episodeguid = n.itemguid
+                 JOIN {e} e ON e.feedid = p.feedid AND COALESCE(NULLIF(e.episodeguid, ''), e.episodeurl) = n.itemguid
                  WHERE n.userid = {user} AND n.itemkind = 0 AND NOT ({available}) GROUP BY n.noteid"
             ),
             NoteItem::Video => format!(
@@ -178,7 +178,7 @@ impl Sql {
         let ph = |i: usize| if self.mysql { "?".to_string() } else { format!("${i}") };
         let (details, from) = match item {
             NoteItem::Episode => (
-                "p.podcastid, p.podcastname, p.feedurl, e.episodetitle, e.episodeguid, COALESCE(NULLIF(e.episodeartwork, ''), p.artworkurl), e.episodepubdate",
+                "p.podcastid, p.podcastname, p.feedurl, e.episodetitle, COALESCE(NULLIF(e.episodeguid, ''), e.episodeurl), COALESCE(NULLIF(e.episodeartwork, ''), p.artworkurl), e.episodepubdate",
                 format!("{e} e JOIN {p} p ON p.feedid = e.feedid WHERE e.episodeid = {} AND p.userid = {}", ph(9), ph(10)),
             ),
             NoteItem::Video => (

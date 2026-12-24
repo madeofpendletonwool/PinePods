@@ -27,6 +27,9 @@ class PositionState {
   /// How far ahead of the start the player has audio loaded.
   final Duration buffered;
 
+  /// A live stream: it has no length and no place to come back to.
+  final bool live;
+
   PositionState({
     required this.position,
     required this.length,
@@ -34,6 +37,7 @@ class PositionState {
     this.episode,
     this.buffering = false,
     this.buffered = Duration.zero,
+    this.live = false,
   });
 
   PositionState.emptyState()
@@ -41,7 +45,8 @@ class PositionState {
         length = const Duration(seconds: 0),
         percentage = 0,
         buffering = false,
-        buffered = Duration.zero;
+        buffered = Duration.zero,
+        live = false;
 }
 
 /// What the player knows about the picture of the playing episode.

@@ -48,6 +48,8 @@ const BLOCKED_ANY_METHOD: &[&str] = &[
     "detect_local_cover",
     "search_youtube_channels",
     "check_youtube_channel",
+    "find_linked_episode",
+    "add_single_episode",
     "refresh_gpodder_subscriptions",
     "generate_mfa_secret",
     // Fetches a whole episode and runs ffmpeg.
@@ -352,6 +354,8 @@ mod tests {
             "/api/sync/server/app-passwords",
             "/api/data/trusted_networks",
             "/api/data/trusted_networks/check",
+            "/api/data/find_linked_episode",
+            "/api/data/add_single_episode",
         ] {
             assert!(is_blocked(&Method::POST, path), "{path} should be blocked");
         }

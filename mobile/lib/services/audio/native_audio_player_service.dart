@@ -276,9 +276,13 @@ class NativeAudioPlayerService extends AudioPlayerService {
 
   void _handlePlaybackStateEvent(Map<dynamic, dynamic> event) {
     final state = event['state'] as String?;
-    final position = event['position'] as int? ?? 0;
-    final bufferedPosition = event['bufferedPosition'] as int? ?? 0;
-    final duration = event['duration'] as int? ?? 0;
+    // Stays live once it was: a station that ends the stream gives it a length.
+    final shown = _playPosition.valueOrNull;
+    final live = (event['live'] as bool? ?? false) ||
+        (_currentEpisode != null && shown != null && shown.live && identical(shown.episode, _currentEpisode));
+    final position = live ? 0 : event['position'] as int? ?? 0;
+    final bufferedPosition = live ? 0 : event['bufferedPosition'] as int? ?? 0;
+    final duration = live ? 0 : event['duration'] as int? ?? 0;
 
     // Update playing state
     if (state != null) {
@@ -337,6 +341,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
         episode: _currentEpisode,
         buffering: state == 'buffering',
         buffered: Duration(milliseconds: bufferedPosition),
+        live: live,
       ));
 
       // Update chapter if needed
@@ -1191,7 +1196,8 @@ class NativeAudioPlayerService extends AudioPlayerService {
     if (episode == null) return;
 
     try {
-      final position = positionMs ?? await platform.invokeMethod<int>('getPosition') ?? 0;
+      final live = _playPosition.valueOrNull?.live ?? false;
+      final position = live ? 0 : positionMs ?? await platform.invokeMethod<int>('getPosition') ?? 0;
       episode.position = position;
 
       final duration = _playPosition.valueOrNull?.length.inMilliseconds ?? 0;
@@ -1202,6 +1208,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
         episode: episode,
         buffering: false,
         buffered: _playPosition.valueOrNull?.buffered ?? Duration.zero,
+        live: live,
       ));
 
       await _persist(episode);

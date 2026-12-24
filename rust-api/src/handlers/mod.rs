@@ -22,6 +22,7 @@ pub mod sync_settings;
 pub mod youtube;
 pub mod tasks;
 pub mod feed;
+pub mod episode_link;
 pub mod local_podcast;
 pub mod nowplaying;
 pub mod people;

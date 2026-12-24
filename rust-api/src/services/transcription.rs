@@ -287,6 +287,7 @@ async fn fetch_episode_audio_temp(db_pool: &DatabasePool, episode_id: i32) -> Re
     if !resp.status().is_success() {
         return Err(format!("download returned {}", resp.status()));
     }
+    crate::services::tasks::ensure_episode_file(&resp).map_err(|e| e.to_string())?;
     let mut file = std::fs::File::create(&tmp_path).map_err(|e| e.to_string())?;
     while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
         std::io::Write::write_all(&mut file, &chunk).map_err(|e| e.to_string())?;

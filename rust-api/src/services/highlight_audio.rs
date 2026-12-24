@@ -170,6 +170,10 @@ async fn fetch(db: &DatabasePool, user_id: i32, episode_id: i32, url: &str) -> A
         .await
         .and_then(|r| r.error_for_status())
         .map_err(|e| failed(e.without_url().to_string()))?;
+    if let Err(e) = crate::services::tasks::ensure_episode_file(&response) {
+        warn!("Not exporting a highlight of episode {}: {}", episode_id, e);
+        return Err(AppError::bad_request("This episode has no audio file to export from"));
+    }
     let too_large = || AppError::bad_request("This episode is too large to export a highlight from. Download it to the server first.");
     if response.content_length().is_some_and(|n| n > MAX_REMOTE_BYTES) {
         return Err(too_large());

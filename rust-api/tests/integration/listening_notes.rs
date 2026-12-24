@@ -242,15 +242,17 @@ async fn highlights_are_cut_from_the_server_copy_or_the_feed() {
     let user = app.user("cutter").await;
     let wav = files::wav_with_gap(4, 4);
     let audio = app.fixtures().serve("cut/ep1.wav", Fixture::new("audio/wav", wav));
-    let broken = app.fixtures().serve("cut/ep2.mp3", Fixture::new("text/html", "not audio"));
+    let broken = app.fixtures().serve("cut/ep2.mp3", Fixture::new("audio/mpeg", "not audio"));
+    let page = app.fixtures().serve("cut/ep5.mp3", Fixture::new("text/html", "a page"));
     let missing = app.fixtures().url("cut/ep3.mp3");
     let feed = Feed::new("Cut Show")
         .episode(Episode::new(1).enclosure(&audio))
         .episode(Episode::new(2).enclosure(&broken))
         .episode(Episode::new(3).enclosure(&missing))
-        .episode(Episode::new(4).enclosure("http://169.254.169.254/latest/meta-data"));
+        .episode(Episode::new(4).enclosure("http://169.254.169.254/latest/meta-data"))
+        .episode(Episode::new(5).enclosure(&page));
     let url = app.feed("cut.xml", &feed);
-    let pod = app.subscribe(&user, &url, 4).await;
+    let pod = app.subscribe(&user, &url, 5).await;
     let ep = |n: i32| {
         let (app, user) = (&app, &user);
         async move { app.episode_id(user, pod, &format!("Episode {n}")).await }
@@ -289,6 +291,7 @@ async fn highlights_are_cut_from_the_server_copy_or_the_feed() {
     cut(add(&app, &user, json!({ "episode_id": ep(2).await, "start": 0, "end": 5 })).await).await.assert_status(500);
     cut(add(&app, &user, json!({ "episode_id": ep(3).await, "start": 0, "end": 5 })).await).await.assert_status(503);
     cut(add(&app, &user, json!({ "episode_id": ep(4).await, "start": 0, "end": 5 })).await).await.assert_status(503);
+    cut(add(&app, &user, json!({ "episode_id": ep(5).await, "start": 0, "end": 5 })).await).await.assert_status(400);
     assert_eq!(leftovers(), 0, "temp files are removed whatever happens");
     let _ = std::fs::remove_file(copy);
 }

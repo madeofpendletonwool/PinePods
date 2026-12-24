@@ -356,14 +356,16 @@ async fn the_december_columns_are_added_to_an_older_database() {
     for (table, column) in columns {
         exec(&l.app, &format!(r#"ALTER TABLE "{table}" DROP COLUMN {column}"#)).await;
     }
-    let versions = ["130", "132", "133", "135", "136", "137", "138", "140", "141", "142", "143", "144", "145"];
+    let versions = ["130", "132", "133", "135", "136", "137", "138", "140", "141", "142", "143", "144", "145", "151"];
     exec(&l.app, r#"DROP TABLE "ListeningNotes""#).await;
+    exec(&l.app, r#"DROP TABLE "YouTubeWaitingVideos""#).await;
     rerun_migrations(&l.app, &versions).await;
     for (table, column) in columns {
         assert_eq!(int(&l.app, &format!(r#"SELECT COUNT({column}) FROM "{table}" WHERE 1 = 0"#)).await, Some(0), "{table}.{column}");
     }
 
     assert_eq!(int(&l.app, r#"SELECT COUNT(*) FROM "ListeningNotes""#).await, Some(0));
+    assert_eq!(int(&l.app, r#"SELECT COUNT(*) FROM "YouTubeWaitingVideos""#).await, Some(0));
 
     // The settings work, and running them again keeps what was chosen.
     l.post("user/set_keep_latest_downloads", json!({ "count": 3 })).await;
@@ -372,4 +374,64 @@ async fn the_december_columns_are_added_to_an_older_database() {
     assert_eq!(l.post("get_keep_latest_downloads", json!({})).await["count"], 3);
     let feed = l.app.get(&format!("/api/data/return_episodes/{}", l.user.id)).key(&l.user).send().await.ok_json();
     assert_eq!(feed["episodes"].as_array().unwrap().len(), 1, "still hidden, and the podcast is in the feed by default");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn single_episodes_work_with_the_other_features() {
+    let l = library(1).await;
+    let mut ids = Vec::new();
+    for n in 1..=3 {
+        let url = l.app.fixtures().url(&format!("single{n}.mp3"));
+        ids.push(l.post("add_single_episode", json!({ "audio_url": url, "title": format!("Single {n}") })).await);
+    }
+    let pod = ids[0]["podcast_id"].as_i64().unwrap();
+    let eps: Vec<i32> = ids.iter().map(|i| i["episode_id"].as_i64().unwrap() as i32).collect();
+
+    // It isn't a subscription: nothing in the inbox or the feed, and nothing is refreshed.
+    let inbox = l.app.get("/api/data/inbox").key(&l.user).query("user_id", l.user.id).send().await.ok_json();
+    assert!(!inbox.to_string().contains("Single "), "{inbox}");
+    let feed = l.app.get(&format!("/api/data/return_episodes/{}", l.user.id)).key(&l.user).send().await.ok_json();
+    assert!(!feed.to_string().contains("Single "), "{feed}");
+    l.app.refresh().await;
+    for path in [format!("/api/data/podcast/{pod}/refresh"), "/api/data/refresh_podcast_details".to_string()] {
+        let answer = l.app.post(&path).key(&l.user).json(&json!({ "podcast_id": pod, "user_id": l.user.id })).send().await;
+        assert_eq!(answer.status.as_u16(), 404, "{path}");
+    }
+    let failures = format!(r#"SELECT COALESCE(ConsecutiveFailures, 0) FROM "Podcasts" WHERE PodcastID = {pod}"#);
+    assert_eq!(int(&l.app, &failures).await, Some(0));
+
+    // The podcast's options apply to it like to any other.
+    l.post("set_podcast_priority", json!({ "podcast_id": pod, "priority": 1 })).await;
+    l.post("podcast/set_keep_latest_downloads", json!({ "podcast_id": pod, "count": 1 })).await;
+    l.download(eps[0], LONG_AGO, false).await;
+    l.prune().await;
+    let kept = format!(r#"SELECT COUNT(*) FROM "DownloadedEpisodes" WHERE EpisodeID = {}"#, eps[0]);
+    assert_eq!(int(&l.app, &kept).await, Some(1), "downloaded by hand");
+    l.queue(eps[1], false).await;
+    let done = l.post(&format!("podcast/{pod}/complete"), json!({})).await;
+    assert_eq!(done["changed"], 3);
+    assert!(l.queued().await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_note_keeps_a_single_episode_and_finds_it_again() {
+    let l = library(1).await;
+    let (url, other) = (l.app.fixtures().url("noted.mp3"), l.app.fixtures().url("other.mp3"));
+    let add = |url: &str, title: &str| json!({ "audio_url": url, "title": title });
+    let noted = l.post("add_single_episode", add(&url, "Noted")).await;
+    let pod = noted["podcast_id"].as_i64().unwrap();
+    l.app.post("/api/data/notes").key(&l.user).json(&json!({ "episode_id": noted["episode_id"], "start": 3 })).send().await.assert_ok();
+
+    exec(&l.app, r#"UPDATE "Podcasts" SET UnsubscribedSince = '2000-01-01 00:00:00' WHERE Subscribed = FALSE"#).await;
+    assert_eq!(l.app.db().cleanup_unused_unsubscribed_podcasts().await.unwrap(), 0, "the note is a use");
+
+    // Removed anyway and added again among others: it has no GUID, so its address tells.
+    l.post("remove_podcast_id", json!({ "podcast_id": pod })).await;
+    let notes = || async { l.app.get("/api/data/notes").key(&l.user).send().await.ok_json()["notes"][0].clone() };
+    assert_eq!(notes().await["available"], false);
+    l.post("add_single_episode", add(&other, "Other")).await;
+    assert_eq!(notes().await["available"], false, "not another episode without a GUID");
+    let again = l.post("add_single_episode", add(&url, "Noted")).await;
+    let note = notes().await;
+    assert_eq!((&note["available"], &note["episode_id"]), (&json!(true), &again["episode_id"]));
 }

@@ -23,6 +23,7 @@ import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:pinepods_mobile/services/notes/listening_notes_store.dart';
 import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/ui/pinepods/listening_notes.dart';
+import 'package:pinepods_mobile/ui/podcast/player_position_controls.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/services/podcast/podcast_service.dart';
 import 'package:pinepods_mobile/entities/transcript.dart';
@@ -500,6 +501,7 @@ class _ScrubBarState extends State<_ScrubBar> {
       initialData: audioBloc.playPosition?.valueOrNull,
       builder: (context, snapshot) {
         final data = snapshot.data;
+        if (data?.live ?? false) return const LiveLabel();
         final length = data?.length ?? Duration.zero;
         final lengthMs = length.inMilliseconds;
         final canSeek = lengthMs > 0;

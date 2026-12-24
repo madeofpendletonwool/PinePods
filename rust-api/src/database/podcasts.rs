@@ -218,6 +218,9 @@ impl DatabasePool {
         origin: crate::services::sync::SyncOrigin,
         subscribed: bool,
     ) -> AppResult<(i32, Option<i32>)> {
+        if subscribed && podcast_values.pod_feed_url == crate::services::episode_link::SINGLE_EPISODES_FEED {
+            return Err(AppError::bad_request("Single episodes can't be subscribed to"));
+        }
         let log = subscribed
             && crate::services::sync::events::should_log(self, podcast_values.user_id, origin).await
             && !crate::services::sync::FeedSharing::of(self, podcast_values.user_id).await
@@ -590,6 +593,9 @@ impl DatabasePool {
         password: Option<&str>,
         origin: crate::services::sync::SyncOrigin,
     ) -> AppResult<i32> {
+        if podcast_values.pod_feed_url == crate::services::episode_link::SINGLE_EPISODES_FEED {
+            return Err(AppError::bad_request("Single episodes can't be subscribed to"));
+        }
         let log = crate::services::sync::events::should_log(self, podcast_values.user_id, origin).await
             && !crate::services::sync::FeedSharing::of(self, podcast_values.user_id).await
                 .by_feed(&podcast_values.pod_feed_url, username, password, false);
@@ -1601,6 +1607,7 @@ impl DatabasePool {
         username: Option<&str>,
         password: Option<&str>,
     ) -> AppResult<(std::collections::HashMap<String, String>, String)> {
+        use crate::services::http::{text_up_to, MAX_FEED_BYTES};
         debug!("Fetching podcast values from feed URL: {}", feed_url);
 
         // SSRF guard: feed_url is attacker-controlled (add_podcast request body).
@@ -1622,8 +1629,9 @@ impl DatabasePool {
             })?;
         debug!("Received response with status: {}", response.status());
 
+        let too_big = || AppError::bad_request("The feed is too large");
         let content = if response.status().is_success() {
-            response.text().await?
+            text_up_to(response, MAX_FEED_BYTES).await?.ok_or_else(too_big)?
         } else if matches!(response.status().as_u16(), 403 | 406) {
             // The host may be blocking podcast client User-Agents; retry with a browser one.
             debug!("Got {}, retrying with browser User-Agent", response.status());
@@ -1638,7 +1646,7 @@ impl DatabasePool {
                 warn!("Browser UA request also failed with status: {}", retry.status());
                 return Err(AppError::bad_request(&format!("Feed request failed: HTTP {}", response.status())));
             }
-            retry.text().await?
+            text_up_to(retry, MAX_FEED_BYTES).await?.ok_or_else(too_big)?
         } else {
             return Err(AppError::bad_request(&format!("Feed request failed: HTTP {}", response.status())));
         };
@@ -2148,6 +2156,14 @@ impl DatabasePool {
 
     // Get podcast values from feed - for get_podcast_details_dynamic when podcast is not added
     pub async fn get_podcast_values_from_feed(&self, feed_url: &str, user_id: i32, _display_only: bool) -> AppResult<serde_json::Value> {
+        if feed_url == crate::services::episode_link::SINGLE_EPISODES_FEED {
+            let count = self.single_episodes_as_feed(user_id).await?.len();
+            return Ok(serde_json::json!({
+                "pod_title": crate::services::episode_link::SINGLE_EPISODES_NAME,
+                "pod_feed_url": feed_url,
+                "pod_episode_count": count,
+            }));
+        }
         // Use the real get_podcast_values function that exists in the codebase
         let podcast_values = self.get_podcast_values(feed_url, user_id, None, None).await?;
         

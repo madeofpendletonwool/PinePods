@@ -46,17 +46,21 @@ Future<void> markCurrentMoment(BuildContext context) async {
   final target = playingNoteTarget();
   final position = _playerPosition(context);
   if (target == null || position == null) return;
-  final playing = Provider.of<AudioPlayerService>(context, listen: false).nowPlaying;
+  final player = Provider.of<AudioPlayerService>(context, listen: false);
+  final playing = player.nowPlaying;
+  // A live stream has no moments to come back to, only itself.
+  final live = player.playPosition?.valueOrNull?.live ?? false;
   final note = ListeningNote(
     clientId: ListeningNotesStore.newClientId(),
     item: target.item,
     episodeId: target.id,
     podcastId: GlobalServices.pinepodsAudioService?.currentPodcastId,
-    start: position,
+    start: live ? null : position,
     episodeTitle: playing?.title,
     podcastName: playing?.podcast,
     artwork: playing?.imageUrl,
   );
+  if (live) return showNoteEditor(context, note, mode: NoteEditorMode.create);
   final messenger = ScaffoldMessenger.maybeOf(context);
   unawaited(HapticFeedback.mediumImpact());
   try {

@@ -5,6 +5,7 @@ use crate::components::gen_funcs::format_time_rm_hour;
 use crate::components::listening_notes::{spans, use_item_notes, MarkButton};
 use crate::components::people::{PeopleLayout, PeopleStrip};
 use crate::requests::notes_req::NoteTarget;
+use crate::components::hls;
 use crate::components::player_ui::{ProgressLine, SeekBar, SpeedControl, VolumeControl};
 use crate::requests::people_req::call_get_episode_people;
 use crate::requests::episode::Episode;
@@ -523,7 +524,8 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                         .media_element
                         .as_ref()
                         .map(|m| m.current_time())
-                        .unwrap_or(state.current_time_seconds);
+                        .filter(|_| !hls::is_live(&cp.src))
+                        .unwrap_or(if hls::is_live(&cp.src) { 0.0 } else { state.current_time_seconds });
                     crate::requests::now_playing::send_report(
                         cp.episode_id,
                         cp.is_youtube,
@@ -610,7 +612,7 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                             .ad_audio
                             .as_ref()
                             .map_or(true, |a| a.fits(duration, playing_server_copy));
-                    if let Some(segments) = &live_state.skip_segments {
+                    if let Some(segments) = live_state.skip_segments.as_ref().filter(|_| !hls::playing_live()) {
                         if let Some(seg) = segments.iter().find(|s| {
                             let applies = match s.kind.as_str() {
                                 "silence" => true,
@@ -650,7 +652,8 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                     progress.set(progress_percentage);
 
                     // Episode completion check only happens when we have valid duration
-                    if !duration.is_nan() && duration > 0.0 {
+                    // A live stream has no end to reach, even once the station stops it.
+                    if !duration.is_nan() && duration > 0.0 && !hls::playing_live() {
                         let end_pos_sec = end_pos.clone();
                         if time_in_seconds >= (duration - end_pos_sec.unwrap()) {
                             web_sys::console::log_1(&"Episode completed".into());
@@ -713,6 +716,10 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
 
                 let ended_closure = Closure::wrap(Box::new(move || {
                     web_sys::console::log_1(&"Episode ended event fired".into());
+                    // The station stopped: the episode isn't finished, and nothing follows it.
+                    if hls::playing_live() {
+                        return;
+                    }
 
                     // Check if we're already processing an ended event
                     if processing_ended_clone.get() {
@@ -2004,6 +2011,9 @@ fn play_episode(
         wasm_bindgen_futures::spawn_local(async move {
             // Function to get actual duration from audio file
             async fn get_actual_duration(audio_src: &str) -> Option<f64> {
+                if hls::is_hls(audio_src) {
+                    return hls::length(audio_src).await.recorded();
+                }
                 use wasm_bindgen::JsCast;
                 use wasm_bindgen_futures::JsFuture;
 
@@ -2072,7 +2082,7 @@ fn play_episode(
             let final_duration_sec = actual_duration_sec.unwrap_or(episode.episodeduration as f64);
 
             // Set actual duration in db
-            if (final_duration_sec as i32) != episode.episodeduration {
+            if (final_duration_sec as i32) != episode.episodeduration && !hls::is_live(&src) {
                 let req = UpdateEpisodeDurationRequest {
                     episode_id: episode.episodeid,
                     new_duration: final_duration_sec as i32,
@@ -2124,7 +2134,7 @@ fn play_episode(
                                     final_duration_sec,
                                 )
                                 .await;
-                                let start_pos_sec = resume.max(start_skip as f64);
+                                let start_pos_sec = if hls::is_live(&src) { 0.0 } else { resume.max(start_skip as f64) };
                                 let end_pos_sec = end_skip as f64;
 
                                 let dispatch_for_media = audio_dispatch_for_duration.clone();
@@ -2303,6 +2313,9 @@ pub fn on_play_click_offline(
 
                     // Function to get actual duration from audio file
                     async fn get_actual_duration(audio_src: &str) -> Option<f64> {
+                        if hls::is_hls(audio_src) {
+                            return hls::length(audio_src).await.recorded();
+                        }
                         use wasm_bindgen::JsCast;
                         use wasm_bindgen_futures::JsFuture;
 
@@ -2459,6 +2472,9 @@ pub fn on_play_click_shared(
         wasm_bindgen_futures::spawn_local(async move {
             // Function to get actual duration from audio file
             async fn get_actual_duration(audio_src: &str) -> Option<f64> {
+                if hls::is_hls(audio_src) {
+                    return hls::length(audio_src).await.recorded();
+                }
                 use wasm_bindgen::JsCast;
                 use wasm_bindgen_futures::JsFuture;
 

@@ -7,6 +7,7 @@ pub(crate) mod inbox_actions;
 pub(crate) mod listening_notes;
 pub(crate) mod labels;
 pub(crate) mod triage;
+pub(crate) mod link_episode;
 pub(crate) mod episode_list_item;
 pub(crate) mod episode_list_view;
 pub(crate) mod transcript_hits;
@@ -32,6 +33,7 @@ pub(crate) mod youtube_video_filter;
 
 pub(crate) mod audio;
 pub(crate) mod art_accent;
+pub(crate) mod hls;
 pub(crate) mod page_cache;
 pub(crate) mod click_events;
 pub(crate) mod queue_panel;

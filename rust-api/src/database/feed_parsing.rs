@@ -731,7 +731,11 @@ impl DatabasePool {
     pub async fn parse_feed_episodes(&self, feed_url: &str, user_id: i32) -> AppResult<Vec<serde_json::Value>> {
         use feed_rs::parser;
         use reqwest::header::AUTHORIZATION;
-        
+
+        if feed_url == crate::services::episode_link::SINGLE_EPISODES_FEED {
+            return self.single_episodes_as_feed(user_id).await;
+        }
+
         // Get stored authentication credentials for this feed
         let (username, password) = self.get_feed_auth_credentials(feed_url, user_id).await?;
 

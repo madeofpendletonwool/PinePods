@@ -9614,3 +9614,51 @@ def migration_145_listening_notes(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "151",
+    "youtube_waiting_videos",
+    "YouTubeWaitingVideos: live streams and premieres to add once their recording is up",
+    requires=["080"],
+    sqlite=True,
+)
+def migration_151_youtube_waiting_videos(conn, db_type: str) -> None:
+    """One row per channel (feed) and video. LastLiveAt is when it was last seen live or upcoming,
+    in Unix seconds."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "YouTubeWaitingVideos" (
+                    FeedID INT NOT NULL REFERENCES "Feeds"(FeedID) ON DELETE CASCADE,
+                    YouTubeVideoID VARCHAR(64) NOT NULL,
+                    LastLiveAt BIGINT NOT NULL,
+                    PRIMARY KEY (FeedID, YouTubeVideoID)
+                )
+            """)
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "YouTubeWaitingVideos" (
+                    feedid INTEGER NOT NULL REFERENCES "Feeds"(feedid) ON DELETE CASCADE,
+                    youtubevideoid TEXT NOT NULL,
+                    lastliveat INTEGER NOT NULL,
+                    PRIMARY KEY (feedid, youtubevideoid)
+                )
+            """)
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS YouTubeWaitingVideos (
+                    FeedID INT NOT NULL,
+                    YouTubeVideoID VARCHAR(64) NOT NULL,
+                    LastLiveAt BIGINT NOT NULL,
+                    PRIMARY KEY (FeedID, YouTubeVideoID),
+                    FOREIGN KEY (FeedID) REFERENCES Feeds(FeedID) ON DELETE CASCADE
+                )
+            """)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

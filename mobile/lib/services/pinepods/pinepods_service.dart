@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:pinepods_mobile/entities/linked_episode.dart';
 import 'package:pinepods_mobile/entities/episode.dart';
 import 'package:pinepods_mobile/entities/episode_label.dart';
 import 'package:pinepods_mobile/entities/queue_order.dart';
@@ -2791,6 +2792,58 @@ class PinepodsService {
       return (episodeId: episodeId, podcastId: podcastId);
     } catch (e) {
       _devLog('Error resolving feed episode: $e');
+      return null;
+    }
+  }
+
+  /// What the server finds behind [url]: an episode, a podcast's episodes, or nothing.
+  Future<LinkResult> findLinkedEpisode(String url, int userId) async {
+    if (_server == null || _apiKey == null) return const LinkResult(problem: LinkProblem.failed);
+    try {
+      // The server may have to read a page, its feed and its audio.
+      final response = await _client
+          .post(
+            Uri.parse('$_server/api/data/find_linked_episode'),
+            headers: {'Content-Type': 'application/json', 'Api-Key': _apiKey!},
+            body: jsonEncode({'user_id': userId, 'url': url}),
+          )
+          .timeout(const Duration(seconds: 60));
+      if (response.statusCode == 404 || response.statusCode == 405) {
+        return const LinkResult(problem: LinkProblem.oldServer);
+      }
+      if (response.statusCode != 200) return const LinkResult(problem: LinkProblem.failed);
+      return LinkResult.fromJson(jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>);
+    } catch (e) {
+      _devLog('Error finding linked episode: $e');
+      return const LinkResult(problem: LinkProblem.failed);
+    }
+  }
+
+  /// Give a linked episode a place on the server, so it can be played with progress kept, queued,
+  /// saved or downloaded. Null if that failed.
+  Future<PinepodsEpisode?> keepLinkedEpisode(LinkedEpisode episode, int userId) async {
+    if (_server == null || _apiKey == null) return null;
+    final feedUrl = episode.feedUrl;
+    if (feedUrl != null) {
+      final ids = await resolveFeedEpisode(
+        userId: userId,
+        feedUrl: feedUrl,
+        episodeUrl: episode.audioUrl,
+        episodeTitle: episode.title,
+      );
+      return ids == null ? null : episode.asEpisode(episodeId: ids.episodeId, podcastId: ids.podcastId);
+    }
+    try {
+      final response = await _post(
+        Uri.parse('$_server/api/data/add_single_episode'),
+        headers: {'Content-Type': 'application/json', 'Api-Key': _apiKey!},
+        body: jsonEncode({...episode.toJson(), 'user_id': userId}),
+      );
+      if (response.statusCode != 200) return null;
+      final data = jsonDecode(response.body);
+      return episode.asEpisode(episodeId: data['episode_id'] as int, podcastId: data['podcast_id'] as int);
+    } catch (e) {
+      _devLog('Error adding single episode: $e');
       return null;
     }
   }

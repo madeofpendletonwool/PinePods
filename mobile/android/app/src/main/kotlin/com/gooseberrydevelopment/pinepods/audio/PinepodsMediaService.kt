@@ -651,14 +651,18 @@ class PinepodsMediaService : MediaLibraryService() {
                 else -> "paused"
             }
 
-            val duration = if (p.duration != C.TIME_UNSET) p.duration else 0L
+            // For a live stream ExoPlayer reports a place in the window it can
+            // still load, which moves on by itself and means nothing later.
+            val live = p.isCurrentMediaItemLive
+            val duration = if (live || p.duration == C.TIME_UNSET) 0L else p.duration
 
             sendEvent(mapOf(
                 "type" to "playbackState",
                 "state" to state,
-                "position" to p.currentPosition,
-                "bufferedPosition" to p.bufferedPosition,
+                "position" to if (live) 0L else p.currentPosition,
+                "bufferedPosition" to if (live) 0L else p.bufferedPosition,
                 "duration" to duration,
+                "live" to live,
                 "speed" to p.playbackParameters.speed
             ))
         }
@@ -791,11 +795,13 @@ class PinepodsMediaService : MediaLibraryService() {
 
     fun seek(positionMs: Int) {
         Log.d(TAG, "seek to $positionMs ms")
+        if (player?.isCurrentMediaItemLive == true) return
         player?.seekTo(positionMs.toLong())
     }
 
     fun fastForward(milliseconds: Int) {
         player?.let { p ->
+            if (p.isCurrentMediaItemLive) return
             // The length isn't known until the episode has loaded.
             val end = if (p.duration == C.TIME_UNSET) Long.MAX_VALUE else p.duration
             val newPosition = (p.currentPosition + milliseconds).coerceAtMost(end)
@@ -806,6 +812,7 @@ class PinepodsMediaService : MediaLibraryService() {
 
     fun rewind(milliseconds: Int) {
         player?.let { p ->
+            if (p.isCurrentMediaItemLive) return
             val newPosition = (p.currentPosition - milliseconds).coerceAtLeast(0)
             p.seekTo(newPosition)
             Log.d(TAG, "rewind by $milliseconds ms to $newPosition")
@@ -884,11 +891,13 @@ class PinepodsMediaService : MediaLibraryService() {
             override fun getSeekBackIncrement(): Long = seekBackMs
 
             override fun seekForward() {
+                if (isCurrentMediaItemLive) return
                 val max = if (duration == C.TIME_UNSET) Long.MAX_VALUE else duration
                 seekTo((currentPosition + seekForwardMs).coerceAtMost(max))
             }
 
             override fun seekBack() {
+                if (isCurrentMediaItemLive) return
                 seekTo((currentPosition - seekBackMs).coerceAtLeast(0))
             }
         }
@@ -942,7 +951,7 @@ class PinepodsMediaService : MediaLibraryService() {
     private fun applyAdSkipIfNeeded() {
         if (adSkipSegments.isEmpty()) return
         val p = player ?: return
-        if (p.playbackState != Player.STATE_READY) return
+        if (p.playbackState != Player.STATE_READY || p.isCurrentMediaItemLive) return
         val durationMs = p.duration
         if (durationMs == C.TIME_UNSET || durationMs <= 0) return
         val posMs = p.currentPosition
@@ -1093,12 +1102,13 @@ class PinepodsMediaService : MediaLibraryService() {
     }
 
     fun getCurrentPosition(): Long {
-        return player?.currentPosition ?: 0
+        val p = player ?: return 0
+        return if (p.isCurrentMediaItemLive) 0 else p.currentPosition
     }
 
     fun getDuration(): Long {
-        val duration = player?.duration ?: C.TIME_UNSET
-        return if (duration != C.TIME_UNSET) duration else 0L
+        val p = player ?: return 0
+        return if (p.isCurrentMediaItemLive || p.duration == C.TIME_UNSET) 0L else p.duration
     }
 
     private fun createNotification(): Notification {

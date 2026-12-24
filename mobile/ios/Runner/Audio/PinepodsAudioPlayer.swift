@@ -803,6 +803,7 @@ class PinepodsAudioPlayer: NSObject {
 
     func seek(toMilliseconds milliseconds: Int) {
         NSLog("[PinepodsAudioPlayer] seek to \(milliseconds)ms")
+        if isLive { return }
         let time = CMTime(value: CMTimeValue(milliseconds), timescale: 1000)
         player?.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             DispatchQueue.main.async { self?.sendPlaybackStateEvent() }
@@ -926,7 +927,14 @@ class PinepodsAudioPlayer: NSObject {
         }
     }
 
+    /// A stream that is still going: it is ready to play but has no length.
+    private var isLive: Bool {
+        guard let item = player?.currentItem, item.status == .readyToPlay else { return false }
+        return item.duration.isIndefinite
+    }
+
     func getCurrentPosition() -> Int {
+        if isLive { return 0 }
         guard let currentTime = player?.currentTime(), currentTime.isValid && !currentTime.isIndefinite else {
             return 0
         }
@@ -979,6 +987,7 @@ class PinepodsAudioPlayer: NSObject {
             "position": position,
             "bufferedPosition": bufferedPosition,
             "duration": duration,
+            "live": isLive,
             "speed": player.rate
         ])
 

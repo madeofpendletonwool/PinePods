@@ -8,6 +8,7 @@ use crate::components::audio_player_bar::AudioPlayerBar;
 use crate::components::context::{AppState, PodcastState, UIState};
 use crate::components::gen_components::{on_shownotes_click, proxied_image_url, FallbackImage, Search_nav, UseScrollToTop};
 use crate::components::i18n::use_translation;
+use crate::components::link_episode::LinkEpisodeButton;
 use crate::components::page_cache;
 use crate::pages::podcast_layout::use_podcast_follow;
 use crate::requests::discover_req::{
@@ -385,6 +386,7 @@ pub fn discover() -> Html {
                     <button class="dsc-chip" onclick={Callback::from(|_: MouseEvent| BrowserHistory::new().push("/podcasts"))}>
                         <i class="ph ph-rss"></i>{ i18n.t("discover.add_by_feed_url") }
                     </button>
+                    <LinkEpisodeButton />
                 </div>
                 <AudioPlayerBar />
             </div>
@@ -404,6 +406,8 @@ pub fn discover() -> Html {
                     <h1 class="dsc-title">{ i18n.t("discover.title") }</h1>
                     <p class="dsc-sub">{ i18n.t("discover.subtitle") }</p>
                 </div>
+                <div class="dsc-head-actions">
+                <LinkEpisodeButton />
                 <label class="dsc-lang">
                     <i class="ph ph-globe-simple"></i>
                     <select onchange={on_language} aria-label={i18n.t("discover.language")}>
@@ -413,6 +417,7 @@ pub fn discover() -> Html {
                         }) }
                     </select>
                 </label>
+                </div>
             </header>
 
             <nav class={classes!("dsc-chips", show_all_categories.then_some("is-open"))}>

@@ -477,8 +477,15 @@ async fn unchanged_schedule(state: &AppState, rep: &PodcastRefreshItem, max_age:
 /// The next refresh of a YouTube channel, from its videos.
 async fn youtube_schedule(state: &AppState, podcast_id: i32) -> Schedule {
     let dates = state.db_pool.recent_pub_dates(podcast_id, true, 10).await.unwrap_or_default();
-    refresh_schedule::schedule(&dates, &FeedHints::default(), chrono::Utc::now())
+    let mut next = refresh_schedule::schedule(&dates, &FeedHints::default(), chrono::Utc::now());
+    if state.db_pool.has_waiting_youtube_videos(podcast_id).await.unwrap_or(false) {
+        next.next_in_secs = next.next_in_secs.min(WAITING_STREAM_RECHECK_SECS);
+    }
+    next
 }
+
+/// How soon a channel with a live or upcoming stream is looked at again.
+const WAITING_STREAM_RECHECK_SECS: i64 = 3600;
 
 /// Record a successful refresh and schedule the next, telling users whose feed had been
 /// reported as failing.
@@ -557,7 +564,19 @@ async fn refresh_youtube_group(
         None => crate::database::FeedValidators::default(),
     };
 
-    match youtube::list_channel_videos(state, channel_id, validators).await {
+    let mut listing = youtube::list_channel_videos(state, channel_id, validators).await;
+    if let Ok(ChannelListing::Unchanged { etag, last_modified }) = &mut listing {
+        // Nothing new is listed, but a stream it listed before may have a recording now.
+        if state.db_pool.has_waiting_youtube_videos(rep.podcast_id).await? {
+            listing = Ok(ChannelListing::Listed {
+                videos: Vec::new(),
+                etag: etag.take().or_else(|| rep.etag.clone()),
+                last_modified: last_modified.take().or_else(|| rep.last_modified.clone()),
+                content_hash: None,
+            });
+        }
+    }
+    match listing {
         Ok(ChannelListing::Unchanged { etag, last_modified }) => {
             if etag.is_some() || last_modified.is_some() {
                 let _ = state

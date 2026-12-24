@@ -1,5 +1,6 @@
 pub(crate) mod cache;
 pub(crate) mod demo_requests;
+pub(crate) mod link_req;
 pub(crate) mod discover_req;
 pub(crate) mod episode;
 pub(crate) mod inbox_req;
