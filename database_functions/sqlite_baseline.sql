@@ -784,7 +784,6 @@ CREATE TABLE "UserEpisodeState" (
     completed BOOLEAN NOT NULL DEFAULT 0,
     completedat TIMESTAMP,
     hidden BOOLEAN NOT NULL DEFAULT 0,
-    notlistened BOOLEAN NOT NULL DEFAULT 0,
     PRIMARY KEY (userid, episodeid),
     FOREIGN KEY (episodeid) REFERENCES "Episodes"(episodeid) ON DELETE CASCADE,
     FOREIGN KEY (userid) REFERENCES "Users"(userid) ON DELETE CASCADE

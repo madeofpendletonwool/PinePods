@@ -583,10 +583,10 @@ impl DatabasePool {
                     input.sessions.push((r.try_get("startedat")?, r.try_get("secs")?));
                 }
                 let finished = if range.is_some() {
-                    q::query_scalar::<i64>(r#"SELECT COUNT(*) FROM "UserEpisodeState" WHERE userid = $1 AND completed = TRUE AND notlistened = FALSE AND completedat >= $2 AND completedat < $3"#)
+                    q::query_scalar::<i64>(r#"SELECT COUNT(*) FROM "UserEpisodeState" WHERE userid = $1 AND completed = TRUE AND completedat >= $2 AND completedat < $3"#)
                         .bind(user_id).bind(start_utc).bind(end_utc).fetch_one(pool).await?
                 } else {
-                    q::query_scalar::<i64>(r#"SELECT COUNT(*) FROM "UserEpisodeState" WHERE userid = $1 AND completed = TRUE AND notlistened = FALSE"#)
+                    q::query_scalar::<i64>(r#"SELECT COUNT(*) FROM "UserEpisodeState" WHERE userid = $1 AND completed = TRUE"#)
                         .bind(user_id).fetch_one(pool).await?
                 };
                 input.finished = finished;
@@ -694,10 +694,10 @@ impl DatabasePool {
                     input.sessions.push((r.try_get("startedat")?, r.try_get("secs")?));
                 }
                 input.finished = if range.is_some() {
-                    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM UserEpisodeState WHERE UserID = ? AND Completed = 1 AND NotListened = 0 AND CompletedAt >= ? AND CompletedAt < ?")
+                    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM UserEpisodeState WHERE UserID = ? AND Completed = 1 AND CompletedAt >= ? AND CompletedAt < ?")
                         .bind(user_id).bind(start_utc).bind(end_utc).fetch_one(pool).await?
                 } else {
-                    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM UserEpisodeState WHERE UserID = ? AND Completed = 1 AND NotListened = 0")
+                    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM UserEpisodeState WHERE UserID = ? AND Completed = 1")
                         .bind(user_id).fetch_one(pool).await?
                 };
                 input.podcasts = sqlx::query_scalar::<_, i64>("SELECT CAST(PodcastID AS SIGNED) FROM Podcasts WHERE UserID = ?")

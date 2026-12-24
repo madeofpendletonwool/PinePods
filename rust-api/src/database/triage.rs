@@ -222,9 +222,9 @@ impl DatabasePool {
         Ok(owned)
     }
 
-    /// Mark episodes as completed without counting them as listened to: no history, no listening
-    /// time, and not among the episodes statistics and Rewind call finished.
-    pub(super) async fn complete_unheard(&self, user_id: i32, ids: &[i32], youtube: bool) -> AppResult<()> {
+    /// Mark episodes as completed, adding no listening time or history. Ones already completed keep
+    /// their date.
+    pub(super) async fn complete_items(&self, user_id: i32, ids: &[i32], youtube: bool) -> AppResult<()> {
         for chunk in ids.chunks(ID_CHUNK) {
             self.complete_scope(user_id, &Scope::Ids(chunk), youtube, false).await?;
         }
@@ -282,10 +282,10 @@ impl DatabasePool {
                     let sql = if youtube {
                         format!(r#"UPDATE "YouTubeVideos" SET completed = TRUE WHERE videoid IN ({list})"#)
                     } else {
-                        format!(r#"INSERT INTO "UserEpisodeState" (userid, episodeid, completed, completedat, notlistened)
-                                   SELECT {user_id}, episodeid, TRUE, NOW(), TRUE FROM "Episodes" WHERE episodeid IN ({list})
+                        format!(r#"INSERT INTO "UserEpisodeState" (userid, episodeid, completed, completedat)
+                                   SELECT {user_id}, episodeid, TRUE, NOW() FROM "Episodes" WHERE episodeid IN ({list})
                                    ON CONFLICT (userid, episodeid) DO UPDATE SET
-                                       completed = TRUE, completedat = EXCLUDED.completedat, notlistened = TRUE
+                                       completed = TRUE, completedat = EXCLUDED.completedat
                                    WHERE "UserEpisodeState".completed = FALSE"#)
                     };
                     q::query(sqlx::AssertSqlSafe(sql)).execute(pool).await?;
@@ -295,11 +295,10 @@ impl DatabasePool {
                         format!("UPDATE YouTubeVideos SET Completed = 1 WHERE VideoID IN ({list})")
                     } else {
                         // Assignments run left to right, so Completed changes last.
-                        format!("INSERT INTO UserEpisodeState (UserID, EpisodeID, Completed, CompletedAt, NotListened)
-                                 SELECT {user_id}, EpisodeID, 1, NOW(), 1 FROM Episodes WHERE EpisodeID IN ({list})
+                        format!("INSERT INTO UserEpisodeState (UserID, EpisodeID, Completed, CompletedAt)
+                                 SELECT {user_id}, EpisodeID, 1, NOW() FROM Episodes WHERE EpisodeID IN ({list})
                                  ON DUPLICATE KEY UPDATE
                                      CompletedAt = IF(UserEpisodeState.Completed = 1, UserEpisodeState.CompletedAt, NOW()),
-                                     NotListened = IF(UserEpisodeState.Completed = 1, UserEpisodeState.NotListened, 1),
                                      Completed = 1")
                     };
                     sqlx::query(sqlx::AssertSqlSafe(sql)).execute(pool).await?;

@@ -9164,18 +9164,16 @@ def _add_flag_column(cursor, db_type: str, table: str, column: str, default: boo
 @register_migration(
     "137",
     "hidden_episodes",
-    "UserEpisodeState.Hidden and YouTubeVideos.Hidden: episodes the user won't listen to; UserEpisodeState.NotListened: marked as completed in bulk",
+    "UserEpisodeState.Hidden and YouTubeVideos.Hidden: episodes the user won't listen to",
     requires=["005", "081"],
     sqlite=True,
 )
 def migration_137_hidden_episodes(conn, db_type: str) -> None:
     """A hidden episode stays out of the feed, the inbox, smart playlists and unplayed counts
-    without being completed. NotListened marks episodes completed in bulk (a back catalogue), which
-    statistics and Rewind don't count as finished."""
+    without being completed."""
     cursor = conn.cursor()
     try:
         _add_flag_column(cursor, db_type, "UserEpisodeState", "Hidden", False)
-        _add_flag_column(cursor, db_type, "UserEpisodeState", "NotListened", False)
         _add_flag_column(cursor, db_type, "YouTubeVideos", "Hidden", False)
         conn.commit()
     except Exception:

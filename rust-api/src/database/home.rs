@@ -570,7 +570,7 @@ impl DatabasePool {
                         r#"SELECT
                             COALESCE(SUM("UserEpisodeHistory".listenedseconds), 0)::bigint AS seconds_listened,
                             COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM "UserEpisodeState" ues
-                                WHERE ues.episodeid = "Episodes".episodeid AND ues.userid = "UserEpisodeHistory".userid AND ues.completed AND NOT ues.notlistened)) AS episodes_completed
+                                WHERE ues.episodeid = "Episodes".episodeid AND ues.userid = "UserEpisodeHistory".userid AND ues.completed)) AS episodes_completed
                         FROM "UserEpisodeHistory"
                         JOIN "Episodes" ON "UserEpisodeHistory".episodeid = "Episodes".episodeid
                         WHERE "UserEpisodeHistory".userid = $1
@@ -913,7 +913,7 @@ impl DatabasePool {
                         "SELECT \
                             CAST(COALESCE(SUM(UserEpisodeHistory.ListenedSeconds), 0) AS SIGNED) AS seconds_listened, \
                             CAST(COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM UserEpisodeState ues \
-                                WHERE ues.EpisodeID = Episodes.EpisodeID AND ues.UserID = UserEpisodeHistory.UserID AND ues.Completed = 1 AND ues.NotListened = 0) \
+                                WHERE ues.EpisodeID = Episodes.EpisodeID AND ues.UserID = UserEpisodeHistory.UserID AND ues.Completed = 1) \
                                 THEN 1 ELSE 0 END), 0) AS SIGNED) AS episodes_completed \
                         FROM UserEpisodeHistory \
                         JOIN Episodes ON UserEpisodeHistory.EpisodeID = Episodes.EpisodeID \

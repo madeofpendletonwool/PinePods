@@ -11,7 +11,7 @@ dialect_fn!([set_completed_pg, set_completed_lite]
            SELECT DISTINCT $1, e.episodeid, $3, CASE WHEN $3 THEN NOW() END
            FROM "Episodes" e JOIN "Podcasts" p ON p.feedid = e.feedid AND p.userid = $1
            WHERE e.episodeid = ANY($2)
-           ON CONFLICT (userid, episodeid) DO UPDATE SET completed = EXCLUDED.completed, completedat = EXCLUDED.completedat, notlistened = FALSE"#,
+           ON CONFLICT (userid, episodeid) DO UPDATE SET completed = EXCLUDED.completed, completedat = EXCLUDED.completedat"#,
     )
     .bind(user_id)
     .bind(episode_ids)
@@ -41,7 +41,7 @@ pub(super) async fn set_completed_mysql(conn: &mut sqlx::MySqlConnection, user_i
          SELECT DISTINCT ?, e.EpisodeID, ?, CASE WHEN ? THEN NOW() END
          FROM Episodes e JOIN Podcasts p ON p.FeedID = e.FeedID AND p.UserID = ?
          WHERE e.EpisodeID IN ({marks})
-         ON DUPLICATE KEY UPDATE Completed = ?, CompletedAt = CASE WHEN ? THEN NOW() END, NotListened = 0"
+         ON DUPLICATE KEY UPDATE Completed = ?, CompletedAt = CASE WHEN ? THEN NOW() END"
     );
     let mut q = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(user_id).bind(completed).bind(completed).bind(user_id);
     for id in episode_ids {
@@ -2254,11 +2254,11 @@ impl DatabasePool {
         })
     }
 
-    /// Mark episodes as completed in bulk. Like catching up with a back catalogue, this doesn't
-    /// count as listening (see `complete_unheard`). Returns how many were the user's, and how many not.
+    /// Mark episodes as completed in bulk, without adding listening time or history. Returns how many
+    /// were the user's, and how many not.
     pub async fn bulk_mark_episodes_completed(&self, episode_ids: Vec<i32>, user_id: i32, is_youtube: bool) -> AppResult<(i32, i32)> {
         let owned = self.owned_episodes(user_id, &episode_ids, is_youtube).await?;
-        self.complete_unheard(user_id, &owned, is_youtube).await?;
+        self.complete_items(user_id, &owned, is_youtube).await?;
         Ok((owned.len() as i32, episode_ids.len().saturating_sub(owned.len()) as i32))
     }
 }

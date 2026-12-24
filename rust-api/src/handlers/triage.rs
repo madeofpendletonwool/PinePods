@@ -158,7 +158,7 @@ pub struct PodcastCompleted {
     path = "/podcast/{podcast_id}/complete",
     tag = "podcasts",
     summary = "Mark a podcast's episodes as completed",
-    description = "Covers the whole podcast, however many episodes it has. Hidden episodes and ones already completed are left as they are. Statistics and Rewind don't count the episodes as listened to.",
+    description = "Covers the whole podcast, however many episodes it has. Hidden episodes and ones already completed are left as they are. They count as finished in statistics and Rewind, but add no listening time.",
     params(("podcast_id" = i32, Path)),
     request_body = CompletePodcastRequest,
     security(("api_key" = [])),
