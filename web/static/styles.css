@@ -8577,6 +8577,13 @@ body.search-takeover-open .drawer-icon { display: none; }
 .settings-row-label { font-size: 13px; font-weight: 500; color: var(--text-color); }
 .settings-row-desc { font-size: 11px; color: var(--text-secondary-color); margin-top: 2px; line-height: 1.4; }
 .settings-row-control { flex-shrink: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* Phones: the text gets the full width and its controls go below. */
+@media (max-width: 600px) {
+    .settings-row:has(> .settings-row-control) { flex-wrap: wrap; row-gap: 8px; }
+    .settings-row:has(> .settings-row-control) > div:first-child:not(.settings-row-control) { flex: 1 1 100%; }
+    .settings-row > .settings-row-control { flex: 1 1 100%; min-width: 0; }
+    .settings-row > .settings-row-control > * { max-width: 100%; }
+}
 
 /* Toggle */
 .toggle { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
@@ -8846,6 +8853,11 @@ body.search-takeover-open .drawer-icon { display: none; }
 
 .custom-theme-name-input:focus {
     border-color: var(--accent-color);
+}
+
+@media (max-width: 600px) {
+    .custom-theme-name-row { flex-wrap: wrap; gap: 8px; }
+    .custom-theme-name-input { flex: 1 1 100%; min-width: 0; }
 }
 
 .custom-theme-colors-grid {

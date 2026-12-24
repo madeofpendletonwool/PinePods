@@ -566,3 +566,15 @@ fn only_open_side_panels_cast_a_shadow() {
         assert_ne!(shadows[1], "none", "{panel}");
     }
 }
+
+#[wasm_bindgen_test]
+fn settings_text_gets_the_full_width_on_phones() {
+    let row = r#"<div class="settings-row" id="row">
+        <div id="text"><div class="settings-row-label">Download location</div></div>
+        <div class="settings-row-control" id="control"><input style="width:280px"><button>Save</button></div>
+    </div>"#;
+    let script = "const [row, text, control] = ['row', 'text', 'control'].map((id) => el(id).getBoundingClientRect());
+        return { below: control.top >= text.bottom, full: text.width >= row.width - 41, inside: control.right <= row.right };";
+    assert_eq!(measured(375, row, script), json!({ "below": true, "full": true, "inside": true }));
+    assert_eq!(measured(1200, row, script), json!({ "below": false, "full": false, "inside": true }));
+}
