@@ -177,6 +177,7 @@ fn language_manager() -> Html {
             <CollectionPickerModal />
             <LabelPickerModal />
             <crate::components::listening_notes::NoteEditorOverlay />
+            <crate::components::clips::ClipOverlays />
         </BrowserRouter>
     }
 }

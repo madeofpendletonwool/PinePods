@@ -47,6 +47,32 @@ pub struct Note {
     /// Whether the episode or podcast is still on the server.
     pub available: bool,
     pub transcript: Option<String>,
+    /// Set when it's a clip.
+    pub title: Option<String>,
+    pub share: Option<ClipShare>,
+    /// Sharing it has to be confirmed.
+    pub private_feed: bool,
+}
+
+/// A clip's public link.
+#[derive(Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+pub struct ClipShare {
+    pub path: String,
+    /// The full address, when the server knows its own.
+    pub url: Option<String>,
+    /// Unix seconds; None when it doesn't expire.
+    pub expires_at: Option<i64>,
+}
+
+impl ClipShare {
+    pub fn address(&self, server: &str) -> String {
+        self.url.clone().unwrap_or_else(|| format!("{}{}", server.trim_end_matches('/'), self.path))
+    }
+
+    pub fn is_live(&self, now: i64) -> bool {
+        self.expires_at.is_none_or(|t| t > now)
+    }
 }
 
 impl Note {
@@ -63,6 +89,9 @@ impl Note {
 pub struct NotesPage {
     pub notes: Vec<Note>,
     pub total: i64,
+    /// Whether the server can make clips; older ones don't say.
+    #[serde(default)]
+    pub clips: bool,
 }
 
 async fn fail(response: Response) -> Error {
@@ -90,19 +119,22 @@ fn item_query(target: NoteTarget) -> String {
 }
 
 /// The notes on one item, with the transcript's words. None when the server is too old for notes.
-pub async fn call_get_item_notes(server: &str, api_key: &str, target: NoteTarget) -> Result<Option<Vec<Note>>, Error> {
+pub async fn call_get_item_notes(server: &str, api_key: &str, target: NoteTarget) -> Result<Option<NotesPage>, Error> {
     let url = format!("{server}/api/data/notes?{}&transcript=true&limit=500", item_query(target));
     let response = Request::get(&url).header("Api-Key", api_key).send().await?;
     match response.status() {
         404 | 405 => Ok(None),
-        _ if response.ok() => Ok(Some(response.json::<NotesPage>().await?.notes)),
+        _ if response.ok() => Ok(Some(response.json().await?)),
         _ => Err(fail(response).await),
     }
 }
 
-/// A page of all the user's notes, grouped by episode.
-pub async fn call_get_notes(server: &str, api_key: &str, search: &str, limit: i64, offset: i64) -> Result<NotesPage, Error> {
+/// A page of all the user's notes, grouped by episode, or of the clips alone.
+pub async fn call_get_notes(server: &str, api_key: &str, search: &str, clips: bool, limit: i64, offset: i64) -> Result<NotesPage, Error> {
     let mut url = format!("{server}/api/data/notes?transcript=true&limit={limit}&offset={offset}");
+    if clips {
+        url.push_str("&clips=true");
+    }
     if !search.trim().is_empty() {
         url.push_str(&format!("&search={}", urlencoding::encode(search.trim())));
     }
@@ -185,4 +217,80 @@ pub async fn call_export_notes(server: &str, api_key: &str, format: &str) -> Res
 /// A highlight's audio as an MP3.
 pub async fn call_highlight_audio(server: &str, api_key: &str, note_id: i32) -> Result<(Option<String>, Vec<u8>), Error> {
     download(format!("{server}/api/data/notes/audio/{note_id}"), api_key).await
+}
+
+/// Make a clip. With `snap` the server moves its ends to whole lines of the transcript.
+pub async fn call_add_clip(server: &str, api_key: &str, client_id: &str, target: NoteTarget, start: f64, end: f64, snap: bool) -> Result<Note, Error> {
+    let (episode_id, _, is_youtube) = target.ids();
+    let body = serde_json::json!({
+        "client_id": client_id, "episode_id": episode_id, "is_youtube": is_youtube,
+        "start": start, "end": end, "clip": true, "snap": snap,
+    });
+    json(Request::post(&format!("{server}/api/data/notes")).header("Api-Key", api_key).json(&body)?).await
+}
+
+/// Change a clip, or make a highlight one.
+pub async fn call_update_clip(server: &str, api_key: &str, note: &Note, start: f64, end: f64, title: &str) -> Result<Note, Error> {
+    let body = serde_json::json!({ "start": start, "end": end, "text": note.text, "clip": true, "title": title });
+    json(Request::put(&format!("{server}/api/data/notes/{}", note.note_id)).header("Api-Key", api_key).json(&body)?).await
+}
+
+async fn json<T: serde::de::DeserializeOwned>(request: Request) -> Result<T, Error> {
+    let response = request.send().await?;
+    if response.ok() { Ok(response.json().await?) } else { Err(fail(response).await) }
+}
+
+/// Give a clip a link lasting `days`, or for good.
+pub async fn call_share_clip(server: &str, api_key: &str, note_id: i32, days: Option<i64>, allow_private: bool) -> Result<Note, Error> {
+    let body = serde_json::json!({ "expires_days": days, "never_expires": days.is_none(), "allow_private": allow_private });
+    json(Request::put(&format!("{server}/api/data/notes/share/{note_id}")).header("Api-Key", api_key).json(&body)?).await
+}
+
+pub async fn call_unshare_clip(server: &str, api_key: &str, note_id: i32) -> Result<Note, Error> {
+    json(Request::delete(&format!("{server}/api/data/notes/share/{note_id}")).header("Api-Key", api_key).build()?).await
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+pub struct TranscriptLine {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+}
+
+/// The transcript's lines between two times; empty without a transcript.
+pub async fn call_get_lines(server: &str, api_key: &str, target: NoteTarget, from: f64, to: f64) -> Result<Vec<TranscriptLine>, Error> {
+    #[derive(Deserialize)]
+    struct Lines {
+        lines: Vec<TranscriptLine>,
+    }
+    let url = format!("{server}/api/data/notes/lines?{}&from={from:.1}&to={to:.1}", item_query(target));
+    Ok(json::<Lines>(Request::get(&url).header("Api-Key", api_key).build()?).await?.lines)
+}
+
+/// Which captions a clip's video can have.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Default)]
+pub struct ClipCaptions {
+    pub transcript: bool,
+    pub uploaded: bool,
+}
+
+pub async fn call_clip_captions(server: &str, api_key: &str, note_id: i32) -> Result<ClipCaptions, Error> {
+    json(Request::get(&format!("{server}/api/data/notes/captions/{note_id}")).header("Api-Key", api_key).build()?).await
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+pub struct VideoStatus {
+    /// `ready`, `rendering` or `failed`.
+    pub status: String,
+    pub progress: u8,
+}
+
+/// Start making a clip's video, or see how far it is.
+pub async fn call_make_video(server: &str, api_key: &str, note_id: i32, shape: &str, captions: &str) -> Result<VideoStatus, Error> {
+    let body = serde_json::json!({ "shape": shape, "captions": captions });
+    json(Request::post(&format!("{server}/api/data/notes/video/{note_id}")).header("Api-Key", api_key).json(&body)?).await
+}
+
+pub async fn call_get_video(server: &str, api_key: &str, note_id: i32, shape: &str, captions: &str) -> Result<(Option<String>, Vec<u8>), Error> {
+    download(format!("{server}/api/data/notes/video/{note_id}?shape={shape}&captions={captions}"), api_key).await
 }
