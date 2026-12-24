@@ -50,6 +50,8 @@ pub struct Player {
     pub fetched: Vec<Fetched>,
     /// Neither answers nor listens.
     pub offline: bool,
+    /// Seeks it says yes to and forgets, as renderers do that aren't ready yet.
+    pub forgets_seeks: u32,
     base: f64,
     since: Option<Instant>,
 }
@@ -526,8 +528,12 @@ async fn upnp_request(AxumState(s): AxumState<Renderer>, uri: axum::http::Uri, h
             }
             assert_eq!(arg("Unit"), "REL_TIME");
             let to = arg("Target").split(':').fold(0.0, |s, part| s * 60.0 + part.parse::<f64>().unwrap());
-            let state = p.state;
-            p.set(to, state);
+            if p.forgets_seeks > 0 {
+                p.forgets_seeks -= 1;
+            } else {
+                let state = p.state;
+                p.set(to, state);
+            }
             vec![]
         }
         "GetTransportInfo" => {

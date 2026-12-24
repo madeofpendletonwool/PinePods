@@ -213,6 +213,20 @@ async fn a_upnp_speaker_is_played_paused_moved_and_stopped() {
 }
 
 /// The end of an episode: recorded as finished once, then the queue goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_speaker_that_forgets_an_early_seek_still_starts_at_the_right_place() {
+    let speaker = renderer("Speaker").await;
+    let s = Scene::new(|_| {}).await;
+    let id = s.add(&speaker.address).await;
+    let admin = s.app.admin().await;
+    let (_, eps) = s.show(admin, 1).await;
+    let mut phone = Device::connect(s.port, admin, "phone").await;
+    speaker.with(|p| p.forgets_seeks = 1);
+    ok(&mut phone, &id, "play_episode", json!({ "episode_id": eps[0], "is_youtube": false, "position_sec": 600 })).await;
+    let position = speaker.with(|p| p.position());
+    assert!((598.0..620.0).contains(&position), "it is at {position}");
+}
+
 async fn end_of_episode(s: &Scene, device: &FakeDevice, id: &str) {
     let admin = s.app.admin().await;
     let (_, eps) = s.show(admin, 2).await;

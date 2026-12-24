@@ -23,6 +23,8 @@ const MAX_NODES: usize = 5000;
 const VOLUME_EVERY: Duration = Duration::from_secs(5);
 /// How long a renderer may take to start playing.
 const START_TIMEOUT: Duration = Duration::from_secs(10);
+/// How far before the place it was sent to a device may report to be.
+const SEEK_SLACK: f64 = 5.0;
 /// A renderer that stopped this close to the end played to the end.
 const END_SLACK: f64 = 3.0;
 
@@ -450,23 +452,35 @@ impl Driver for Renderer {
         if media.position < 1.0 {
             return Ok(());
         }
-        // Seeking only works once it plays.
-        let deadline = Instant::now() + START_TIMEOUT;
+        // Seeking only works once it plays, and some take a seek before that and forget it.
+        // Playing on from 0 would lose the listener's place, so look where it is.
+        let mut deadline = Instant::now() + START_TIMEOUT;
+        let mut playing = false;
+        let mut asked: Option<Instant> = None;
         loop {
             let (state, failed) = self.state().await?;
             if failed || Instant::now() > deadline {
                 let _ = self.transport("Stop", &[]).await;
-                return Err(DriverError::Refused("it didn't start playing".into()));
+                return Err(DriverError::Refused("it didn't start where it should".into()));
             }
             if state == "PLAYING" {
-                match self.seek(media.position).await {
-                    Ok(()) => return Ok(()),
-                    // Not ready yet, or it can't: starting over at 0 would lose the listener's place.
-                    Err(e) if deadline.saturating_duration_since(Instant::now()) < Duration::from_secs(5) => {
-                        let _ = self.transport("Stop", &[]).await;
-                        return Err(e);
+                if !std::mem::replace(&mut playing, true) {
+                    deadline = Instant::now() + START_TIMEOUT;
+                }
+                if let Some(asked) = asked {
+                    match parse_clock(self.transport("GetPositionInfo", &[]).await?.text_of("RelTime")) {
+                        Some(at) if at + SEEK_SLACK < media.position => {
+                            // 0 can be a device that's still getting there.
+                            if asked.elapsed() < if at > 0.0 { Duration::from_secs(1) } else { Duration::from_secs(3) } {
+                                tokio::time::sleep(Duration::from_millis(300)).await;
+                                continue;
+                            }
+                        }
+                        _ => return Ok(()),
                     }
-                    Err(_) => {}
+                }
+                if self.seek(media.position).await.is_ok() {
+                    asked = Some(Instant::now());
                 }
             }
             tokio::time::sleep(Duration::from_millis(300)).await;
