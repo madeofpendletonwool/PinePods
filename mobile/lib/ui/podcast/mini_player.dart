@@ -7,7 +7,10 @@ import 'package:pinepods_mobile/entities/episode.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
+import 'package:pinepods_mobile/services/global_services.dart';
+import 'package:pinepods_mobile/services/nowplaying/nowplaying_service.dart';
 import 'package:pinepods_mobile/ui/podcast/now_playing.dart';
+import 'package:pinepods_mobile/ui/podcast/remote_devices_button.dart';
 import 'package:pinepods_mobile/ui/podcast/skip_interval_icon.dart';
 import 'package:pinepods_mobile/ui/widgets/placeholder_builder.dart';
 import 'package:pinepods_mobile/ui/widgets/podcast_image.dart';
@@ -46,9 +49,127 @@ class MiniPlayer extends StatelessWidget {
             curve: Curves.easeOut,
             child: active
                 ? const Material(type: MaterialType.transparency, child: _MiniPlayerBody())
-                : const SizedBox(width: double.infinity),
+                : const _SpeakerMiniPlayer(),
           );
         });
+  }
+}
+
+/// The mini player while nothing plays here but a speaker or TV does: it has no
+/// app of its own. Tapping opens the devices.
+class _SpeakerMiniPlayer extends StatelessWidget {
+  const _SpeakerMiniPlayer();
+
+  @override
+  Widget build(BuildContext context) {
+    const nothing = SizedBox(width: double.infinity);
+    final service = GlobalServices.nowPlayingService;
+    if (service == null) return nothing;
+    return ValueListenableBuilder<List<NowPlayingDevice>>(
+      valueListenable: service.devices,
+      builder: (context, devices, _) {
+        final playing = devices.where((d) => d.isSpeaker && d.episodeId != 0);
+        return playing.isEmpty ? nothing : _body(context, service, playing.first);
+      },
+    );
+  }
+
+  Widget _body(BuildContext context, NowPlayingService service, NowPlayingDevice device) {
+    final theme = Theme.of(context);
+    final l = L.of(context)!;
+    const fallbackImage = Image(image: AssetImage('assets/images/favicon.png'));
+    return Material(
+      color: theme.colorScheme.surface,
+      shape: Border(top: Divider.createBorderSide(context, width: 1.0, color: theme.dividerColor)),
+      child: InkWell(
+        key: const Key('speakerminiplayer'),
+        onTap: () => showRemoteDevices(context),
+        child: SizedBox(
+          height: 66,
+          child: Column(
+            children: [
+              RemotePositionBuilder(
+                device: device,
+                builder: (context, position) => Align(
+                  alignment: Alignment.centerLeft,
+                  child: FractionallySizedBox(
+                    widthFactor: device.durationSec > 0 ? (position / device.durationSec).clamp(0.0, 1.0) : 0.0,
+                    child: Container(height: 2.0, color: theme.primaryColor),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Row(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 8, 12, 8),
+                      child: ExcludeSemantics(
+                        child: SizedBox.square(
+                          dimension: 46,
+                          child: device.artworkUrl.isEmpty
+                              ? fallbackImage
+                              : PodcastImage(
+                                  key: Key('speaker${device.artworkUrl}'),
+                                  url: device.artworkUrl,
+                                  width: 46,
+                                  height: 46,
+                                  borderRadius: 8.0,
+                                  placeholder: fallbackImage,
+                                  errorPlaceholder: fallbackImage,
+                                ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            device.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 3),
+                          Row(
+                            children: [
+                              Icon(deviceIcon(device.deviceType), size: 14, color: theme.colorScheme.primary),
+                              const SizedBox(width: 5),
+                              Expanded(
+                                child: Text(
+                                  l.device_on(deviceLabel(device)),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (device.supports(device.playing ? 'pause' : 'play'))
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: IconButton(
+                          iconSize: 40,
+                          padding: EdgeInsets.zero,
+                          onPressed: () => service.sendCommand(device.deviceId, device.playing ? 'pause' : 'play'),
+                          icon: Icon(
+                            device.playing ? PhosphorIconsFill.pause : PhosphorIconsFill.play,
+                            semanticLabel: device.playing ? l.pause_button_label : l.play_button_label,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
