@@ -91,6 +91,8 @@ pub fn notes() -> Html {
                 }
                 match result {
                     Ok(mut next) => {
+                        let clips = next.clips;
+                        Dispatch::<NotesState>::global().reduce_mut(|s| s.clips = clips);
                         if let Some(before) = before {
                             next.notes = before.notes.iter().cloned().chain(next.notes).collect();
                         }

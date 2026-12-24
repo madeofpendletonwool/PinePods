@@ -14411,7 +14411,7 @@ button.cl-chip {
     font-size: 13px; font-weight: 500; cursor: pointer;
 }
 button.cl-chip:hover:not(:disabled) { color: var(--text-color); background: var(--hover-color); }
-button.cl-chip.is-on { border-color: var(--cl-accent); color: var(--text-color); background: color-mix(in srgb, var(--cl-accent) 18%, transparent); }
+button.cl-chip.is-on, button.cl-chip.is-on:hover:not(:disabled) { border-color: var(--cl-accent); color: var(--text-color); background: color-mix(in srgb, var(--cl-accent) 18%, transparent); }
 button.cl-chip:disabled { opacity: .6; cursor: default; }
 .cl-strip-row { display: flex; align-items: center; gap: 14px; }
 button.cl-play {
@@ -14432,11 +14432,11 @@ button.cl-play i { font-size: 20px; }
     position: absolute; inset: 0 -10px; width: calc(100% + 20px); height: 100%; margin: 0; padding: 0;
     appearance: none; -webkit-appearance: none; background: none; border: none; outline: none; pointer-events: none;
 }
-.cl-strip input[type="range"]::-webkit-slider-runnable-track { background: none; border: none; height: 100%; display: flex; align-items: center; }
+.cl-strip input[type="range"]::-webkit-slider-runnable-track { background: none; border: none; height: 44px; }
 .cl-strip input[type="range"]::-moz-range-track { background: none; border: none; }
 .cl-strip input[type="range"]::-webkit-slider-thumb {
     -webkit-appearance: none; pointer-events: auto; cursor: ew-resize;
-    width: 20px; height: 30px; margin: 0 !important; border: 2px solid var(--cl-accent) !important; border-radius: 7px;
+    width: 20px; height: 30px; margin: 7px 0 0 !important; border: 2px solid var(--cl-accent) !important; border-radius: 7px;
     background: var(--container-background) !important; box-shadow: 0 1px 4px rgb(0 0 0 / .3);
 }
 .cl-strip input[type="range"]::-moz-range-thumb {

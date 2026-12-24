@@ -55,6 +55,11 @@ pub fn share(note: Note) {
     store().reduce_mut(|s| s.sharing = Some(note));
 }
 
+/// To the millisecond: a tenth would cut into the next line of a transcript.
+fn millis(seconds: f64) -> f64 {
+    (seconds * 1000.0).round() / 1000.0
+}
+
 /// The length the listener last picked.
 fn usual_length() -> u32 {
     web_sys::window()
@@ -89,7 +94,7 @@ pub fn create(target: NoteTarget, start: f64, end: f64, just_added: bool) {
     let Some((server, api_key, _)) = creds() else { return };
     let client_id = new_client_id();
     spawn_local(async move {
-        match notes_req::call_add_clip(&server, &api_key, &client_id, target, tenths(start), tenths(end), just_added).await {
+        match notes_req::call_add_clip(&server, &api_key, &client_id, target, millis(start), millis(end), just_added).await {
             Ok(note) => {
                 edit(note, just_added);
                 changed(Some(target));
@@ -338,7 +343,7 @@ fn clip_editor(props: &ClipProps) -> Html {
         let (span, window, problem) = (span.clone(), window.clone(), problem.clone());
         let too_long = i18n.t("clips.too_long").replace("{minutes}", &((MAX_SECONDS / 60.0) as i64).to_string());
         Callback::from(move |(start, end): (f64, f64)| {
-            let (start, end) = (tenths(start.max(0.0)), tenths(end));
+            let (start, end) = (millis(start.max(0.0)), millis(end));
             if end - start < MIN_SECONDS {
                 return;
             }
