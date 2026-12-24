@@ -19,6 +19,7 @@ mod download_retention;
 mod downloads;
 mod email;
 mod episode_search;
+mod feature_overlap;
 mod feed_health;
 mod feeds;
 mod foreign_resources;

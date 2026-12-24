@@ -1,0 +1,227 @@
+//! Where separate features act on the same episodes: the queue, automatic downloads and their
+//! limits, hidden and bulk-completed episodes, and SponsorBlock.
+
+use pinepods_api::services::sponsorblock::run_due;
+
+use crate::harness::files::data_dir;
+use crate::harness::*;
+
+struct Library {
+    app: TestApp,
+    user: TestUser,
+    pod: i32,
+    /// Episode ids, oldest first.
+    eps: Vec<i32>,
+}
+
+async fn library(n: u32) -> Library {
+    let app = TestApp::new().await;
+    let user = app.user("mixer").await;
+    let pod = app.subscribe(&user, &app.feed("show.xml", &Feed::with_episodes("Show", n)), n as usize).await;
+    let mut eps = Vec::new();
+    for i in 1..=n {
+        eps.push(app.episode_id(&user, pod, &format!("Episode {i}")).await);
+    }
+    Library { app, user, pod, eps }
+}
+
+impl Library {
+    async fn post(&self, path: &str, mut body: Value) -> Value {
+        body["user_id"] = json!(self.user.id);
+        let resp = self.app.post(&format!("/api/data/{path}")).key(&self.user).json(&body).send().await;
+        resp.assert_ok();
+        resp.ok_json()
+    }
+
+    async fn queue(&self, episode: i32, is_youtube: bool) {
+        self.post("queue_pod", json!({ "episode_id": episode, "is_youtube": is_youtube, "position": "bottom" })).await;
+    }
+
+    async fn queued(&self) -> Vec<i32> {
+        let body = self.app.get("/api/data/get_queued_episodes").key(&self.user).query("user_id", self.user.id).send().await.ok_json();
+        body["data"].as_array().unwrap().iter().map(|e| e["episodeid"].as_i64().unwrap() as i32).collect()
+    }
+
+    async fn hide(&self, episode: i32) {
+        self.post("episodes/hide", json!({ "episodes": [{ "episode_id": episode, "is_youtube": false }] })).await;
+    }
+
+    /// A finished download from `date`, with a real file.
+    async fn download(&self, episode: i32, date: &str, auto: bool) {
+        let dir = data_dir().join("downloads").join(&self.app.tag);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("{}_{episode}.mp3", self.user.id));
+        std::fs::write(&path, b"audio").unwrap();
+        exec(&self.app, &format!(
+            r#"INSERT INTO "DownloadedEpisodes" (UserID, EpisodeID, DownloadedDate, DownloadedSize, DownloadedLocation, AutoDownloaded)
+               VALUES ({}, {episode}, '{date}', 5, '{}', {})"#,
+            self.user.id,
+            path.display(),
+            if auto { "TRUE" } else { "FALSE" },
+        ))
+        .await;
+    }
+
+    /// The episodes (1-based numbers) still downloaded.
+    async fn downloaded(&self) -> Vec<usize> {
+        let mut found = Vec::new();
+        for (i, episode) in self.eps.iter().enumerate() {
+            let sql = format!(r#"SELECT COUNT(*) FROM "DownloadedEpisodes" WHERE UserID = {} AND EpisodeID = {episode}"#, self.user.id);
+            if int(&self.app, &sql).await != Some(0) {
+                found.push(i + 1);
+            }
+        }
+        found
+    }
+
+    async fn prune(&self) {
+        self.app.db().prune_auto_downloads(None).await.unwrap();
+    }
+}
+
+const LONG_AGO: &str = "2026-01-01 10:00:00";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_automatic_download_stays_until_it_leaves_the_queue() {
+    let l = library(6).await;
+    for &episode in &l.eps {
+        l.download(episode, LONG_AGO, true).await;
+    }
+    for n in [0, 1, 2] {
+        l.queue(l.eps[n], false).await;
+    }
+    l.post("user/set_keep_latest_downloads", json!({ "count": 1 })).await;
+    l.prune().await;
+    assert_eq!(l.downloaded().await, [1, 2, 3, 6]);
+
+    // Sorting rewrites the queue without letting go of its downloads.
+    l.post("sort_queue", json!({ "order": "shuffle" })).await;
+    l.prune().await;
+    assert_eq!(l.downloaded().await, [1, 2, 3, 6]);
+
+    // Hiding or completing an episode takes it out of the queue, and its download with it.
+    l.hide(l.eps[0]).await;
+    l.post("bulk_mark_episodes_completed", json!({ "episode_ids": [l.eps[1]], "is_youtube": false })).await;
+    assert_eq!(l.queued().await, [l.eps[2]]);
+    l.prune().await;
+    assert_eq!(l.downloaded().await, [3, 6]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sorting_the_queue_leaves_hidden_episodes_out() {
+    let l = library(4).await;
+    for &episode in l.eps.iter().rev() {
+        l.queue(episode, false).await;
+    }
+    l.hide(l.eps[1]).await;
+    l.post("sort_queue", json!({ "order": "date_asc" })).await;
+    assert_eq!(l.queued().await, [l.eps[0], l.eps[2], l.eps[3]]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bulk_completion_and_deleting_finished_downloads() {
+    let l = library(5).await;
+    for &episode in &l.eps[..4] {
+        l.download(episode, LONG_AGO, false).await;
+    }
+    l.hide(l.eps[3]).await;
+    let done = l.post(&format!("podcast/{}/complete", l.pod), json!({})).await;
+    assert_eq!(done["changed"], 4, "all but the hidden one");
+
+    let age = |hours: i64| {
+        let at = (chrono::Utc::now() - chrono::Duration::hours(hours)).format("%Y-%m-%d %H:%M:%S");
+        format!(r#"UPDATE "UserEpisodeState" SET CompletedAt = '{at}' WHERE UserID = {} AND Completed = TRUE"#, l.user.id)
+    };
+    exec(&l.app, &age(2)).await;
+    l.app.db().auto_delete_finished_downloads().await.unwrap();
+    assert_eq!(l.downloaded().await, [1, 2, 3, 4], "only with \"delete when finished\" on");
+
+    exec(&l.app, &format!(r#"UPDATE "Users" SET AutoDeleteOnComplete = TRUE WHERE UserID = {}"#, l.user.id)).await;
+    exec(&l.app, &age(0)).await;
+    l.app.db().auto_delete_finished_downloads().await.unwrap();
+    assert_eq!(l.downloaded().await, [1, 2, 3, 4], "an hour to undo it");
+    exec(&l.app, &age(2)).await;
+    l.app.db().auto_delete_finished_downloads().await.unwrap();
+    assert_eq!(l.downloaded().await, [4], "completed in bulk counts as finished; hidden doesn't");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_whose_last_seconds_are_skipped_finishes_and_leaves_the_queue_waiting() {
+    let l = library(1).await;
+    let (app, user) = (&l.app, &l.user);
+    let channel = app.youtube_channel("overlap").video(1, 0);
+    app.publish_channel(&channel);
+    let pod = app.subscribe_channel(user, &channel, 30).await;
+    let video = int(app, &format!(r#"SELECT VideoID FROM "YouTubeVideos" WHERE PodcastID = {pod}"#)).await.unwrap() as i32;
+    let yt = channel.video_id(1);
+    let hash = pinepods_api::services::http::content_hash(&yt);
+    let segments = json!([{ "videoID": yt, "hash": hash, "segments": [
+        { "category": "sponsor", "actionType": "skip", "segment": [560.0, 601.0], "UUID": "x", "videoDuration": 601.0, "locked": 0, "votes": 1 }
+    ] }]);
+    app.fixtures().serve(&format!("sponsorblock/api/skipSegments/{}", &hash[..4]), Fixture::new("application/json", segments.to_string()));
+    l.post("update_sponsorblock_settings", json!({ "enabled": true })).await;
+    run_due(&app.state.db_pool, &app.state.config).await.unwrap();
+
+    app.put("/api/data/update_auto_play_queue").key(user).json(&json!({ "user_id": user.id, "enabled": false })).send().await.assert_ok();
+    l.queue(video, true).await;
+    l.queue(l.eps[0], false).await;
+
+    let skips = app.get("/api/data/episode_skip_segments").key(user)
+        .query("episode_id", video).query("user_id", user.id).query("is_youtube", true).send().await.ok_json();
+    assert_eq!(skips["segments"][0]["end_time"], 601.0, "{skips}");
+    let now = chrono::Utc::now().timestamp_millis();
+    app.post("/api/data/progress").key(user)
+        .json(&json!({ "sent_at": now, "client": "web", "updates": [
+            { "episode_id": video, "is_youtube": true, "position": 601.0, "listened": 30.0, "ads_skipped": 41.0, "finished": true, "at": now }
+        ] }))
+        .send().await.assert_ok();
+
+    assert_eq!(int(app, &format!(r#"SELECT CASE WHEN Completed THEN 1 ELSE 0 END FROM "YouTubeVideos" WHERE VideoID = {video}"#)).await, Some(1));
+    assert_eq!(l.queued().await, [l.eps[0]]);
+    let on = app.get(&format!("/api/data/get_auto_play_queue/{}", user.id)).key(user).send().await.ok_json();
+    assert_eq!(on["enabled"], false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_december_columns_are_added_to_an_older_database() {
+    let l = library(2).await;
+    let columns = [
+        ("UserSettings", "AutoPlayQueue"),
+        ("Users", "KeepLatestDownloads"),
+        ("Podcasts", "KeepLatestDownloads"),
+        ("DownloadedEpisodes", "AutoDownloaded"),
+        ("UserSettings", "AutoDownloadNewPodcasts"),
+        ("UserSettings", "NotifyNewPodcasts"),
+        ("UserSettings", "AutoPlayNextNewPodcasts"),
+        ("UserSettings", "TrimSilenceNewPodcasts"),
+        ("UserSettings", "SponsorBlockEnabled"),
+        ("UserSettings", "SponsorBlockCategories"),
+        ("YouTubeVideos", "SponsorBlockCheckedAt"),
+        ("YouTubeVideos", "SponsorBlockNextCheck"),
+        ("Podcasts", "VideoExcludeShorts"),
+        ("YouTubeVideos", "IsShort"),
+        ("UserEpisodeState", "Hidden"),
+        ("UserEpisodeState", "NotListened"),
+        ("YouTubeVideos", "Hidden"),
+        ("Podcasts", "FeedEnabled"),
+        ("UserSettings", "ThemeMatchSystem"),
+        ("UserSettings", "LightTheme"),
+        ("UserSettings", "DarkTheme"),
+    ];
+    for (table, column) in columns {
+        exec(&l.app, &format!(r#"ALTER TABLE "{table}" DROP COLUMN {column}"#)).await;
+    }
+    let versions = ["130", "132", "133", "135", "136", "137", "138", "140"];
+    rerun_migrations(&l.app, &versions).await;
+    for (table, column) in columns {
+        assert_eq!(int(&l.app, &format!(r#"SELECT COUNT({column}) FROM "{table}" WHERE 1 = 0"#)).await, Some(0), "{table}.{column}");
+    }
+
+    // The settings work, and running them again keeps what was chosen.
+    l.post("user/set_keep_latest_downloads", json!({ "count": 3 })).await;
+    l.hide(l.eps[0]).await;
+    rerun_migrations(&l.app, &versions).await;
+    assert_eq!(l.post("get_keep_latest_downloads", json!({})).await["count"], 3);
+    let feed = l.app.get(&format!("/api/data/return_episodes/{}", l.user.id)).key(&l.user).send().await.ok_json();
+    assert_eq!(feed["episodes"].as_array().unwrap().len(), 1, "still hidden, and the podcast is in the feed by default");
+}
