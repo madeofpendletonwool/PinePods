@@ -2242,6 +2242,15 @@ pub async fn get_new_podcast_defaults(
     Ok(Json(state.db_pool.get_new_podcast_defaults(user_id).await?))
 }
 
+/// A demo refuses the options its own settings pages can't turn on either.
+fn refuse_blocked_option(state: &AppState, option: crate::models::PodcastOption) -> Result<(), AppError> {
+    use crate::models::PodcastOption;
+    match option {
+        PodcastOption::AutoDownload | PodcastOption::TrimSilence => crate::services::demo::ensure_allowed(state),
+        _ => Ok(()),
+    }
+}
+
 /// Set one option podcasts start with when the user subscribes. Podcasts the user already has
 /// keep their own setting; `apply_option_to_podcasts` changes those.
 #[utoipa::path(
@@ -2269,6 +2278,7 @@ pub async fn set_new_podcast_default(
     if data.user_id != state.db_pool.get_user_id_from_api_key(&api_key).await? {
         return Err(AppError::forbidden("You can only change your own podcast defaults"));
     }
+    refuse_blocked_option(&state, data.option)?;
     state.db_pool.set_new_podcast_default(data.user_id, data.option, data.enabled).await?;
     Ok(Json(state.db_pool.get_new_podcast_defaults(data.user_id).await?))
 }
@@ -2301,6 +2311,7 @@ pub async fn apply_option_to_podcasts(
     if data.user_id != state.db_pool.get_user_id_from_api_key(&api_key).await? {
         return Err(AppError::forbidden("You can only change your own podcasts"));
     }
+    refuse_blocked_option(&state, data.option)?;
     let updated = state.db_pool.set_option_for_all_podcasts(data.user_id, data.option, data.enabled).await?;
     Ok(Json(serde_json::json!({ "updated": updated })))
 }

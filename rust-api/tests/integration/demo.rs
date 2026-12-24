@@ -90,6 +90,12 @@ async fn a_visitor_gets_a_ready_account_that_cannot_download_or_manage() {
         resp.assert_status(403);
         assert!(resp.text().contains("demo"), "{path}: {}", resp.text());
     }
+    // Nor through the options for new and existing podcasts; the harmless ones do work.
+    for (option, status) in [("auto_download", 403), ("trim_silence", 403), ("auto_queue", 200)] {
+        let body = json!({ "user_id": visitor.id, "option": option, "enabled": true });
+        app.put("/api/data/new_podcast_defaults").key(&visitor).json(&body).send().await.assert_status(status);
+        app.post("/api/data/apply_option_to_podcasts").key(&visitor).json(&body).send().await.assert_status(status);
+    }
     app.put(&format!("/api/data/set_password/{}", visitor.id))
         .key(&visitor)
         .json(&json!({ "hash_pw": hash_password("new") }))
