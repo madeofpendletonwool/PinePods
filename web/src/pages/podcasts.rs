@@ -18,6 +18,7 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
+use crate::components::link_episode::LinkEpisodeButton;
 use crate::components::modal::{ConfirmModal, Modal};
 use yew::{function_component, html, Html};
 use yew_router::history::BrowserHistory;
@@ -1110,6 +1111,7 @@ pub fn podcasts() -> Html {
                                         <i class="ph ph-plus-circle"></i>
                                         <span class="pfb-chip-text">{&i18n_custom_feed}</span>
                                     </button>
+                                    <LinkEpisodeButton class="sp-chip" text_class="pfb-chip-text" />
                                     {render_layout_toggle(prefs_dispatch.clone(), prefs_state.podcast_layout.clone(), &i18n)}
                                 </div>
                             </div>

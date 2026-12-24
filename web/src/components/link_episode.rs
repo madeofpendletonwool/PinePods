@@ -45,9 +45,17 @@ fn error_key(error: &anyhow::Error) -> &'static str {
     }
 }
 
+#[derive(Properties, PartialEq)]
+pub struct LinkEpisodeButtonProps {
+    #[prop_or("dsc-chip")]
+    pub class: &'static str,
+    #[prop_or_default]
+    pub text_class: Option<&'static str>,
+}
+
 /// The button that opens the dialog.
 #[function_component(LinkEpisodeButton)]
-pub fn link_episode_button() -> Html {
+pub fn link_episode_button(props: &LinkEpisodeButtonProps) -> Html {
     let (i18n, _) = use_translation();
     let open = use_state(|| false);
     let show = {
@@ -60,8 +68,8 @@ pub fn link_episode_button() -> Html {
     };
     html! {
         <>
-            <button type="button" class="dsc-chip" onclick={show}>
-                <i class="ph ph-link"></i>{ i18n.t("link_episode.open") }
+            <button type="button" class={props.class} onclick={show} aria-label={i18n.t("link_episode.open")}>
+                <i class="ph ph-link"></i><span class={props.text_class}>{ i18n.t("link_episode.open") }</span>
             </button>
             if *open {
                 <LinkEpisodeModal on_close={hide} />
