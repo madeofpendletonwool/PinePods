@@ -693,6 +693,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
       case AppLifecycleState.resumed:
         print('Deep Link: App resumed - checking for pending deep links...');
         audioBloc.transitionLifecycleState(LifecycleState.resume);
+        GlobalServices.nowPlayingService?.setVisible(true);
 
         // A suspended app can miss the connectivity event that normally drains
         // the outbox, so retry whenever we come back to the foreground.
@@ -723,6 +724,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
       case AppLifecycleState.paused:
         print('Deep Link: App paused');
         audioBloc.transitionLifecycleState(LifecycleState.pause);
+        GlobalServices.nowPlayingService?.setVisible(false);
         break;
       default:
         break;
