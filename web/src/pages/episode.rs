@@ -971,7 +971,7 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
             let episode_id = *episode_id;
             if let Some(user_id) = *user_id {
                 wasm_bindgen_futures::spawn_local(async move {
-                    if let Ok(info) = call_get_episode_skip_segments(&server_name, &Some(api_key), user_id, episode_id).await {
+                    if let Ok(info) = call_get_episode_skip_segments(&server_name, &Some(api_key), user_id, episode_id, false).await {
                         ad_segments.set(info.segments.into_iter().filter(|s| s.kind == "ad").collect());
                         ad_audio.set(info.ad_audio);
                     }

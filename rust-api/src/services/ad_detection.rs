@@ -72,6 +72,9 @@ pub struct SkipSegmentView {
     /// For `kind='ad'`: `"active"`/`"confirmed"` (skip), `"pending"`/`"rejected"` (don't skip).
     /// `None` for non-ad kinds (e.g. silence).
     pub status: Option<String>,
+    /// SponsorBlock's category, for segments from there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
 }
 
 /// Whether ad detection has already run for this episode (its own guard column).
@@ -544,7 +547,7 @@ pub async fn get_episode_skip_segments_for_user(
             } else {
                 None
             };
-            SkipSegmentView { segment_id, kind, start_time, end_time, source, status }
+            SkipSegmentView { segment_id, kind, start_time, end_time, source, status, category: None }
         })
         .collect())
 }

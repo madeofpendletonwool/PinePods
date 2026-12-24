@@ -180,6 +180,8 @@ services:
       # or PodPeopleDB (people added by hand stay on this server).
       # SEARCH_ENABLED: 'false'
       # PEOPLE_ENABLED: 'false'
+      # SponsorBlock is only contacted once a user turns it on; false rules it out.
+      # SPONSORBLOCK_ENABLED: 'false'
       HOSTNAME: 'http://localhost:8040'
       # Database
       DB_TYPE: postgresql

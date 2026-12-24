@@ -346,13 +346,15 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                     let api_key = api_key.clone(); // Clone to make it owned
                     let server_name = server_name.clone(); // Clone to make it owned
 
-                    // Fetch auto-skip segments (silence trim #727, ads #790) for this episode,
+                    // Fetch auto-skip segments (silence trim #727, ads #790, or a video's from
+                    // SponsorBlock) for this episode,
                     // dropping the previous episode's first so its ranges never skip this one.
                     dispatch.reduce_mut(|state| {
                         state.skip_segments = None;
                         state.ad_audio = None;
                     });
-                    if episode_id != 0 && !is_youtube_vid {
+                    if episode_id != 0 {
+                        let is_youtube = *is_youtube_vid;
                         let seg_dispatch = dispatch.clone();
                         let seg_api_key = api_key.clone();
                         let seg_server_name = server_name.clone();
@@ -362,6 +364,7 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                                 &seg_api_key,
                                 user_id,
                                 episode_id,
+                                is_youtube,
                             )
                             .await
                             {

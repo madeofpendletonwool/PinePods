@@ -460,7 +460,7 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
     final podcastId = _episode!.podcastId;
     if (podcastId == null || _userId == null) return;
     await _audioService?.refreshSkipSegments(
-        _episode!.episodeId, _userId!, podcastId);
+        _episode!.episodeId, _userId!, podcastId, isYoutube: _episode!.isYoutube);
   }
 
   String _formatDuration(Duration duration) {

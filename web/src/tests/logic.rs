@@ -456,3 +456,16 @@ fn time_left_in_the_queue_counts_what_is_still_unheard() {
     assert_eq!(queue_seconds_left(&queue, Some((1, true, 250.0))), 1150);
     assert_eq!(queue_seconds_left(&[], None), 0);
 }
+
+#[wasm_bindgen_test]
+fn skip_segments_of_the_wrong_kind_are_dropped() {
+    use crate::requests::pod_req::SkipSegmentsInfo;
+    let segments = r#"[{"segment_id":1,"kind":"ad","start_time":1.0,"end_time":9.0,"source":"sponsorblock","status":"active","category":"sponsor"}]"#;
+    let parse = |json: String| serde_json::from_str::<SkipSegmentsInfo>(&json).unwrap();
+    let video = parse(format!(r#"{{"segments":{segments},"ad_audio":null,"is_youtube":true}}"#));
+    assert_eq!(video.asked_for(true).segments.len(), 1);
+    // An older server doesn't know videos and answered for an episode with the same number.
+    let episode = parse(format!(r#"{{"segments":{segments},"ad_audio":null}}"#));
+    assert!(episode.clone().asked_for(true).segments.is_empty());
+    assert_eq!(episode.asked_for(false).segments.len(), 1);
+}

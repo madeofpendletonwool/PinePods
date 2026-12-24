@@ -3691,6 +3691,16 @@ pub struct SkipSegmentsInfo {
     pub segments: Vec<SkipSegment>,
     #[serde(default)]
     pub ad_audio: Option<AdAudio>,
+    /// The segments are a YouTube video's.
+    #[serde(default)]
+    pub is_youtube: bool,
+}
+
+impl SkipSegmentsInfo {
+    /// Nothing when an older server took a video's number for an episode's.
+    pub fn asked_for(self, is_youtube: bool) -> Self {
+        if self.is_youtube == is_youtube { self } else { Self { is_youtube, ..Self::default() } }
+    }
 }
 
 pub async fn call_get_episode_skip_segments(
@@ -3698,10 +3708,11 @@ pub async fn call_get_episode_skip_segments(
     api_key: &Option<String>,
     user_id: i32,
     episode_id: i32,
+    is_youtube: bool,
 ) -> Result<SkipSegmentsInfo, Error> {
     let url = format!(
-        "{}/api/data/episode_skip_segments?episode_id={}&user_id={}",
-        server_name, episode_id, user_id
+        "{}/api/data/episode_skip_segments?episode_id={}&user_id={}&is_youtube={}",
+        server_name, episode_id, user_id, is_youtube
     );
     let api_key_ref = api_key
         .as_deref()
@@ -3713,7 +3724,7 @@ pub async fn call_get_episode_skip_segments(
         .await?;
 
     if response.ok() {
-        Ok(response.json().await?)
+        Ok(response.json::<SkipSegmentsInfo>().await?.asked_for(is_youtube))
     } else {
         let error_text = response
             .text()
@@ -6569,6 +6580,8 @@ pub struct YouTubeVideoFilter {
     pub min_minutes: Option<i32>,
     pub max_minutes: Option<i32>,
     pub title_contains: Option<String>,
+    #[serde(default)]
+    pub exclude_shorts: bool,
 }
 
 pub async fn call_get_youtube_video_filter(
@@ -6604,6 +6617,7 @@ pub async fn call_update_youtube_video_filter(
         "min_minutes": filter.min_minutes,
         "max_minutes": filter.max_minutes,
         "title_contains": filter.title_contains,
+        "exclude_shorts": filter.exclude_shorts,
     });
     let response = Request::post(&url)
         .header("Api-Key", api_key)

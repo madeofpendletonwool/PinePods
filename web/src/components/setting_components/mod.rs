@@ -18,6 +18,7 @@ pub mod playback_settings;
 pub mod podcast_index_matching;
 pub mod restore_server;
 pub mod rss_feeds;
+pub mod sponsorblock_settings;
 pub mod start_page_options;
 pub mod theme_options;
 pub mod ai_settings;
