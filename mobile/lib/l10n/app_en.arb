@@ -465,6 +465,10 @@
   "@now_playing_episode_position": {
     "description": "Episode position slider control label"
   },
+  "now_playing_live": "Live",
+  "@now_playing_live": {
+    "description": "Shown in place of the position slider while a live stream plays"
+  },
   "now_playing_episode_time_remaining": "Time remaining",
   "@now_playing_episode_time_remaining": {
     "description": "Episode time remaining slider control label"

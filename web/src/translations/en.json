@@ -149,6 +149,7 @@
   },
   "audio": {
     "chapters": "Chapters",
+    "live": "Live",
     "no_audio_playing": "No audio playing",
     "no_chapters_available": "No chapters available",
     "now_playing": "Now playing",

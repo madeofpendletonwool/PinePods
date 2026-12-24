@@ -355,6 +355,8 @@ fn sample() -> Option<Sample> {
     } else {
         return None;
     };
+    // A live stream has no place to come back to; only the time listened counts.
+    let position = if crate::components::hls::is_live(&playing.src) { 0.0 } else { position };
     Some(Sample {
         episode_id: playing.episode_id,
         is_youtube: playing.is_youtube,

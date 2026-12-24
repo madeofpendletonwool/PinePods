@@ -11261,6 +11261,14 @@ body.search-takeover-open .drawer-icon { display: none; }
     color: var(--text-secondary-color);
     text-align: center;
 }
+.pp-seek--live { justify-content: center; min-height: 24px; }
+.pp-live {
+    display: inline-flex; align-items: center; gap: 6px;
+    font: 600 12px/1 var(--font-mono);
+    letter-spacing: .04em; text-transform: uppercase;
+    color: var(--text-color);
+}
+.pp-live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--error-color); }
 button.pp-seek-time { cursor: pointer; border-radius: 4px; }
 button.pp-seek-time:hover { color: var(--text-color); }
 .pp-seek--stacked { flex-direction: column; align-items: stretch; gap: 0; }

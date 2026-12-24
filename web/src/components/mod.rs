@@ -28,6 +28,7 @@ pub(crate) mod youtube_video_filter;
 
 pub(crate) mod audio;
 pub(crate) mod art_accent;
+pub(crate) mod hls;
 pub(crate) mod page_cache;
 pub(crate) mod click_events;
 pub(crate) mod queue_panel;
