@@ -9143,3 +9143,35 @@ def migration_124_users_oidc_subject(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "148",
+    "episode_edited_metadata",
+    "Episodes.EditedMetadata: details of a local episode the user edited",
+    requires=["005"],
+    sqlite=True,
+)
+def migration_148_episode_edited_metadata(conn, db_type: str) -> None:
+    """Lists (comma-separated, by lowercase column name) the details the user changed by hand,
+    like Podcasts.EditedMetadata, so they can be reset to what the file's tags say."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Episodes")')
+            exists = any(row[1].lower() == "editedmetadata" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "Episodes", "EditedMetadata")
+        if not exists:
+            # SQLite reports a column by its declared name, and its schema is all lowercase.
+            table, column, kind = {
+                "postgresql": ('"Episodes"', "EditedMetadata", "VARCHAR(255)"),
+                "sqlite": ('"Episodes"', "editedmetadata", "TEXT"),
+            }.get(db_type, ("Episodes", "EditedMetadata", "VARCHAR(255)"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

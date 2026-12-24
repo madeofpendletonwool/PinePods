@@ -3225,6 +3225,154 @@
         ]
       }
     },
+    "/api/data/episode/{episode_id}/details": {
+      "get": {
+        "tags": [
+          "local"
+        ],
+        "summary": "Get a local episode's editable details",
+        "operationId": "get_episode_details",
+        "parameters": [
+          {
+            "name": "episode_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpisodeDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The episode is from a feed"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such episode"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "local"
+        ],
+        "summary": "Edit a local episode's details",
+        "description": "Changes the title, description, date or artwork of an episode from a local folder. The audio file isn't touched, and later scans of the folder keep the edits.",
+        "operationId": "update_episode_details",
+        "parameters": [
+          {
+            "name": "episode_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateEpisodeDetails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpisodeDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid value, or the episode is from a feed"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such episode"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/episode/{episode_id}/details/reset": {
+      "post": {
+        "tags": [
+          "local"
+        ],
+        "summary": "Undo the edits to a local episode",
+        "description": "Reads the edited details from the file's tags again.",
+        "operationId": "reset_episode_details",
+        "parameters": [
+          {
+            "name": "episode_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpisodeDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The episode is from a feed"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such episode, or its file is missing"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/episode_by_url/{url_key}": {
       "get": {
         "tags": [
@@ -17564,6 +17712,44 @@
           }
         }
       },
+      "EpisodeDetails": {
+        "type": "object",
+        "description": "The editable details of a local episode.",
+        "required": [
+          "episode_id",
+          "title",
+          "description",
+          "pub_date",
+          "artwork_url",
+          "edited"
+        ],
+        "properties": {
+          "episode_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "pub_date": {
+            "type": "string",
+            "description": "UTC, `YYYY-MM-DDTHH:MM:SS`."
+          },
+          "artwork_url": {
+            "type": "string"
+          },
+          "edited": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The details edited by hand: `title`, `description`, `pub_date`, `artwork_url`."
+          }
+        }
+      },
       "EpisodeInDbResponse": {
         "type": "object",
         "required": [
@@ -23064,6 +23250,39 @@
           },
           "date_format": {
             "type": "string"
+          }
+        }
+      },
+      "UpdateEpisodeDetails": {
+        "type": "object",
+        "description": "Fields left out stay as they are.",
+        "properties": {
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain text or HTML, shown like a feed's episode notes."
+          },
+          "pub_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ISO 8601; UTC unless it carries an offset. A date alone means midnight."
+          },
+          "artwork_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An `http(s)` address or one of this server's `/api/local-media/` images. Empty for none."
           }
         }
       },

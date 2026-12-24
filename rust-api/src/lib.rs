@@ -442,6 +442,8 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::settings::add_custom_podcast))
         .routes(routes!(handlers::local_podcast::add_local_podcast))
         .routes(routes!(handlers::local_podcast::add_local_podcast_artwork))
+        .routes(routes!(handlers::episode_details::get_episode_details, handlers::episode_details::update_episode_details))
+        .routes(routes!(handlers::episode_details::reset_episode_details))
         .routes(routes!(handlers::local_podcast::refresh_local_podcast))
         .routes(routes!(handlers::local_podcast::list_local_directories))
         .routes(routes!(handlers::local_podcast::detect_local_cover))

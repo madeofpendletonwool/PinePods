@@ -231,7 +231,8 @@ CREATE TABLE "Episodes" (
     chaptersurl TEXT,
     transcriptsjson TEXT,
     feedid INTEGER,
-    descriptiontext TEXT
+    descriptiontext TEXT,
+    editedmetadata TEXT
 );
 CREATE TABLE "Feeds" (
     feedid INTEGER PRIMARY KEY AUTOINCREMENT,

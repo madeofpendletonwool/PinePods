@@ -202,3 +202,107 @@ async fn a_cover_in_the_folder_becomes_the_artwork() {
     served.assert_ok();
     assert_eq!(served.body, [0xFF, 0xD8, 0xFF, 0xD9]);
 }
+
+async fn details(app: &TestApp, user: &TestUser, episode: i32) -> Value {
+    app.get(&format!("/api/data/episode/{episode}/details")).key(user).send().await.ok_json()
+}
+
+async fn edit(app: &TestApp, user: &TestUser, episode: i32, body: Value) -> http::TestResponse {
+    app.put(&format!("/api/data/episode/{episode}/details")).key(user).json(&body).send().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn edited_details_survive_a_rescan_until_reset() {
+    let app = TestApp::new().await;
+    let user = app.user("curator").await;
+    let name = format!("edited-{}", app.tag);
+    let dir = local_media_folder(&name);
+    add_track(&dir, "one.mp3", "Track One");
+    let pod = add_podcast(&app, &user, &name).await;
+    let ep = app.episode_id(&user, pod, "Track One").await;
+    let before = details(&app, &user, ep).await;
+    assert_eq!(before["title"], "Track One");
+    assert_eq!(before["edited"], json!([]));
+
+    let after = edit(&app, &user, ep, json!({
+        "title": " The Fall of the City ",
+        "description": "<p>A play about <b>zeppelins</b></p>",
+        "pub_date": "1937-04-11T19:00:00Z",
+        "artwork_url": "https://example.invalid/cover.jpg",
+    })).await.ok_json();
+    assert_eq!(after["title"], "The Fall of the City");
+    assert_eq!(after["edited"], json!(["title", "description", "pub_date", "artwork_url"]));
+
+    add_track(&dir, "two.mp3", "Track Two");
+    app.post("/api/data/refresh_local_podcast")
+        .key(&user)
+        .json(&json!({ "user_id": user.id, "podcast_id": pod }))
+        .send()
+        .await
+        .assert_ok();
+    assert_eq!(app.episodes(&user, pod).await.len(), 2, "the edited file isn't added again");
+    assert_eq!(app.episode_id(&user, pod, "The Fall of the City").await, ep);
+    let kept = details(&app, &user, ep).await;
+    assert_eq!(kept, after);
+    assert_eq!(kept["pub_date"], "1937-04-11T19:00:00");
+
+    let reset = app.post(&format!("/api/data/episode/{ep}/details/reset")).key(&user).send().await.ok_json();
+    assert_eq!(reset, before);
+    assert_eq!(details(&app, &user, ep).await, before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reset_only_touches_what_was_edited() {
+    let app = TestApp::new().await;
+    let user = app.user("curator").await;
+    let name = format!("partial-{}", app.tag);
+    let dir = local_media_folder(&name);
+    add_track(&dir, "one.mp3", "Track One");
+    let pod = add_podcast(&app, &user, &name).await;
+    let ep = app.episode_id(&user, pod, "Track One").await;
+
+    // Sending a value it already has isn't an edit.
+    let same = edit(&app, &user, ep, json!({ "title": "Track One", "description": "Mine" })).await.ok_json();
+    assert_eq!(same["edited"], json!(["description"]));
+
+    // Without the file there's nothing to go back to, and the edit stays.
+    std::fs::rename(dir.join("one.mp3"), dir.join("away")).unwrap();
+    app.post(&format!("/api/data/episode/{ep}/details/reset")).key(&user).send().await.assert_status(404);
+    assert_eq!(details(&app, &user, ep).await["description"], "Mine");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_owner_can_edit_and_only_local_episodes() {
+    let app = TestApp::new().await;
+    let user = app.user("curator").await;
+    let other = app.user("other").await;
+    let name = format!("owned-{}", app.tag);
+    let dir = local_media_folder(&name);
+    add_track(&dir, "one.mp3", "Track One");
+    let mine = add_podcast(&app, &user, &name).await;
+    let theirs = add_podcast(&app, &other, &name).await;
+    let ep = app.episode_id(&user, mine, "Track One").await;
+
+    edit(&app, &other, ep, json!({ "title": "Hijacked" })).await.assert_status(404);
+    app.get(&format!("/api/data/episode/{ep}/details")).key(&other).send().await.assert_status(404);
+    app.post(&format!("/api/data/episode/{ep}/details/reset")).key(&other).send().await.assert_status(404);
+
+    // Someone else with the same folder keeps their own details.
+    edit(&app, &user, ep, json!({ "title": "Mine" })).await.assert_ok();
+    app.episode_id(&other, theirs, "Track One").await;
+
+    for bad in [
+        json!({ "title": "  " }),
+        json!({ "pub_date": "soon" }),
+        json!({ "artwork_url": "javascript:alert(1)" }),
+        json!({ "artwork_url": "/api/local-media/../../etc/passwd" }),
+    ] {
+        edit(&app, &user, ep, bad).await.assert_status(400);
+    }
+
+    let url = app.feed("shared.xml", &Feed::with_episodes("Shared", 1));
+    let feed = app.subscribe(&user, &url, 1).await;
+    let feed_ep = app.episode_id(&user, feed, "Episode 1").await;
+    edit(&app, &user, feed_ep, json!({ "title": "Changed" })).await.assert_status(400);
+    app.episode_id(&user, feed, "Episode 1").await;
+}

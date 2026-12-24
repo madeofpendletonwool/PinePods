@@ -54,6 +54,7 @@ mod sqlite_backup;
 mod shared_episodes;
 mod recommendations;
 mod local_podcasts;
+pub use local_podcasts::LocalEpisode;
 mod description_text;
 pub mod inbox;
 

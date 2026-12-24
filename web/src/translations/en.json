@@ -444,6 +444,20 @@
     "username": "Username",
     "yes": "Yes"
   },
+  "episode_edit": {
+    "title": "Edit details",
+    "subtitle": "Only changes what PinePods shows. The audio file stays as it is.",
+    "field_title": "Title",
+    "field_description": "Description",
+    "field_date": "Date",
+    "field_artwork": "Artwork URL",
+    "save": "Save Changes",
+    "cancel": "Cancel",
+    "reset": "Undo edits",
+    "reset_hint": "Go back to the details in the file's tags",
+    "saved": "Episode details saved",
+    "reset_done": "Episode details reset"
+  },
   "episode": {
     "add_podcast_to_enable_actions": "Add podcast to enable more actions",
     "add_to_queue": "Add to Queue",
