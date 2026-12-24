@@ -5417,6 +5417,7 @@ input:checked + .notification-toggle-slider:before {
     /* Remove the background-color property */
     color: var(--text-color);
 }
+.dropdown-option.flex { display: flex; }
 
 .dropdown-option:hover {
     background-color: var(--hover-color);
