@@ -579,7 +579,7 @@ pub fn transcript_inline(props: &TranscriptInlineProps) -> Html {
                 <div class="ep-transcript-jump">
                     <i class="ph ph-arrow-bend-down-right"></i>
                     <span>{ i18n.t("episode.transcript_jumped_to").replace("{time}", &format_time(t as i32)) }</span>
-                    <button {onclick}><i class="ph-fill ph-play"></i>{ i18n.t("episode.transcript_play_from_here") }</button>
+                    <button {onclick}><i class="ph ph-play"></i>{ i18n.t("episode.transcript_play_from_here") }</button>
                 </div>
             }
         }

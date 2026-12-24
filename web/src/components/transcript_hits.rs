@@ -303,7 +303,7 @@ fn render_hit(
                             let onclick = Callback::from(move |e: MouseEvent| play_from(ep.clone(), t, e));
                             html! {
                                 <button class="ts-moment-time" {onclick} title={i18n.t("search.transcripts_play_from")}>
-                                    <i class="ph-fill ph-play"></i>{ format_time_rm_hour(t as i32) }
+                                    <i class="ph ph-play"></i>{ format_time_rm_hour(t as i32) }
                                 </button>
                             }
                         });

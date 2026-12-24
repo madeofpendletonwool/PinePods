@@ -836,7 +836,7 @@ pub fn search(_props: &SearchProps) -> Html {
                             })
                         }}
                     >
-                        <i class={if *include_transcripts { "ph-fill ph-check-square" } else { "ph ph-square" }}></i>
+                        <i class={if *include_transcripts { "ph ph-check-square" } else { "ph ph-square" }}></i>
                         <span>{ i18n.t("search.transcripts_toggle") }</span>
                     </button>
                     if is_collapsed && !visible_empty {
