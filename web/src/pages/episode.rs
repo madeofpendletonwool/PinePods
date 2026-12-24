@@ -1514,9 +1514,13 @@ pub fn epsiode() -> Html {
     // (`/episode`), so navigating between `?episode_id=A` and `?episode_id=B` does not remount
     // this component. Subscribing to the location here makes the component re-render on any
     // query change; feeding this key into the metadata fetch effect below re-runs the fetch.
-    let ep_query_key = use_location()
+    let location = use_location();
+    let ep_query_key = location
+        .as_ref()
         .map(|loc| loc.query_str().to_string())
         .unwrap_or_default();
+    // Differs for every opened link, also when it's the same one again.
+    let visit = location.and_then(|loc| loc.id());
     // A search hit's link: `t` (seconds), `q` (the search) and `source` (which transcript).
     let transcript_link: (Option<f64>, Option<String>, Option<String>) = {
         let params = UrlSearchParams::new_with_str(&ep_query_key).ok();
@@ -1980,12 +1984,12 @@ pub fn epsiode() -> Html {
     }
 
     let active_tab = use_state(|| EpisodeTab::Notes);
-    // Opened from a transcript search hit: start on the transcript.
+    // Opened from a transcript search hit or a finished AI job: start on the transcript.
     {
         let active_tab = active_tab.clone();
-        let from_search = transcript_link.0.is_some() || transcript_link.1.is_some();
-        use_effect_with(ep_query_key.clone(), move |_| {
-            if from_search {
+        let on_transcript = transcript_link.0.is_some() || transcript_link.1.is_some() || transcript_link.2.is_some();
+        use_effect_with(visit, move |_| {
+            if on_transcript {
                 active_tab.set(EpisodeTab::Transcript);
             }
             || ()
@@ -3086,6 +3090,7 @@ pub fn epsiode() -> Html {
                                                 },
                                                 EpisodeTab::Transcript => html! {
                                                     <TranscriptTab
+                                                        key={format!("{visit:?}")}
                                                         episode_id={episode.episodeid}
                                                         feed_transcripts={audio_state.episode_page_transcript.clone().unwrap_or_default()}
                                                         server_name={server_name.clone().unwrap_or_default()}

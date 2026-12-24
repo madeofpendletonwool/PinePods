@@ -124,6 +124,13 @@ fn ads_found(task: &TaskProgress) -> Option<usize> {
     (task.r#type == "detect_ads" && task.status == "SUCCESS").then_some(())?;
     task.details.as_ref()?.get("ads")?.parse().ok()
 }
+/// The episode a finished task worked on, opened at its AI transcript if the task was an AI job.
+fn episode_link(task: &TaskProgress) -> Option<String> {
+    (task.status == "SUCCESS" && !task.r#type.contains("youtube")).then_some(())?;
+    let id: i32 = task.details.as_ref()?.get("episode_id")?.parse().ok()?;
+    let ai = matches!(task.r#type.as_str(), "transcribe_episode" | "detect_ads");
+    Some(format!("/episode?episode_id={id}{}", if ai { "&source=generated" } else { "" }))
+}
 /// Semantic kind driving color (`k-*` CSS classes).
 fn kind_class(status: &str) -> &'static str {
     match status {
@@ -600,6 +607,17 @@ pub fn notification_center() -> Html {
     let show_summary = (tab.as_str() == "all" || tab.as_str() == "active") && running_count > 0;
     let footer_visible = !done_tasks.is_empty() || !tasks.is_empty() || !messages.is_empty();
 
+    // Opens a card's link, if it has one, and closes the panel.
+    let open_link = |link: Option<String>| {
+        link.map(|link| {
+            let close = close_drawer.clone();
+            Callback::from(move |e: MouseEvent| {
+                yew_router::history::History::push(&yew_router::history::BrowserHistory::new(), link.clone());
+                close.emit(e);
+            })
+        })
+    };
+
     // ---- render one node ----
     let render_task = |task: &TaskProgress| -> Html {
         let kind = kind_class(&task.status);
@@ -617,6 +635,7 @@ pub fn notification_center() -> Html {
             Some(n) => Some(s_ads.replace("{count}", &n.to_string())),
             None => task.sub_line(),
         };
+        let open_episode = open_link(episode_link(task));
         let id = task.task_id.clone();
         let on_dismiss = dismiss_task.clone();
         let on_cancel = cancel_task.clone();
@@ -632,7 +651,7 @@ pub fn notification_center() -> Html {
                         }
                     }
                 </span>
-                <div class="nc-main-col">
+                <div class="nc-main-col" onclick={open_episode.clone()} style={open_episode.as_ref().map(|_| "cursor:pointer")}>
                     if let Some(podcast) = podcast {
                         <div class="nc-line2 nc-podcast">{ podcast }</div>
                     }
@@ -760,13 +779,7 @@ pub fn notification_center() -> Html {
             ),
             _ => (m.title.clone(), m.body.clone()),
         };
-        let open_link = m.link.clone().map(|link| {
-            let close = close_drawer.clone();
-            Callback::from(move |e: MouseEvent| {
-                yew_router::history::History::push(&yew_router::history::BrowserHistory::new(), link.clone());
-                close.emit(e);
-            })
-        });
+        let open_link = open_link(m.link.clone());
         let rel = parse_rfc3339_ms(&m.created_at).map(rel_time).unwrap_or_default();
         html! {
             <div class={classes!("nc-card", format!("k-{kind}"))}>
@@ -1227,6 +1240,23 @@ mod tests {
         assert_eq!(ads_found(&scan("SUCCESS", "null")), None);
         assert_eq!(ads_found(&scan("FAILED", "3")), None);
         assert_eq!(ads_found(&task("a", "SUCCESS", 100.0, None)), None);
+    }
+
+    #[wasm_bindgen_test]
+    fn only_finished_tasks_link_to_their_episode() {
+        let link = |kind: &str, status: &str| {
+            episode_link(&TaskProgress {
+                r#type: kind.to_string(),
+                details: Some(HashMap::from([("episode_id".to_string(), "7".to_string())])),
+                ..task("a", status, 100.0, None)
+            })
+        };
+        assert_eq!(link("detect_ads", "SUCCESS").as_deref(), Some("/episode?episode_id=7&source=generated"));
+        assert_eq!(link("podcast_download", "SUCCESS").as_deref(), Some("/episode?episode_id=7"));
+        assert_eq!(link("detect_ads", "DOWNLOADING"), None);
+        assert_eq!(link("detect_ads", "FAILED"), None);
+        assert_eq!(link("youtube_download", "SUCCESS"), None);
+        assert_eq!(episode_link(&task("a", "SUCCESS", 100.0, None)), None);
     }
 
     #[wasm_bindgen_test]
