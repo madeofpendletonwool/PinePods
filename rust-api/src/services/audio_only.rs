@@ -15,6 +15,8 @@ use crate::error::{AppError, AppResult};
 const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
 /// Longest one run of ffmpeg may take.
 const TIMEOUT: Duration = Duration::from_secs(20 * 60);
+/// Containers ffmpeg may read. Leaves out playlists (HLS, concat), which can point elsewhere.
+const FORMATS: &str = "mp3,mov,mp4,m4a,aac,ogg,flac,wav,matroska,webm,mpegts,aiff,caf,asf";
 
 /// Files being made, so requests for the same one wait instead of starting it again.
 static MAKING: LazyLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = LazyLock::new(Default::default);
@@ -85,9 +87,13 @@ async fn extract(source: &Path, target: &Path) -> AppResult<()> {
 }
 
 async fn ffmpeg(source: &Path, target: &Path, codec: &[&str]) -> Result<(), String> {
+    // `file:` keeps a path from being read as another protocol.
+    let mut input = std::ffi::OsString::from("file:");
+    input.push(source);
     let run = tokio::process::Command::new("ffmpeg")
-        .args(["-nostdin", "-hide_banner", "-v", "error", "-y", "-i"])
-        .arg(source)
+        .args(["-nostdin", "-hide_banner", "-v", "error", "-y"])
+        .args(["-protocol_whitelist", "file", "-format_whitelist", FORMATS, "-i"])
+        .arg(input)
         .args(["-map", "0:a:0", "-vn", "-sn", "-dn"])
         .args(codec)
         // The ipod format is MP4 that only takes sound every browser can play.
@@ -127,6 +133,48 @@ async fn remove_older_than(dir: &Path, cutoff: SystemTime) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder with a one-second mp4 that has a picture and sound.
+    fn folder_with_video(name: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("pinepods-audio-only-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let video = dir.join("video.mp4");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "color=size=32x32:duration=1"])
+            .args(["-f", "lavfi", "-i", "sine=duration=1", "-c:v", "mpeg4", "-c:a", "aac"])
+            .arg(&video)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        (dir, video)
+    }
+
+    #[tokio::test]
+    async fn a_video_gives_its_sound() {
+        let (dir, video) = folder_with_video("video");
+        let target = dir.join("sound.m4a");
+        ffmpeg(&video, &target, &["-c:a", "copy"]).await.unwrap();
+        assert!(std::fs::metadata(&target).unwrap().len() > 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn playlists_are_not_followed() {
+        let (dir, video) = folder_with_video("playlist");
+        let path = video.display();
+        let lists = [
+            format!("#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\n{path}\n#EXT-X-ENDLIST\n"),
+            // A plain name: ffmpeg itself turns down whole paths here.
+            "ffconcat version 1.0\nfile video.mp4\n".to_string(),
+        ];
+        for list in lists {
+            let episode = dir.join("episode.mp4");
+            std::fs::write(&episode, &list).unwrap();
+            let error = ffmpeg(&episode, &dir.join("sound.m4a"), &["-c:a", "aac"]).await.unwrap_err();
+            assert!(!error.contains("spawn"), "{error}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[tokio::test]
     async fn only_old_files_are_removed() {
