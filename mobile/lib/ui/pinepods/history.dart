@@ -783,6 +783,7 @@ class _PinepodsHistoryState extends State<PinepodsHistory> {
       queued: queued ?? episode.queued,
       downloaded: downloaded ?? episode.downloaded,
       isYoutube: episode.isYoutube,
+      isVideo: episode.isVideo,
       listenDate: episode.listenDate,
     );
   }

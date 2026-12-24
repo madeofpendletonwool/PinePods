@@ -1207,6 +1207,7 @@ class PinepodsAudioService {
       position: pinepodsEpisode.completed ? 0 : ((pinepodsEpisode.listenDuration ?? 0) * 1000).round(), // Convert to milliseconds, reset to 0 for completed episodes
       imageUrl: pinepodsEpisode.episodeArtwork,
       played: pinepodsEpisode.completed,
+      isVideo: pinepodsEpisode.isVideo,
       chapters: chapters,
       chaptersUrl: chaptersUrl,
       persons: persons,

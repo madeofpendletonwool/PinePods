@@ -83,6 +83,7 @@ class HomeEpisode {
   final bool completed;
   final String podcastName;
   final bool isYoutube;
+  final bool isVideo;
   final int? listenDuration;
   final bool saved;
   final bool queued;
@@ -100,6 +101,7 @@ class HomeEpisode {
     required this.completed,
     required this.podcastName,
     required this.isYoutube,
+    this.isVideo = false,
     this.listenDuration,
     this.saved = false,
     this.queued = false,
@@ -119,6 +121,7 @@ class HomeEpisode {
       completed: json['completed'] ?? false,
       podcastName: json['podcastname'] ?? '',
       isYoutube: json['is_youtube'] ?? false,
+      isVideo: json['is_video'] == true,
       listenDuration: json['listenduration'],
       saved: json['saved'] ?? false,
       queued: json['queued'] ?? false,
@@ -141,6 +144,7 @@ class HomeEpisode {
         queued: queued,
         downloaded: downloaded,
         isYoutube: isYoutube,
+        isVideo: isVideo,
         podcastId: podcastId,
       );
 
