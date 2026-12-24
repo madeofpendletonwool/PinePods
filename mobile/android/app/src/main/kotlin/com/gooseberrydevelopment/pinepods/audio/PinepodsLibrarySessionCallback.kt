@@ -331,8 +331,11 @@ class PinepodsLibrarySessionCallback(
     // play() on what is loaded.
     override fun onPlaybackResumption(
         mediaSession: MediaSession,
-        controller: MediaSession.ControllerInfo
+        controller: MediaSession.ControllerInfo,
+        isForPlayback: Boolean
     ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+        // Only asking what would play: starting an episode is not the answer.
+        if (!isForPlayback) return Futures.immediateFailedFuture(ResumeHandledByApp(false))
         AudioPlayerPlugin.logToFlutter("INFO", TAG, "Playback resumption requested by ${controller.packageName}")
         PinepodsEngine.startIfNeeded(service)
         val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
@@ -382,11 +385,10 @@ class PinepodsLibrarySessionCallback(
         AudioPlayerPlugin.logToFlutter("INFO", TAG,
             "Media button ${key?.let { android.view.KeyEvent.keyCodeToString(it.keyCode) }} " +
                 "action=${key?.action} from ${controllerInfo.packageName}")
-        // Media3 only passes key-down here. Skip once per press: a held button
-        // auto-repeats.
+        // Skip once per press: a held button auto-repeats, and letting go is an event too.
         val direction = key?.let { MediaKeySkip.direction(it.keyCode) }
         if (key != null && direction != null) {
-            if (key.repeatCount == 0) {
+            if (MediaKeySkip.isPress(key.action, key.repeatCount)) {
                 when (direction) {
                     MediaKeySkip.Direction.FORWARD -> session.player.seekForward()
                     MediaKeySkip.Direction.BACK -> session.player.seekBack()
