@@ -1,6 +1,7 @@
 //! Per-podcast user settings: speed, auto-download, categories, favorites.
 
 use super::*;
+use crate::services::auto_queue_filter::AutoQueueFilter;
 
 impl DatabasePool {
     // Get auto download status for user
@@ -256,6 +257,73 @@ impl DatabasePool {
             },
         });
         Ok(priorities)
+    }
+
+    /// Which new episodes auto-queue leaves out. `None` when the user has no such podcast.
+    pub async fn auto_queue_filter(&self, podcast_id: i32, user_id: i32) -> AppResult<Option<AutoQueueFilter>> {
+        let row: Option<(Option<String>, Option<i32>, Option<i32>)> = dialect_match!(self, {
+            pg(pool) => {
+                q::query_as(
+                    r#"SELECT autoqueueskipphrases, autoqueueminminutes, autoqueuemaxminutes
+                       FROM "Podcasts" WHERE podcastid = $1 AND userid = $2"#,
+                )
+                .bind(podcast_id)
+                .bind(user_id)
+                .fetch_optional(pool)
+                .await?
+            },
+            mysql(pool) => {
+                sqlx::query_as(
+                    "SELECT AutoQueueSkipPhrases, AutoQueueMinMinutes, AutoQueueMaxMinutes
+                     FROM Podcasts WHERE PodcastID = ? AND UserID = ?",
+                )
+                .bind(podcast_id)
+                .bind(user_id)
+                .fetch_optional(pool)
+                .await?
+            },
+        });
+        Ok(row.map(|(phrases, min_minutes, max_minutes)| AutoQueueFilter {
+            skip_phrases: phrases.and_then(|p| serde_json::from_str(&p).ok()).unwrap_or_default(),
+            min_minutes,
+            max_minutes,
+        }))
+    }
+
+    pub async fn set_auto_queue_filter(&self, podcast_id: i32, user_id: i32, filter: &AutoQueueFilter) -> AppResult<()> {
+        let phrases = match filter.skip_phrases.as_slice() {
+            [] => None,
+            phrases => Some(serde_json::to_string(phrases)?),
+        };
+        dialect_match!(self, {
+            pg(pool) => {
+                q::query(
+                    r#"UPDATE "Podcasts" SET autoqueueskipphrases = $1, autoqueueminminutes = $2, autoqueuemaxminutes = $3
+                       WHERE podcastid = $4 AND userid = $5"#,
+                )
+                .bind(&phrases)
+                .bind(filter.min_minutes)
+                .bind(filter.max_minutes)
+                .bind(podcast_id)
+                .bind(user_id)
+                .execute(pool)
+                .await?;
+            },
+            mysql(pool) => {
+                sqlx::query(
+                    "UPDATE Podcasts SET AutoQueueSkipPhrases = ?, AutoQueueMinMinutes = ?, AutoQueueMaxMinutes = ?
+                     WHERE PodcastID = ? AND UserID = ?",
+                )
+                .bind(&phrases)
+                .bind(filter.min_minutes)
+                .bind(filter.max_minutes)
+                .bind(podcast_id)
+                .bind(user_id)
+                .execute(pool)
+                .await?;
+            },
+        });
+        Ok(())
     }
 
     /// Whether the scheduled refresh and Refresh all check this podcast. `None` when the user has
