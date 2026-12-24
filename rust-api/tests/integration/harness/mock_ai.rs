@@ -1,4 +1,4 @@
-//! Stands in for the `pinepods-ai` sidecar: `/health`, `/transcribe`, `/detect_ads`, `/models`
+//! Stands in for the `pinepods-ai` sidecar: `/health`, `/transcribe`, `/detect_ads`, `/chat`, `/models`
 //! and `/models/pull`, speaking its real NDJSON protocol over a real socket. One per test
 //! process, because the server finds it through `PINEPODS_AI_URL`.
 //!
@@ -55,10 +55,18 @@ impl MockAi {
                     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
                     tx.send(listener.local_addr().unwrap()).unwrap();
                     let app = Router::new()
-                        .route("/health", get(|| async { Json(json!({ "status": "ok" })) }))
+                        .route("/health", get(|| async {
+                            Json(json!({
+                                "status": "ok",
+                                "features": ["chat"],
+                                "llm_local": [MODEL_CHAT, MODEL_CHAT_SLOW, MODEL_CHAT_CRASH],
+                                "llm_n_ctx": 8192,
+                            }))
+                        }))
                         .route("/models", get(models))
                         .route("/transcribe", post(transcribe))
                         .route("/detect_ads", post(detect_ads))
+                        .route("/chat", post(chat))
                         .route("/models/pull", post(pull))
                         .with_state(state);
                     axum::serve(listener, app).await.unwrap();
@@ -73,6 +81,11 @@ impl MockAi {
         self.log.lock().unwrap().iter().filter(|r| r.path == path).cloned().collect()
     }
 }
+
+/// Local models that can chat: one that answers, one that never gets to it, one that dies.
+pub const MODEL_CHAT: &str = "chat-model.gguf";
+pub const MODEL_CHAT_SLOW: &str = "chat-slow.gguf";
+pub const MODEL_CHAT_CRASH: &str = "chat-crash.gguf";
 
 type Log = State<Arc<Mutex<Vec<AiRequest>>>>;
 
@@ -92,6 +105,51 @@ fn ndjson(lines: Vec<Value>) -> Response {
         .header("Content-Type", "application/x-ndjson")
         .body(Body::from(Bytes::from(text)))
         .unwrap()
+}
+
+async fn chat(log: Log, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    record(&log, "/chat", &headers, body.clone(), None);
+    let text = |i: usize| body["messages"][i]["content"].as_str().unwrap_or_default();
+    match body["llm"]["model"].as_str() {
+        Some(MODEL_CHAT_SLOW) => {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            ndjson(vec![])
+        }
+        Some(MODEL_CHAT_CRASH) => ndjson(vec![json!({ "type": "progress", "progress": 0.1, "status": "reading" })]),
+        _ => ndjson(vec![
+            json!({ "type": "progress", "progress": 0.1, "status": "reading" }),
+            json!({ "type": "result", "text": chat_reply(text(0), text(1)), "truncated": false }),
+        ]),
+    }
+}
+
+/// What the stub model says. Asked for search terms, it offers "levain". Asked a question, it
+/// cites every line with "sourdough" or "levain", plus a line that doesn't exist. Asked for a
+/// summary, it uses the first line.
+pub fn chat_reply(system: &str, user: &str) -> String {
+    let numbered: Vec<(i64, &str)> = user
+        .lines()
+        .filter_map(|l| l.strip_prefix('[')?.split_once("] "))
+        .filter_map(|(n, text)| Some((n.parse().ok()?, text)))
+        .collect();
+    let reply = if system.contains("search terms") {
+        let follow_up = user.contains("Earlier conversation");
+        json!({ "question": if follow_up { "What feeds the sourdough starter?" } else { "changed" }, "terms": ["levain"] })
+    } else if system.contains("answer a listener's question") {
+        let mut claims: Vec<Value> = numbered
+            .iter()
+            .filter(|(_, text)| text.contains("sourdough") || text.contains("levain"))
+            .map(|(n, text)| json!({ "text": format!("It says: {text}"), "sources": [n, 999] }))
+            .collect();
+        if !claims.is_empty() {
+            claims.push(json!({ "text": "Everybody knows this.", "sources": [999] }));
+        }
+        json!({ "answer": claims })
+    } else {
+        let (n, text) = numbered.first().copied().unwrap_or((1, "nothing"));
+        json!({ "summary": format!("About: {text}"), "points": [{ "text": text, "line": n }, { "text": "made up", "line": 9999 }] })
+    };
+    format!("Here you go: {reply}")
 }
 
 async fn transcribe(log: Log, headers: HeaderMap, Json(body): Json<Value>) -> Response {
