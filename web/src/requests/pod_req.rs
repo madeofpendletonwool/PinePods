@@ -1192,6 +1192,7 @@ pub enum QueueOrder {
     DateAsc,
     DurationAsc,
     DurationDesc,
+    Priority,
 }
 
 #[derive(Serialize, Debug)]
@@ -2973,6 +2974,25 @@ pub async fn call_enable_auto_queue(
     }
 }
 
+/// Set where a podcast's auto-queued episodes go, from -2 (lowest) to 2 (highest).
+pub async fn call_set_podcast_priority(
+    server_name: &str,
+    api_key: &str,
+    user_id: i32,
+    podcast_id: i32,
+    priority: i32,
+) -> Result<(), Error> {
+    let response = Request::post(&format!("{}/api/data/set_podcast_priority", server_name))
+        .header("Api-Key", api_key)
+        .json(&serde_json::json!({ "podcast_id": podcast_id, "user_id": user_id, "priority": priority }))?
+        .send()
+        .await?;
+    if !response.ok() {
+        return Err(anyhow::Error::msg(response.status_text()));
+    }
+    Ok(())
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct AutoQueueStatusRequest {
     pub podcast_id: i32,
@@ -2982,6 +3002,9 @@ pub struct AutoQueueStatusRequest {
 #[derive(Deserialize, Debug)]
 pub struct AutoQueueStatusResponse {
     pub auto_queue: bool,
+    /// From -2 (lowest) to 2 (highest).
+    #[serde(default)]
+    pub priority: i32,
 }
 
 #[allow(dead_code)]
@@ -2990,7 +3013,7 @@ pub async fn call_get_auto_queue_status(
     user_id: i32,
     api_key: &Option<String>,
     podcast_id: i32,
-) -> Result<bool, anyhow::Error> {
+) -> Result<AutoQueueStatusResponse, anyhow::Error> {
     let url = format!("{}/api/data/get_auto_queue_status", server_name);
 
     let api_key_ref = api_key
@@ -3010,9 +3033,7 @@ pub async fn call_get_auto_queue_status(
         .await?;
 
     if response.ok() {
-        let response_body: AutoQueueStatusResponse =
-            response.json().await.map_err(|e| anyhow::Error::new(e))?;
-        Ok(response_body.auto_queue)
+        response.json().await.map_err(|e| anyhow::Error::new(e))
     } else {
         let error_text = response
             .text()
@@ -5781,6 +5802,8 @@ pub struct Playlist {
     pub icon_name: Option<String>,
     #[serde(default)]
     pub label_ids: Vec<i32>,
+    #[serde(default)]
+    pub podcast_order: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -5850,6 +5873,7 @@ pub struct CreatePlaylistRequest {
     pub play_progress_max: Option<f32>,
     pub time_filter_hours: Option<i32>,
     pub label_ids: Option<Vec<i32>>,
+    pub podcast_order: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -5951,6 +5975,7 @@ pub struct UpdatePlaylistRequest {
     pub play_progress_max: Option<f32>,
     pub time_filter_hours: Option<i32>,
     pub label_ids: Option<Vec<i32>>,
+    pub podcast_order: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -6048,6 +6073,8 @@ pub struct PlaylistInfo {
     pub time_filter_hours: Option<i32>,
     #[serde(default)]
     pub label_ids: Vec<i32>,
+    #[serde(default)]
+    pub podcast_order: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -6091,6 +6118,7 @@ pub async fn call_get_playlist_episodes(
                     play_progress_max: None,
                     time_filter_hours: None,
                     label_ids: Vec::new(),
+                    podcast_order: None,
                 },
                 episodes: vec![],
             });

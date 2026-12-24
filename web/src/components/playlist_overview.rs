@@ -6,6 +6,7 @@ use crate::components::audio::on_play_click;
 use crate::components::context::{AppState, UIState};
 use crate::components::gen_components::FallbackImage;
 use crate::components::i18n::use_translation;
+use crate::components::podcast_order::PodcastOrder;
 use crate::requests::episode::Episode;
 use crate::requests::pod_req::{Playlist, PlaylistFeedPage};
 use yew::prelude::*;
@@ -99,8 +100,9 @@ fn rule_chips(playlist: &Playlist, page: Option<&PlaylistFeedPage>, i18n: &crate
     if let Some(key) = sort {
         chips.push(("ph-sort-descending", i18n.t(key)));
     }
-    if playlist.group_by_podcast {
-        chips.push(("ph-stack", i18n.t("playlists.group_by_podcast")));
+    let podcasts = PodcastOrder::new(playlist.group_by_podcast, playlist.podcast_order.as_deref());
+    if podcasts != PodcastOrder::Mixed {
+        chips.push(("ph-stack", i18n.t(podcasts.label_key())));
     }
     if let Some(max) = playlist.max_episodes.filter(|m| *m > 0) {
         chips.push(("ph-hash", format!("{} {}", i18n.t("playlists.rule_up_to"), max)));

@@ -1330,7 +1330,7 @@ pub fn episode_layout() -> Html {
                                             Err(e) => { web_sys::console::log_1(&format!("Error getting auto-play-next status: {}", e).into()); }
                                         }
                                         match auto_queue_result {
-                                            Ok(status) => { auto_queue_status.set(status); }
+                                            Ok(status) => { auto_queue_status.set(status.auto_queue); }
                                             Err(e) => { web_sys::console::log_1(&format!("Error getting auto-queue status: {}", e).into()); }
                                         }
                                         match cutoff_result {
@@ -3206,6 +3206,7 @@ pub fn episode_layout() -> Html {
                         <span class="toggle-track"><span class="toggle-thumb"></span></span>
                     </span>
                 </label>
+                <crate::components::podcast_order::PodcastPrioritySelect podcast_id={*podcast_id} />
                 <label class="pm-setting">
                     <span class="pm-setting-text">
                         <span class="pm-setting-title">{ label_text(&i18n_auto_play_next_episode) }</span>

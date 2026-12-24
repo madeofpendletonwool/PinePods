@@ -47,6 +47,8 @@ mod podcasts;
 mod podping;
 mod progress;
 mod queue;
+mod playlist_order;
+mod podcast_priority;
 mod queue_order;
 mod queued_processing;
 mod refresh;

@@ -21,6 +21,7 @@ import 'package:pinepods_mobile/entities/youtube_channel.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/services/podcast/podcast_service.dart';
 import 'package:pinepods_mobile/services/global_services.dart';
+import 'package:pinepods_mobile/ui/widgets/podcast_priority_picker.dart';
 import 'package:pinepods_mobile/ui/widgets/pinepods_episode_card.dart';
 import 'package:pinepods_mobile/ui/widgets/platform_progress_indicator.dart';
 import 'package:pinepods_mobile/ui/widgets/episode_context_menu.dart';
@@ -119,6 +120,9 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
   bool _isAutoDownloadEnabled = false;
   bool _isAutoPlayNextEnabled = false;
   bool _isAutoQueueEnabled = false;
+
+  /// Null until known, and on servers without priorities.
+  int? _priority;
   StreamSubscription<({int episodeId, bool isYoutube})>? _completedSub;
   // The scheduled refresh and Refresh all check this podcast.
   bool _isAutoRefreshEnabled = true;
@@ -286,10 +290,29 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
             _isAutoQueueEnabled = status;
           });
         }
+        final priority = await _pinepodsService.getPodcastPriority(podcastId, settings.pinepodsUserId!);
+        if (mounted) {
+          setState(() {
+            _priority = priority;
+          });
+        }
       }
     } catch (e) {
       debugPrint('Error loading auto-queue preference: $e');
     }
+  }
+
+  Future<void> _choosePriority() async {
+    final userId = Provider.of<SettingsBloc>(context, listen: false).currentSettings.pinepodsUserId;
+    final before = _priority;
+    if (before == null || userId == null) return;
+    final chosen = await showPodcastPriorityPicker(context, before);
+    if (chosen == null || chosen == before || !mounted) return;
+    setState(() => _priority = chosen);
+    final saved = await _pinepodsService.setPodcastPriority(_podcast.id, userId, chosen);
+    if (saved || !mounted) return;
+    setState(() => _priority = before);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(L.of(context)!.podcast_priority_failed)));
   }
 
   Future<void> _toggleAutoQueue() async {
@@ -2637,6 +2660,9 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
           case 'autoqueue':
             _toggleAutoQueue();
             break;
+          case 'priority':
+            _choosePriority();
+            break;
           case 'ai':
             _showAiSettingsSheet();
             break;
@@ -2698,6 +2724,16 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
               value: 'autoqueue',
               checked: _isAutoQueueEnabled,
               child: Text(L.of(context)!.auto_queue_new_episodes),
+            ),
+          if (_priority != null)
+            PopupMenuItem<String>(
+              value: 'priority',
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(PhosphorIconsRegular.queue),
+                title: Text(L.of(context)!.podcast_priority),
+                subtitle: Text(podcastPriorityLabel(context, _priority!)),
+              ),
             ),
           if (_isYoutube)
             PopupMenuItem<String>(

@@ -18,6 +18,33 @@ pub struct HealthResponse {
     pub timestamp: DateTime<Utc>,
 }
 
+/// How a smart playlist arranges its podcasts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaylistPodcastOrder {
+    /// One episode of each podcast in turn.
+    Alternate,
+    /// Podcasts with a higher priority first.
+    Priority,
+}
+
+impl PlaylistPodcastOrder {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Alternate => "alternate",
+            Self::Priority => "priority",
+        }
+    }
+
+    pub fn parse(value: Option<&str>) -> Option<Self> {
+        match value {
+            Some("alternate") => Some(Self::Alternate),
+            Some("priority") => Some(Self::Priority),
+            _ => None,
+        }
+    }
+}
+
 // Request models
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreatePlaylistRequest {
@@ -44,6 +71,10 @@ pub struct CreatePlaylistRequest {
     /// Only episodes with any of these labels (see `/api/data/labels`).
     #[serde(default)]
     pub label_ids: Option<Vec<i32>>,
+    /// Take turns between podcasts, or put high priority podcasts first. `sort_order` then
+    /// orders the episodes within, and `group_by_podcast` is ignored.
+    #[serde(default)]
+    pub podcast_order: Option<PlaylistPodcastOrder>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -89,6 +120,10 @@ pub struct UpdatePlaylistRequest {
     /// Only episodes with any of these labels (see `/api/data/labels`).
     #[serde(default)]
     pub label_ids: Option<Vec<i32>>,
+    /// Take turns between podcasts, or put high priority podcasts first. `sort_order` then
+    /// orders the episodes within, and `group_by_podcast` is ignored.
+    #[serde(default)]
+    pub podcast_order: Option<PlaylistPodcastOrder>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -554,6 +589,8 @@ pub struct PlaylistInfo {
     /// Only episodes with any of these labels.
     #[serde(default)]
     pub label_ids: Vec<i32>,
+    #[serde(default)]
+    pub podcast_order: Option<PlaylistPodcastOrder>,
 }
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
@@ -687,6 +724,8 @@ pub enum QueueOrder {
     DateDesc,
     DurationAsc,
     DurationDesc,
+    /// Podcasts with a higher priority first, otherwise in their current order.
+    Priority,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

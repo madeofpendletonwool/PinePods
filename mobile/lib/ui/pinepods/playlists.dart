@@ -206,7 +206,9 @@ class _PinepodsPlaylistsState extends State<PinepodsPlaylists> {
     final result = await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => const CreatePlaylistPage(),
+        builder: (context) => CreatePlaylistPage(
+          supportsPodcastOrder: _playlists?.any((p) => p.supportsPodcastOrder) ?? false,
+        ),
       ),
     );
     

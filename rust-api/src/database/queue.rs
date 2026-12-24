@@ -7,12 +7,12 @@ use super::*;
 /// The queue is a "now playing + up next" list ordered by `queueposition` ASC
 /// (position 1 = top = plays next). User-initiated adds go to the top or directly
 /// under the currently-playing episode ("play next"); automated adds (feed refresh)
-/// still append to the bottom to preserve chronological build-up.
+/// append to the bottom to preserve chronological build-up, or go by podcast priority.
 #[derive(Debug, Clone, Copy)]
 pub enum QueuePlacement {
     /// Insert at position 1 (top). Used when nothing is playing.
     Top,
-    /// Append at MAX(position)+1 (bottom). Used by auto-queue-on-refresh.
+    /// Append at MAX(position)+1 (bottom).
     Bottom,
     /// Insert directly under the given currently-playing anchor. Falls back to
     /// `Top` when the anchor isn't in the queue. The anchor's `is_youtube` is
@@ -21,6 +21,8 @@ pub enum QueuePlacement {
         playing_episode_id: i32,
         playing_is_youtube: bool,
     },
+    /// Insert at this position, moving the row there and those after it down.
+    At(i32),
 }
 
 struct QueueRow {
@@ -95,6 +97,7 @@ impl DatabasePool {
                 // Resolve the target position for this placement.
                 let insert_pos: i32 = match placement {
                     QueuePlacement::Top => 1,
+                    QueuePlacement::At(position) => position,
                     QueuePlacement::Bottom => {
                         let max_pos: i32 = q::query(
                             r#"SELECT COALESCE(MAX(queueposition), 0) as max_pos FROM "EpisodeQueue" WHERE userid = $1"#
@@ -168,6 +171,7 @@ impl DatabasePool {
                 // Resolve the target position for this placement.
                 let insert_pos: i32 = match placement {
                     QueuePlacement::Top => 1,
+                    QueuePlacement::At(position) => position,
                     QueuePlacement::Bottom => {
                         let max_pos: i32 = sqlx::query(
                             "SELECT COALESCE(MAX(QueuePosition), 0) as max_pos FROM EpisodeQueue WHERE UserID = ?"
@@ -220,6 +224,29 @@ impl DatabasePool {
                 Ok(true)
             },
         })
+    }
+
+    /// Queue a new episode of a podcast with auto-queue on: at the bottom, or by priority when
+    /// the user gave podcasts one. `playing` is what a device is playing, if known. Returns whether
+    /// it was added, as [`queue_episode`](Self::queue_episode) does.
+    pub async fn auto_queue_episode(
+        &self,
+        episode_id: i32,
+        podcast_id: i32,
+        user_id: i32,
+        is_youtube: bool,
+        playing: Option<(i32, bool)>,
+    ) -> AppResult<bool> {
+        let priorities = self.podcast_priorities(user_id).await?;
+        let mut placement = QueuePlacement::Bottom;
+        if !priorities.is_empty() {
+            let queue = self.get_queued_episodes(user_id).await?;
+            let at = crate::services::queue_order::auto_queue_index(&queue, podcast_id, &priorities, playing);
+            if let Some(position) = queue.get(at).and_then(|e| e.queueposition) {
+                placement = QueuePlacement::At(position);
+            }
+        }
+        self.queue_episode(episode_id, user_id, is_youtube, placement).await
     }
 
     /// Move an episode to the top of a user's queue (position 1), or insert it there
@@ -794,6 +821,7 @@ impl DatabasePool {
                 // Resolve the position the first new item should occupy.
                 let mut next_pos: i32 = match placement {
                     QueuePlacement::Top => 1,
+                    QueuePlacement::At(position) => position,
                     QueuePlacement::Bottom => {
                         let max_pos: i32 = q::query(
                             r#"SELECT COALESCE(MAX(queueposition), 0) as max_pos FROM "EpisodeQueue" WHERE userid = $1"#
@@ -863,6 +891,7 @@ impl DatabasePool {
 
                 let mut next_pos: i32 = match placement {
                     QueuePlacement::Top => 1,
+                    QueuePlacement::At(position) => position,
                     QueuePlacement::Bottom => {
                         let max_pos: i32 = sqlx::query(
                             "SELECT COALESCE(MAX(QueuePosition), 0) as max_pos FROM EpisodeQueue WHERE UserID = ?"

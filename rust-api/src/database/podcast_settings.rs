@@ -190,6 +190,74 @@ impl DatabasePool {
         Ok(())
     }
 
+    /// A podcast's priority, from -2 to 2. `None` when the user has no such podcast.
+    pub async fn get_podcast_priority(&self, podcast_id: i32, user_id: i32) -> AppResult<Option<i32>> {
+        Ok(dialect_match!(self, {
+            pg(pool) => {
+                q::query_scalar::<i32>(r#"SELECT podcastpriority FROM "Podcasts" WHERE podcastid = $1 AND userid = $2"#)
+                    .bind(podcast_id)
+                    .bind(user_id)
+                    .fetch_optional(pool)
+                    .await?
+            },
+            mysql(pool) => {
+                sqlx::query_scalar::<_, i32>("SELECT PodcastPriority FROM Podcasts WHERE PodcastID = ? AND UserID = ?")
+                    .bind(podcast_id)
+                    .bind(user_id)
+                    .fetch_optional(pool)
+                    .await?
+            },
+        }))
+    }
+
+    pub async fn set_podcast_priority(&self, podcast_id: i32, user_id: i32, priority: i32) -> AppResult<()> {
+        dialect_match!(self, {
+            pg(pool) => {
+                q::query(r#"UPDATE "Podcasts" SET podcastpriority = $1 WHERE podcastid = $2 AND userid = $3"#)
+                    .bind(priority)
+                    .bind(podcast_id)
+                    .bind(user_id)
+                    .execute(pool)
+                    .await?;
+            },
+            mysql(pool) => {
+                sqlx::query("UPDATE Podcasts SET PodcastPriority = ? WHERE PodcastID = ? AND UserID = ?")
+                    .bind(priority)
+                    .bind(podcast_id)
+                    .bind(user_id)
+                    .execute(pool)
+                    .await?;
+            },
+        });
+        Ok(())
+    }
+
+    /// The user's podcasts with a priority other than normal.
+    pub async fn podcast_priorities(&self, user_id: i32) -> AppResult<HashMap<i32, i32>> {
+        let mut priorities = HashMap::new();
+        dialect_match!(self, {
+            pg(pool) => {
+                let rows = q::query(r#"SELECT podcastid, podcastpriority FROM "Podcasts" WHERE userid = $1 AND podcastpriority <> 0"#)
+                    .bind(user_id)
+                    .fetch_all(pool)
+                    .await?;
+                for row in &rows {
+                    priorities.insert(row.try_get("podcastid")?, row.try_get("podcastpriority")?);
+                }
+            },
+            mysql(pool) => {
+                let rows = sqlx::query("SELECT PodcastID, PodcastPriority FROM Podcasts WHERE UserID = ? AND PodcastPriority <> 0")
+                    .bind(user_id)
+                    .fetch_all(pool)
+                    .await?;
+                for row in &rows {
+                    priorities.insert(row.try_get("PodcastID")?, row.try_get("PodcastPriority")?);
+                }
+            },
+        });
+        Ok(priorities)
+    }
+
     /// Whether the scheduled refresh and Refresh all check this podcast. `None` when the user has
     /// no such podcast.
     pub async fn get_auto_refresh(&self, podcast_id: i32, user_id: i32) -> AppResult<Option<bool>> {

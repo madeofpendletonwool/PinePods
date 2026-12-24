@@ -28,6 +28,7 @@ pub(super) fn picks_podcasts(podcast_ids: Option<&[i32]>) -> bool {
 /// Conditions for a smart playlist on episode `e` of podcast `p` with the user's history `h`.
 /// Hidden episodes never show. A podcast left out of the feed counts only in playlists that pick
 /// podcasts or labels; one that covers every podcast keeps just the episodes already started.
+/// The first condition doesn't depend on what was played, the rest do.
 pub(super) fn playlist_conditions(podcast_ids: Option<&[i32]>, label_ids: &[i32], mysql: bool) -> Vec<String> {
     let mut out = vec![not_hidden(mysql).to_string()];
     if !picks_podcasts(podcast_ids) && label_ids.is_empty() {

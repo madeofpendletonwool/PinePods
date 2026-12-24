@@ -265,6 +265,64 @@ async fn queueing_after_hiding_bulk_completion_or_sorting_processes_an_episode_o
     assert_eq!(transcript(&l.app, &l.user, one).await["status"], "complete");
 }
 
+/// Two or three episodes each of shows A, B and C, in a playlist that takes turns.
+#[tokio::test(flavor = "multi_thread")]
+async fn turns_leave_out_hidden_episodes_and_podcasts_out_of_the_feed() {
+    let app = TestApp::new().await;
+    let user = app.user("mixer").await;
+    let mut pods = Vec::new();
+    let mut age = 40;
+    for name in ["A", "B", "C"] {
+        let mut show = Feed::new(&format!("Show {name}"));
+        for n in 1..=3 {
+            age -= 1;
+            let at = chrono::Utc::now() - chrono::Duration::days(age);
+            show = show.episode(Episode::new(n).title(&format!("{name}{n}")).pub_date(at).duration(Some(1000)));
+        }
+        pods.push(app.subscribe(&user, &app.feed(&format!("{name}.xml"), &show), 3).await);
+    }
+    let l = Library { app, user, pod: pods[0], eps: Vec::new() };
+    let id = |title: &str| {
+        let (pod, title) = (pods[(title.as_bytes()[0] - b'A') as usize], title.to_string());
+        let l = &l;
+        async move { l.app.episode_id(&l.user, pod, &title).await }
+    };
+    let playlist = l.post("create_playlist", json!({
+        "name": "Turns", "include_unplayed": true, "include_partially_played": true, "include_played": false,
+        "sort_order": "date_asc", "group_by_podcast": false, "icon_name": "ph-playlist", "podcast_order": "alternate",
+    })).await["playlist_id"].as_i64().unwrap();
+    // Heard: B1 to the end, then some of A1 and C1, then C2 to the end.
+    for (title, position, ago) in [("B1", 1000.0, 400), ("A1", 300.0, 300), ("C1", 300.0, 200), ("C2", 1000.0, 100)] {
+        let at = 1_000_000_000_000i64;
+        l.post("progress", json!({ "sent_at": at, "updates": [{
+            "episode_id": id(title).await, "position": position, "at": at - ago * 1000, "finished": position >= 1000.0,
+        }] })).await;
+    }
+    l.hide(id("A1").await).await;
+    l.app.put(&format!("/api/data/podcast/{}/feed", pods[2])).key(&l.user).json(&json!({ "feed": false })).send().await.assert_ok();
+
+    // A's turn comes first: hiding A1 wasn't hearing it. C, heard last, only has what was started.
+    let expected = ["A2", "B2", "C1", "A3", "B3"];
+    let titles = |list: &Value, key: &str| -> Vec<String> {
+        list.as_array().unwrap().iter().map(|e| e[key].as_str().unwrap().to_string()).collect()
+    };
+    let shown = l.app.get("/api/data/get_playlist_episodes").key(&l.user)
+        .query("user_id", l.user.id).query("playlist_id", playlist).send().await.ok_json();
+    assert_eq!(titles(&shown["episodes"], "episodetitle"), expected);
+    assert_eq!((shown["total"].as_i64(), shown["stats"]["podcast_count"].as_i64()), (Some(5), Some(3)));
+
+    // The list of playlists agrees, also straight after another episode is hidden.
+    let listed = || async {
+        let all = l.app.get("/api/data/get_playlists").key(&l.user).query("user_id", l.user.id).send().await.ok_json();
+        let mine = all["playlists"].as_array().unwrap().iter().find(|p| p["playlist_id"] == playlist).unwrap().clone();
+        (mine["episode_count"].as_i64().unwrap(), titles(&mine["preview_episodes"], "title"))
+    };
+    l.app.db().update_playlist_contents(playlist as i32).await.unwrap();
+    assert_eq!(listed().await, (5, expected[..3].iter().map(|t| t.to_string()).collect()));
+    l.hide(id("A2").await).await;
+    assert_eq!(listed().await, (4, vec!["B2".to_string(), "C1".to_string(), "A3".to_string()]));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_december_columns_are_added_to_an_older_database() {
     let l = library(2).await;
@@ -292,11 +350,13 @@ async fn the_december_columns_are_added_to_an_older_database() {
         ("Episodes", "InlineChapters"),
         ("Podcasts", "AutoQueuedOnly"),
         ("AISettings", "AutoQueuedOnly"),
+        ("Podcasts", "PodcastPriority"),
+        ("Playlists", "PodcastOrder"),
     ];
     for (table, column) in columns {
         exec(&l.app, &format!(r#"ALTER TABLE "{table}" DROP COLUMN {column}"#)).await;
     }
-    let versions = ["130", "132", "133", "135", "136", "137", "138", "140", "143", "144"];
+    let versions = ["130", "132", "133", "135", "136", "137", "138", "140", "141", "142", "143", "144"];
     rerun_migrations(&l.app, &versions).await;
     for (table, column) in columns {
         assert_eq!(int(&l.app, &format!(r#"SELECT COUNT({column}) FROM "{table}" WHERE 1 = 0"#)).await, Some(0), "{table}.{column}");
