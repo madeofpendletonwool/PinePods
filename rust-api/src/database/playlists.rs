@@ -1,6 +1,11 @@
 //! Smart playlists.
 
 use super::*;
+use crate::models::PlaylistPodcastOrder;
+
+/// How many episodes PlaylistContents holds for a playlist with a podcast order. The app reads
+/// the playlist itself; the contents are for previews and the playlist's feed.
+const ARRANGED_CONTENTS: i64 = 500;
 
 // When each user's playlist counts were last computed, per database (in-process).
 pub(super) static PLAYLIST_COUNTS_AT: std::sync::LazyLock<std::sync::Mutex<HashMap<(String, i32), std::time::Instant>>> =
@@ -235,6 +240,7 @@ impl DatabasePool {
                         p.issystemplaylist,
                         p.podcastids,
                         p.labelids,
+                        p.podcastorder,
                         p.includeunplayed,
                         p.includepartiallyplayed,
                         p.includeplayed,
@@ -298,6 +304,7 @@ impl DatabasePool {
                         "is_system_playlist": row.try_get::<bool, _>("issystemplaylist")?,
                         "podcast_ids": podcast_ids,
                         "label_ids": super::inbox::parse_label_ids(row.try_get::<Option<String>, _>("labelids")?.as_deref()),
+                        "podcast_order": row.try_get::<Option<String>, _>("podcastorder")?,
                         "include_unplayed": row.try_get::<bool, _>("includeunplayed")?,
                         "include_partially_played": row.try_get::<bool, _>("includepartiallyplayed")?,
                         "include_played": row.try_get::<bool, _>("includeplayed")?,
@@ -328,6 +335,7 @@ impl DatabasePool {
                         p.IsSystemPlaylist,
                         p.PodcastIDs,
                         p.LabelIDs,
+                        p.PodcastOrder,
                         p.IncludeUnplayed,
                         p.IncludePartiallyPlayed,
                         p.IncludePlayed,
@@ -424,6 +432,7 @@ impl DatabasePool {
                         "is_system_playlist": row.try_get::<i8, _>("IsSystemPlaylist")? != 0,
                         "podcast_ids": podcast_ids,
                         "label_ids": super::inbox::parse_label_ids(mysql_text(&row, "LabelIDs").as_deref()),
+                        "podcast_order": row.try_get::<Option<String>, _>("PodcastOrder")?,
                         "include_unplayed": row.try_get::<i8, _>("IncludeUnplayed")? != 0,
                         "include_partially_played": row.try_get::<i8, _>("IncludePartiallyPlayed")? != 0,
                         "include_played": row.try_get::<i8, _>("IncludePlayed")? != 0,
@@ -504,6 +513,7 @@ impl DatabasePool {
 
                 let playlist_id = result.get::<i32, _>("playlistid");
                 self.set_playlist_label_ids(playlist_id, playlist_data.label_ids.as_deref()).await?;
+                self.set_playlist_podcast_order(playlist_id, playlist_data.podcast_order).await?;
                 
                 // Update playlist contents immediately like Python does
                 self.update_playlist_contents(playlist_id).await?;
@@ -561,6 +571,7 @@ impl DatabasePool {
 
                 let playlist_id = result.last_insert_id() as i32;
                 self.set_playlist_label_ids(playlist_id, playlist_data.label_ids.as_deref()).await?;
+                self.set_playlist_podcast_order(playlist_id, playlist_data.podcast_order).await?;
                 
                 // Update playlist contents immediately like Python does
                 self.update_playlist_contents(playlist_id).await?;
@@ -580,6 +591,21 @@ impl DatabasePool {
             },
             mysql(pool) => {
                 sqlx::query("UPDATE Playlists SET LabelIDs = ? WHERE PlaylistID = ?")
+                    .bind(value).bind(playlist_id).execute(pool).await?;
+            },
+        });
+        Ok(())
+    }
+
+    pub async fn set_playlist_podcast_order(&self, playlist_id: i32, order: Option<PlaylistPodcastOrder>) -> AppResult<()> {
+        let value = order.map(PlaylistPodcastOrder::as_str);
+        dialect_match!(self, {
+            pg(pool) => {
+                q::query(r#"UPDATE "Playlists" SET podcastorder = $1 WHERE playlistid = $2"#)
+                    .bind(value).bind(playlist_id).execute(pool).await?;
+            },
+            mysql(pool) => {
+                sqlx::query("UPDATE Playlists SET PodcastOrder = ? WHERE PlaylistID = ?")
                     .bind(value).bind(playlist_id).execute(pool).await?;
             },
         });
@@ -728,7 +754,7 @@ impl DatabasePool {
                     SELECT playlistid, name, userid, podcastids, labelids, includeunplayed, 
                            includepartiallyplayed, includeplayed, playprogressmin, playprogressmax, 
                            timefilterhours, minduration, maxduration, sortorder, 
-                           groupbypodcast, maxepisodes, issystemplaylist
+                           groupbypodcast, maxepisodes, issystemplaylist, podcastorder
                     FROM "Playlists" WHERE playlistid = $1
                 "#)
                     .bind(playlist_id)
@@ -757,6 +783,8 @@ impl DatabasePool {
                 } else if playlist_name == "Quick Listens" && is_system_playlist {
                     // Special handling for Quick Listens
                     q::pick(Self::update_quick_listens_playlist_postgres, Self::update_quick_listens_playlist_lite)(self, pool, playlist_id).await?
+                } else if playlist.try_get::<Option<String>, _>("podcastorder")?.is_some() {
+                    self.store_arranged_contents(playlist_id, playlist.try_get("userid")?).await?
                 } else {
                     // Standard playlist query building
                     q::pick(Self::build_and_execute_playlist_query_postgres, Self::build_and_execute_playlist_query_lite)(self, pool, &playlist).await?
@@ -776,7 +804,7 @@ impl DatabasePool {
                     SELECT PlaylistID, Name, UserID, PodcastIDs, LabelIDs, IncludeUnplayed, 
                            IncludePartiallyPlayed, IncludePlayed, PlayProgressMin, PlayProgressMax, 
                            TimeFilterHours, MinDuration, MaxDuration, SortOrder, 
-                           GroupByPodcast, MaxEpisodes, IsSystemPlaylist
+                           GroupByPodcast, MaxEpisodes, IsSystemPlaylist, PodcastOrder
                     FROM Playlists WHERE PlaylistID = ?
                 ")
                     .bind(playlist_id)
@@ -805,6 +833,8 @@ impl DatabasePool {
                 } else if playlist_name == "Quick Listens" && is_system_playlist {
                     // Special handling for Quick Listens
                     self.update_quick_listens_playlist_mysql(pool, playlist_id).await?
+                } else if playlist.try_get::<Option<String>, _>("PodcastOrder")?.is_some() {
+                    self.store_arranged_contents(playlist_id, playlist.try_get("UserID")?).await?
                 } else {
                     // Standard playlist query building
                     self.build_and_execute_playlist_query_mysql(pool, &playlist).await?
@@ -819,6 +849,28 @@ impl DatabasePool {
                 Ok(episode_count)
             },
         })
+    }
+
+    /// Fill PlaylistContents of a playlist with a podcast order from the query it is shown with.
+    async fn store_arranged_contents(&self, playlist_id: i32, user_id: i32) -> AppResult<i32> {
+        let page = self.get_playlist_episodes_dynamic(playlist_id, user_id, ARRANGED_CONTENTS, 0).await?;
+        let rows: Vec<String> =
+            page.episodes.iter().zip(1..).map(|(e, position)| format!("({playlist_id}, {}, {position})", e.episodeid)).collect();
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        let rows = rows.join(",");
+        dialect_match!(self, {
+            pg(pool) => {
+                let sql = format!(r#"INSERT INTO "PlaylistContents" (playlistid, episodeid, position) VALUES {rows}"#);
+                q::query(sqlx::AssertSqlSafe(sql.as_str())).execute(pool).await?;
+            },
+            mysql(pool) => {
+                let sql = format!("INSERT INTO PlaylistContents (PlaylistID, EpisodeID, Position) VALUES {rows}");
+                sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).execute(pool).await?;
+            },
+        });
+        Ok(page.episodes.len() as i32)
     }
 
     // Helper function to normalize timezone names for database compatibility
@@ -1965,6 +2017,7 @@ impl DatabasePool {
                 .await?;
 
                 self.set_playlist_label_ids(playlist_data.playlist_id, playlist_data.label_ids.as_deref()).await?;
+                self.set_playlist_podcast_order(playlist_data.playlist_id, playlist_data.podcast_order).await?;
                 self.update_playlist_contents(playlist_data.playlist_id).await?;
                 Ok(())
             },
@@ -2028,6 +2081,7 @@ impl DatabasePool {
                 .await?;
 
                 self.set_playlist_label_ids(playlist_data.playlist_id, playlist_data.label_ids.as_deref()).await?;
+                self.set_playlist_podcast_order(playlist_data.playlist_id, playlist_data.podcast_order).await?;
                 self.update_playlist_contents(playlist_data.playlist_id).await?;
                 Ok(())
             },
@@ -2665,7 +2719,7 @@ impl DatabasePool {
                 let playlist_row = q::query(
                     r#"SELECT userid, name, description, minduration, maxduration, sortorder, 
                        includeunplayed, includepartiallyplayed, includeplayed, timefilterhours,
-                       groupbypodcast, maxepisodes, playprogressmin, playprogressmax, podcastids, labelids,
+                       groupbypodcast, maxepisodes, playprogressmin, playprogressmax, podcastids, labelids, podcastorder,
                        issystemplaylist, created, iconname, episodecount
                        FROM "Playlists" WHERE playlistid = $1"#
                 ).bind(playlist_id).fetch_optional(pool).await?;
@@ -2717,10 +2771,12 @@ impl DatabasePool {
                         p.podcastid,
                         -- Progress percentage for debugging
                         ROUND(((COALESCE(h.listenduration, 0)::float / NULLIF(e.episodeduration, 0)) * 100)::numeric, 2) as progress_percent
+                        {{order_columns}}
                     FROM "Episodes" e
                     JOIN "Podcasts" p ON e.feedid = p.feedid AND p.userid = {} AND (p.subscribed = TRUE OR EXISTS (SELECT 1 FROM "UserEpisodeHistory" hx WHERE hx.episodeid = e.episodeid AND hx.userid = p.userid))
                     LEFT JOIN "Users" u ON p.userid = u.userid
-                    LEFT JOIN "UserEpisodeHistory" h ON e.episodeid = h.episodeid AND h.userid = {}"#,
+                    LEFT JOIN "UserEpisodeHistory" h ON e.episodeid = h.episodeid AND h.userid = {}
+                    {{order_join}}"#,
                     user_timezone, user_id, user_id, user_id, user_id, user_id
                 ));
                 
@@ -2764,6 +2820,9 @@ impl DatabasePool {
                 ) {
                     where_conditions.push(labels);
                 }
+
+                // Conditions from here on depend on what the user played.
+                let play_filters_at = where_conditions.len();
 
                 // 4. ULTRA-PRECISE PLAY STATE FILTERS
                 let mut play_state_conditions = Vec::new();
@@ -2843,6 +2902,24 @@ impl DatabasePool {
                 };
                 order_parts.push(sort_clause.to_string());
                 debug!("🔄 Sort order: {}", sort_clause);
+
+                // Replaces the order above; [0] is the bound user filter.
+                let podcast_order = PlaylistPodcastOrder::parse(playlist.try_get::<Option<String>, _>("podcastorder")?.as_deref());
+                let (mut order_columns, mut order_join) = (String::new(), String::new());
+                if let Some(podcast_order) = podcast_order {
+                    let arranged = super::playlist_order::arrange(
+                        podcast_order,
+                        &playlist.try_get::<String, _>("sortorder")?,
+                        user_id,
+                        &where_conditions[1..play_filters_at],
+                        &where_conditions[play_filters_at..],
+                        false,
+                    );
+                    order_columns = arranged.columns;
+                    order_join = arranged.join;
+                    order_parts = vec![arranged.order];
+                }
+                let select = query_parts.join(" ").replace("{order_columns}", &order_columns).replace("{order_join}", &order_join);
                 
                 // 7. BUILD FINAL QUERY
                 let where_clause = if where_conditions.is_empty() {
@@ -2885,7 +2962,7 @@ impl DatabasePool {
                 let pagination_clause = format!(" LIMIT {} OFFSET {}", page_limit, offset);
 
                 let final_query = format!("{}{}{}{}",
-                    query_parts.join(" "), where_clause, order_clause, pagination_clause);
+                    select, where_clause, order_clause, pagination_clause);
 
                 debug!("🔍 Final dynamic playlist query: {}", final_query);
 
@@ -2932,7 +3009,7 @@ impl DatabasePool {
                             COUNT(DISTINCT t.podcastid) AS podcast_count,
                             CAST(COALESCE(SUM(CASE WHEN t.listenduration > 0 AND NOT t.completed THEN 1 ELSE 0 END), 0) AS BIGINT) AS in_progress
                         FROM ({}{}{}) t"#,
-                        query_parts.join(" "), where_clause, cap
+                        select, where_clause, cap
                     );
                     let row = q::query(sqlx::AssertSqlSafe(stats_query.as_str()))
                         .bind(user_id)
@@ -2971,6 +3048,7 @@ impl DatabasePool {
                     play_progress_max: playlist.try_get::<Option<f64>, _>("playprogressmax")?,
                     time_filter_hours: playlist.try_get::<Option<i32>, _>("timefilterhours")?,
                     label_ids: super::inbox::parse_label_ids(playlist.try_get::<Option<String>, _>("labelids")?.as_deref()),
+                    podcast_order,
                 };
 
                 Ok(crate::models::PlaylistEpisodesResponse {
@@ -2992,7 +3070,7 @@ impl DatabasePool {
                 let playlist_row = sqlx::query(
                     r#"SELECT UserID, Name, Description, MinDuration, MaxDuration, SortOrder,
                        IncludeUnplayed, IncludePartiallyPlayed, IncludePlayed, TimeFilterHours,
-                       GroupByPodcast, MaxEpisodes, PlayProgressMin, PlayProgressMax, PodcastIDs, LabelIDs,
+                       GroupByPodcast, MaxEpisodes, PlayProgressMin, PlayProgressMax, PodcastIDs, LabelIDs, PodcastOrder,
                        IsSystemPlaylist, Created, IconName, EpisodeCount
                        FROM Playlists WHERE PlaylistID = ?"#
                 ).bind(playlist_id).fetch_optional(pool).await?;
@@ -3037,10 +3115,12 @@ impl DatabasePool {
                         0 as is_youtube,
                         p.PodcastID as podcastid,
                         ROUND((COALESCE(h.ListenDuration, 0) / NULLIF(e.EpisodeDuration, 0)) * 100, 2) as progress_percent
+                        {{order_columns}}
                     FROM Episodes e
                     JOIN Podcasts p ON e.FeedID = p.FeedID AND p.UserID = {} AND (p.Subscribed = 1 OR EXISTS (SELECT 1 FROM UserEpisodeHistory hx WHERE hx.EpisodeID = e.EpisodeID AND hx.UserID = p.UserID))
                     LEFT JOIN Users u ON p.UserID = u.UserID
-                    LEFT JOIN UserEpisodeHistory h ON e.EpisodeID = h.EpisodeID AND h.UserID = {}"#,
+                    LEFT JOIN UserEpisodeHistory h ON e.EpisodeID = h.EpisodeID AND h.UserID = {}
+                    {{order_join}}"#,
                     user_timezone, user_id, user_id, user_id, user_id, user_id
                 ));
                 
@@ -3094,6 +3174,9 @@ impl DatabasePool {
                 ) {
                     where_conditions.push(labels);
                 }
+
+                // Conditions from here on depend on what the user played.
+                let play_filters_at = where_conditions.len();
 
                 // 4. ULTRA-PRECISE PLAY STATE FILTERS (MySQL)
                 let mut play_state_conditions = Vec::new();
@@ -3169,6 +3252,24 @@ impl DatabasePool {
                 };
                 order_parts.push(sort_clause.to_string());
                 debug!("🔄 MySQL Sort order: {}", sort_clause);
+
+                // Replaces the order above; [0] is the bound user filter.
+                let podcast_order = PlaylistPodcastOrder::parse(playlist.try_get::<Option<String>, _>("PodcastOrder")?.as_deref());
+                let (mut order_columns, mut order_join) = (String::new(), String::new());
+                if let Some(podcast_order) = podcast_order {
+                    let arranged = super::playlist_order::arrange(
+                        podcast_order,
+                        &playlist.try_get::<String, _>("SortOrder")?,
+                        user_id,
+                        &where_conditions[1..play_filters_at],
+                        &where_conditions[play_filters_at..],
+                        true,
+                    );
+                    order_columns = arranged.columns;
+                    order_join = arranged.join;
+                    order_parts = vec![arranged.order];
+                }
+                let select = query_parts.join(" ").replace("{order_columns}", &order_columns).replace("{order_join}", &order_join);
                 
                 // 7. BUILD FINAL MYSQL QUERY
                 let where_clause = if where_conditions.is_empty() {
@@ -3211,7 +3312,7 @@ impl DatabasePool {
                 let pagination_clause = format!(" LIMIT {} OFFSET {}", page_limit, offset);
 
                 let final_query = format!("{}{}{}{}",
-                    query_parts.join(" "), where_clause, order_clause, pagination_clause);
+                    select, where_clause, order_clause, pagination_clause);
 
                 debug!("🔍 Final MySQL dynamic playlist query: {}", final_query);
 
@@ -3257,7 +3358,7 @@ impl DatabasePool {
                             COUNT(DISTINCT t.podcastid) AS podcast_count,
                             CAST(COALESCE(SUM(CASE WHEN t.listenduration > 0 AND NOT t.completed THEN 1 ELSE 0 END), 0) AS SIGNED) AS in_progress
                         FROM ({}{}{}) t",
-                        query_parts.join(" "), where_clause, cap
+                        select, where_clause, cap
                     );
                     let row = sqlx::query(sqlx::AssertSqlSafe(stats_query.as_str()))
                         .bind(user_id)
@@ -3310,6 +3411,7 @@ impl DatabasePool {
                     play_progress_max: playlist.try_get::<Option<f64>, _>("PlayProgressMax")?,
                     time_filter_hours: playlist.try_get::<Option<i32>, _>("TimeFilterHours")?,
                     label_ids: super::inbox::parse_label_ids(mysql_text(&playlist, "LabelIDs").as_deref()),
+                    podcast_order,
                 };
 
                 Ok(crate::models::PlaylistEpisodesResponse {

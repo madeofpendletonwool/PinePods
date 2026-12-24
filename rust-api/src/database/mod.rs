@@ -36,6 +36,7 @@ mod listening_report;
 pub use listening_report::{ListeningReport, Rewind};
 mod home;
 mod playlists;
+mod playlist_order;
 mod collections;
 mod refresh;
 mod feed_parsing;

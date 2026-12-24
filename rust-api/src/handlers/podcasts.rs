@@ -1048,7 +1048,12 @@ pub async fn sort_queue(
         None => state.redis_client.active_session_anchor(request.user_id).await.ok().flatten(),
     };
     let queue = state.db_pool.get_queued_episodes(request.user_id).await?;
-    let mut data = crate::services::queue_order::arrange(queue, request.order, request.group_by_podcast, playing);
+    let priorities = match request.order {
+        crate::models::QueueOrder::Priority => state.db_pool.podcast_priorities(request.user_id).await?,
+        _ => Default::default(),
+    };
+    let mut data =
+        crate::services::queue_order::arrange(queue, request.order, request.group_by_podcast, playing, &priorities);
     if !request.preview {
         let items = data.iter().map(|e| (e.episodeid, Some(e.is_youtube))).collect();
         state.db_pool.reorder_queue(request.user_id, items).await?;
@@ -1975,6 +1980,8 @@ pub struct AutoQueueStatusRequest {
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct AutoQueueStatusResponse {
     pub auto_queue: bool,
+    /// Where new episodes go in the queue, from -2 (lowest) to 2 (highest). 0 is normal.
+    pub priority: i32,
 }
 
 // Get auto-queue status for a podcast (#648)
@@ -2013,8 +2020,11 @@ pub async fn get_auto_queue_status(
         return Err(AppError::not_found("Podcast not found"));
     }
 
+    let priority = state.db_pool.get_podcast_priority(request.podcast_id, request.user_id).await?.unwrap_or(0);
+
     Ok(Json(AutoQueueStatusResponse {
-        auto_queue: status.unwrap()
+        auto_queue: status.unwrap(),
+        priority,
     }))
 }
 
