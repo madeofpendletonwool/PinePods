@@ -25,11 +25,11 @@ class ArtworkProvider : ContentProvider() {
         if (mode != "r") throw SecurityException("Read only")
         val id = uri.lastPathSegment?.takeIf { ID.matches(it) } ?: throw FileNotFoundException()
         val directory = File(context!!.cacheDir, "car_artwork").apply { mkdirs() }
-        val file = File(directory, id)
-        if (!file.exists()) {
+        // The caller's text only picks a file; it never becomes a path.
+        val file = directory.listFiles()?.firstOrNull { it.name == id } ?: run {
             val url = listed[id] ?: throw FileNotFoundException()
             try {
-                download(url, file)
+                File(directory, idOf(url)).also { download(url, it) }
             } catch (e: IOException) {
                 Log.w("ArtworkProvider", "Could not load artwork: ${e.javaClass.simpleName}")
                 throw FileNotFoundException()
@@ -74,11 +74,13 @@ class ArtworkProvider : ContentProvider() {
         private val ID = Regex("[0-9a-f]{64}")
         private val listed = ConcurrentHashMap<String, String>()
 
+        private fun idOf(url: String): String =
+            MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+
         /** [url] as an icon Android Auto can load. */
         fun iconUri(context: Context, url: String): Uri {
             if (!ServerConnection.handles(url)) return Uri.parse(url)
-            val id = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
-                .joinToString("") { "%02x".format(it) }
+            val id = idOf(url)
             listed[id] = url
             return Uri.Builder().scheme("content").authority("${context.packageName}.artwork").appendPath(id).build()
         }
