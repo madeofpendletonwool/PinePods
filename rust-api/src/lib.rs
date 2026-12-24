@@ -64,6 +64,8 @@ pub struct AppState {
     /// Whether the optional pinepods-ai sidecar is reachable. Kept fresh by a
     /// background health monitor; handlers gate AI features on this.
     pub ai_available: crate::services::ai_client::AiAvailability,
+    /// Questions and summaries being worked on, and how many each user has asked for.
+    pub ask: Arc<crate::services::ask::AskJobs>,
     /// Whether episode ids of merged copies exist, for following them in requests.
     pub merged_episodes: crate::services::episode_aliases::MergedEpisodes,
 }
@@ -496,6 +498,12 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::settings::enable_auto_play_next))
         .routes(routes!(handlers::settings::adjust_skip_times))
         .routes(routes!(handlers::settings::ai_status))
+        .routes(routes!(handlers::ask::ask))
+        .routes(routes!(handlers::ask::get_question))
+        .routes(routes!(handlers::ask::list_threads, handlers::ask::delete_all_threads))
+        .routes(routes!(handlers::ask::get_thread, handlers::ask::delete_thread))
+        .routes(routes!(handlers::ask::get_summary, handlers::ask::start_summary))
+        .routes(routes!(handlers::ask::get_catch_up, handlers::ask::start_catch_up))
         .routes(routes!(handlers::settings::transcribe_episode))
         .routes(routes!(handlers::settings::bulk_transcribe_episodes))
         .routes(routes!(handlers::settings::get_episode_transcript))

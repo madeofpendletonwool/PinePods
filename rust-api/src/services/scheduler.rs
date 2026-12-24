@@ -454,6 +454,9 @@ impl BackgroundScheduler {
             Ok(n) => info!("Marked {} interrupted transcription(s) as failed", n),
             Err(e) => warn!("⚠️ Clearing interrupted transcriptions failed: {}", e),
         }
+        if let Err(e) = state.db_pool.fail_interrupted_questions().await {
+            warn!("⚠️ Clearing interrupted questions failed: {}", e);
+        }
 
         info!("✅ Startup tasks completed");
         Ok(())

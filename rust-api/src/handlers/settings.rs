@@ -4090,7 +4090,11 @@ pub async fn ai_status(
             || settings.as_ref().is_some_and(|s| s.llm_model.as_deref().is_some_and(|m| !m.is_empty())));
     let downloads_enabled = state.downloads_enabled().await.unwrap_or(false);
     let auto = crate::services::ai_settings::auto_defaults(&state.db_pool).await;
+    // Questions about transcripts, and summaries: clients show nothing of them unless ready.
+    let ask = crate::services::ask::available(&state).await;
     Ok(Json(serde_json::json!({
+        "ask_ready": ask.is_some(),
+        "ask_remote": ask.is_some_and(|m| m.remote),
         "available": sidecar || transcription_ready || ad_removal_ready,
         "sidecar_available": sidecar,
         "enabled": enabled,

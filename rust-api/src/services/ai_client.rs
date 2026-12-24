@@ -9,8 +9,8 @@
 //! cheaply gate on it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info, warn};
@@ -22,11 +22,40 @@ use crate::services::ai_settings::{self, AiRoute};
 pub struct AiAvailability {
     available: Arc<AtomicBool>,
     enabled: Arc<AtomicBool>,
+    chat: Arc<RwLock<SidecarChat>>,
+    remote: Arc<Mutex<Option<RemoteCheck>>>,
 }
+
+/// What the sidecar said about running chats on its local models in its last health check.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SidecarChat {
+    /// The sidecar has `/chat` (older ones don't).
+    pub supported: bool,
+    /// File names of the installed models.
+    pub models: Vec<String>,
+    /// Used when no model is chosen in the settings; may be empty.
+    pub default_model: String,
+    /// Tokens a prompt and its reply can take together.
+    pub context: usize,
+}
+
+struct RemoteCheck {
+    url: String,
+    up: bool,
+    at: Instant,
+}
+
+/// How long a remote LLM counts as up (or down) before it's looked at again.
+const REMOTE_CHECK_TTL: Duration = Duration::from_secs(60);
 
 impl AiAvailability {
     pub fn new() -> Self {
-        Self { available: Arc::new(AtomicBool::new(false)), enabled: Arc::new(AtomicBool::new(true)) }
+        Self {
+            available: Arc::new(AtomicBool::new(false)),
+            enabled: Arc::new(AtomicBool::new(true)),
+            chat: Arc::default(),
+            remote: Arc::default(),
+        }
     }
 
     /// Connected and turned on by an admin.
@@ -50,6 +79,38 @@ impl AiAvailability {
 
     fn set(&self, value: bool) {
         self.available.store(value, Ordering::Relaxed);
+    }
+
+    /// What the connected sidecar can run chats with.
+    pub fn sidecar_chat(&self) -> SidecarChat {
+        self.chat.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The sidecar didn't answer: count it as gone until the next health check finds it.
+    pub fn sidecar_lost(&self) {
+        self.set(false);
+    }
+
+    /// Whether the remote LLM at `url` answers at all. Looked up when somebody asks, at most once
+    /// a minute, without sending anything but the request itself.
+    pub async fn remote_llm_up(&self, url: &str) -> bool {
+        let known = {
+            let check = self.remote.lock().unwrap_or_else(|e| e.into_inner());
+            check.as_ref().filter(|c| c.url == url && c.at.elapsed() < REMOTE_CHECK_TTL).map(|c| c.up)
+        };
+        if let Some(up) = known {
+            return up;
+        }
+        let up = match reqwest::Client::builder().timeout(Duration::from_secs(4)).build() {
+            Ok(client) => client.get(url).send().await.is_ok(),
+            Err(_) => false,
+        };
+        self.set_remote_llm_up(url, up);
+        up
+    }
+
+    pub fn set_remote_llm_up(&self, url: &str, up: bool) {
+        *self.remote.lock().unwrap_or_else(|e| e.into_inner()) = Some(RemoteCheck { url: url.to_string(), up, at: Instant::now() });
     }
 }
 
@@ -212,14 +273,31 @@ pub struct PullSpec {
     pub url: Option<String>,
 }
 
-/// Probe the sidecar's `/health`. Returns false if unconfigured or unreachable.
-pub async fn check_health() -> bool {
-    let Some(base) = ai_base_url() else { return false };
+/// Probe the sidecar's `/health`: what it can chat with, or None if unconfigured or unreachable.
+pub async fn check_health() -> Option<SidecarChat> {
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Health {
+        features: Vec<String>,
+        llm_local: Vec<String>,
+        llm_default: Option<String>,
+        llm_n_ctx: Option<usize>,
+    }
+    let base = ai_base_url()?;
     match client().get(format!("{}/health", base)).timeout(Duration::from_secs(5)).send().await {
-        Ok(resp) => resp.status().is_success(),
+        Ok(resp) if resp.status().is_success() => {
+            let health: Health = resp.json().await.unwrap_or_default();
+            Some(SidecarChat {
+                supported: health.features.iter().any(|f| f == "chat"),
+                models: health.llm_local,
+                default_model: health.llm_default.unwrap_or_default(),
+                context: health.llm_n_ctx.unwrap_or(4096),
+            })
+        }
+        Ok(_) => None,
         Err(e) => {
             debug!("AI sidecar health check failed: {}", e);
-            false
+            None
         }
     }
 }
@@ -259,6 +337,15 @@ async fn post_ndjson(
     path: &str,
     body: serde_json::Value,
     mut on_progress: impl FnMut(f64),
+) -> Result<serde_json::Value, String> {
+    post_ndjson_status(path, body, |p, _| on_progress(p)).await
+}
+
+/// [`post_ndjson`], with each progress line's `status` too.
+async fn post_ndjson_status(
+    path: &str,
+    body: serde_json::Value,
+    mut on_progress: impl FnMut(f64, Option<&str>),
 ) -> Result<serde_json::Value, String> {
     let base = ai_base_url().ok_or_else(|| "AI service not configured".to_string())?;
     let stream_client = reqwest::Client::builder()
@@ -301,7 +388,7 @@ async fn post_ndjson(
             match v.get("type").and_then(|t| t.as_str()) {
                 Some("progress") => {
                     if let Some(p) = v.get("progress").and_then(|p| p.as_f64()) {
-                        on_progress(p);
+                        on_progress(p, v.get("status").and_then(|s| s.as_str()));
                     }
                 }
                 Some("error") => {
@@ -354,6 +441,29 @@ pub async fn detect_ads(
     serde_json::from_value::<AdDetectResult>(v).map_err(|e| format!("Failed to parse AI ad result: {}", e))
 }
 
+/// What a chat on a local model answers when the prompt doesn't fit its context.
+pub const PROMPT_TOO_LONG: &str = "prompt too long";
+
+/// One chat on the sidecar's local model; `schema` constrains the reply to that JSON schema.
+/// `on_status` hears `queued` (another job holds the model), `reading` and `writing`.
+pub async fn chat(
+    llm: &LlmSpec,
+    system: &str,
+    user: &str,
+    schema: &serde_json::Value,
+    max_tokens: usize,
+    mut on_status: impl FnMut(&str),
+) -> Result<String, String> {
+    let body = serde_json::json!({
+        "messages": [{ "role": "system", "content": system }, { "role": "user", "content": user }],
+        "llm": { "backend": "local", "model": llm.model },
+        "json_schema": schema,
+        "max_tokens": max_tokens,
+    });
+    let v = post_ndjson_status("/chat", body, |_, status| on_status(status.unwrap_or("reading"))).await?;
+    v.get("text").and_then(|t| t.as_str()).map(str::to_string).ok_or_else(|| "AI reply has no text".to_string())
+}
+
 /// Pull a model into the sidecar's models volume, streaming progress via `on_progress`.
 pub async fn pull_model(spec: &PullSpec, on_progress: impl FnMut(f64)) -> Result<(), String> {
     let body = serde_json::to_value(spec).map_err(|e| e.to_string())?;
@@ -388,7 +498,9 @@ pub fn spawn_health_monitor(availability: AiAvailability) {
     tokio::spawn(async move {
         let mut last: Option<bool> = None;
         loop {
-            let ok = check_health().await;
+            let health = check_health().await;
+            let ok = health.is_some();
+            *availability.chat.write().unwrap_or_else(|e| e.into_inner()) = health.unwrap_or_default();
             if last != Some(ok) {
                 if ok {
                     info!("AI sidecar is available");

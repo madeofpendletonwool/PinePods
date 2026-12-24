@@ -32,6 +32,7 @@ use utoipa::{Modify, OpenApi};
         (name = "playlists", description = "Smart and manual playlists"),
         (name = "inbox", description = "The inbox of new episodes not dealt with yet, and episode labels"),
         (name = "notes", description = "Private listening notes: marks, highlights and notes on episodes and podcasts"),
+        (name = "ask", description = "Questions about podcast transcripts, and episode summaries. Only there while AI is on and a language model is set up"),
         (name = "settings", description = "User and server settings"),
         (name = "sync", description = "gpodder / Nextcloud synchronization"),
         (name = "tasks", description = "Background tasks and progress"),
