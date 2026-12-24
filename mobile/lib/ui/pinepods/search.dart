@@ -9,6 +9,7 @@ import 'package:pinepods_mobile/entities/pinepods_search.dart';
 import 'package:pinepods_mobile/entities/youtube_channel.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/services/search_history_service.dart';
+import 'package:pinepods_mobile/ui/pinepods/link_episode_sheet.dart';
 import 'package:pinepods_mobile/ui/pinepods/podcast_details.dart';
 import 'package:pinepods_mobile/ui/pinepods/youtube_channel.dart';
 import 'package:pinepods_mobile/ui/widgets/platform_progress_indicator.dart';
@@ -540,7 +541,7 @@ class _PinepodsSearchState extends State<PinepodsSearch> {
             ),
             titleSpacing: 0,
             title: Padding(
-              padding: const EdgeInsets.only(right: 16),
+              padding: const EdgeInsets.only(right: 4),
               child: TextField(
                 controller: _searchController,
                 focusNode: _searchFocusNode,
@@ -586,6 +587,13 @@ class _PinepodsSearchState extends State<PinepodsSearch> {
                 onSubmitted: _performSearch,
               ),
             ),
+            actions: [
+              IconButton(
+                tooltip: L.of(context)!.link_episode_title,
+                icon: const Icon(PhosphorIconsRegular.link),
+                onPressed: () => showLinkEpisodeSheet(context),
+              ),
+            ],
             floating: false,
             pinned: true,
             snap: false,
