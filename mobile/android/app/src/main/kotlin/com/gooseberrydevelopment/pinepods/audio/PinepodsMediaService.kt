@@ -388,6 +388,12 @@ class PinepodsMediaService : MediaLibraryService() {
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                // A live stream that stalled or was paused for longer than the server keeps.
+                if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                    AudioPlayerPlugin.logToFlutter("INFO", TAG, "Fell behind the live stream, going on from now")
+                    player?.run { seekToDefaultPosition(); prepare() }
+                    return
+                }
                 Log.e(TAG, "Player error", error)
                 AudioPlayerPlugin.logToFlutter("ERROR", TAG,
                     "Player error ${error.errorCodeName}: ${error.message}; cause: ${error.cause}")
