@@ -17,6 +17,7 @@ use std::time::Duration;
 use rodio::source::{SeekError, UniformSourceIterator};
 use rodio::{ChannelCount, Decoder, SampleRate, Source};
 
+use super::hls::HlsStream;
 use super::media::{Media, MediaReader};
 use super::skip::{SkipPlan, SkipRange};
 use super::speed::Speed;
@@ -38,6 +39,8 @@ pub enum TrackEvent {
         channels: ChannelCount,
         sample_rate: SampleRate,
         duration: Option<Duration>,
+        /// A stream with no end and nowhere to seek.
+        live: bool,
     },
     SeekFailed {
         message: String,
@@ -249,6 +252,7 @@ fn decode(
     on_event: impl Fn(TrackEvent),
 ) {
     let read_error = media.reader.error_slot();
+    let stream = media.stream.clone();
     let decoder = match open_decoder(media) {
         Ok(decoder) => decoder,
         Err(message) => {
@@ -262,7 +266,11 @@ fn decode(
             return;
         }
     };
-    let duration = decoder.total_duration();
+    let live = stream.as_ref().is_some_and(HlsStream::live);
+    let duration = match &stream {
+        Some(stream) => stream.duration(),
+        None => decoder.total_duration(),
+    };
     let (channels, sample_rate) = (decoder.channels(), decoder.sample_rate());
     // Fix the output format for the whole track; the odd file that changes rate or
     // channel count midway gets converted rather than played at the wrong pitch.
@@ -270,6 +278,7 @@ fn decode(
 
     let mut state = DecodeState {
         decoder,
+        stream,
         read_error,
         shared,
         channels: usize::from(channels.get()),
@@ -282,13 +291,14 @@ fn decode(
         unskippable: None,
         pending_skip: None,
     };
-    if !options.start.is_zero() {
+    if !options.start.is_zero() && !live {
         state.seek(options.start, &on_event);
     }
     on_event(TrackEvent::Ready {
         channels,
         sample_rate,
         duration,
+        live,
     });
     state.run(control, &on_event);
 }
@@ -296,7 +306,7 @@ fn decode(
 fn open_decoder(media: Media) -> Result<Decoder<MediaReader>, String> {
     let mut builder = Decoder::builder()
         .with_data(media.reader)
-        .with_seekable(true);
+        .with_seekable(media.stream.is_none());
     if let Some(len) = media.byte_len {
         builder = builder
             .with_byte_len(len)
@@ -341,6 +351,7 @@ fn has_seek_index(extension: &Option<String>, mime_type: &Option<String>) -> boo
 
 struct DecodeState {
     decoder: UniformSourceIterator<Decoder<MediaReader>>,
+    stream: Option<HlsStream>,
     read_error: Arc<Mutex<Option<String>>>,
     shared: Arc<Shared>,
     channels: usize,
@@ -480,17 +491,44 @@ impl DecodeState {
         }
     }
 
+    /// Starts a recorded stream again at the piece that covers `to`, then drops what
+    /// comes before it.
+    fn reopen(&mut self, stream: &HlsStream, to: Duration) -> Result<(), String> {
+        let (reader, start) = stream.reader(to);
+        let reader = MediaReader::new(reader);
+        self.read_error = reader.error_slot();
+        let decoder = open_decoder(Media::of_stream(reader, stream.clone()))?;
+        let channels = self.decoder.channels();
+        let rate = self.decoder.sample_rate();
+        self.decoder = UniformSourceIterator::new(decoder, channels, rate);
+        let early = to.saturating_sub(start).as_secs_f64() * f64::from(self.sample_rate);
+        for _ in 0..early as usize * self.channels {
+            if self.decoder.next().is_none() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// Returns whether the decoder actually moved.
     fn seek(&mut self, to: Duration, on_event: &impl Fn(TrackEvent)) -> bool {
         self.speed.reset();
         self.at_end = false;
         self.pending_skip = None;
-        match self.decoder.try_seek(to) {
+        let moved = match self.stream.clone() {
+            Some(stream) if stream.live() => return false,
+            Some(stream) => self.reopen(&stream, to),
+            None => self
+                .decoder
+                .try_seek(to)
+                .map_err(|e| seek_error_message(&e)),
+        };
+        match moved {
             Ok(()) => {
                 self.position = to;
                 true
             }
-            Err(err) => {
+            Err(message) => {
                 let read_error = self.read_error.lock().ok().and_then(|mut slot| slot.take());
                 match read_error {
                     // The download died; only reopening the audio will get past this.
@@ -504,9 +542,7 @@ impl DecodeState {
                     }
                     // The format can't seek there; keep playing from where we are.
                     None => {
-                        on_event(TrackEvent::SeekFailed {
-                            message: seek_error_message(&err),
-                        });
+                        on_event(TrackEvent::SeekFailed { message });
                         self.shared
                             .position_us
                             .store(self.position.as_micros() as u64, Ordering::Relaxed);

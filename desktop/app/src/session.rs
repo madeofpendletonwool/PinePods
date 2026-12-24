@@ -5,6 +5,7 @@ use std::sync::Arc;
 use gpui_kit::{App, AppContext as _, Global};
 use pinepods_core::api::Api;
 use pinepods_core::auth::{AuthState, SessionStorage};
+use pinepods_core::net::{self, Connection};
 use pinepods_core::playback::Playback;
 use pinepods_core::services::{Services, ServicesConfig};
 
@@ -49,6 +50,10 @@ impl Global for Art {}
 
 /// Starts the services for `auth` and makes it the current session.
 pub fn start(auth: AuthState, cx: &mut App) -> anyhow::Result<()> {
+    // An account given in the environment leaves nothing behind on this computer.
+    let from_env = std::env::var_os("PINEPODS_SERVER").is_some()
+        && std::env::var_os("PINEPODS_API_KEY").is_some();
+    Connection::global().open(&auth.server_name, !from_env);
     let settings = cx.global::<Settings>();
     let config = ServicesConfig {
         volume: settings.volume,
@@ -80,8 +85,14 @@ pub fn start(auth: AuthState, cx: &mut App) -> anyhow::Result<()> {
 pub fn sign_out(cx: &mut App) {
     if let Some(session) = cx.try_global::<Session>() {
         let services = session.services.clone();
-        cx.background_spawn(runtime::spawn(async move { services.shutdown().await }))
-            .detach();
+        let server = session.auth.server_name.clone();
+        cx.background_spawn(runtime::spawn(async move {
+            services.shutdown().await;
+            let connection = Connection::global();
+            net::link::release(&connection, services.api.http()).await;
+            connection.close(&server);
+        }))
+        .detach();
     }
     if let Err(e) = SessionStorage::clear_session() {
         tracing::warn!("couldn't clear the saved session: {e:#}");

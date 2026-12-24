@@ -8,7 +8,11 @@ use std::fs::File;
 use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use reqwest::Url;
+
+use super::hls::{self, HlsStream};
 use super::range_reader::{self, OpenFailure};
 
 trait ReadSeek: Read + Seek + Send + Sync {}
@@ -28,6 +32,8 @@ pub struct Media {
     pub mime_type: Option<String>,
     /// File extension from the URL, as a format hint for the decoder.
     pub extension: Option<String>,
+    /// Set for an HLS stream, which is sought by opening it again elsewhere.
+    pub(super) stream: Option<HlsStream>,
     cancel: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
@@ -45,18 +51,53 @@ impl Media {
             .and_then(|name| name.rsplit_once('.'))
             .map(|(_, ext)| ext.to_ascii_lowercase())
             .filter(|ext| ext.len() <= 4);
+        if hls::is_hls(extension.as_deref(), None) {
+            return Self::open_stream(client, parsed).await;
+        }
 
-        let opened = range_reader::open(client.clone(), parsed)
+        let opened = range_reader::open(client.clone(), parsed.clone())
             .await
             .map_err(open_error)?;
         let handle = opened.handle;
+        // A playlist behind an address that doesn't say so.
+        if hls::is_hls(None, opened.mime_type.as_deref()) {
+            handle.cancel();
+            return Self::open_stream(client, parsed).await;
+        }
         Ok(Self {
             reader: MediaReader::new(opened.reader),
             byte_len: opened.len,
             mime_type: opened.mime_type,
             extension,
+            stream: None,
             cancel: Some(Box::new(move || handle.cancel())),
         })
+    }
+
+    async fn open_stream(client: &crate::net::Client, url: Url) -> Result<Self, OpenError> {
+        let stream = HlsStream::open(client, url).await?;
+        let (reader, _) = stream.reader(Duration::ZERO);
+        let cancel = stream.clone();
+        Ok(Self {
+            reader: MediaReader::new(reader),
+            byte_len: None,
+            mime_type: None,
+            extension: None,
+            stream: Some(stream),
+            cancel: Some(Box::new(move || cancel.cancel())),
+        })
+    }
+
+    /// A stream read from somewhere other than its start.
+    pub(super) fn of_stream(reader: MediaReader, stream: HlsStream) -> Self {
+        Self {
+            reader,
+            byte_len: None,
+            mime_type: None,
+            extension: None,
+            stream: Some(stream),
+            cancel: None,
+        }
     }
 
     /// A file on this computer, such as a downloaded episode.
@@ -75,6 +116,7 @@ impl Media {
             byte_len,
             mime_type: None,
             extension,
+            stream: None,
             cancel: None,
         })
     }
@@ -86,6 +128,7 @@ impl Media {
             reader: MediaReader::new(Cursor::new(data)),
             mime_type: None,
             extension: extension.map(str::to_string),
+            stream: None,
             cancel: None,
         }
     }
@@ -122,7 +165,7 @@ pub struct MediaReader {
 }
 
 impl MediaReader {
-    fn new(inner: impl Read + Seek + Send + Sync + 'static) -> Self {
+    pub(super) fn new(inner: impl Read + Seek + Send + Sync + 'static) -> Self {
         Self {
             inner: Box::new(inner),
             error: Arc::default(),

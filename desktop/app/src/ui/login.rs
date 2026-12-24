@@ -358,7 +358,7 @@ pub fn error_text(error: &LoginError, cx: &App) -> SharedString {
 }
 
 /// `#rrggbb` (or `#rgb`) to a colour.
-fn hex_color(hex: &str) -> Option<Hsla> {
+pub fn hex_color(hex: &str) -> Option<Hsla> {
     let hex = hex.trim().trim_start_matches('#');
     let value = match hex.len() {
         6 => u32::from_str_radix(hex, 16).ok()?,

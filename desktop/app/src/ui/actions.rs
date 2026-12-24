@@ -4,7 +4,7 @@
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
-use pinepods_core::api::{ApiResult, Episode, EpisodeKey};
+use pinepods_core::api::{ApiResult, Episode, EpisodeKey, PinepodsApi as _};
 use pinepods_core::outbox::{self, Outcome};
 
 use crate::i18n::t;
@@ -114,6 +114,11 @@ pub enum Change {
     DeleteDownload,
     MarkPlayed,
     MarkUnplayed,
+    /// Out of the way everywhere but the podcast's Hidden filter.
+    Hide,
+    Unhide,
+    /// Dealt with, so it leaves the inbox.
+    LeaveInbox,
 }
 
 impl Change {
@@ -128,6 +133,9 @@ impl Change {
             Change::DeleteDownload => "episode.download_deleted",
             Change::MarkPlayed => "episode.marked_played",
             Change::MarkUnplayed => "episode.marked_unplayed",
+            Change::Hide => "episode.hidden",
+            Change::Unhide => "episode.unhidden",
+            Change::LeaveInbox => "inbox.removed",
         }
     }
 
@@ -161,7 +169,11 @@ impl Change {
                 episode,
                 played: false,
             },
-            Change::Download | Change::DeleteDownload => return None,
+            Change::Download
+            | Change::DeleteDownload
+            | Change::Hide
+            | Change::Unhide
+            | Change::LeaveInbox => return None,
         })
     }
 }
@@ -241,6 +253,12 @@ pub fn apply(
             Change::DeleteDownload => api.delete_download(episode).await,
             Change::MarkPlayed => api.mark_completed(episode).await,
             Change::MarkUnplayed => api.mark_uncompleted(episode).await,
+            Change::Hide | Change::Unhide => api
+                .http()
+                .set_hidden(&[episode], change == Change::Hide)
+                .await
+                .map(|_| ()),
+            Change::LeaveInbox => api.http().set_in_inbox(&[episode], false).await.map(|_| ()),
         };
         result.map_err(|e| e.to_string())
     });
@@ -249,7 +267,13 @@ pub fn apply(
             let outcome = request.await.map_err(|e| e.to_string()).and_then(|r| r);
             cx.update(|window, cx| match outcome {
                 Ok(()) => {
-                    window.push_notification(Notification::success(t(cx, change.done_key())), cx);
+                    if change == Change::Hide {
+                        window.push_notification(undo_hide(vec![episode], cx), cx);
+                    } else {
+                        window
+                            .push_notification(Notification::success(t(cx, change.done_key())), cx);
+                    }
+                    crate::ui::shell::inbox_changed(cx);
                     after(true, window, cx);
                 }
                 Err(e) => {
@@ -263,4 +287,99 @@ pub fn apply(
             .ok();
         })
         .detach();
+}
+
+/// "Hidden", with a button that brings the episodes back.
+pub fn undo_hide(episodes: Vec<EpisodeKey>, cx: &App) -> Notification {
+    use gpui_kit::component::Sizable as _;
+    use gpui_kit::component::button::Button;
+    let text = crate::i18n::tn(cx, "episode.hidden_count", episodes.len() as i64);
+    Notification::success(text)
+        .action(move |_, _, cx| {
+            let episodes = episodes.clone();
+            Button::new("undo-hide")
+                .label(t(cx, "common.undo"))
+                .small()
+                .on_click(cx.listener(move |note: &mut Notification, _, window, cx| {
+                    let http = crate::ui::request::http(cx);
+                    let episodes = episodes.clone();
+                    note.dismiss(window, cx);
+                    crate::ui::request::ask(
+                        window,
+                        cx,
+                        async move { http.set_hidden(&episodes, false).await },
+                        |_, _, cx| crate::ui::shell::reload_page(cx),
+                    );
+                }))
+        })
+        .autohide(true)
+}
+
+/// Does `change` to many episodes at once, then runs `after` if it worked.
+pub fn apply_many(
+    change: Change,
+    episodes: Vec<Episode>,
+    window: &mut Window,
+    cx: &mut App,
+    after: impl FnOnce(&mut Window, &mut App) + 'static,
+) {
+    let http = crate::ui::request::http(cx);
+    let keys: Vec<EpisodeKey> = episodes.iter().map(|e| e.key()).collect();
+    let sent = keys.clone();
+    let request = async move {
+        match change {
+            Change::Hide | Change::Unhide => {
+                return http
+                    .set_hidden(&sent, change == Change::Hide)
+                    .await
+                    .map(|_| ());
+            }
+            Change::LeaveInbox => return http.set_in_inbox(&sent, false).await.map(|_| ()),
+            _ => {}
+        }
+        // The rest take podcast episodes and videos apart.
+        for is_youtube in [false, true] {
+            let ids: Vec<i64> = sent
+                .iter()
+                .filter(|k| k.is_youtube == is_youtube)
+                .map(|k| k.episode_id)
+                .collect();
+            if ids.is_empty() {
+                continue;
+            }
+            match change {
+                Change::Queue => http.bulk_queue(&ids, is_youtube).await?,
+                Change::Save => http.bulk_save(&ids, is_youtube).await?,
+                Change::Download => http.bulk_download(&ids, is_youtube).await?,
+                Change::DeleteDownload => http.bulk_delete_downloads(&ids, is_youtube).await?,
+                Change::MarkPlayed => http.mark_all_completed(&ids, is_youtube).await?,
+                Change::MarkUnplayed => http.bulk_uncomplete(&ids, is_youtube).await?,
+                _ => {
+                    for episode_id in ids {
+                        let key = EpisodeKey {
+                            episode_id,
+                            is_youtube,
+                        };
+                        match change {
+                            Change::Unqueue => http.remove_from_queue(key).await?,
+                            Change::Unsave => http.unsave_episode(key).await?,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    };
+    let count = keys.len() as i64;
+    crate::ui::request::ask(window, cx, request, move |(), window, cx| {
+        let note = if change == Change::Hide {
+            undo_hide(keys, cx)
+        } else {
+            Notification::success(crate::i18n::tn(cx, "select.done", count))
+        };
+        window.push_notification(note, cx);
+        crate::ui::shell::inbox_changed(cx);
+        after(window, cx);
+    });
 }

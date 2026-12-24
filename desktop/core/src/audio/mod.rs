@@ -1,4 +1,5 @@
 pub mod engine;
+mod hls;
 pub mod media;
 mod range_reader;
 pub mod skip;

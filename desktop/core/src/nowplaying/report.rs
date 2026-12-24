@@ -212,6 +212,8 @@ mod tests {
             reconnecting: None,
             skips: Default::default(),
             playlist: None,
+            live: false,
+            sleep: None,
         };
         let report = report_of(&state);
         assert_eq!(report.episode_id, 0);
@@ -235,6 +237,8 @@ mod tests {
             reconnecting: None,
             skips: Default::default(),
             playlist: None,
+            live: false,
+            sleep: None,
         };
         let report = report_of(&state);
         assert_eq!((report.episode_id, report.playing), (3, false));

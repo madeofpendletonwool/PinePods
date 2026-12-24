@@ -10,6 +10,8 @@ pub enum Filter {
     All,
     Unplayed,
     InProgress,
+    /// Episodes the user hid, on a podcast's page; kept in a list of their own.
+    Hidden,
 }
 
 impl Filter {
@@ -20,13 +22,14 @@ impl Filter {
             Filter::All => "filters.all",
             Filter::Unplayed => "filters.unplayed",
             Filter::InProgress => "filters.in_progress",
+            Filter::Hidden => "filters.hidden",
         }
     }
 
     fn keeps(self, episode: &Episode) -> bool {
         let started = episode.listen_duration.unwrap_or(0) > 0;
         match self {
-            Filter::All => true,
+            Filter::All | Filter::Hidden => true,
             Filter::Unplayed => !episode.completed,
             Filter::InProgress => started && !episode.completed,
         }

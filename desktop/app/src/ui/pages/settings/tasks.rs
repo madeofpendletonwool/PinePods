@@ -132,7 +132,7 @@ impl TasksSection {
             .ok();
             let request =
                 crate::runtime::spawn(async move { api.backup_server(&password, &path).await });
-            let result = super::outcome(request.await);
+            let result = crate::ui::request::outcome(request.await);
             this.update_in(cx, |section, window, cx| {
                 section.backing_up = false;
                 match result {

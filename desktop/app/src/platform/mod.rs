@@ -184,7 +184,10 @@ fn open_main_window(cx: &mut App) {
         cx.quit();
         return;
     }
-    cx.activate(true);
+    // `PINEPODS_DEV_BACKGROUND` opens behind other windows, for screenshots.
+    if std::env::var_os("PINEPODS_DEV_BACKGROUND").is_none() {
+        cx.activate(true);
+    }
 }
 
 fn main_window(cx: &App) -> Option<AnyWindowHandle> {

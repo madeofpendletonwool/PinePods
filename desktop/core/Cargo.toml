@@ -7,10 +7,12 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+aes = "0.9.4"
 anyhow = "1.0.104"
 argon2 = "0.6.0"
 async-trait = "0.1.92"
 base64 = "0.22.1"
+cbc = "0.2.1"
 chrono = { version = "0.4.45", features = ["serde", "clock"] }
 chrono-tz = "0.10.4"
 dirs = "7.0.0"

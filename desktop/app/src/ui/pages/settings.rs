@@ -13,20 +13,17 @@ mod sync;
 mod tasks;
 mod users;
 
-use std::future::Future;
-
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use pinepods_core::api::{Api, ApiResult};
+use pinepods_core::api::Api;
 
 use crate::i18n::t;
 use crate::icons::{Fill, Ph};
-use crate::runtime;
 use crate::session::Session;
 use crate::ui::page_header;
+use crate::ui::request::{load, notify_done, notify_error, send};
 use crate::ui::shell::Shell;
 
 /// A section of the settings, in the order listed.
@@ -403,65 +400,6 @@ fn failed(message: &SharedString, cx: &App) -> AnyElement {
         .text_color(cx.theme().danger)
         .child(message.clone())
         .into_any_element()
-}
-
-fn notify_error(error: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
-    window.push_notification(
-        Notification::error(error.into()).title(t(cx, "common.something_went_wrong")),
-        cx,
-    );
-}
-
-fn notify_done(key: &str, window: &mut Window, cx: &mut App) {
-    window.push_notification(Notification::success(t(cx, key)), cx);
-}
-
-/// A request's outcome, with Tokio's join error folded in.
-type Outcome<T> = Result<T, SharedString>;
-
-fn outcome<T>(result: anyhow::Result<ApiResult<T>>) -> Outcome<T> {
-    match result {
-        Ok(Ok(value)) => Ok(value),
-        Ok(Err(e)) => Err(e.to_string().into()),
-        Err(e) => Err(e.to_string().into()),
-    }
-}
-
-/// Runs `request` on Tokio and hands the outcome to `done` on this view; for loading
-/// what a section shows.
-fn load<V: 'static, T: Send + 'static>(
-    cx: &mut Context<V>,
-    request: impl Future<Output = ApiResult<T>> + Send + 'static,
-    done: impl FnOnce(&mut V, Outcome<T>, &mut Context<V>) + 'static,
-) -> Task<()> {
-    let request = runtime::spawn(request);
-    cx.spawn(async move |this, cx| {
-        let result = outcome(request.await);
-        this.update(cx, |view, cx| {
-            done(view, result, cx);
-            cx.notify();
-        })
-        .ok();
-    })
-}
-
-/// Like [`load`], for changes: `done` gets the window, to show a notification.
-fn send<V: 'static, T: Send + 'static>(
-    window: &mut Window,
-    cx: &mut Context<V>,
-    request: impl Future<Output = ApiResult<T>> + Send + 'static,
-    done: impl FnOnce(&mut V, Outcome<T>, &mut Window, &mut Context<V>) + 'static,
-) {
-    let request = runtime::spawn(request);
-    cx.spawn_in(window, async move |this, cx| {
-        let result = outcome(request.await);
-        this.update_in(cx, |view, window, cx| {
-            done(view, result, window, cx);
-            cx.notify();
-        })
-        .ok();
-    })
-    .detach();
 }
 
 /// Unix seconds as a local date and time.

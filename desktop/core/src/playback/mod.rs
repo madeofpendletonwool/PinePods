@@ -43,6 +43,9 @@ const SHUTDOWN_SYNC_TIMEOUT: Duration = Duration::from_secs(3);
 /// they apply from the first second; a slow answer isn't worth a slower start.
 const DETAILS_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// The sound fades over the last seconds of the sleep timer.
+const SLEEP_FADE: Duration = Duration::from_secs(10);
+
 /// Waits before each attempt to reopen audio that failed to load or dropped out.
 const RETRY_DELAYS: [Duration; 4] = [
     Duration::from_secs(1),
@@ -76,6 +79,19 @@ pub struct PlayerState {
     /// The playlist this episode was started from; when it ends, the playlist's next
     /// episode plays instead of the queue's.
     pub playlist: Option<i64>,
+    /// A live stream: no length, nowhere to seek, never finished.
+    pub live: bool,
+    /// When the sleep timer goes off, if it's set.
+    pub sleep: Option<Sleep>,
+}
+
+/// The sleep timer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Sleep {
+    /// Counts down while something plays.
+    After(Duration),
+    /// Stops when the episode ends instead of playing the next.
+    EndOfEpisode,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -135,6 +151,7 @@ enum Command {
     SetSpeed(f32),
     ToggleTrimSilence,
     PodcastSettingsChanged(i64),
+    SetSleep(Option<Sleep>),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -169,6 +186,8 @@ impl Playback {
             reconnecting: None,
             skips: SkipInfo::default(),
             playlist: None,
+            live: false,
+            sleep: None,
         });
         let (commands, command_rx) = mpsc::unbounded_channel();
         let (internal_tx, internal_rx) = mpsc::unbounded_channel();
@@ -280,14 +299,19 @@ impl Playback {
         self.send(Command::ToggleTrimSilence)
     }
 
-    /// Saves the current position and stops audio. Waits for the save, bounded by a
-    /// short timeout so quitting never hangs on a dead server.
+    /// Sets the sleep timer, or takes it off.
+    pub fn set_sleep(&self, sleep: Option<Sleep>) -> Result<(), PlaybackClosed> {
+        self.send(Command::SetSleep(sleep))
+    }
+
     /// A podcast's speed, intro/outro skips or trim-silence setting changed on the
     /// server; if one of its episodes is playing, they apply now.
     pub fn podcast_settings_changed(&self, podcast_id: i64) -> Result<(), PlaybackClosed> {
         self.send(Command::PodcastSettingsChanged(podcast_id))
     }
 
+    /// Saves the current position and stops audio. Waits for the save, bounded by a
+    /// short timeout so quitting never hangs on a dead server.
     pub async fn shutdown(&self) {
         let (tx, rx) = oneshot::channel();
         if self.send(Command::Shutdown(tx)).is_ok() {
@@ -430,6 +454,10 @@ impl Controller {
             Command::SetSpeed(speed) => self.set_speed(speed),
             Command::ToggleTrimSilence => self.toggle_trim_silence(),
             Command::PodcastSettingsChanged(podcast_id) => self.refetch_settings(podcast_id),
+            Command::SetSleep(sleep) => {
+                self.volume_before_sleep();
+                self.state.send_modify(|s| s.sleep = sleep);
+            }
             Command::Shutdown(_) => unreachable!("handled in run"),
         }
     }
@@ -455,6 +483,7 @@ impl Controller {
             s.reconnecting = None;
             s.skips = SkipInfo::default();
             s.playlist = playlist;
+            s.live = false;
         });
         self.tracker.reset_episode();
         self.open(track, &episode, true);
@@ -687,7 +716,11 @@ impl Controller {
 
     fn on_engine_event(&mut self, event: EngineEvent) {
         match event {
-            EngineEvent::Loaded { track, duration } => {
+            EngineEvent::Loaded {
+                track,
+                duration,
+                live,
+            } => {
                 let Some(current) = self.current.as_mut().filter(|c| c.track == track) else {
                     return;
                 };
@@ -704,8 +737,12 @@ impl Controller {
                     } else {
                         PlaybackState::Playing
                     };
-                    s.current_position = start_at;
+                    s.current_position = if live { Duration::ZERO } else { start_at };
                     s.reconnecting = None;
+                    s.live = live;
+                    if live {
+                        s.total_duration = Duration::ZERO;
+                    }
                     if let Some(d) = duration.filter(|d| !d.is_zero()) {
                         s.total_duration = d;
                     }
@@ -713,6 +750,7 @@ impl Controller {
                 // The outro skip is measured from the end, which may only be known now.
                 self.apply_skips();
                 if announce {
+                    let start_at = if live { Duration::ZERO } else { start_at };
                     self.on_started(key, start_at, !from_playlist);
                 }
             }
@@ -722,6 +760,16 @@ impl Controller {
                 };
                 current.started = false;
                 let key = current.episode.key();
+                // A station went off the air: that isn't listening to the end.
+                if self.state.borrow().live {
+                    tracing::info!("the live stream ended");
+                    self.state.send_modify(|s| {
+                        s.playback_state = PlaybackState::Stopped;
+                        s.buffering = false;
+                    });
+                    return;
+                }
+                let podcast = current.episode.podcast_id;
                 let playlist = current.playlist;
                 let end = self.state.borrow().total_duration;
                 let listened = self.tracker.on_checkpoint(end).map_or(0.0, |s| s.listened);
@@ -729,10 +777,14 @@ impl Controller {
                 if let Some(local) = &self.local {
                     local.finished(key);
                 }
+                let asleep = self.state.borrow().sleep == Some(Sleep::EndOfEpisode);
                 self.state.send_modify(|s| {
                     s.playback_state = PlaybackState::Stopped;
                     s.current_position = end;
                     s.buffering = false;
+                    if asleep {
+                        s.sleep = None;
+                    }
                 });
                 self.outbox.push(Change::Progress(outbox::Progress {
                     episode: key,
@@ -742,7 +794,7 @@ impl Controller {
                     finished: true,
                     downloaded: self.is_local(key),
                 }));
-                self.finish_and_advance(track, key, playlist);
+                self.finish_and_advance(track, key, podcast, playlist, asleep);
             }
             EngineEvent::Failed {
                 track,
@@ -827,9 +879,17 @@ impl Controller {
     }
 
     /// Saves the end of the episode, marks it played, then starts what's next the way
-    /// the web app does: the playlist's next episode if it came from one, otherwise
-    /// (or once the playlist runs out) the next in the queue.
-    fn finish_and_advance(&self, track: TrackId, key: EpisodeKey, playlist: Option<i64>) {
+    /// every client does: the playlist's next episode if it came from one, else the
+    /// podcast's next newer one if it's set to carry on, else the queue's unless the
+    /// account turned that off. With `asleep`, nothing.
+    fn finish_and_advance(
+        &self,
+        track: TrackId,
+        key: EpisodeKey,
+        podcast: Option<i64>,
+        playlist: Option<i64>,
+        asleep: bool,
+    ) {
         let api = self.api.clone();
         let outbox = self.outbox.clone();
         let tx = self.internal_tx.clone();
@@ -841,32 +901,18 @@ impl Controller {
             {
                 tracing::debug!("the finished episode waits for the server: {why}");
             }
-            if let Some(playlist_id) = playlist {
-                match api.get_next_playlist_episode(key, playlist_id).await {
-                    Ok(Some(episode)) => {
-                        let _ = tx.send(Internal::Next {
-                            after: track,
-                            episode: Some(episode),
-                            playlist,
-                        });
-                        return;
-                    }
-                    Ok(None) => tracing::info!("reached the end of the playlist"),
-                    Err(err) => tracing::warn!("couldn't get the playlist's next episode: {err}"),
-                }
+            if asleep {
+                return;
             }
-            let episode = match api.get_queue().await {
-                Ok(queue) => next_in_queue(queue, key),
-                Err(err) => {
-                    tracing::warn!("couldn't get the queue to play what's next: {err}");
-                    None
-                }
-            };
-            let _ = tx.send(Internal::Next {
-                after: track,
-                episode,
-                playlist: None,
-            });
+            if let Some((episode, playlist)) =
+                what_plays_next(api.as_ref(), key, podcast, playlist).await
+            {
+                let _ = tx.send(Internal::Next {
+                    after: track,
+                    episode: Some(episode),
+                    playlist,
+                });
+            }
         });
     }
 
@@ -918,13 +964,44 @@ impl Controller {
                 };
             }
         });
+        if !paused {
+            self.count_down(elapsed);
+        }
         if !paused
             && !status.paused
             && !status.buffering
+            && !self.state.borrow().live
             && let Some(save) = self.tracker.on_playing(elapsed, status.position)
         {
             self.sync(save);
         }
+    }
+
+    /// Runs the sleep timer, fading out at the end of it.
+    fn count_down(&mut self, elapsed: Duration) {
+        let Some(Sleep::After(left)) = self.state.borrow().sleep else {
+            return;
+        };
+        let left = left.saturating_sub(elapsed);
+        if left.is_zero() {
+            tracing::info!("the sleep timer ran out");
+            self.state.send_modify(|s| s.sleep = None);
+            self.set_paused(true);
+            self.volume_before_sleep();
+            return;
+        }
+        self.state
+            .send_modify(|s| s.sleep = Some(Sleep::After(left)));
+        if left < SLEEP_FADE {
+            let volume = self.state.borrow().volume;
+            self.engine
+                .set_volume(volume * left.div_duration_f32(SLEEP_FADE));
+        }
+    }
+
+    /// Undoes a sleep timer's fade.
+    fn volume_before_sleep(&self) {
+        self.engine.set_volume(self.state.borrow().volume);
     }
 
     fn resume(&mut self) {
@@ -995,6 +1072,9 @@ impl Controller {
     }
 
     fn seek_to(&mut self, target: Duration) {
+        if self.state.borrow().live {
+            return;
+        }
         let total = self.state.borrow().total_duration;
         let target = if total.is_zero() {
             target
@@ -1139,6 +1219,9 @@ impl Controller {
     }
 
     fn checkpoint_save(&mut self) -> Option<Save> {
+        if self.state.borrow().live {
+            return None;
+        }
         let current = self.current.as_ref().filter(|c| c.started)?;
         let position = self
             .engine_position(current.track)
@@ -1208,6 +1291,66 @@ impl Controller {
         let status = self.engine.status();
         (status.track == Some(track)).then_some(status.position)
     }
+}
+
+/// The episode after `finished`, and the playlist it carries on, if any.
+async fn what_plays_next(
+    api: &dyn PinepodsApi,
+    finished: EpisodeKey,
+    podcast: Option<i64>,
+    playlist: Option<i64>,
+) -> Option<(Episode, Option<i64>)> {
+    if let Some(playlist_id) = playlist {
+        match api.get_next_playlist_episode(finished, playlist_id).await {
+            Ok(Some(episode)) => return Some((episode, playlist)),
+            Ok(None) => tracing::info!("reached the end of the playlist"),
+            Err(err) => tracing::warn!("couldn't get the playlist's next episode: {err}"),
+        }
+    }
+    if let Some(podcast_id) = podcast.filter(|_| !finished.is_youtube)
+        && api
+            .http()
+            .auto_play_next(podcast_id)
+            .await
+            .unwrap_or_else(|err| {
+                tracing::debug!("couldn't tell whether the podcast carries on: {err}");
+                false
+            })
+    {
+        match api.get_podcast_episodes(podcast_id).await {
+            Ok(episodes) => {
+                if let Some(episode) = next_newer(episodes, finished) {
+                    return Some((episode, None));
+                }
+            }
+            Err(err) => tracing::warn!("couldn't get the podcast's next episode: {err}"),
+        }
+    }
+    match api.http().get_auto_play_queue().await {
+        Ok(false) => return None,
+        Ok(true) => {}
+        // Servers without the setting always carry on.
+        Err(err) => tracing::debug!("couldn't get the queue's auto-play setting: {err}"),
+    }
+    match api.get_queue().await {
+        Ok(queue) => next_in_queue(queue, finished).map(|e| (e, None)),
+        Err(err) => {
+            tracing::warn!("couldn't get the queue to play what's next: {err}");
+            None
+        }
+    }
+}
+
+/// The next unfinished episode of a podcast released after `finished`.
+fn next_newer(mut episodes: Vec<Episode>, finished: EpisodeKey) -> Option<Episode> {
+    episodes.sort_by(|a, b| {
+        (&a.episode_pub_date, a.episode_id).cmp(&(&b.episode_pub_date, b.episode_id))
+    });
+    let at = episodes.iter().position(|e| e.key() == finished)?;
+    episodes
+        .into_iter()
+        .skip(at + 1)
+        .find(|e| !e.completed && !e.hidden)
 }
 
 /// Where to start an episode: its saved position, unless it's finished or nearly so.

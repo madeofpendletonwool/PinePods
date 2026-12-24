@@ -73,7 +73,7 @@ impl ImportExportSection {
                 tokio::fs::write(&path, text).await?;
                 Ok::<_, ApiError>(())
             });
-            let result = super::outcome(request.await);
+            let result = crate::ui::request::outcome(request.await);
             this.update_in(cx, |section, window, cx| {
                 section.exporting = false;
                 match result {

@@ -2,6 +2,7 @@
 //! podcast's episodes. Long lists are virtualized.
 
 use crate::ui::Labelled as _;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui_kit::component::WindowExt as _;
@@ -13,13 +14,14 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use pinepods_core::api::library::QueueOrder;
 use pinepods_core::api::{Collection, CreditedPerson, Episode, Playlist, Podcast};
 
 use crate::i18n::{t, tf, tn};
 use crate::icons::Ph;
 use crate::runtime;
 use crate::session::Session;
-use crate::ui::actions::Change;
+use crate::ui::actions::{self, Change};
 use crate::ui::episode_row::{self, EpisodeRow};
 use crate::ui::player::Player;
 use crate::ui::{Loadable, empty, failed, motion, page_header, segmented};
@@ -29,6 +31,7 @@ use super::episode_filters::{Filter, PlayedOn, Sort, played_on, visible};
 #[derive(Debug, Clone)]
 pub enum Source {
     Feed,
+    Inbox,
     Queue,
     Saved,
     History,
@@ -42,6 +45,7 @@ impl Source {
     fn title_key(&self) -> &'static str {
         match self {
             Source::Feed => "nav.feed",
+            Source::Inbox => "nav.inbox",
             Source::Queue => "nav.queue",
             Source::Saved => "nav.saved",
             Source::History => "nav.history",
@@ -53,6 +57,7 @@ impl Source {
     fn empty(&self) -> (Ph, &'static str, &'static str) {
         match self {
             Source::Feed => (Ph::Rss, "empty.feed_title", "empty.feed_body"),
+            Source::Inbox => (Ph::Tray, "empty.inbox_title", "empty.inbox_body"),
             Source::Queue => (Ph::Queue, "empty.queue_title", "empty.queue_body"),
             Source::Saved => (Ph::BookmarkSimple, "empty.saved_title", "empty.saved_body"),
             Source::History => (
@@ -81,6 +86,18 @@ impl Source {
 
     /// Whether an episode stops belonging here after `change`.
     fn drops(&self, change: Change) -> bool {
+        if matches!(self, Source::Inbox) {
+            return !matches!(
+                change,
+                Change::Unqueue | Change::Unsave | Change::DeleteDownload | Change::MarkUnplayed
+            );
+        }
+        if change == Change::Hide {
+            return matches!(
+                self,
+                Source::Feed | Source::Queue | Source::Podcast(_) | Source::Playlist(_)
+            );
+        }
         matches!(
             (self, change),
             (Source::Queue, Change::Unqueue)
@@ -101,6 +118,14 @@ pub struct EpisodesPage {
     arrived: Option<std::time::Instant>,
     filter: Filter,
     sort: Sort,
+    /// Ticked episodes, while some are being picked out.
+    selected: Option<HashSet<i64>>,
+    /// Where a Shift-click's run starts.
+    anchor: Option<i64>,
+    /// The podcast's hidden episodes, which its normal list leaves out.
+    hidden: Vec<Episode>,
+    /// Sort the queue with each podcast's episodes together.
+    group_queue: bool,
     /// Words to find in titles, on a podcast's page. Made on first render, which
     /// has the window an input needs.
     search: Option<Entity<InputState>>,
@@ -126,6 +151,10 @@ impl EpisodesPage {
             arrived: None,
             filter: Filter::All,
             sort: Sort::Newest,
+            selected: None,
+            anchor: None,
+            hidden: Vec::new(),
+            group_queue: false,
             search: None,
             shown: Vec::new(),
             people: Vec::new(),
@@ -136,6 +165,8 @@ impl EpisodesPage {
         };
         page.load(cx);
         page.load_people(cx);
+        cx.observe_global::<crate::ui::shell::LibraryChanged>(|page, cx| page.load(cx))
+            .detach();
         page
     }
 
@@ -172,7 +203,9 @@ impl EpisodesPage {
         let api = cx.global::<Session>().api();
         let source = self.source.clone();
         let request = runtime::spawn(async move {
+            let mut hidden = Vec::new();
             let episodes: Vec<Episode> = match source {
+                Source::Inbox => api.http().inbox(None).await?,
                 Source::Feed => api.get_recent_episodes().await?,
                 Source::Queue => api
                     .get_queue()
@@ -203,7 +236,16 @@ impl EpisodesPage {
                 }
                 Source::Podcast(podcast) => {
                     let mut episodes = api.get_podcast_episodes(podcast.podcastid).await?;
-                    for e in &mut episodes {
+                    if !podcast.is_youtube {
+                        // Servers from before hiding answer with everything.
+                        hidden = api
+                            .http()
+                            .hidden_episodes(podcast.podcastid)
+                            .await
+                            .unwrap_or_default();
+                        hidden.retain(|h| h.hidden);
+                    }
+                    for e in episodes.iter_mut().chain(&mut hidden) {
                         if e.episode_artwork.is_empty() {
                             e.episode_artwork = podcast.artworkurl.clone();
                         }
@@ -211,13 +253,17 @@ impl EpisodesPage {
                     episodes
                 }
             };
-            Ok::<_, pinepods_core::api::ApiError>(episodes)
+            Ok::<_, pinepods_core::api::ApiError>((episodes, hidden))
         });
         self._task = Some(cx.spawn(async move |this, cx| {
             let result = request.await;
             this.update(cx, |page, cx| {
                 page.episodes = match result {
-                    Ok(Ok(episodes)) => {
+                    Ok(Ok((episodes, hidden))) => {
+                        page.hidden = hidden;
+                        if page.hidden.is_empty() && page.filter == Filter::Hidden {
+                            page.filter = Filter::All;
+                        }
                         page.arrived = Some(std::time::Instant::now());
                         Loadable::Ready(episodes)
                     }
@@ -231,6 +277,9 @@ impl EpisodesPage {
     }
 
     fn changed(&mut self, id: i64, change: Change, cx: &mut Context<Self>) {
+        if matches!(self.source, Source::Podcast(_)) {
+            self.move_hidden(&[id], change);
+        }
         if let Loadable::Ready(episodes) = &mut self.episodes {
             if matches!(self.source, Source::Queue) && change == Change::QueueTop {
                 if let Some(from) = episodes.iter().position(|e| e.episode_id == id) {
@@ -244,6 +293,403 @@ impl EpisodesPage {
             }
             cx.notify();
         }
+    }
+
+    /// Hiding moves an episode to the Hidden filter; bringing it back undoes that.
+    fn move_hidden(&mut self, ids: &[i64], change: Change) {
+        let Loadable::Ready(episodes) = &mut self.episodes else {
+            return;
+        };
+        let (from, to) = match change {
+            Change::Hide => (episodes, &mut self.hidden),
+            Change::Unhide => (&mut self.hidden, episodes),
+            _ => {
+                for e in self
+                    .hidden
+                    .iter_mut()
+                    .filter(|e| ids.contains(&e.episode_id))
+                {
+                    episode_row::apply_change(e, change);
+                }
+                return;
+            }
+        };
+        let mut i = 0;
+        while i < from.len() {
+            if ids.contains(&from[i].episode_id) {
+                let mut episode = from.remove(i);
+                episode_row::apply_change(&mut episode, change);
+                to.push(episode);
+            } else {
+                i += 1;
+            }
+        }
+        if self.hidden.is_empty() && self.filter == Filter::Hidden {
+            self.filter = Filter::All;
+        }
+    }
+
+    /// The list the filter picks from.
+    fn listed(&self) -> &[Episode] {
+        match &self.episodes {
+            _ if self.filter == Filter::Hidden => &self.hidden,
+            Loadable::Ready(episodes) => episodes,
+            _ => &[],
+        }
+    }
+
+    fn select(&mut self, id: i64, run: bool, cx: &mut Context<Self>) {
+        let order: Vec<i64> = self
+            .shown
+            .iter()
+            .filter_map(|i| self.listed().get(*i).map(|e| e.episode_id))
+            .collect();
+        let anchor = self.anchor;
+        let selected = self.selected.get_or_insert_with(HashSet::new);
+        if run {
+            selected.extend(run_between(&order, anchor.unwrap_or(id), id));
+        } else if !selected.remove(&id) {
+            selected.insert(id);
+        }
+        self.anchor = Some(id);
+        cx.notify();
+    }
+
+    fn stop_selecting(&mut self, cx: &mut Context<Self>) {
+        self.selected = None;
+        self.anchor = None;
+        cx.notify();
+    }
+
+    fn select_all(&mut self, cx: &mut Context<Self>) {
+        let ids: HashSet<i64> = self
+            .shown
+            .iter()
+            .filter_map(|i| self.listed().get(*i).map(|e| e.episode_id))
+            .collect();
+        let all = self.selected.as_ref().is_some_and(|s| s.len() == ids.len());
+        self.selected = Some(if all { HashSet::new() } else { ids });
+        cx.notify();
+    }
+
+    fn picked(&self) -> Vec<Episode> {
+        let Some(selected) = &self.selected else {
+            return Vec::new();
+        };
+        // In the order shown, so a queue gets them that way.
+        self.shown
+            .iter()
+            .filter_map(|i| self.listed().get(*i))
+            .filter(|e| selected.contains(&e.episode_id))
+            .cloned()
+            .collect()
+    }
+
+    fn change_picked(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
+        let episodes = self.picked();
+        if episodes.is_empty() {
+            return;
+        }
+        let ids: Vec<i64> = episodes.iter().map(|e| e.episode_id).collect();
+        let page = cx.entity().downgrade();
+        actions::apply_many(change, episodes, window, cx, move |_, cx| {
+            page.update(cx, |page, cx| {
+                for id in ids {
+                    page.changed(id, change, cx);
+                }
+                page.stop_selecting(cx);
+            })
+            .ok();
+        });
+    }
+
+    /// The bar over the list while episodes are being picked out.
+    fn selection_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let count = self.selected.as_ref()?.len();
+        let none = count == 0;
+        let theme = cx.theme().clone();
+        let accent = crate::theme::accent(cx);
+        let hidden_list = self.filter == Filter::Hidden;
+        let action =
+            |id: &'static str, icon: Ph, key: &str, change: Change, cx: &mut Context<Self>| {
+                Button::new(id)
+                    .icon(icon)
+                    .label(t(cx, key))
+                    .ghost()
+                    .small()
+                    .disabled(none)
+                    .on_click(cx.listener(move |page, _, window, cx| {
+                        page.change_picked(change, window, cx)
+                    }))
+            };
+        let mut bar = h_flex()
+            .w_full()
+            .flex_wrap()
+            .gap_1()
+            .px_3()
+            .py_2()
+            .mb_3()
+            .rounded(theme.radius_lg)
+            .border_1()
+            .border_color(accent.opacity(0.4))
+            .bg(accent.opacity(0.08))
+            .child(
+                Button::new("select-all")
+                    .icon(Ph::CheckSquare)
+                    .label(tn(cx, "select.count", count as i64))
+                    .ghost()
+                    .small()
+                    .tooltip(t(cx, "select.all"))
+                    .on_click(cx.listener(|page, _, _, cx| page.select_all(cx))),
+            )
+            .child(div().w(px(1.)).h(px(18.)).mx_1().bg(theme.border));
+        if matches!(self.source, Source::Inbox) {
+            bar = bar.child(action(
+                "bulk-inbox",
+                Ph::Tray,
+                "inbox.remove",
+                Change::LeaveInbox,
+                cx,
+            ));
+        }
+        bar = if matches!(self.source, Source::Queue) {
+            bar.child(action(
+                "bulk-unqueue",
+                Ph::Queue,
+                "episode.remove_from_queue",
+                Change::Unqueue,
+                cx,
+            ))
+        } else {
+            bar.child(action(
+                "bulk-queue",
+                Ph::Queue,
+                "episode.add_to_queue",
+                Change::Queue,
+                cx,
+            ))
+        };
+        bar = if matches!(self.source, Source::Saved) {
+            bar.child(action(
+                "bulk-unsave",
+                Ph::BookmarkSimple,
+                "episode.unsave",
+                Change::Unsave,
+                cx,
+            ))
+        } else {
+            bar.child(action(
+                "bulk-save",
+                Ph::BookmarkSimple,
+                "episode.save",
+                Change::Save,
+                cx,
+            ))
+        };
+        bar = bar.child(action(
+            "bulk-played",
+            Ph::CheckCircle,
+            "episode.mark_played",
+            Change::MarkPlayed,
+            cx,
+        ));
+        let page = cx.entity().downgrade();
+        let server = matches!(self.source, Source::Downloads);
+        let more = Button::new("bulk-more")
+            .icon(Ph::DotsThree)
+            .ghost()
+            .small()
+            .disabled(none)
+            .labelled(t(cx, "episode.more_actions"))
+            .dropdown_menu(move |menu, _, cx| {
+                let item = |key: &str, icon: Ph, change: Change| {
+                    let page = page.clone();
+                    PopupMenuItem::new(t(cx, key))
+                        .icon(icon)
+                        .on_click(move |_, window, cx| {
+                            page.update(cx, |page, cx| page.change_picked(change, window, cx))
+                                .ok();
+                        })
+                };
+                let (labels, local) = (page.clone(), page.clone());
+                menu.item(item(
+                    "episode.mark_unplayed",
+                    Ph::ArrowCounterClockwise,
+                    Change::MarkUnplayed,
+                ))
+                .item(
+                    PopupMenuItem::new(t(cx, "labels.edit"))
+                        .icon(Ph::Tag)
+                        .on_click(move |_, window, cx| {
+                            let keys = labels
+                                .read_with(cx, |page, _| {
+                                    page.picked().iter().map(|e| e.key()).collect()
+                                })
+                                .unwrap_or_default();
+                            crate::ui::labels::pick(keys, window, cx)
+                        }),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::new(t(cx, "downloads.download"))
+                        .icon(Ph::DownloadSimple)
+                        .on_click(move |_, window, cx| {
+                            let episodes = local
+                                .update(cx, |page, cx| {
+                                    let picked = page.picked();
+                                    page.stop_selecting(cx);
+                                    picked
+                                })
+                                .unwrap_or_default();
+                            crate::downloads::download_many(episodes, window, cx)
+                        }),
+                )
+                .item(if server {
+                    item(
+                        "episode.delete_from_server",
+                        Ph::Trash,
+                        Change::DeleteDownload,
+                    )
+                } else {
+                    item(
+                        "episode.download_to_server",
+                        Ph::CloudArrowDown,
+                        Change::Download,
+                    )
+                })
+                .separator()
+                .item(if hidden_list {
+                    item("episode.unhide", Ph::Eye, Change::Unhide)
+                } else {
+                    item("episode.hide", Ph::EyeSlash, Change::Hide)
+                })
+            });
+        Some(
+            bar.child(more)
+                .child(div().flex_1())
+                .child(
+                    Button::new("select-done")
+                        .label(t(cx, "podcast_settings.done"))
+                        .ghost()
+                        .small()
+                        .on_click(cx.listener(|page, _, _, cx| page.stop_selecting(cx))),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn select_button(&self, cx: &mut Context<Self>) -> Button {
+        Button::new("select")
+            .icon(Ph::CheckSquare)
+            .ghost()
+            .small()
+            .labelled(t(cx, "select.start"))
+            .on_click(cx.listener(|page, _, _, cx| {
+                if page.selected.is_some() {
+                    page.stop_selecting(cx);
+                } else {
+                    page.selected = Some(HashSet::new());
+                    cx.notify();
+                }
+            }))
+    }
+
+    /// Puts the queue in a new order, keeping what's playing where it is.
+    fn sort_queue(&mut self, order: QueueOrder, window: &mut Window, cx: &mut Context<Self>) {
+        let http = crate::ui::request::http(cx);
+        let playing = self
+            .player
+            .read(cx)
+            .state()
+            .current_episode
+            .as_ref()
+            .map(|e| e.key());
+        let group = self.group_queue && order != QueueOrder::SmartShuffle;
+        let before: Vec<Episode> = self.listed().to_vec();
+        crate::ui::request::send(
+            window,
+            cx,
+            async move { http.sort_queue(order, group, false, playing).await },
+            move |page: &mut Self, result, window, cx| match result {
+                Ok(queue) => {
+                    page.episodes = Loadable::Ready(queue.into_iter().map(|q| q.episode).collect());
+                    page.arrived = Some(std::time::Instant::now());
+                    let note = undo_sort(cx.entity().downgrade(), before, cx);
+                    window.push_notification(note, cx);
+                }
+                Err(e) => crate::ui::request::notify_error(e, window, cx),
+            },
+        );
+    }
+
+    fn sort_queue_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = cx.entity().downgrade();
+        let grouped = self.group_queue;
+        Button::new("sort-queue")
+            .icon(Ph::Shuffle)
+            .label(t(cx, "queue.sort"))
+            .ghost()
+            .small()
+            .dropdown_menu(move |menu, _, cx| {
+                let menu = QUEUE_ORDERS.iter().fold(menu, |menu, (order, icon, key)| {
+                    let (page, order) = (page.clone(), *order);
+                    menu.item(PopupMenuItem::new(t(cx, key)).icon(*icon).on_click(
+                        move |_, window, cx| {
+                            page.update(cx, |page, cx| page.sort_queue(order, window, cx))
+                                .ok();
+                        },
+                    ))
+                });
+                let page = page.clone();
+                menu.separator().item(
+                    PopupMenuItem::new(t(cx, "queue.group"))
+                        .checked(grouped)
+                        .on_click(move |_, window, cx| {
+                            page.update(cx, |page, cx| {
+                                page.group_queue = !page.group_queue;
+                                if page.group_queue {
+                                    page.sort_queue(QueueOrder::Current, window, cx);
+                                }
+                                cx.notify();
+                            })
+                            .ok();
+                        }),
+                )
+            })
+    }
+
+    fn clear_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let page = page.clone();
+            alert
+                .confirm()
+                .title(t(cx, "inbox.clear_title"))
+                .description(t(cx, "inbox.clear_body"))
+                .button_props(
+                    DialogButtonProps::default()
+                        .ok_text(t(cx, "inbox.clear"))
+                        .cancel_text(t(cx, "common.cancel")),
+                )
+                .on_ok(move |_, window, cx| {
+                    let http = crate::ui::request::http(cx);
+                    let page = page.clone();
+                    crate::ui::request::ask(
+                        window,
+                        cx,
+                        async move { http.clear_inbox().await },
+                        move |_, _, cx| {
+                            page.update(cx, |page, cx| {
+                                page.episodes = Loadable::Ready(Vec::new());
+                                cx.notify();
+                            })
+                            .ok();
+                            crate::ui::shell::inbox_changed(cx);
+                        },
+                    );
+                    true
+                })
+        });
     }
 
     /// Moves a queued episode from `from` to `to` and saves the new order.
@@ -350,15 +796,18 @@ impl EpisodesPage {
     }
 
     fn filter_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
+        // Hidden only where there's something behind it.
+        let filters: Vec<Filter> = Filter::ALL
+            .into_iter()
+            .chain((!self.hidden.is_empty()).then_some(Filter::Hidden))
+            .collect();
         segmented(
             "episode-filter",
-            Filter::ALL.iter().map(|f| t(cx, f.label_key())).collect(),
-            Filter::ALL
-                .iter()
-                .position(|f| *f == self.filter)
-                .unwrap_or(0),
-            cx.listener(|page, index: &usize, _, cx| {
-                page.filter = Filter::ALL[*index];
+            filters.iter().map(|f| t(cx, f.label_key())).collect(),
+            filters.iter().position(|f| *f == self.filter).unwrap_or(0),
+            cx.listener(move |page, index: &usize, _, cx| {
+                page.filter = filters[*index];
+                page.selected = None;
                 page.scroll.scroll_to_item(0, ScrollStrategy::Top);
                 cx.notify();
             }),
@@ -413,6 +862,7 @@ impl EpisodesPage {
                         })
                     }),
             )
+            .child(self.select_button(cx))
             .child(
                 Button::new("mark-all-played")
                     .icon(Ph::CheckCircle)
@@ -420,7 +870,16 @@ impl EpisodesPage {
                     .ghost()
                     .small()
                     .disabled(unplayed == 0)
-                    .on_click(cx.listener(|page, _, window, cx| page.mark_all_played(window, cx))),
+                    .on_click(cx.listener(|page, _, window, cx| {
+                        let Source::Podcast(podcast) = &page.source else {
+                            return;
+                        };
+                        if podcast.is_youtube {
+                            page.mark_all_played(window, cx)
+                        } else {
+                            crate::ui::complete::open((**podcast).clone(), window, cx)
+                        }
+                    })),
             )
             .into_any_element()
     }
@@ -533,7 +992,15 @@ impl EpisodesPage {
                         div()
                             .text_sm()
                             .text_color(cx.theme().muted_foreground)
-                            .child(tn(cx, "common.episode_count", count as i64)),
+                            .child(match self.time_left(cx) {
+                                Some(left) => {
+                                    format!(
+                                        "{} · {left}",
+                                        tn(cx, "common.episode_count", count as i64)
+                                    )
+                                }
+                                None => tn(cx, "common.episode_count", count as i64).to_string(),
+                            }),
                     )
                 })
                 .child(div().flex_1())
@@ -543,7 +1010,7 @@ impl EpisodesPage {
                 .when(
                     matches!(source, Source::Queue) && count.is_some_and(|c| c > 0),
                     |row| {
-                        row.child(
+                        row.child(self.sort_queue_button(cx)).child(
                             Button::new("clear-queue")
                                 .icon(Ph::Trash)
                                 .label(t(cx, "queue.clear"))
@@ -555,6 +1022,24 @@ impl EpisodesPage {
                         )
                     },
                 )
+                .when(
+                    matches!(source, Source::Inbox) && count.is_some_and(|c| c > 0),
+                    |row| {
+                        row.child(
+                            Button::new("clear-inbox")
+                                .icon(Ph::CheckCircle)
+                                .label(t(cx, "inbox.clear"))
+                                .ghost()
+                                .small()
+                                .on_click(
+                                    cx.listener(|page, _, window, cx| page.clear_inbox(window, cx)),
+                                ),
+                        )
+                    },
+                )
+                .when(count.is_some_and(|c| c > 0), |row| {
+                    row.child(self.select_button(cx))
+                })
                 .child(
                     Button::new("refresh")
                         .icon(Ph::ArrowsClockwise)
@@ -566,6 +1051,77 @@ impl EpisodesPage {
                 .into_any_element(),
         }
     }
+
+    /// How much listening the queue still holds, at normal speed.
+    fn time_left(&self, cx: &App) -> Option<SharedString> {
+        if !matches!(self.source, Source::Queue) {
+            return None;
+        }
+        let left = crate::ui::length(seconds_left(self.listed()), cx)?;
+        Some(tf(cx, "queue.time_left", &[("time", &left)]))
+    }
+}
+
+/// The orders the queue can be put in.
+const QUEUE_ORDERS: &[(QueueOrder, Ph, &str)] = &[
+    (QueueOrder::Shuffle, Ph::Shuffle, "queue.shuffle"),
+    (
+        QueueOrder::SmartShuffle,
+        Ph::ShuffleAngular,
+        "queue.smart_shuffle",
+    ),
+    (QueueOrder::DateDesc, Ph::SortDescending, "filters.newest"),
+    (QueueOrder::DateAsc, Ph::SortAscending, "filters.oldest"),
+    (QueueOrder::DurationAsc, Ph::Clock, "filters.shortest"),
+    (QueueOrder::DurationDesc, Ph::Clock, "filters.longest"),
+    (QueueOrder::Priority, Ph::Star, "queue.by_priority"),
+];
+
+fn seconds_left(episodes: &[Episode]) -> i64 {
+    episodes
+        .iter()
+        .filter(|e| !e.completed)
+        .map(|e| (e.episode_duration - e.listen_duration.unwrap_or(0)).max(0))
+        .sum()
+}
+
+/// The ids from `a` to `b` in a list's order, whichever comes first.
+fn run_between(order: &[i64], a: i64, b: i64) -> Vec<i64> {
+    let at = |id| order.iter().position(|x| *x == id);
+    match (at(a), at(b)) {
+        (Some(a), Some(b)) => order[a.min(b)..=a.max(b)].to_vec(),
+        _ => vec![b],
+    }
+}
+
+/// "Queue sorted", with a button that puts the old order back.
+fn undo_sort(page: WeakEntity<EpisodesPage>, before: Vec<Episode>, cx: &App) -> Notification {
+    Notification::success(t(cx, "queue.sorted"))
+        .action(move |_, _, cx| {
+            let (page, before) = (page.clone(), before.clone());
+            Button::new("undo-sort")
+                .label(t(cx, "common.undo"))
+                .small()
+                .on_click(cx.listener(move |note: &mut Notification, _, window, cx| {
+                    note.dismiss(window, cx);
+                    let order: Vec<_> = before.iter().map(|e| e.key()).collect();
+                    let api = cx.global::<Session>().api();
+                    let (page, before) = (page.clone(), before.clone());
+                    crate::ui::request::ask(
+                        window,
+                        cx,
+                        async move { api.reorder_queue(&order).await },
+                        move |(), _, cx| {
+                            page.update(cx, |page, cx| {
+                                page.episodes = Loadable::Ready(before);
+                                cx.notify();
+                            })
+                            .ok();
+                        },
+                    );
+                }))
+        })
+        .autohide(true)
 }
 
 fn playlist_header(playlist: &Playlist, count: Option<usize>, cx: &App) -> AnyElement {
@@ -836,7 +1392,7 @@ impl Render for EpisodesPage {
             Loadable::Ready(e) => Some(e.len()),
             _ => None,
         };
-        if let Loadable::Ready(episodes) = &self.episodes {
+        if matches!(self.episodes, Loadable::Ready(_)) {
             let query = self
                 .search
                 .as_ref()
@@ -848,7 +1404,7 @@ impl Render for EpisodesPage {
                 Filter::All
             };
             let sort = self.searchable().then_some(self.sort);
-            self.shown = visible(episodes, filter, sort, &query);
+            self.shown = visible(self.listed(), filter, sort, &query);
         }
         let header = self.header(count, cx);
         let toolbar =
@@ -856,7 +1412,7 @@ impl Render for EpisodesPage {
         let body = match &self.episodes {
             Loadable::Loading => crate::ui::skeleton::episode_rows(9, cx),
             Loadable::Failed(message) => failed(message, cx),
-            Loadable::Ready(episodes) if episodes.is_empty() => {
+            Loadable::Ready(episodes) if episodes.is_empty() && self.hidden.is_empty() => {
                 let (icon, title, body) = self.source.empty();
                 empty(icon, t(cx, title), t(cx, body), cx)
             }
@@ -872,7 +1428,12 @@ impl Render for EpisodesPage {
                     page.update(cx, |page, cx| page.changed(id, change, cx))
                         .ok();
                 });
+                let page = cx.entity().downgrade();
+                let on_select: episode_row::OnSelect = Rc::new(move |id, run, _, cx| {
+                    page.update(cx, |page, cx| page.select(id, run, cx)).ok();
+                });
                 let in_podcast = matches!(self.source, Source::Podcast(_));
+                let in_inbox = matches!(self.source, Source::Inbox);
                 let in_queue = matches!(self.source, Source::Queue);
                 let playlist = match &self.source {
                     Source::Playlist(p) => Some(p.playlist_id),
@@ -884,9 +1445,7 @@ impl Render for EpisodesPage {
                     "episodes",
                     self.shown.len(),
                     cx.processor(move |page, range: std::ops::Range<usize>, _, cx| {
-                        let Loadable::Ready(episodes) = &page.episodes else {
-                            return Vec::new();
-                        };
+                        let episodes = page.listed();
                         let player = page.player.read(cx);
                         let (current, playing) = (player.current_id(), player.is_playing());
                         let fresh = page
@@ -905,6 +1464,13 @@ impl Render for EpisodesPage {
                                 let row = EpisodeRow::new(episode.clone())
                                     .current(is_current, playing)
                                     .when(in_podcast, |row| row.hide_podcast())
+                                    .when(in_inbox, |row| row.in_inbox())
+                                    .selectable(
+                                        page.selected
+                                            .as_ref()
+                                            .map(|s| s.contains(&episode.episode_id)),
+                                        on_select.clone(),
+                                    )
                                     .playlist(playlist)
                                     .note(note)
                                     .on_changed(on_changed.clone());
@@ -927,8 +1493,12 @@ impl Render for EpisodesPage {
                 .into_any_element()
             }
         };
+        let selection = self.selection_bar(cx);
         if self.embedded {
-            return v_flex().size_full().child(body);
+            return v_flex()
+                .size_full()
+                .children(selection)
+                .child(div().flex_1().min_h_0().child(body));
         }
         v_flex()
             .size_full()
@@ -940,6 +1510,7 @@ impl Render for EpisodesPage {
                     .map(|row| div().pb_4().child(row)),
             )
             .children(toolbar)
+            .children(selection)
             .child(div().flex_1().min_h_0().child(body))
     }
 }
@@ -956,4 +1527,44 @@ fn played_note(episode: &Episode, today: chrono::NaiveDate, cx: &App) -> Option<
             &[("date", &day.format("%b %-d, %Y"))],
         ),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Change, Source, run_between, seconds_left};
+    use pinepods_core::api::Episode;
+
+    #[test]
+    fn a_run_goes_either_way() {
+        let order = [4, 8, 1, 9];
+        assert_eq!(run_between(&order, 8, 9), [8, 1, 9]);
+        assert_eq!(run_between(&order, 9, 8), [8, 1, 9]);
+        assert_eq!(run_between(&order, 77, 1), [1]);
+    }
+
+    #[test]
+    fn time_left_counts_what_is_unheard() {
+        let episode = |duration, heard, completed| Episode {
+            episode_duration: duration,
+            listen_duration: Some(heard),
+            completed,
+            ..Default::default()
+        };
+        let queue = [
+            episode(600, 100, false),
+            episode(300, 400, false),
+            episode(900, 0, true),
+        ];
+        assert_eq!(seconds_left(&queue), 500);
+    }
+
+    #[test]
+    fn hiding_leaves_the_lists_it_should() {
+        assert!(Source::Feed.drops(Change::Hide));
+        assert!(Source::Queue.drops(Change::Hide));
+        assert!(!Source::Saved.drops(Change::Hide));
+        assert!(!Source::History.drops(Change::Hide));
+        assert!(Source::Inbox.drops(Change::Queue));
+        assert!(!Source::Inbox.drops(Change::MarkUnplayed));
+    }
 }

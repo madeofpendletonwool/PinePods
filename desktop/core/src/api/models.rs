@@ -306,6 +306,11 @@ pub struct Chapter {
     /// False for chapters meant to be skipped over in a table of contents.
     #[serde(default = "yes", deserialize_with = "flexible_bool_or_yes")]
     pub toc: bool,
+    #[serde(default)]
+    pub img: Option<String>,
+    /// A page about the chapter.
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 fn yes() -> bool {

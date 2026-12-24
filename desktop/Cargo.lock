@@ -5819,11 +5819,13 @@ checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
 name = "pinepods-core"
 version = "0.1.0"
 dependencies = [
+ "aes 0.9.4",
  "anyhow",
  "argon2",
  "async-trait",
  "base64 0.22.1",
  "block2 0.6.2",
+ "cbc 0.2.1",
  "chrono",
  "chrono-tz",
  "dirs 7.0.0",

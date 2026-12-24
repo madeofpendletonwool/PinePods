@@ -2,31 +2,28 @@
 
 use crate::ui::Labelled as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::sidebar::{
-    Sidebar, SidebarCollapsible, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu,
-    SidebarMenuItem, SidebarToggleButton,
-};
+use gpui_kit::component::sidebar::SidebarToggleButton;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _, TitleBar, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Sizable as _, TitleBar, h_flex, v_flex,
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use pinepods_core::api::{Collection, Episode, Playlist, Podcast};
 use std::time::Duration;
 
 use crate::i18n::t;
-use crate::icons::{Fill, Ph};
+use crate::icons::Ph;
 use crate::settings::Settings;
 use crate::ui::actions::{
     self, CloseNowPlaying, GoBack, SkipBack, SkipForward, ToggleNowPlaying, TogglePlay,
 };
 use crate::ui::now_playing::NowPlaying;
 use crate::ui::pages::{
-    CollectionsPage, DownloadsPage, EpisodePage, EpisodesPage, HomePage, PersonPage, PlaylistsPage,
-    PodcastsPage, SearchPage, SettingsPage, Source, StatsPage,
+    CollectionsPage, DownloadsPage, EpisodePage, EpisodesPage, HomePage, NotesPage, PersonPage,
+    PlaylistsPage, PodcastsPage, SearchPage, SettingsPage, Source, StatsPage,
 };
 use crate::ui::player::Player;
 use crate::ui::player_bar::PlayerBar;
+use crate::ui::sidebar::{Entry, Sidebar};
 
 #[derive(Debug, Clone)]
 pub enum Route {
@@ -41,6 +38,8 @@ pub enum Route {
     Collections,
     Collection(Box<Collection>),
     Person(i64),
+    Inbox,
+    Notes,
     Queue,
     Saved,
     History,
@@ -72,6 +71,8 @@ impl Route {
             Route::Podcasts => "podcasts",
             Route::Playlists => "playlists",
             Route::Collections => "collections",
+            Route::Inbox => "inbox",
+            Route::Notes => "notes",
             Route::Queue => "queue",
             Route::Saved => "saved",
             Route::History => "history",
@@ -114,6 +115,7 @@ const NAV: &[NavEntry] = &[
     (|| Route::Home, Ph::House, "nav.home"),
     (|| Route::Search, Ph::MagnifyingGlass, "nav.search"),
     (|| Route::Feed, Ph::Rss, "nav.feed"),
+    (|| Route::Inbox, Ph::Tray, "nav.inbox"),
     (|| Route::Podcasts, Ph::MicrophoneStage, "nav.podcasts"),
     (|| Route::Playlists, Ph::Playlist, "nav.playlists"),
     (|| Route::Collections, Ph::FolderSimple, "collections.title"),
@@ -121,6 +123,7 @@ const NAV: &[NavEntry] = &[
     (|| Route::Saved, Ph::BookmarkSimple, "nav.saved"),
     (|| Route::History, Ph::ClockCounterClockwise, "nav.history"),
     (|| Route::Downloads, Ph::DownloadSimple, "nav.downloads"),
+    (|| Route::Notes, Ph::NotePencil, "nav.notes"),
 ];
 
 /// The sidebar's pages and their label keys, in order.
@@ -137,6 +140,26 @@ pub fn current(cx: &App) -> Option<WeakEntity<Shell>> {
 }
 
 impl Global for CurrentShell {}
+
+/// Changes when episodes changed behind the open page's back, so it loads again.
+#[derive(Default)]
+pub struct LibraryChanged;
+
+impl Global for LibraryChanged {}
+
+pub fn reload_page(cx: &mut App) {
+    cx.set_global(LibraryChanged);
+    inbox_changed(cx);
+}
+
+/// Counts the inbox again; most things done to an episode take it out.
+pub fn inbox_changed(cx: &mut App) {
+    if let Some(shell) = current(cx) {
+        cx.defer(move |cx| {
+            shell.update(cx, |shell, cx| shell.count_inbox(cx)).ok();
+        });
+    }
+}
 
 /// Opens `route` in the window's shell.
 pub fn go(route: Route, window: &mut Window, cx: &mut App) {
@@ -363,6 +386,9 @@ pub struct Shell {
     shown: usize,
     /// The sidebar was opened by hand in a narrow window.
     open_when_narrow: bool,
+    /// Episodes waiting in the inbox.
+    inbox: i64,
+    _inbox: Task<()>,
     focus: FocusHandle,
 }
 
@@ -406,7 +432,7 @@ impl Shell {
         focus.focus(window, cx);
         cx.set_global(CurrentShell(cx.entity().downgrade()));
         dev_open(window, cx);
-        Self {
+        let mut shell = Self {
             route,
             back: Vec::new(),
             page,
@@ -416,8 +442,13 @@ impl Shell {
             overlay: Overlay::Hidden,
             shown: 0,
             open_when_narrow: false,
+            inbox: 0,
+            _inbox: Task::ready(()),
             focus,
-        }
+        };
+        shell.count_inbox(cx);
+        crate::ui::labels::load(cx);
+        shell
     }
 
     pub(crate) fn toggle_now_playing(
@@ -517,6 +548,10 @@ impl Shell {
                 .into(),
             Route::Downloads => cx.new(|cx| DownloadsPage::new(player, cx)).into(),
             Route::Search => cx.new(|cx| SearchPage::new(window, cx)).into(),
+            Route::Inbox => cx
+                .new(|cx| EpisodesPage::new(Source::Inbox, player, cx))
+                .into(),
+            Route::Notes => cx.new(|cx| NotesPage::new(window, cx)).into(),
             Route::Playlists => cx.new(PlaylistsPage::new).into(),
             Route::Collections => cx.new(CollectionsPage::new).into(),
             Route::Person(id) => cx.new(|cx| PersonPage::new(*id, player, cx)).into(),
@@ -609,86 +644,60 @@ impl Shell {
     }
 
     fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let collapsed = self.collapsed(window, cx);
         let current = self.nav();
-        let shell = cx.entity().downgrade();
-        let item = |route: Route, icon: Ph, key: &str, cx: &App| {
-            let active = current == route;
-            let shell = shell.clone();
-            let icon: Icon = if active {
-                Fill(icon).into()
-            } else {
-                icon.into()
-            };
-            SidebarMenuItem::new(t(cx, key))
-                .icon(icon)
-                .active(active)
-                .on_click(move |_, window, cx| {
-                    let route = route.clone();
-                    shell
-                        .update(cx, |shell, cx| shell.navigate(route, window, cx))
-                        .ok();
-                })
-        };
         let hidden = cx.global::<Settings>().hidden_pages.clone();
-        let menu = SidebarMenu::new().children(
-            NAV.iter()
-                .map(|(route, icon, key)| (route(), icon, key))
-                // The page you're on stays, so hiding it doesn't strand you.
-                .filter(|(route, _, _)| {
-                    *route == current
-                        || !route
-                            .name()
-                            .is_some_and(|name| hidden.iter().any(|h| h == name))
-                })
-                .map(|(route, icon, key)| item(route, *icon, key, cx)),
+        let inbox = self.inbox;
+        let entry = |route: Route, icon: Ph, label: &'static str| Entry {
+            count: if matches!(route, Route::Inbox) {
+                inbox
+            } else {
+                0
+            },
+            route,
+            icon,
+            label,
+        };
+        let library = NAV
+            .iter()
+            .map(|(route, icon, key)| entry(route(), *icon, key))
+            // The page you're on stays, so hiding it doesn't strand you.
+            .filter(|e| {
+                e.route == current
+                    || !e
+                        .route
+                        .name()
+                        .is_some_and(|name| hidden.iter().any(|h| h == name))
+            })
+            .collect();
+        let app = vec![
+            entry(Route::Stats, Ph::ChartBar, "nav.stats"),
+            entry(Route::Settings, Ph::Gear, "nav.settings"),
+        ];
+        let shell = cx.entity().downgrade();
+        Sidebar::new(
+            vec![("nav.library", library), ("nav.app", app)],
+            current,
+            self.collapsed(window, cx),
+            cx.global::<crate::session::Session>().display_name(),
+            move |route, window, cx| {
+                shell
+                    .update(cx, |shell, cx| shell.navigate(route, window, cx))
+                    .ok();
+            },
+        )
+    }
+
+    /// Counts what's waiting in the inbox, for the sidebar.
+    pub fn count_inbox(&mut self, cx: &mut Context<Self>) {
+        if crate::offline::is_offline(cx) {
+            return;
+        }
+        let http = crate::ui::request::http(cx);
+        self._inbox = crate::ui::request::load(
+            cx,
+            async move { http.inbox_count().await },
+            |shell: &mut Self, count, _| shell.inbox = count.unwrap_or(0),
         );
-        let session = cx.global::<crate::session::Session>();
-        let name = session.display_name();
-        Sidebar::new("sidebar")
-            .collapsible(SidebarCollapsible::Icon)
-            .collapsed(collapsed)
-            .w(px(232.))
-            .header(
-                SidebarHeader::new().child(
-                    h_flex()
-                        .w_full()
-                        .gap_2()
-                        .child(
-                            img("images/logo.png")
-                                .size(px(28.))
-                                .rounded(px(6.))
-                                .flex_shrink_0(),
-                        )
-                        .when(!collapsed, |h| {
-                            h.child(
-                                div()
-                                    .text_lg()
-                                    .font_weight(FontWeight::BOLD)
-                                    .child("PinePods"),
-                            )
-                        }),
-                ),
-            )
-            .child(SidebarGroup::new(t(cx, "nav.library")).child(menu))
-            .child(
-                SidebarGroup::new(t(cx, "nav.app")).child(
-                    SidebarMenu::new()
-                        .child(item(Route::Stats, Ph::ChartBar, "nav.stats", cx))
-                        .child(item(Route::Settings, Ph::Gear, "nav.settings", cx)),
-                ),
-            )
-            .footer(
-                SidebarFooter::new().child(
-                    h_flex()
-                        .gap_2()
-                        .min_w_0()
-                        .child(Icon::new(Ph::UserCircle).text_color(cx.theme().muted_foreground))
-                        .when(!collapsed, |row| {
-                            row.child(div().text_sm().truncate().child(name))
-                        }),
-                ),
-            )
     }
 }
 

@@ -12,9 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use pinepods_core::api::{ApiError, AppPassword, SyncCredentials, SyncServerInfo, SyncTarget};
 
-use super::{
-    Outcome, api, failed, field, group, note, notify_done, notify_error, row, send, spinner, when,
-};
+use super::{api, failed, field, group, note, notify_done, notify_error, row, send, spinner, when};
 use crate::i18n::{t, tf};
 use crate::icons::Ph;
 use crate::ui::Loadable;
@@ -106,7 +104,7 @@ impl SyncSection {
             window,
             cx,
             request,
-            move |section: &mut Self, result: Outcome<T>, window, cx| {
+            move |section: &mut Self, result: crate::ui::request::Outcome<T>, window, cx| {
                 section.busy = false;
                 match result {
                     Ok(value) => {

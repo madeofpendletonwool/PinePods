@@ -64,6 +64,7 @@ pub enum EngineEvent {
     Loaded {
         track: TrackId,
         duration: Option<Duration>,
+        live: bool,
     },
     Finished {
         track: TrackId,
@@ -361,6 +362,7 @@ impl EngineThread {
                         channels,
                         sample_rate,
                         duration,
+                        live,
                     } => {
                         let _ = commands.send(Command::Ready {
                             track: id,
@@ -370,6 +372,7 @@ impl EngineThread {
                         EngineEvent::Loaded {
                             track: id,
                             duration,
+                            live,
                         }
                     }
                     TrackEvent::SeekFailed { message } => {

@@ -2,20 +2,25 @@
 
 pub mod actions;
 pub mod collections;
+pub mod complete;
 pub mod cover;
 pub mod episode_row;
+pub mod labels;
 pub mod login;
 pub mod motion;
+pub mod notes;
 pub mod now_playing;
 pub mod pages;
 pub mod people;
 pub mod player;
 pub mod player_bar;
 pub mod podcast_settings;
+pub mod request;
 pub mod root;
 pub mod segmented;
 pub mod share;
 pub mod shell;
+pub mod sidebar;
 pub mod skeleton;
 pub mod transcript;
 

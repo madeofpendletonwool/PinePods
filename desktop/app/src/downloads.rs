@@ -135,6 +135,19 @@ pub fn download(episode: Episode, window: &mut Window, cx: &mut App) {
     window.push_notification(Notification::info(t(cx, "downloads.started")), cx);
 }
 
+/// Downloads several episodes, skipping the ones already here or on their way.
+pub fn download_many(episodes: Vec<Episode>, window: &mut Window, cx: &mut App) {
+    let Some(downloads) = handle(cx) else {
+        return;
+    };
+    for episode in episodes {
+        if matches!(state(episode.key(), cx), LocalState::None) {
+            downloads.download(episode);
+        }
+    }
+    window.push_notification(Notification::info(t(cx, "downloads.started")), cx);
+}
+
 pub fn cancel(key: EpisodeKey, cx: &mut App) {
     if let Some(downloads) = handle(cx) {
         downloads.cancel(key);

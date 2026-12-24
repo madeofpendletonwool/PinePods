@@ -86,7 +86,22 @@
     "load_failed": "Couldn't load this page",
     "loading": "Loading…",
     "refresh": "Refresh",
-    "something_went_wrong": "Something went wrong"
+    "show_more": "Show more",
+    "something_went_wrong": "Something went wrong",
+    "undo": "Undo"
+  },
+  "complete": {
+    "all": "All episodes",
+    "before": "Episodes released before",
+    "confirm": "Mark as completed",
+    "count": "{count} episodes will be marked as completed.",
+    "count_one": "{count} episode will be marked as completed.",
+    "day": "Day",
+    "done": "{count} episodes marked as completed",
+    "done_one": "{count} episode marked as completed",
+    "nothing": "Nothing left to mark.",
+    "pick_day": "Pick a day",
+    "title": "Mark as completed"
   },
   "downloads": {
     "back_online": "Connected to the server again",
@@ -131,6 +146,10 @@
     "feed_title": "Nothing new",
     "history_body": "Episodes you play show up here.",
     "history_title": "No history yet",
+    "inbox_body": "New episodes land here until you play, queue or dismiss them.",
+    "inbox_title": "Your inbox is empty",
+    "notes_body": "Press the flag in the player to mark a moment, or pick lines of a transcript to keep a highlight.",
+    "notes_title": "No notes yet",
     "playlist_body": "Episodes that fit this playlist's rules show up here.",
     "playlist_title": "Nothing matches yet",
     "playlists_body": "Create playlists in the web app and they'll show up here.",
@@ -154,6 +173,10 @@
     "download_deleted": "Download deleted",
     "download_started": "Download started",
     "download_to_server": "Download to the server",
+    "hidden": "Episode hidden",
+    "hidden_count": "{count} episodes hidden",
+    "hidden_count_one": "{count} episode hidden",
+    "hide": "Hide",
     "link_copied": "Link copied. Anyone with it can listen.",
     "mark_played": "Mark as played",
     "mark_unplayed": "Mark as unplayed",
@@ -163,6 +186,7 @@
     "move_to_top": "Move to top of queue",
     "moved_to_top": "Moved to the top of the queue",
     "open_in_browser": "Open in web app",
+    "play_next": "Play next",
     "played": "Played",
     "played_on": "Played {date}",
     "played_today": "Played today",
@@ -173,12 +197,15 @@
     "save": "Save",
     "saved": "Saved",
     "show_notes": "Show notes",
+    "unhidden": "Episode is back",
+    "unhide": "Show again",
     "unqueued": "Removed from queue",
     "unsave": "Remove from saved",
     "unsaved": "Removed from saved"
   },
   "filters": {
     "all": "All",
+    "hidden": "Hidden",
     "in_progress": "In progress",
     "longest": "Longest",
     "mark_all_played": "Mark all played",
@@ -208,6 +235,22 @@
     "top_podcasts": "Top podcasts",
     "welcome_body": "Search for podcasts to follow, and your new episodes, progress and favourites will gather here.",
     "welcome_title": "Welcome to PinePods"
+  },
+  "inbox": {
+    "clear": "Clear inbox",
+    "clear_body": "Every episode leaves the inbox. Nothing is marked as played.",
+    "clear_title": "Clear the inbox?",
+    "remove": "Remove from inbox",
+    "removed": "Removed from the inbox"
+  },
+  "labels": {
+    "create": "Create label",
+    "delete": "Delete label",
+    "edit": "Labels…",
+    "new_placeholder": "New label",
+    "none": "No labels yet.",
+    "rename": "Rename",
+    "title": "Labels"
   },
   "login": {
     "error_key_rejected": "The server didn't accept that sign-in. Try again.",
@@ -285,7 +328,9 @@
     "feed": "Feed",
     "history": "History",
     "home": "Home",
+    "inbox": "Inbox",
     "library": "Library",
+    "notes": "Notes",
     "playlists": "Playlists",
     "podcasts": "Podcasts",
     "queue": "Queue",
@@ -293,6 +338,35 @@
     "search": "Search",
     "settings": "Settings",
     "stats": "Stats"
+  },
+  "notes": {
+    "about_podcast": "About the podcast",
+    "add": "Add note",
+    "bad_time": "Type a time like 1:23 or 1:02:03.",
+    "delete": "Delete",
+    "deleted": "Note deleted",
+    "edit": "Edit note",
+    "empty_note": "Write something first.",
+    "end": "End",
+    "end_first": "The end has to come after the start.",
+    "export": "Export",
+    "export_json": "JSON",
+    "export_markdown": "Markdown",
+    "flag": "Mark this moment",
+    "gone": "No longer on this server",
+    "highlight": "Highlight",
+    "mark": "Mark",
+    "mine": "My notes",
+    "no_matches_body": "Try other words.",
+    "no_matches_title": "No matching notes",
+    "note": "Note",
+    "placeholder": "Write something about it…",
+    "save_audio": "Save the highlight's audio",
+    "saved_file": "File saved",
+    "saving": "Preparing the file…",
+    "search": "Search notes",
+    "start": "Start",
+    "use_position": "Use the current position"
   },
   "now_playing": {
     "close": "Close",
@@ -356,9 +430,16 @@
     "filter": "Filter podcasts"
   },
   "queue": {
+    "by_priority": "Podcast priority",
     "clear": "Clear queue",
     "clear_body": "Every episode will be removed from the queue. The episodes themselves stay in your library.",
-    "clear_title": "Clear your queue?"
+    "clear_title": "Clear your queue?",
+    "group": "Keep podcasts together",
+    "shuffle": "Shuffle",
+    "smart_shuffle": "Smart shuffle",
+    "sort": "Sort queue",
+    "sorted": "Queue sorted",
+    "time_left": "{time} left"
   },
   "search": {
     "channel_added": "Channel added. Its videos will appear shortly.",
@@ -377,6 +458,14 @@
     "subscribed": "Subscribed",
     "subscribed_to": "Subscribed to {name}",
     "youtube": "YouTube"
+  },
+  "select": {
+    "all": "Select all",
+    "count": "{count} selected",
+    "count_one": "{count} selected",
+    "done": "Done for {count} episodes",
+    "done_one": "Done for {count} episode",
+    "start": "Select"
   },
   "settings": {
     "about": "About",
@@ -409,10 +498,10 @@
     "backup_scheduled": "Runs on the schedule {cron}. Change it in the web app.",
     "backup_title": "Back up the server",
     "backups": "Backups",
-    "copied": "Copied",
-    "copy": "Copy",
     "check_updates": "Check for updates",
     "check_updates_description": "Look for a new version of PinePods when it starts.",
+    "copied": "Copied",
+    "copy": "Copy",
     "custom_themes": "Your custom themes",
     "default_speed": "Default speed",
     "default_speed_description": "For podcasts without a speed of their own.",

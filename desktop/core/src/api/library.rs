@@ -875,6 +875,30 @@ impl HttpApi {
         decode(&raw, path)
     }
 
+    /// The transcript the server made and the one the user uploaded.
+    pub async fn episode_transcripts(
+        &self,
+        episode_id: i64,
+    ) -> ApiResult<(Option<StoredTranscript>, Option<StoredTranscript>)> {
+        #[derive(Deserialize)]
+        struct R {
+            #[serde(default)]
+            transcript: Option<StoredTranscript>,
+            #[serde(default)]
+            uploaded: Option<StoredTranscript>,
+        }
+        let r: R = self
+            .get(
+                "/api/data/episode_transcript",
+                &[
+                    ("episode_id", episode_id.to_string()),
+                    ("user_id", self.me().to_string()),
+                ],
+            )
+            .await?;
+        Ok((r.transcript, r.uploaded))
+    }
+
     pub async fn remove_uploaded_transcript(&self, episode_id: i64) -> ApiResult<()> {
         let path = "/api/data/uploaded_transcript";
         let req = self
