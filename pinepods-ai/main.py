@@ -167,8 +167,9 @@ _transcribe_slots = threading.Semaphore(MAX_TRANSCRIBE_JOBS)
 _llm_lock = threading.Lock()
 
 
-def _queued_line() -> str:
-    return json.dumps({"type": "progress", "progress": 0.0, "status": "queued"}) + "\n"
+def _status_line(status: str) -> str:
+    """Tell the caller what a job without a percentage is doing: "queued", "loading" or "running"."""
+    return json.dumps({"type": "progress", "progress": 0.0, "status": status}) + "\n"
 
 
 def _idle_unloader():
@@ -271,10 +272,12 @@ def transcribe(req: TranscribeRequest, x_ai_token: Optional[str] = Header(defaul
 
     def stream():
         if not _transcribe_slots.acquire(blocking=False):
-            yield _queued_line()
+            yield _status_line("queued")
             _transcribe_slots.acquire()
         try:
+            yield _status_line("loading")
             with _whisper_models.use((model_name, DEVICE, COMPUTE_TYPE)) as model:
+                yield _status_line("running")
                 yield from _transcribe(model, model_name, path, req.language)
         except Exception as e:  # model failed to load
             log.exception("Loading whisper model %s failed", model_name)
@@ -531,9 +534,10 @@ def detect_ads(req: DetectAdsRequest, x_ai_token: Optional[str] = Header(default
 
     def stream():
         if local and not _llm_lock.acquire(blocking=False):
-            yield _queued_line()
+            yield _status_line("queued")
             _llm_lock.acquire()
         try:
+            yield _status_line("running")
             yield from _detect(req, segments)
         finally:
             if local:

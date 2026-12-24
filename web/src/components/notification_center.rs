@@ -112,6 +112,10 @@ fn is_progress(status: &str) -> bool {
 fn is_active(status: &str) -> bool {
     status == "PENDING" || is_progress(status)
 }
+/// A running task at 0% is in a stage it can't measure (waiting, loading a model).
+pub fn has_percentage(task: &TaskProgress) -> bool {
+    is_progress(&task.status) && task.progress > 0.0
+}
 fn is_done(status: &str) -> bool {
     status == "SUCCESS" || status == "FAILED"
 }
@@ -292,6 +296,9 @@ pub fn notification_center() -> Html {
     let l_nextcloud_auth = i18n.t("notification_center.task_nextcloud_auth").to_string();
     let l_playlist_update = i18n.t("notification_center.task_playlist_update").to_string();
     let l_cleanup = i18n.t("notification_center.task_cleanup").to_string();
+    let l_transcribe = i18n.t("ai_settings.job_transcribe").to_string();
+    let l_detect_ads = i18n.t("ai_settings.job_ads").to_string();
+    let l_pull_model = i18n.t("ai_settings.job_pull").to_string();
     let l_refresh_hosts = i18n.t("notification_center.task_refresh_hosts").to_string();
 
     let s_queued = i18n.t("notification_center.status_queued").to_string();
@@ -325,6 +332,9 @@ pub fn notification_center() -> Html {
                 "nextcloud_auth" => l_nextcloud_auth.clone(),
                 "cleanup_tasks" => l_cleanup.clone(),
                 "refresh_hosts" => l_refresh_hosts.clone(),
+                "transcribe_episode" => l_transcribe.clone(),
+                "detect_ads" => l_detect_ads.clone(),
+                "pull_model" => l_pull_model.clone(),
                 other => other.to_string(),
             }
         }
@@ -585,13 +595,14 @@ pub fn notification_center() -> Html {
     // ---- render one node ----
     let render_task = |task: &TaskProgress| -> Html {
         let kind = kind_class(&task.status);
-        let show_prog = is_progress(&task.status);
+        let show_prog = has_percentage(task);
         let title = task
             .details
             .as_ref()
             .and_then(|d| d.get("episode_title").or_else(|| d.get("item_title")))
             .cloned()
             .unwrap_or_else(|| type_label(&task.r#type));
+        let podcast = task.details.as_ref().and_then(|d| d.get("podcast_name")).cloned();
         let sub = task.sub_line();
         let id = task.task_id.clone();
         let on_dismiss = dismiss_task.clone();
@@ -609,8 +620,11 @@ pub fn notification_center() -> Html {
                     }
                 </span>
                 <div class="nc-main-col">
+                    if let Some(podcast) = podcast {
+                        <div class="nc-line2 nc-podcast">{ podcast }</div>
+                    }
                     <div class="nc-line1">{ title }</div>
-                    <div class="nc-line2">
+                    <div class="nc-line2 nc-wrap">
                         <span>{ type_label(&task.r#type) }</span>
                         {
                             if let Some(sub) = &sub {
@@ -697,7 +711,7 @@ pub fn notification_center() -> Html {
                                         .and_then(|d| d.get("episode_title").or_else(|| d.get("item_title")))
                                         .cloned()
                                         .unwrap_or_else(|| c.r#type.clone());
-                                    let cp = if is_progress(&c.status) {
+                                    let cp = if has_percentage(c) {
                                         format!("{}%", c.progress.round() as i64)
                                     } else { status_label(&c.status) };
                                     html! {
@@ -809,9 +823,13 @@ pub fn notification_center() -> Html {
                                                 <div class="nc-summary-top">
                                                     <span class="nc-spinner"><i class="ph ph-circle-notch"></i></span>
                                                     <span>{ format!("{} {} running", running_count, if running_count == 1 { "task" } else { "tasks" }) }</span>
-                                                    <span class="nc-summary-pct">{ format!("{}%", progress_avg.round() as i64) }</span>
+                                                    if progress_avg > 0.0 {
+                                                        <span class="nc-summary-pct">{ format!("{}%", progress_avg.round() as i64) }</span>
+                                                    }
                                                 </div>
-                                                { render_progress(progress_avg, false) }
+                                                if progress_avg > 0.0 {
+                                                    { render_progress(progress_avg, false) }
+                                                }
                                             </div>
                                         }
                                     } else { html! {} }
@@ -1160,6 +1178,13 @@ mod tests {
             "group": group,
         }))
         .expect("task")
+    }
+
+    #[wasm_bindgen_test]
+    fn only_measurable_progress_gets_a_percentage() {
+        assert!(has_percentage(&task("a", "DOWNLOADING", 43.0, None)));
+        assert!(!has_percentage(&task("a", "DOWNLOADING", 0.0, None)));
+        assert!(!has_percentage(&task("a", "SUCCESS", 100.0, None)));
     }
 
     #[wasm_bindgen_test]

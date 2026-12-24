@@ -6232,6 +6232,11 @@ input:checked + .notification-toggle-slider:before {
   font-size: 11.5px; color: var(--text-secondary-color); opacity: .82;
   display: flex; align-items: center; gap: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
+/* What a task is doing, or why it failed: up to three lines. */
+.nc-line2.nc-wrap { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; line-height: 1.4; }
+.nc-line2.nc-wrap .nc-dot-sep { margin: 0 6px; }
+/* Block, so a long podcast name ends in an ellipsis. */
+.nc-line2.nc-podcast { display: block; line-height: 1.3; }
 .nc-dir-2 .nc-line2 { margin-top: 1px; }
 .nc-dot-sep { opacity: .5; }
 .nc-status-word.k-active  { color: var(--nc-accent); }

@@ -15,6 +15,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info, warn};
 
+use crate::services::ai_progress::AiProgress;
 use crate::services::ai_settings::{self, AiRoute};
 
 /// Shared, cheaply-cloneable availability flag for the AI sidecar.
@@ -251,16 +252,18 @@ where
     }
 }
 
-/// POST `body` to `{base}{path}` and consume the sidecar's NDJSON stream, invoking
-/// `on_progress` with each 0.0–1.0 fraction and returning the final `result` line's JSON.
+/// POST `body` to `{base}{path}` and consume the sidecar's NDJSON stream, reporting it on
+/// `progress` as `stage` and returning the final `result` line's JSON.
 /// Shared by `/transcribe`, `/detect_ads`, and `/models/pull`. No overall timeout — long
 /// jobs can take many minutes.
 async fn post_ndjson(
     path: &str,
     body: serde_json::Value,
-    mut on_progress: impl FnMut(f64),
+    stage: &str,
+    progress: &AiProgress,
 ) -> Result<serde_json::Value, String> {
     let base = ai_base_url().ok_or_else(|| "AI service not configured".to_string())?;
+    progress.stage(stage);
     let stream_client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .build()
@@ -299,11 +302,16 @@ async fn post_ndjson(
                 Err(_) => continue, // ignore partial/garbage lines defensively
             };
             match v.get("type").and_then(|t| t.as_str()) {
-                Some("progress") => {
-                    if let Some(p) = v.get("progress").and_then(|p| p.as_f64()) {
-                        on_progress(p);
+                Some("progress") => match v.get("status").and_then(|s| s.as_str()) {
+                    Some("queued") => progress.stage("Waiting for another AI job"),
+                    Some("loading") => progress.stage("Loading model"),
+                    _ => {
+                        progress.stage(stage);
+                        if let Some(p) = v.get("progress").and_then(|p| p.as_f64()) {
+                            progress.fraction(p);
+                        }
                     }
-                }
+                },
                 Some("error") => {
                     return Err(v.get("error").and_then(|e| e.as_str()).unwrap_or("AI error").to_string());
                 }
@@ -325,15 +333,15 @@ async fn post_ndjson(
 
 /// Request a transcription of a locally-downloaded file. `file_path` must be a path the sidecar
 /// can read (it shares the downloads mount). `model` overrides the sidecar's default whisper model
-/// (None uses its configured default). `on_progress` is called with each 0.0–1.0 fraction.
+/// (None uses its configured default).
 pub async fn transcribe(
     file_path: &str,
     language: Option<&str>,
     model: Option<&str>,
-    on_progress: impl FnMut(f64),
+    progress: &AiProgress,
 ) -> Result<TranscribeResult, String> {
     let body = serde_json::json!({ "file_path": file_path, "language": language, "model": model });
-    let v = post_ndjson("/transcribe", body, on_progress).await?;
+    let v = post_ndjson("/transcribe", body, "Transcribing", progress).await?;
     serde_json::from_value::<TranscribeResult>(v).map_err(|e| format!("Failed to parse AI result: {}", e))
 }
 
@@ -343,21 +351,21 @@ pub async fn detect_ads(
     segments: &[AiSegment],
     language: Option<&str>,
     llm: &LlmSpec,
-    on_progress: impl FnMut(f64),
+    progress: &AiProgress,
 ) -> Result<AdDetectResult, String> {
     let seg_json: Vec<serde_json::Value> = segments
         .iter()
         .map(|s| serde_json::json!({ "start": s.start, "end": s.end, "text": s.text }))
         .collect();
     let body = serde_json::json!({ "segments": seg_json, "language": language, "llm": llm });
-    let v = post_ndjson("/detect_ads", body, on_progress).await?;
+    let v = post_ndjson("/detect_ads", body, "Detecting ads", progress).await?;
     serde_json::from_value::<AdDetectResult>(v).map_err(|e| format!("Failed to parse AI ad result: {}", e))
 }
 
-/// Pull a model into the sidecar's models volume, streaming progress via `on_progress`.
-pub async fn pull_model(spec: &PullSpec, on_progress: impl FnMut(f64)) -> Result<(), String> {
+/// Pull a model into the sidecar's models volume, reporting on `progress`.
+pub async fn pull_model(spec: &PullSpec, progress: &AiProgress) -> Result<(), String> {
     let body = serde_json::to_value(spec).map_err(|e| e.to_string())?;
-    post_ndjson("/models/pull", body, on_progress).await.map(|_| ())
+    post_ndjson("/models/pull", body, &format!("Pulling {}", spec.model), progress).await.map(|_| ())
 }
 
 /// List the models the sidecar has installed (and, when `remote_url` is given, those an

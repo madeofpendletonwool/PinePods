@@ -6,6 +6,7 @@
 //! the async lifecycle (`running` → `complete`/`failed`) so a queue view can surface progress.
 
 use crate::database::DatabasePool;
+use crate::services::ai_progress::AiProgress;
 use crate::services::{ai_client, ai_settings, audio_processing, transcription_openai};
 use serde::Serialize;
 use sqlx::Row;
@@ -354,7 +355,7 @@ pub async fn transcribe_episode(
     episode_id: i32,
     force: bool,
     prefer_user: Option<i32>,
-    on_progress: impl FnMut(f64),
+    progress: &AiProgress,
 ) -> Result<(), String> {
     if !ai_client::transcription_active(db_pool).await {
         return Err("AI features are off or transcription is not configured".to_string());
@@ -388,6 +389,7 @@ pub async fn transcribe_episode(
             AUDIO_SOURCE_DOWNLOAD,
         ),
         None => {
+            progress.stage("Fetching audio");
             let tmp = fetch_episode_audio_temp(db_pool, episode_id).await?;
             let fp = audio_processing::audio_fingerprint(&tmp).await.ok();
             (tmp, true, fp, AUDIO_SOURCE_STREAM)
@@ -402,10 +404,13 @@ pub async fn transcribe_episode(
         ai_settings::AiRoute::Sidecar => {
             // Use the admin-configured whisper model (AISettings), falling back to the sidecar default.
             let model = ai_settings::transcription_model(db_pool).await;
-            ai_client::transcribe(&file_path, None, Some(&model), on_progress).await
+            ai_client::transcribe(&file_path, None, Some(&model), progress).await
         }
         _ => match ai_settings::remote_asr(db_pool).await {
-            Ok(asr) => transcription_openai::transcribe(&file_path, &asr, on_progress).await,
+            Ok(asr) => {
+                progress.stage("Transcribing");
+                transcription_openai::transcribe(&file_path, &asr, |p| progress.fraction(p)).await
+            }
             Err(e) => Err(e),
         },
     };
@@ -711,7 +716,8 @@ pub fn maybe_transcribe_new_episode(db_pool: DatabasePool, episode_id: i32) {
         }
         let (opted_in, downloads) = auto_transcribe_opt_in(&db_pool, episode_id).await;
         if opted_in && !downloads {
-            let job = || transcribe_episode(&db_pool, episode_id, false, None, |_| {});
+            let progress = AiProgress::default();
+            let job = || transcribe_episode(&db_pool, episode_id, false, None, &progress);
             if let Err(e) = ai_client::retry_if_interrupted(job).await {
                 warn!("Auto-transcription failed for episode {}: {}", episode_id, e);
             }
@@ -757,7 +763,8 @@ pub fn after_download(db_pool: DatabasePool, episode_id: i32, user_id: i32) {
                 true
             }
         };
-        let job = || transcribe_episode(&db_pool, episode_id, force, Some(user_id), |_| {});
+        let progress = AiProgress::default();
+        let job = || transcribe_episode(&db_pool, episode_id, force, Some(user_id), &progress);
         if let Err(e) = ai_client::retry_if_interrupted(job).await {
             warn!("Transcription after download failed for episode {}: {}", episode_id, e);
         }

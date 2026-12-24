@@ -9,6 +9,7 @@
 
 use crate::database::DatabasePool;
 use crate::services::ai_client::AiSegment;
+use crate::services::ai_progress::AiProgress;
 use crate::services::{ad_detection_llm, ai_client, ai_settings, audio_processing, transcription};
 use serde::Serialize;
 use sqlx::Row;
@@ -217,6 +218,7 @@ async fn ensure_transcript_segments(
     db_pool: &DatabasePool,
     episode_id: i32,
     user_id: Option<i32>,
+    progress: &AiProgress,
 ) -> Result<Vec<AiSegment>, String> {
     let mut retranscribe = false;
     if let (Some(uid), Some(copy)) = (user_id, transcription::analyzed_audio(db_pool, episode_id).await) {
@@ -244,7 +246,9 @@ async fn ensure_transcript_segments(
         }
         debug!("Ad detection: episode {} has no transcript; transcribing first", episode_id);
     }
-    transcription::transcribe_episode(db_pool, episode_id, retranscribe, user_id, |_| {}).await?;
+    progress.step("Step 1 of 2: ");
+    transcription::transcribe_episode(db_pool, episode_id, retranscribe, user_id, progress).await?;
+    progress.step("Step 2 of 2: ");
     let t = transcription::get_episode_transcript(db_pool, episode_id)
         .await?
         .ok_or_else(|| "transcript unavailable after transcription".to_string())?;
@@ -260,13 +264,12 @@ const MAX_AD_SHARE: f64 = 0.5;
 
 /// Detect ads for an episode: ensure a transcript exists, run the LLM, store the ad ranges.
 /// `user_id` is who asked (see [`ensure_transcript_segments`]); `None` for automatic runs.
-/// `on_progress` is called with 0.0–1.0 fractions as detection windows complete.
 pub async fn detect_episode_ads(
     db_pool: &DatabasePool,
     episode_id: i32,
     force: bool,
     user_id: Option<i32>,
-    on_progress: impl FnMut(f64),
+    progress: &AiProgress,
 ) -> Result<usize, String> {
     if !ai_client::ad_detection_active(db_pool).await {
         return Err("AI features are off or ad detection is not configured".to_string());
@@ -287,13 +290,14 @@ pub async fn detect_episode_ads(
     }
     let _guard = InFlightGuard(episode_id);
 
-    let segments = ensure_transcript_segments(db_pool, episode_id, user_id).await?;
+    let segments = ensure_transcript_segments(db_pool, episode_id, user_id, progress).await?;
     let length = segments.last().map(|s| s.end).unwrap_or(0.0);
     let llm = ai_settings::resolve_llm_spec(db_pool).await?;
     let result = if ai_settings::is_remote_llm(&llm.backend) {
-        ad_detection_llm::detect_ads(&segments, &llm, on_progress).await?
+        progress.stage("Detecting ads");
+        ad_detection_llm::detect_ads(&segments, &llm, |p| progress.fraction(p)).await?
     } else {
-        ai_client::detect_ads(&segments, None, &llm, on_progress).await?
+        ai_client::detect_ads(&segments, None, &llm, progress).await?
     };
     let spans: Vec<(f64, f64)> = result
         .segments
@@ -353,7 +357,8 @@ pub fn maybe_detect_ads_after_transcript(db_pool: DatabasePool, episode_id: i32,
 
         let everywhere = ai_settings::auto_defaults(&db_pool).await.auto_detect_ads_all;
         if any_opted_in || everywhere || redetect {
-            let job = || detect_episode_ads(&db_pool, episode_id, false, None, |_| {});
+            let progress = AiProgress::default();
+            let job = || detect_episode_ads(&db_pool, episode_id, false, None, &progress);
             if let Err(e) = ai_client::retry_if_interrupted(job).await {
                 warn!("Auto ad-detection failed for episode {}: {}", episode_id, e);
             }
