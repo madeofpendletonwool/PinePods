@@ -92,6 +92,14 @@ void main() {
 
   Future<List<PendingAction>> waiting() => repository.getPendingActions();
 
+  /// Let the send that adding starts finish: a flush asked for meanwhile returns at once.
+  Future<void> settle() async {
+    for (var i = 0; i < 5; i++) {
+      await pumpEventQueue();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+  }
+
   void signIn({String host = 'https://pods.example.com', int userId = 42}) {
     when(() => settings.pinepodsServer).thenReturn(host);
     when(() => settings.pinepodsApiKey).thenReturn('key');
@@ -110,7 +118,7 @@ void main() {
 
   test('online, a mark reaches the server with when and where it was made', () async {
     await store.add(mark('a', start: 65.3));
-    await pumpEventQueue();
+    await settle();
 
     final stored = server.notes['a']!;
     expect([stored['episode_id'], stored['start'], stored['end'], stored['is_youtube']], [11, 65.3, null, false]);
@@ -124,14 +132,14 @@ void main() {
     server.online = false;
     for (var i = 0; i < 12; i++) {
       await store.add(mark('n$i', start: i * 10));
-      await pumpEventQueue();
+      await settle();
     }
     expect(store.on(target), hasLength(12));
     expect(store.on(target).every((n) => n.pending), isTrue);
 
     server.online = true;
     await queue.flush();
-    await pumpEventQueue();
+    await settle();
 
     expect(server.notes, hasLength(12));
     expect(await waiting(), isEmpty);
@@ -142,7 +150,7 @@ void main() {
   test('a lost answer does not make a second note', () async {
     server.loseNextAnswer = true;
     await store.add(mark('a'));
-    await pumpEventQueue();
+    await settle();
     expect(await waiting(), hasLength(1));
 
     await queue.flush();
@@ -159,7 +167,7 @@ void main() {
     server.online = true;
     server.duringPost = () => store.update(note, start: 65, end: 90, text: 'second');
     await queue.flush();
-    await pumpEventQueue();
+    await settle();
 
     expect([server.notes['a']!['text'], server.notes['a']!['end']], ['second', 90]);
     expect(await waiting(), isEmpty);
@@ -170,9 +178,9 @@ void main() {
     server.loseNextAnswer = true;
     final note = mark('a');
     await store.add(note);
-    await pumpEventQueue();
+    await settle();
     await store.update(note, start: 70, text: 'better');
-    await pumpEventQueue();
+    await settle();
 
     expect([server.notes['a']!['text'], server.notes['a']!['start']], ['better', 70]);
     expect(await waiting(), isEmpty);
@@ -181,7 +189,7 @@ void main() {
   test('an editor opened on a waiting note can still save and delete once it was sent', () async {
     final note = mark('a');
     await store.add(note);
-    await pumpEventQueue();
+    await settle();
     await store.update(note, start: 65, text: 'words');
     expect(server.notes['a']!['text'], 'words');
 
@@ -195,7 +203,7 @@ void main() {
     // Signed out while adding, so no try is made.
     when(() => settings.pinepodsApiKey).thenReturn(null);
     await queue.addNote(mark('a'));
-    await pumpEventQueue();
+    await settle();
     expect(await queue.deletePendingNote('a'), isTrue);
     expect(await waiting(), isEmpty);
   });
@@ -204,7 +212,7 @@ void main() {
     server.loseNextAnswer = true;
     final note = mark('a');
     await store.add(note);
-    await pumpEventQueue();
+    await settle();
     expect(server.notes, hasLength(1));
 
     await store.delete(note);
@@ -217,7 +225,7 @@ void main() {
   test('a note waits for the account that made it', () async {
     server.online = false;
     await store.add(mark('a'));
-    await pumpEventQueue();
+    await settle();
     server.online = true;
 
     signIn(userId: 7);
@@ -239,6 +247,7 @@ void main() {
     server.refuseWith = 404;
     server.refusal = '';
     await store.add(mark('a'));
+    await settle();
     for (var i = 0; i < 10; i++) {
       await queue.flush();
     }
@@ -256,9 +265,9 @@ void main() {
   test('a note the server refuses is given up on and holds nothing else up', () async {
     server.refuseWith = 404;
     await store.add(mark('a'));
-    await pumpEventQueue();
+    await settle();
     await queue.enqueueSimple(PendingActionType.saveEpisode, 11, 42, false);
-    await pumpEventQueue();
+    await settle();
     expect(server.calls.where((c) => c.contains('save_episode')), hasLength(1));
     for (var i = 0; i < 10; i++) {
       await queue.flush();
@@ -269,7 +278,7 @@ void main() {
   test('videos and podcasts are told apart from episodes with the same id', () async {
     await store.add(const ListeningNote(clientId: 'v', item: NoteItem.video, episodeId: 11, start: 1));
     await store.add(const ListeningNote(clientId: 'p', item: NoteItem.podcast, podcastId: 11, text: 'all of it'));
-    await pumpEventQueue();
+    await settle();
     expect(server.notes['v']!['is_youtube'], isTrue);
     expect([server.notes['p']!['podcast_id'], server.notes['p']!['episode_id']], [11, null]);
     expect(store.on(target), isEmpty);
