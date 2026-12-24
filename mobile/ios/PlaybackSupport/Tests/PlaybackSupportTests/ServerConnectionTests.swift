@@ -75,7 +75,7 @@ final class ServerConnectionTests: XCTestCase {
     }
 
     /// Decodes the whole asset, so every byte has gone through the loader.
-    private func samples(of asset: AVURLAsset) async throws -> Data {
+    private func samples(of asset: AVURLAsset, started: () -> Void = {}) async throws -> Data {
         let track = try await asset.loadTracks(withMediaType: .audio)[0]
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM])
@@ -88,6 +88,7 @@ final class ServerConnectionTests: XCTestCase {
             _ = chunk.withUnsafeMutableBytes {
                 CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: $0.count, destination: $0.baseAddress!)
             }
+            if bytes.isEmpty { started() }
             bytes += chunk
         }
         XCTAssertEqual(reader.status, .completed)
@@ -118,19 +119,23 @@ final class ServerConnectionTests: XCTestCase {
 
     func testAStreamCarriesOnAtTheOtherAddress() async throws {
         let file = wav(seconds: 60)
-        let home = try TestServer(.broken(file, after: 100_000))
+        let home = try TestServer(.broken(file, after: 500_000))
         let away = try TestServer(.file(file))
         let addresses = [home.address, away.address]
         let c = connection(addresses, active: home.address)
         c.onFailure = { [secret] failed in
             XCTAssertEqual(failed, addresses[0])
-            home.answer(.status(503))
             c.configure(addresses: addresses, active: addresses[1], headers: secret, routed: true)
         }
         let stream = loader(c, home.address)
-        let decoded = try await samples(of: stream.makeAsset())
+        // Hang up once some audio has arrived, or there is nothing to carry on from.
+        let decoded = try await samples(of: stream.makeAsset()) {
+            home.answer(.status(503))
+            home.hangUp()
+        }
         XCTAssertEqual(decoded, file.dropFirst(44))
-        XCTAssertTrue(away.requests.contains { $0.headers["range"]?.hasPrefix("bytes=0-") == false })
+        XCTAssertFalse(away.requests.isEmpty)
+        XCTAssertTrue(away.requests.allSatisfy { $0.headers["range"]?.hasPrefix("bytes=0-") == false })
         stream.invalidate()
     }
 

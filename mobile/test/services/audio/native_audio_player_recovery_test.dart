@@ -17,6 +17,24 @@ import '../../support/factories.dart';
 import '../../support/http_servers.dart';
 import '../../support/in_memory_repository.dart';
 
+/// Skip ranges only reach native on a phone, so note what is asked for here.
+class _RecordingPlayer extends NativeAudioPlayerService {
+  _RecordingPlayer({required super.repository, required super.settingsService});
+
+  final adRanges = <List<Map<String, double>>>[];
+
+  @override
+  Future<void> applyEpisodeSkipSegments({
+    required bool silenceEnabled,
+    required List<Map<String, double>> silenceRanges,
+    required List<Map<String, double>> adRanges,
+  }) {
+    this.adRanges.add(adRanges);
+    return super.applyEpisodeSkipSegments(
+        silenceEnabled: silenceEnabled, silenceRanges: silenceRanges, adRanges: adRanges);
+  }
+}
+
 class _MockSettings extends Mock implements SettingsService {}
 
 void main() {
@@ -25,7 +43,7 @@ void main() {
 
   late List<String> calls;
   late StreamController<Object?> nativeEvents;
-  late NativeAudioPlayerService service;
+  late _RecordingPlayer service;
 
   setUp(() async {
     calls = [];
@@ -59,7 +77,7 @@ void main() {
     when(() => settings.pauseForInterruptions).thenReturn(true);
     when(() => settings.pinepodsUserId).thenReturn(null);
 
-    service = NativeAudioPlayerService(repository: newInMemoryRepository(), settingsService: settings);
+    service = _RecordingPlayer(repository: newInMemoryRepository(), settingsService: settings);
     await pumpEventQueue();
   });
 
@@ -153,6 +171,22 @@ void main() {
       expect(calls, contains('playEpisode'));
       expect(service.playingState.value, isNot(AudioState.error));
       expect(service.nowPlaying!.position, 61000);
+    });
+
+    test('the restarted stream still skips what it did before', () async {
+      const ranges = [
+        {'start': 30.0, 'end': 61.5}
+      ];
+      alive = {'http://10.0.0.2'};
+      await service.playEpisode(episode: buildEpisode()..contentUrl = stream, resume: false);
+      await service.applyEpisodeSkipSegments(silenceEnabled: false, silenceRanges: const [], adRanges: ranges);
+      nativeEvents.add({'type': 'playbackState', 'state': 'playing', 'position': 61000, 'duration': 600000});
+      await pumpEventQueue();
+      calls.clear();
+      nativeEvents.add({'type': 'error', 'code': 2001, 'message': 'network'});
+      await pumpEventQueue(times: 200);
+      expect(calls, contains('playEpisode'));
+      expect(service.adRanges, [ranges, ranges]);
     });
 
     test('with neither address working it is an error', () async {
