@@ -17,6 +17,8 @@ import 'package:pinepods_mobile/ui/widgets/episode_description.dart';
 import 'package:pinepods_mobile/ui/pinepods/podcast_details.dart';
 import 'package:pinepods_mobile/ui/pinepods/podcast_nav.dart';
 import 'package:pinepods_mobile/ui/pinepods/episode_ai_section.dart';
+import 'package:pinepods_mobile/ui/pinepods/listening_notes.dart';
+import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/ui/pinepods/people/add_people_sheet.dart';
 import 'package:pinepods_mobile/ui/pinepods/people/people_widgets.dart';
 import 'package:pinepods_mobile/ui/utils/player_utils.dart';
@@ -859,6 +861,13 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
                             EpisodeDescription(
                               content: _episode!.episodeDescription,
                               onTimestampTap: _handleTimestampTap,
+                            ),
+                          if (_userId != null && _episode!.episodeId > 0)
+                            NotesSection(
+                              target: NoteTarget.episode(_episode!.episodeId, isYoutube: _episode!.isYoutube),
+                              title: _episode!.episodeTitle,
+                              podcastName: _episode!.podcastName,
+                              artwork: _episode!.episodeArtwork,
                             ),
                           // AI features (#726 transcript / #790 ad-block). Self-hides unless
                           // the server reports the AI sidecar as available.

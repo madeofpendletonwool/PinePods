@@ -512,10 +512,10 @@ async fn excluding_shorts_removes_only_untouched_ones() {
     let app = TestApp::new().await;
     let user = app.user("tidy").await;
     let channel = app.youtube_channel("tidy").video(1, 9);
-    let channel = (2..=7).fold(channel, |c, n| c.short(n, 9 - i64::from(n)));
+    let channel = (2..=7).fold(channel, |c, n| c.short(n, 9 - i64::from(n))).short(8, 1);
     app.publish_channel(&channel);
     let pod = app.subscribe_channel(&user, &channel, 30).await;
-    assert_eq!(app.video_ids(pod).await.len(), 7);
+    assert_eq!(app.video_ids(pod).await.len(), 8);
 
     let id_of = |n: u32| {
         let sql = format!(r#"SELECT VideoID FROM "YouTubeVideos" WHERE PodcastID = {pod} AND YouTubeVideoID = '{}'"#, channel.video_id(n));
@@ -527,18 +527,20 @@ async fn excluding_shorts_removes_only_untouched_ones() {
     exec(&app, &format!(r#"INSERT INTO "EpisodeQueue" (UserID, EpisodeID, QueuePosition, is_youtube) VALUES ({u}, {}, 1, TRUE)"#, id_of(3).await)).await;
     exec(&app, &format!(r#"INSERT INTO "DownloadedVideos" (UserID, VideoID, DownloadedSize, DownloadedLocation) VALUES ({u}, {}, 1, '/tmp/x.mp3')"#, id_of(4).await)).await;
     exec(&app, &format!(r#"UPDATE "YouTubeVideos" SET ListenPosition = 5 WHERE VideoID = {}"#, id_of(5).await)).await;
+    let note = json!({ "episode_id": id_of(8).await, "is_youtube": true, "text": "a note" });
+    app.post("/api/data/notes").key(&user).json(&note).send().await.assert_ok();
     // Stored before Shorts were marked: the next refresh finds out from the feed.
     exec(&app, &format!(r#"UPDATE "YouTubeVideos" SET IsShort = FALSE WHERE VideoID = {}"#, id_of(6).await)).await;
 
     let stored = set_filter(&app, &user, pod, json!({ "exclude_shorts": true })).await;
     assert_eq!(stored["exclude_shorts"], true);
     let ids = |ns: &[u32]| ns.iter().map(|n| channel.video_id(*n)).collect::<Vec<_>>();
-    assert_eq!(app.video_ids(pod).await, ids(&[1, 2, 3, 4, 5, 6]), "the untouched Short goes at once");
+    assert_eq!(app.video_ids(pod).await, ids(&[1, 2, 3, 4, 5, 6, 8]), "the untouched Short goes at once");
     let count = int(&app, &format!(r#"SELECT EpisodeCount FROM "Podcasts" WHERE PodcastID = {pod}"#)).await;
-    assert_eq!(count, Some(6));
+    assert_eq!(count, Some(7));
 
     app.refresh().await;
-    assert_eq!(app.video_ids(pod).await, ids(&[1, 2, 3, 4, 5]), "saved, queued, downloaded and started ones stay");
+    assert_eq!(app.video_ids(pod).await, ids(&[1, 2, 3, 4, 5, 8]), "saved, queued, downloaded, started and noted ones stay");
 }
 
 #[tokio::test(flavor = "multi_thread")]

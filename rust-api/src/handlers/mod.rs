@@ -29,6 +29,7 @@ pub mod transcript_search;
 pub mod transcript_upload;
 pub mod inbox;
 pub mod triage;
+pub mod listening_notes;
 
 // Common handler utilities
 use axum::http::HeaderMap;

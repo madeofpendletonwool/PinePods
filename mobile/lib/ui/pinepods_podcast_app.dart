@@ -64,6 +64,7 @@ import 'package:pinepods_mobile/ui/widgets/search_slide_route.dart';
 import 'package:pinepods_mobile/ui/pinepods/home.dart';
 import 'package:pinepods_mobile/ui/pinepods/feed.dart';
 import 'package:pinepods_mobile/ui/pinepods/inbox.dart';
+import 'package:pinepods_mobile/ui/pinepods/listening_notes.dart';
 import 'package:pinepods_mobile/ui/pinepods/saved.dart';
 import 'package:pinepods_mobile/ui/pinepods/queue.dart';
 import 'package:pinepods_mobile/ui/pinepods/history.dart';
@@ -851,6 +852,19 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
                                 ),
                                 PopupMenuItem<String>(
                                   textStyle: Theme.of(context).textTheme.titleMedium,
+                                  value: 'notes',
+                                  child: Row(
+                                    children: [
+                                      const Padding(
+                                        padding: EdgeInsets.only(right: 8.0),
+                                        child: Icon(PhosphorIconsRegular.notePencil, size: 18.0),
+                                      ),
+                                      Text(L.of(context)!.listening_notes_title),
+                                    ],
+                                  ),
+                                ),
+                                PopupMenuItem<String>(
+                                  textStyle: Theme.of(context).textTheme.titleMedium,
                                   value: 'settings',
                                   child: Row(
                                     children: [
@@ -969,6 +983,15 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
     var url = '';
 
     switch (choice) {
+      case 'notes':
+        await Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: 'notes'),
+            builder: (context) => const ListeningNotesPage(),
+          ),
+        );
+        break;
       case 'settings':
         await Navigator.push(
           context,

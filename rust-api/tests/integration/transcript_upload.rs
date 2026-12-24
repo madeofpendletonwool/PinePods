@@ -146,3 +146,38 @@ async fn files_that_are_no_transcript_are_refused() {
     upload(&app, &alice, alice.id, episode, "NOTES.TXT", &utf16).await.assert_ok();
     assert_eq!(stored(&app, &alice, episode).await["uploaded"]["full_text"], "Grüße 你好 🎈");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notes_quote_only_shared_transcripts_and_the_users_own() {
+    let (app, alice, bob, _, episode) = setup().await;
+    for user in [&alice, &bob] {
+        app.post("/api/data/notes").key(user).json(&json!({ "episode_id": episode, "start": 91, "end": 94 })).send().await.assert_ok();
+    }
+    upload(&app, &alice, alice.id, episode, "a.srt", SRT).await.assert_ok();
+
+    let quoted = |user: &TestUser| {
+        let list = app.get("/api/data/notes").key(user).query("transcript", "true");
+        let exports = ["markdown", "json"].map(|f| app.get("/api/data/notes/export").key(user).query("format", f));
+        async move {
+            let excerpt = list.send().await.ok_json()["notes"][0]["transcript"].clone();
+            let mut exported = String::new();
+            for export in exports {
+                let answer = export.send().await;
+                answer.assert_ok();
+                exported += &answer.text();
+            }
+            (excerpt, exported)
+        }
+    };
+    let (excerpt, exported) = quoted(&alice).await;
+    assert!(excerpt.as_str().unwrap().contains("zeppelins"), "{excerpt}");
+    assert_eq!(exported.matches("zeppelins").count(), 2, "{exported}");
+    let (excerpt, exported) = quoted(&bob).await;
+    assert!(excerpt.is_null(), "{excerpt}");
+    assert!(!exported.contains("zeppelins"), "{exported}");
+
+    let other = String::from_utf8_lossy(SRT).replace("zeppelins", "airships");
+    upload(&app, &bob, bob.id, episode, "b.srt", other.as_bytes()).await.assert_ok();
+    assert!(quoted(&bob).await.0.as_str().unwrap().contains("airships"));
+    assert!(quoted(&alice).await.0.as_str().unwrap().contains("zeppelins"));
+}

@@ -25,6 +25,7 @@ fn every_address_opens_the_page_it_should() {
         ("/", Route::Login),
         ("/home", Route::Home),
         ("/feed", Route::Feed),
+        ("/notes", Route::Notes),
         ("/queue", Route::Queue),
         ("/saved", Route::Saved),
         ("/collections", Route::Collections),

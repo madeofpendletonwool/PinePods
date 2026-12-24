@@ -7,13 +7,15 @@ use crate::components::context::{AppState, EpisodeDetailState, EpisodeNavigation
 use crate::components::gen_components::{empty_message, FallbackImage, Search_nav, UseScrollToTop};
 use crate::components::gen_funcs::format_error_message;
 use crate::components::gen_funcs::{
-    format_datetime, format_time, match_date_format, parse_date, sanitize_html_with_blank_target,
+    format_datetime, format_time, match_date_format, parse_date, save_bytes, sanitize_html_with_blank_target,
 };
+use crate::components::listening_notes::{open_new, use_item_notes, NotesSection};
 use crate::components::loading::Loading;
 use crate::components::people::{AddPeopleSheet, PeopleLayout, PeopleStrip};
 use crate::components::safehtml::SafeHtml;
 use crate::components::transcript_hits::{highlight_terms, play_from};
 use crate::components::transcript_upload::{is_upload, uploaded_transcript_entry, TranscriptUpload};
+use crate::requests::notes_req::NoteTarget;
 use crate::requests::people_req::{call_get_episode_people, CreditedPerson};
 use crate::requests::pod_req;
 use crate::requests::pod_req::{
@@ -221,6 +223,9 @@ pub struct TranscriptInlineProps {
     /// Start with this text in the find box.
     #[prop_or_default]
     pub initial_query: Option<String>,
+    /// Makes a highlight of the lines from one time to another; without it lines can't be picked.
+    #[prop_or_default]
+    pub on_highlight: Option<Callback<(f64, f64)>>,
 }
 
 /// One timed transcript cue parsed from SRT/VTT.
@@ -279,6 +284,8 @@ fn parse_transcript_cues(content: &str) -> Vec<TranscriptCue> {
 /// can be shown inline inside the episode page's Transcript tab.
 #[function_component(TranscriptInline)]
 pub fn transcript_inline(props: &TranscriptInlineProps) -> Html {
+    // The first and last cue picked for a highlight.
+    let picked = use_state(|| None::<(usize, usize)>);
     let transcript_content = use_state(|| None::<String>);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
@@ -538,6 +545,31 @@ pub fn transcript_inline(props: &TranscriptInlineProps) -> Html {
     };
 
     // A deep link from search: where it landed, and a way to play from there.
+    let highlight_bar = match (*picked, &props.on_highlight) {
+        (Some((first, last)), Some(on_highlight)) if last < cues.len() => {
+            let save = {
+                let (on_highlight, picked) = (on_highlight.clone(), picked.clone());
+                let (start, end) = (cues[first].start, cues[last].end);
+                Callback::from(move |_: MouseEvent| {
+                    picked.set(None);
+                    on_highlight.emit((start, end));
+                })
+            };
+            let cancel = {
+                let picked = picked.clone();
+                Callback::from(move |_: MouseEvent| picked.set(None))
+            };
+            html! {
+                <div class="ln-pick-bar">
+                    <span>{ i18n.t("notes.lines_picked").replace("{count}", &(last - first + 1).to_string()) }</span>
+                    <button type="button" class="inbox-tool" onclick={cancel}>{ i18n.t("common.cancel") }</button>
+                    <button type="button" class="inbox-tool" onclick={save}><i class="ph ph-highlighter"></i>{ i18n.t("notes.make_highlight") }</button>
+                </div>
+            }
+        }
+        _ => html! {},
+    };
+
     let jump_banner = match (props.focus_time, focus_cue) {
         (Some(t), Some(i)) if !playing_here => {
             let seek = seek.clone();
@@ -570,6 +602,7 @@ pub fn transcript_inline(props: &TranscriptInlineProps) -> Html {
                             <>
                             { jump_banner }
                             { find_bar }
+                            { highlight_bar }
                             <div class="ep-transcript-cues">
                                 { for cues.iter().enumerate().map(|(i, cue)| {
                                     let is_ad = ad_ranges.iter().any(|(s, e)| cue.start < *e && cue.end > *s);
@@ -582,13 +615,29 @@ pub fn transcript_inline(props: &TranscriptInlineProps) -> Html {
                                         (current_cue == Some(i)).then_some("is-current"),
                                         (focus_cue == Some(i)).then_some("is-focus"),
                                         (found_cue == Some(i)).then_some("is-found"),
+                                        picked.is_some_and(|(first, last)| (first..=last).contains(&i)).then_some("is-picked"),
                                     );
+                                    // The first press picks a line; one on another line stretches to it.
+                                    let pick = {
+                                        let picked = picked.clone();
+                                        Callback::from(move |_: MouseEvent| picked.set(Some(match *picked {
+                                            Some((first, _)) if i >= first => (first, i),
+                                            Some((_, last)) => (i, last),
+                                            None => (i, i),
+                                        })))
+                                    };
                                     html! {
                                         <div class={cls} id={format!("ep-cue-{i}")} key={i}>
                                             <button class="ep-transcript-cue-ts" {onclick} title={i18n.t("episode.transcript_jump_here")}>
                                                 { format_time(start as i32) }
                                             </button>
                                             <span class="ep-transcript-cue-text">{ highlight_terms(&cue.text, &find_terms) }</span>
+                                            if props.on_highlight.is_some() {
+                                                <button type="button" class="ln-icon-btn ln-pick" onclick={pick}
+                                                    title={i18n.t("notes.pick_line")} aria-label={i18n.t("notes.pick_line")}>
+                                                    <i class="ph ph-highlighter"></i>
+                                                </button>
+                                            }
                                         </div>
                                     }
                                 }) }
@@ -852,6 +901,7 @@ enum EpisodeTab {
     Chapters,
     Transcript,
     People,
+    MyNotes,
 }
 
 /// Build the internal `Transcript` entry that renders a stored AI transcript through the same
@@ -931,6 +981,9 @@ pub struct TranscriptTabProps {
     /// A library episode: the user can upload a transcript of their own.
     #[prop_or_default]
     pub can_upload: bool,
+    /// Where highlights made from transcript lines go.
+    #[prop_or_default]
+    pub notes_target: Option<NoteTarget>,
 }
 
 /// Unified transcript view for the episode's Transcript tab (#726): shows the built-in transcript
@@ -1100,6 +1153,9 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
                 on_seek={props.on_seek.clone()}
                 focus_time={props.focus_time}
                 initial_query={props.initial_query.clone()}
+                on_highlight={props.notes_target.map(|target| Callback::from(move |(start, end): (f64, f64)| {
+                    open_new(target, Some(start), Some(end));
+                }))}
             />
         }
     } else {
@@ -1401,25 +1457,7 @@ fn transcript_file_name(title: &str, episode_id: i32, ext: &str) -> String {
 
 /// Hand `content` to the browser as a download named `file_name`.
 fn save_text_file(file_name: &str, content: &str) {
-    let parts = js_sys::Array::new();
-    parts.push(&JsValue::from_str(content));
-    let options = web_sys::BlobPropertyBag::new();
-    options.set_type("text/plain;charset=utf-8");
-    let Ok(blob) = web_sys::Blob::new_with_str_sequence_and_options(&parts, &options) else { return };
-    let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else { return };
-    if let Some(document) = web_sys::window().and_then(|w| w.document()) {
-        if let Ok(a) = document.create_element("a") {
-            let a: web_sys::HtmlAnchorElement = a.unchecked_into();
-            a.set_href(&url);
-            a.set_download(file_name);
-            a.click();
-        }
-    }
-    // Firefox cancels the download if the URL goes away in the same tick.
-    gloo_timers::callback::Timeout::new(1_000, move || {
-        let _ = web_sys::Url::revoke_object_url(&url);
-    })
-    .forget();
+    save_bytes(file_name, "text/plain;charset=utf-8", content.as_bytes());
 }
 
 #[derive(Properties, PartialEq)]
@@ -2066,6 +2104,12 @@ pub fn epsiode() -> Html {
     }
 
     let active_tab = use_state(|| EpisodeTab::Notes);
+    let my_notes = use_item_notes(match &*page_state {
+        PageState::Ok(episode) if *ep_in_db && episode.episodeid > 0 => {
+            Some(NoteTarget::of_episode(episode.episodeid, episode.is_youtube))
+        }
+        _ => None,
+    });
     // Opened from a transcript search hit: start on the transcript.
     {
         let active_tab = active_tab.clone();
@@ -2919,6 +2963,11 @@ pub fn epsiode() -> Html {
                                             />
                                         </div>
                                     </div>
+
+                                    // ── My notes ──
+                                    { if *ep_in_db {
+                                        html! { <NotesSection target={NoteTarget::of_episode(episode.episodeid, episode.is_youtube)} /> }
+                                    } else { html! {} }}
                                 </div>
                             }
                         } else {
@@ -3043,6 +3092,7 @@ pub fn epsiode() -> Html {
                                             EpisodeTab::Chapters if has_chapters => EpisodeTab::Chapters,
                                             EpisodeTab::Transcript if has_transcript => EpisodeTab::Transcript,
                                             EpisodeTab::People if has_people => EpisodeTab::People,
+                                            EpisodeTab::MyNotes if my_notes.is_some() => EpisodeTab::MyNotes,
                                             _ => EpisodeTab::Notes,
                                         };
                                         let tab_btn = |tab: EpisodeTab, icon: &'static str, label: String, badge: Option<usize>| -> Html {
@@ -3064,6 +3114,7 @@ pub fn epsiode() -> Html {
                                                 { if has_chapters { tab_btn(EpisodeTab::Chapters, "ph-list-numbers", i18n.t("audio.chapters").to_string(), Some(chapter_count)) } else { html! {} } }
                                                 { if has_transcript { tab_btn(EpisodeTab::Transcript, "ph-scroll", i18n_transcript.clone(), None) } else { html! {} } }
                                                 { if has_people { tab_btn(EpisodeTab::People, "ph-users-three", i18n_in_this_episode.clone(), (people_count > 0).then_some(people_count)) } else { html! {} } }
+                                                { if let Some(mine) = &my_notes { tab_btn(EpisodeTab::MyNotes, "ph-note-pencil", i18n.t("notes.my_notes").to_string(), (!mine.is_empty()).then_some(mine.len())) } else { html! {} } }
                                             </div>
 
                                             { match effective_tab {
@@ -3191,9 +3242,13 @@ pub fn epsiode() -> Html {
                                                         focus_time={transcript_link.0}
                                                         initial_query={transcript_link.1.clone()}
                                                         prefer_source={transcript_link.2.clone()}
+                                                        notes_target={my_notes.is_some().then(|| NoteTarget::of_episode(episode.episodeid, episode.is_youtube))}
                                                         episode_title={episode.episodetitle.clone()}
                                                         {can_upload}
                                                     />
+                                                },
+                                                EpisodeTab::MyNotes => html! {
+                                                    <NotesSection target={NoteTarget::of_episode(episode.episodeid, episode.is_youtube)} />
                                                 },
                                                 EpisodeTab::People => html! {
                                                     <div class="ep-pane">

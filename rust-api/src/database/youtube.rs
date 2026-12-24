@@ -3,7 +3,7 @@
 use super::*;
 
 // Conditions for a video (`v`) nobody holds on to: not in history, saved, downloaded, in a
-// playlist or collection, or queued.
+// playlist or collection, queued, or with a note.
 macro_rules! unused_video_pg {
     () => {
         r#"
@@ -13,6 +13,7 @@ macro_rules! unused_video_pg {
           AND NOT EXISTS (SELECT 1 FROM "PlaylistContents" p WHERE p.videoid = v.videoid)
           AND NOT EXISTS (SELECT 1 FROM "CollectionEpisodes" c WHERE c.videoid = v.videoid)
           AND NOT EXISTS (SELECT 1 FROM "EpisodeQueue" q WHERE q.episodeid = v.videoid AND q.is_youtube = TRUE)
+          AND NOT EXISTS (SELECT 1 FROM "ListeningNotes" n WHERE n.itemid = v.videoid AND n.itemkind = 1)
         "#
     };
 }
@@ -25,6 +26,7 @@ macro_rules! unused_video_mysql {
           AND NOT EXISTS (SELECT 1 FROM PlaylistContents p WHERE p.VideoID = v.VideoID)
           AND NOT EXISTS (SELECT 1 FROM CollectionEpisodes c WHERE c.VideoID = v.VideoID)
           AND NOT EXISTS (SELECT 1 FROM EpisodeQueue q WHERE q.EpisodeID = v.VideoID AND q.is_youtube = 1)
+          AND NOT EXISTS (SELECT 1 FROM ListeningNotes n WHERE n.ItemID = v.VideoID AND n.ItemKind = 1)
         "
     };
 }
@@ -205,7 +207,7 @@ impl DatabasePool {
     }
 
     // Remove a channel's videos published before the cutoff, except those a user still has in
-    // their history, queue, saved list, downloads, playlists or collections.
+    // their history, queue, saved list, downloads, playlists, collections or notes.
     pub async fn remove_old_youtube_videos(&self, podcast_id: i32, cutoff_date: chrono::DateTime<chrono::Utc>) -> AppResult<()> {
         let cutoff_naive = cutoff_date.naive_utc();
         let rows_affected = dialect_match!(self, {

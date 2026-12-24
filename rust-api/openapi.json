@@ -7436,6 +7436,371 @@
         ]
       }
     },
+    "/api/data/notes": {
+      "get": {
+        "tags": [
+          "notes"
+        ],
+        "summary": "List listening notes",
+        "description": "The user's marks (`start` only), highlights (`start` and `end`) and notes on whole episodes or podcasts (neither). Each episode's notes come together, by time; the episode with the newest note is first.",
+        "operationId": "list_notes",
+        "parameters": [
+          {
+            "name": "episode_id",
+            "in": "query",
+            "description": "Only this episode's notes (a video's with `is_youtube`).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "is_youtube",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "podcast_id",
+            "in": "query",
+            "description": "Only notes on this podcast and its episodes.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "podcasts_only",
+            "in": "query",
+            "description": "Only notes on whole podcasts, not on episodes.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Only notes with this in their text, the episode's title or the podcast's name.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "transcript",
+            "in": "query",
+            "description": "Include the words of the transcript around each note, where there is one.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, at most 500 (default 100).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "notes"
+        ],
+        "summary": "Add a mark, highlight or note",
+        "operationId": "create_note",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateNoteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The note, new or already stored under `client_id`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListeningNote"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad times, text or client id"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "The episode or podcast isn't in the user's library"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/notes/audio/{note_id}": {
+      "get": {
+        "tags": [
+          "notes"
+        ],
+        "summary": "Download a highlight as an MP3",
+        "description": "Cut when asked for and not kept. Uses the server's download of the episode when there is one; otherwise the episode is fetched from its feed, and ads inserted on the fly can shift the times. Highlights up to 10 minutes; two are cut at a time.",
+        "operationId": "highlight_audio",
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The audio",
+            "content": {
+              "audio/mpeg": {}
+            }
+          },
+          "400": {
+            "description": "Not a highlight, or too long"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such note, or its audio isn't available"
+          },
+          "429": {
+            "description": "Other highlights are being cut"
+          },
+          "503": {
+            "description": "The audio couldn't be fetched in time"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/notes/export": {
+      "get": {
+        "tags": [
+          "notes"
+        ],
+        "summary": "Download listening notes as Markdown or JSON",
+        "description": "All of the user's notes, or one episode's, with the words of the transcript where there is one.",
+        "operationId": "export_notes",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "description": "`markdown` (default) or `json`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "markdown",
+                "json"
+              ]
+            }
+          },
+          {
+            "name": "episode_id",
+            "in": "query",
+            "description": "Only this episode's notes (a video's with `is_youtube`).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "is_youtube",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file",
+            "content": {
+              "text/markdown": {}
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/notes/{note_id}": {
+      "put": {
+        "tags": [
+          "notes"
+        ],
+        "summary": "Change a note's times and text",
+        "operationId": "update_note",
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNoteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListeningNote"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad times or text"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such note"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "notes"
+        ],
+        "summary": "Delete a note",
+        "operationId": "delete_note",
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such note"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/notifications": {
       "get": {
         "tags": [
@@ -17590,6 +17955,67 @@
           }
         }
       },
+      "CreateNoteRequest": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Chosen by the app (a UUID, say). Sending the same one again returns the note already\nstored instead of adding another, so a request whose answer was lost can be repeated."
+          },
+          "episode_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The episode, or video with `is_youtube`. Leave out for a note on a podcast."
+          },
+          "is_youtube": {
+            "type": "boolean"
+          },
+          "podcast_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The podcast, for a note on a podcast as a whole."
+          },
+          "start": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Seconds into the episode; leave out for a note on the whole episode."
+          },
+          "end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Where a highlight ends; leave out to mark a moment."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it was made (unix seconds), for notes sent later. Now if left out."
+          }
+        }
+      },
       "CreatePlaylistRequest": {
         "type": "object",
         "required": [
@@ -19477,6 +19903,110 @@
       "ListBackupFilesRequest": {
         "type": "object"
       },
+      "ListeningNote": {
+        "type": "object",
+        "required": [
+          "note_id",
+          "client_id",
+          "item",
+          "text",
+          "podcast_name",
+          "created_at",
+          "updated_at",
+          "available"
+        ],
+        "properties": {
+          "note_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "client_id": {
+            "type": "string",
+            "description": "The id the app that made the note gave it."
+          },
+          "item": {
+            "$ref": "#/components/schemas/NoteItem"
+          },
+          "episode_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The episode or video, or null for a note on a podcast. Only usable while `available`."
+          },
+          "podcast_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "start": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Seconds into the episode; null for a note on the whole episode or podcast."
+          },
+          "end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Where a highlight ends; null for a single moment."
+          },
+          "text": {
+            "type": "string"
+          },
+          "episode_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The episode's (or video's) title; null for a note on a podcast."
+          },
+          "podcast_name": {
+            "type": "string"
+          },
+          "artwork": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pub_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Release date, `YYYY-MM-DDTHH:MM:SS`."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds."
+          },
+          "available": {
+            "type": "boolean",
+            "description": "The episode or podcast is still in the user's library, so it can be opened and played."
+          },
+          "transcript": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The words of the transcript around the mark or in the highlight, when asked for."
+          }
+        }
+      },
       "ListeningReport": {
         "type": "object",
         "required": [
@@ -19961,6 +20491,35 @@
           },
           "endpoint": {
             "type": "string"
+          }
+        }
+      },
+      "NoteItem": {
+        "type": "string",
+        "description": "What a note is attached to.",
+        "enum": [
+          "episode",
+          "video",
+          "podcast"
+        ]
+      },
+      "NotesResponse": {
+        "type": "object",
+        "required": [
+          "notes",
+          "total"
+        ],
+        "properties": {
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListeningNote"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many match in all."
           }
         }
       },
@@ -24433,6 +24992,34 @@
           }
         }
       },
+      "UpdateNoteRequest": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Replaces the start; leave out to put the note on the whole episode."
+          },
+          "end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Replaces the end; leave out to turn a highlight into a mark."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Replaces the text; leave out to remove it."
+          }
+        }
+      },
       "UpdatePlaylistRequest": {
         "type": "object",
         "required": [
@@ -25192,6 +25779,10 @@
     {
       "name": "inbox",
       "description": "The inbox of new episodes not dealt with yet, and episode labels"
+    },
+    {
+      "name": "notes",
+      "description": "Private listening notes: marks, highlights and notes on episodes and podcasts"
     },
     {
       "name": "settings",

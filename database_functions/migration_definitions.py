@@ -9518,3 +9518,99 @@ def migration_144_uploaded_transcripts_and_queued_only(conn, db_type: str) -> No
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "145",
+    "listening_notes",
+    "ListeningNotes: a user's private marks, highlights and notes on episodes, videos and podcasts",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_145_listening_notes(conn, db_type: str) -> None:
+    """One row per note. ItemKind 0 is an episode, 1 a YouTube video, 2 a podcast. StartTime alone
+    marks a moment, StartTime with EndTime a stretch, neither the item as a whole (seconds).
+    ItemID has no foreign key, and the names, artwork, feed and GUID are copied, so notes outlive
+    the episode or podcast. ClientID is chosen by the app, so sending a note twice adds it once.
+    CreatedAt and UpdatedAt are UTC."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "ListeningNotes" (
+                    NoteID SERIAL PRIMARY KEY,
+                    UserID INT NOT NULL REFERENCES "Users"(UserID) ON DELETE CASCADE,
+                    ClientID VARCHAR(64) NOT NULL,
+                    ItemKind SMALLINT NOT NULL,
+                    ItemID INT NOT NULL,
+                    StartTime DOUBLE PRECISION,
+                    EndTime DOUBLE PRECISION,
+                    NoteText TEXT,
+                    PodcastID INT,
+                    PodcastName TEXT,
+                    FeedURL TEXT,
+                    ItemTitle TEXT,
+                    ItemGuid TEXT,
+                    Artwork TEXT,
+                    PubDate TIMESTAMP,
+                    CreatedAt TIMESTAMP NOT NULL,
+                    UpdatedAt TIMESTAMP NOT NULL,
+                    UNIQUE (UserID, ClientID)
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_listeningnotes_user_item ON "ListeningNotes"(UserID, ItemKind, ItemID)')
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "ListeningNotes" (
+                    noteid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    userid INTEGER NOT NULL REFERENCES "Users"(userid) ON DELETE CASCADE,
+                    clientid TEXT NOT NULL,
+                    itemkind INTEGER NOT NULL,
+                    itemid INTEGER NOT NULL,
+                    starttime REAL,
+                    endtime REAL,
+                    notetext TEXT,
+                    podcastid INTEGER,
+                    podcastname TEXT,
+                    feedurl TEXT,
+                    itemtitle TEXT,
+                    itemguid TEXT,
+                    artwork TEXT,
+                    pubdate TIMESTAMP,
+                    createdat TIMESTAMP NOT NULL,
+                    updatedat TIMESTAMP NOT NULL,
+                    UNIQUE (userid, clientid)
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_listeningnotes_user_item ON "ListeningNotes"(userid, itemkind, itemid)')
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS ListeningNotes (
+                    NoteID INT AUTO_INCREMENT PRIMARY KEY,
+                    UserID INT NOT NULL,
+                    ClientID VARCHAR(64) NOT NULL,
+                    ItemKind SMALLINT NOT NULL,
+                    ItemID INT NOT NULL,
+                    StartTime DOUBLE,
+                    EndTime DOUBLE,
+                    NoteText TEXT,
+                    PodcastID INT,
+                    PodcastName TEXT,
+                    FeedURL TEXT,
+                    ItemTitle TEXT,
+                    ItemGuid TEXT,
+                    Artwork TEXT,
+                    PubDate DATETIME,
+                    CreatedAt DATETIME NOT NULL,
+                    UpdatedAt DATETIME NOT NULL,
+                    UNIQUE KEY uq_listeningnotes_client (UserID, ClientID),
+                    INDEX idx_listeningnotes_user_item (UserID, ItemKind, ItemID),
+                    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE
+                )
+            """)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

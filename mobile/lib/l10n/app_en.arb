@@ -3154,5 +3154,79 @@
         "type": "int"
       }
     }
+  },
+  "action_add_note": "Add note",
+  "listening_notes_title": "Notes",
+  "listening_notes_mine": "My notes",
+  "listening_notes_private": "Only you can see this",
+  "listening_notes_mark": "Mark this moment",
+  "listening_notes_marked": "Moment marked",
+  "listening_notes_add": "Add note",
+  "listening_notes_edit": "Edit note",
+  "listening_notes_delete": "Delete note",
+  "listening_notes_new_highlight": "New highlight",
+  "listening_notes_new_on_episode": "Note on this episode",
+  "listening_notes_new_on_podcast": "Note on this podcast",
+  "listening_notes_text": "Note",
+  "listening_notes_text_optional": "Note (optional)",
+  "listening_notes_start": "Start",
+  "listening_notes_end": "End",
+  "listening_notes_end_hint": "For a highlight",
+  "listening_notes_use_position": "Use the current position",
+  "listening_notes_bad_time": "Enter times as 1:23 or 1:02:03",
+  "listening_notes_bad_end": "The end must be after the start",
+  "listening_notes_needs_text": "Write something first",
+  "listening_notes_not_saved": "Couldn't save the change: {error}",
+  "@listening_notes_not_saved": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "listening_notes_delete_title": "Delete this note?",
+  "listening_notes_delete_message": "This can't be undone.",
+  "listening_notes_whole_episode": "Whole episode",
+  "listening_notes_whole_podcast": "Whole podcast",
+  "listening_notes_play_from": "Play from {time}",
+  "@listening_notes_play_from": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "listening_notes_waiting": "Waiting to be sent to the server",
+  "listening_notes_share_audio": "Share the audio",
+  "listening_notes_preparing_audio": "Preparing the audio. This can take a while if the episode isn't downloaded on the server.",
+  "listening_notes_audio_timeout": "The server took too long. Download the episode to the server and try again.",
+  "listening_notes_export": "Export",
+  "listening_notes_export_markdown": "Export as Markdown",
+  "listening_notes_export_json": "Export as JSON",
+  "listening_notes_export_failed": "Couldn't export: {error}",
+  "@listening_notes_export_failed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "listening_notes_podcast_hint": "Write a note about this podcast.",
+  "listening_notes_episode_hint": "Mark a moment in the player, or write a note about the whole episode.",
+  "listening_notes_search": "Search notes, episodes and podcasts",
+  "listening_notes_empty_title": "No notes yet",
+  "listening_notes_empty_body": "Tap the flag in the player to mark a moment, or add a note on an episode's page.",
+  "listening_notes_no_matches": "No matching notes",
+  "listening_notes_more": "Load more",
+  "listening_notes_load_failed": "Couldn't reach the server. Notes waiting to be sent are shown.",
+  "listening_notes_unsupported": "Notes need a newer PinePods server",
+  "listening_notes_gone": "No longer on this server",
+  "listening_notes_make_highlight": "{count, plural, =1{Highlight 1 line} other{Highlight {count} lines}}",
+  "@listening_notes_make_highlight": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   }
 }

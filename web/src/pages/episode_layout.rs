@@ -1,6 +1,8 @@
 use crate::components::app_drawer::App_drawer;
 use crate::components::audio_player_bar::AudioPlayerBar;
 use crate::components::click_events::create_on_title_click;
+use crate::components::listening_notes::NotesSection;
+use crate::requests::notes_req::NoteTarget;
 use crate::components::context::{AppState, CollectionModalState, EpisodeNavigationState, EpisodeStatusState, NotificationState, PageLoadState, PodcastFeedState, SearchState, UIState};
 use crate::requests::episode::Episode;
 use crate::components::gen_components::{FallbackImage, Search_nav, UseScrollToTop};
@@ -5019,6 +5021,9 @@ pub fn episode_layout() -> Html {
                                                     </div>
 
                                                     // ── People ──
+                                                    if *podcast_id > 0 {
+                                                        <NotesSection target={NoteTarget::Podcast(*podcast_id)} compact={true} />
+                                                    }
                                                     { if !podcast_info.is_youtube.unwrap_or(false) && *podcast_id > 0 {
                                                         html! {
                                                             <>
@@ -5182,6 +5187,9 @@ pub fn episode_layout() -> Html {
                                                             <button class="toggle-desc-btn" onclick={toggle_description}>{ "" }</button>
                                                         </div>
 
+                                                        if *podcast_id > 0 {
+                                                            <NotesSection target={NoteTarget::Podcast(*podcast_id)} compact={true} />
+                                                        }
                                                         { if !podcast_info.is_youtube.unwrap_or(false) && *podcast_id > 0 {
                                                             html! {
                                                                 <>

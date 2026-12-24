@@ -8,6 +8,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/ui/pinepods/create_playlist.dart';
 
@@ -283,6 +284,34 @@ void main() {
     test('episode search finds the show', () async {
       final page = await service.searchEpisodes(_userId, 'Episode');
       expect(page.results, isNotEmpty);
+    });
+  }, skip: skip);
+
+  group('listening notes', () {
+    test('are added once, changed, listed, exported and deleted', () async {
+      final body = {'client_id': 'contract-1', 'episode_id': episodes.first, 'start': 12.5, 'text': 'here'};
+      final note = await service.addNote(body);
+      expect((await service.addNote(body)).id, note.id);
+
+      final changed = await service.updateNote(note.id!, start: 12.5, end: 20, text: 'to there');
+      expect([changed.start, changed.end, changed.text], [12.5, 20, 'to there']);
+
+      final target = NoteTarget.episode(episodes.first);
+      final page = await service.getNotes(target: target);
+      expect(page.notes.map((n) => n.clientId), ['contract-1']);
+      expect(page.notes.single.target, target);
+      expect((await service.getNotes(search: 'to there')).total, 1);
+      expect(String.fromCharCodes(await service.exportNotes('markdown')), contains('to there'));
+
+      await service.deleteNote(note.id!);
+      expect((await service.getNotes(target: target)).notes, isEmpty);
+    });
+
+    test('a refusal is told apart from a server without notes', () async {
+      await expectLater(
+        service.addNote({'client_id': 'contract-2', 'episode_id': 987654321, 'start': 1}),
+        throwsA(isA<NotesException>().having((e) => e.refused, 'refused', isTrue)),
+      );
     });
   }, skip: skip);
 }

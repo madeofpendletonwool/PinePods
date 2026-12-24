@@ -20,6 +20,9 @@ import 'package:pinepods_mobile/entities/sleep.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
 import 'package:pinepods_mobile/services/global_services.dart';
+import 'package:pinepods_mobile/services/notes/listening_notes_store.dart';
+import 'package:pinepods_mobile/entities/listening_note.dart';
+import 'package:pinepods_mobile/ui/pinepods/listening_notes.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/services/podcast/podcast_service.dart';
 import 'package:pinepods_mobile/entities/transcript.dart';
@@ -299,6 +302,16 @@ class _Header extends StatelessWidget {
               ),
             ),
           ),
+          ListenableBuilder(
+            listenable: ListeningNotesStore.instance,
+            builder: (context, _) => ListeningNotesStore.instance.unsupported || playingNoteTarget() == null
+                ? const SizedBox.shrink()
+                : IconButton(
+                    tooltip: L.of(context)!.listening_notes_mark,
+                    icon: Icon(PhosphorIconsRegular.flag, color: neutral, size: 24),
+                    onPressed: () => markCurrentMoment(context),
+                  ),
+          ),
           const RemoteDevicesButton(),
           PopupMenuButton<String>(
             tooltip: L.of(context)!.more_label,
@@ -443,6 +456,31 @@ class _ScrubBarState extends State<_ScrubBar> {
   /// Where the finger is while dragging, as a fraction of the episode.
   double? _dragFraction;
 
+  NoteTarget? _notesOn;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadNotes();
+  }
+
+  @override
+  void didUpdateWidget(_ScrubBar old) {
+    super.didUpdateWidget(old);
+    _loadNotes();
+  }
+
+  /// The playing episode's marks and highlights, for the bar.
+  void _loadNotes() {
+    final target = playingNoteTarget();
+    if (target == _notesOn) return;
+    _notesOn = target;
+    // After this frame: the store tells its listeners at once.
+    if (target != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => ListeningNotesStore.instance.load(target));
+    }
+  }
+
   void _seekTo(AudioBloc audioBloc, double fraction, Duration length) {
     audioBloc.transitionPosition(length.inMilliseconds * fraction / 1000);
   }
@@ -515,21 +553,29 @@ class _ScrubBarState extends State<_ScrubBar> {
                   child: SizedBox(
                     height: 32,
                     width: width,
-                    child: ValueListenableBuilder<List<({double start, double end})>>(
-                      valueListenable: _skippedAds,
-                      builder: (context, ads, _) => CustomPaint(
+                    child: ListenableBuilder(
+                      listenable: Listenable.merge([_skippedAds, ListeningNotesStore.instance]),
+                      builder: (context, _) => CustomPaint(
                         painter: _ScrubPainter(
                           played: fraction,
                           buffered: fractionOf(data?.buffered ?? Duration.zero),
                           chapterMarks: chapterMarks,
                           adRanges: canSeek
-                              ? [for (final a in ads) (a.start * 1000 / lengthMs, a.end * 1000 / lengthMs)]
+                              ? [for (final a in _skippedAds.value) (a.start * 1000 / lengthMs, a.end * 1000 / lengthMs)]
+                              : const [],
+                          notes: canSeek && _notesOn != null
+                              ? [
+                                  for (final n in ListeningNotesStore.instance.on(_notesOn!))
+                                    if (n.start != null && n.start! * 1000 < lengthMs)
+                                      (n.start! * 1000 / lengthMs, n.end == null ? null : n.end! * 1000 / lengthMs),
+                                ]
                               : const [],
                           dragging: _dragFraction != null,
                           accent: widget.accent,
                           track: neutral.withOpacity(0.12),
                           bufferedColor: neutral.withOpacity(0.24),
                           adColor: _adColor,
+                          noteColor: _noteColor,
                           gap: theme.scaffoldBackgroundColor,
                         ),
                       ),
@@ -559,6 +605,9 @@ class _ScrubBarState extends State<_ScrubBar> {
 /// Skipped ads, as shown on the scrub bar and in the transcript.
 const _adColor = Color(0xFFF2A33A);
 
+/// Marks and highlights on the scrub bar, and lines picked in the transcript.
+const _noteColor = Color(0xFF4FB3BF);
+
 /// The playing episode's skipped ad ranges, or none outside a tracked episode.
 ValueListenable<List<({double start, double end})>> get _skippedAds =>
     GlobalServices.pinepodsAudioService?.skippedAds ?? ValueNotifier(const []);
@@ -570,11 +619,14 @@ class _ScrubPainter extends CustomPainter {
 
   /// Skipped ad ranges as (start, end) fractions of the episode.
   final List<(double, double)> adRanges;
+  /// Marks and, with an end, highlights as fractions of the episode.
+  final List<(double, double?)> notes;
   final bool dragging;
   final Color accent;
   final Color track;
   final Color bufferedColor;
   final Color adColor;
+  final Color noteColor;
   final Color gap;
 
   _ScrubPainter({
@@ -582,11 +634,13 @@ class _ScrubPainter extends CustomPainter {
     required this.buffered,
     required this.chapterMarks,
     required this.adRanges,
+    required this.notes,
     required this.dragging,
     required this.accent,
     required this.track,
     required this.bufferedColor,
     required this.adColor,
+    required this.noteColor,
     required this.gap,
   });
 
@@ -614,6 +668,21 @@ class _ScrubPainter extends CustomPainter {
       canvas.drawRect(Rect.fromLTWH(x - 1, top, 2, height), gapPaint);
     }
 
+    // Notes stand a little taller than the bar, so they show over both halves of it.
+    for (final (start, end) in notes) {
+      final x = size.width * start;
+      if (end != null) {
+        canvas.drawRRect(
+          RRect.fromLTRBR(x, top - 2, size.width * end.clamp(0.0, 1.0), top + height + 2, const Radius.circular(2)),
+          Paint()..color = noteColor.withOpacity(0.45),
+        );
+      }
+      canvas.drawRRect(
+        RRect.fromLTRBR(x - 1.5, top - 4, x + 1.5, top + height + 4, const Radius.circular(1.5)),
+        Paint()..color = noteColor,
+      );
+    }
+
     canvas.drawCircle(
       Offset(size.width * played, size.height / 2),
       dragging ? 9 : 6,
@@ -629,7 +698,8 @@ class _ScrubPainter extends CustomPainter {
       old.accent != accent ||
       old.track != track ||
       old.chapterMarks.length != chapterMarks.length ||
-      old.adRanges.length != adRanges.length;
+      old.adRanges.length != adRanges.length ||
+      !listEquals(old.notes, notes);
 }
 
 class _Transport extends StatelessWidget {
@@ -1152,6 +1222,9 @@ class _TranscriptListState extends State<_TranscriptList> {
   bool _failed = false;
   int _current = -1;
   bool _follow = true;
+
+  /// First and last line picked for a highlight; a long press starts picking.
+  (int, int)? _picked;
   final _currentKey = GlobalKey();
   StreamSubscription<PositionState>? _positionSubscription;
 
@@ -1207,6 +1280,46 @@ class _TranscriptListState extends State<_TranscriptList> {
     } catch (_) {
       if (mounted) setState(() => _failed = true);
     }
+  }
+
+  bool _isPicked(int index) => switch (_picked) {
+        (final first, final last) => index >= first && index <= last,
+        null => false,
+      };
+
+  /// Pick a line, or stretch what's picked to it.
+  void _pick(int index) {
+    if (playingNoteTarget() == null || ListeningNotesStore.instance.unsupported) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _follow = false;
+      _picked = switch (_picked) {
+        (final first, _) when index >= first => (first, index),
+        (_, final last) => (index, last),
+        null => (index, index),
+      };
+    });
+  }
+
+  void _makeHighlight(double start, double end) {
+    final target = playingNoteTarget();
+    setState(() => _picked = null);
+    if (target == null || end <= start) return;
+    showNoteEditor(
+      context,
+      ListeningNote(
+        clientId: ListeningNotesStore.newClientId(),
+        item: target.item,
+        episodeId: target.id,
+        podcastId: GlobalServices.pinepodsAudioService?.currentPodcastId,
+        start: start,
+        end: end,
+        episodeTitle: widget.episode.title,
+        podcastName: widget.episode.podcast,
+        artwork: widget.episode.imageUrl,
+      ),
+      mode: NoteEditorMode.create,
+    );
   }
 
   static String _plainText(String data) => data
@@ -1276,11 +1389,16 @@ class _TranscriptListState extends State<_TranscriptList> {
                 return InkWell(
                   key: current ? _currentKey : null,
                   borderRadius: BorderRadius.circular(10),
-                  onTap: () => audioBloc.transitionPosition(cue.start),
+                  onTap: () => _picked == null ? audioBloc.transitionPosition(cue.start) : _pick(index),
+                  onLongPress: () => _pick(index),
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                     decoration: BoxDecoration(
-                      color: isAd ? _adColor.withOpacity(0.12) : null,
+                      color: _isPicked(index)
+                          ? _noteColor.withOpacity(0.25)
+                          : isAd
+                              ? _adColor.withOpacity(0.12)
+                              : null,
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Row(
@@ -1315,7 +1433,31 @@ class _TranscriptListState extends State<_TranscriptList> {
             ),
           ),
         ),
-        if (!_follow)
+        if (_picked case (final first, final last))
+          Positioned(
+            bottom: 16,
+            left: 12,
+            right: 12,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                FilterPill(
+                  label: L.of(context)!.cancel_button_label,
+                  icon: PhosphorIconsRegular.x,
+                  selected: false,
+                  onTap: () => setState(() => _picked = null),
+                ),
+                const SizedBox(width: 8),
+                FilterPill(
+                  label: L.of(context)!.listening_notes_make_highlight(last - first + 1),
+                  icon: PhosphorIconsRegular.highlighter,
+                  selected: true,
+                  onTap: () => _makeHighlight(cues[first].start, cues[last].end),
+                ),
+              ],
+            ),
+          )
+        else if (!_follow)
           Positioned(
             bottom: 16,
             left: 0,

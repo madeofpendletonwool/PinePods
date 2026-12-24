@@ -58,6 +58,7 @@ mod local_podcasts;
 mod description_text;
 pub mod inbox;
 mod triage;
+pub mod listening_notes;
 
 pub use mfa::*;
 pub use oidc::*;

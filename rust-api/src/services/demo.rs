@@ -50,6 +50,8 @@ const BLOCKED_ANY_METHOD: &[&str] = &[
     "check_youtube_channel",
     "refresh_gpodder_subscriptions",
     "generate_mfa_secret",
+    // Fetches a whole episode and runs ffmpeg.
+    "notes/audio",
 ];
 
 /// `/api/data/...` operations refused on a demo when they change something (any method but GET).
