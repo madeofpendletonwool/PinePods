@@ -2381,6 +2381,7 @@
     "complete_before": "Episodes published before",
     "counting": "Counting episodes...",
     "will_complete": "{count} episodes will be marked as completed.",
+    "will_delete_downloads": "This also deletes server downloads about an hour later: {count}. \"Delete downloads when finished\" is on.",
     "nothing_to_complete": "There are no unplayed episodes to mark.",
     "complete_confirm": "Mark as completed",
     "completed_count": "{count} episodes marked as completed",

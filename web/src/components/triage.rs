@@ -154,7 +154,7 @@ pub fn complete_episodes_modal(props: &CompleteEpisodesModalProps) -> Html {
         format!("{:04}-{:02}-{:02}", now.get_full_year(), now.get_month() + 1, now.get_date())
     });
     // None while counting.
-    let count = use_state(|| None::<u64>);
+    let count = use_state(|| None::<triage_req::PodcastCompleted>);
     let error = use_state(|| None::<String>);
     let busy = use_state(|| false);
     let before = by_date.then(|| (*date).clone());
@@ -196,7 +196,7 @@ pub fn complete_episodes_modal(props: &CompleteEpisodesModalProps) -> Html {
             spawn_local(async move {
                 match triage_req::call_complete_podcast(&server, &api_key, podcast_id, before.as_deref(), false).await {
                     Ok(n) => {
-                        toast_info(&Dispatch::<NotificationState>::global(), done.replace("{count}", &n.to_string()));
+                        toast_info(&Dispatch::<NotificationState>::global(), done.replace("{count}", &n.changed.to_string()));
                         refresh_inbox_count();
                         on_done.emit(());
                         on_close.emit(());
@@ -234,11 +234,21 @@ pub fn complete_episodes_modal(props: &CompleteEpisodesModalProps) -> Html {
     };
     let summary = match (&*error, *count) {
         (Some(e), _) => html! { <p class="pm-error">{ e.clone() }</p> },
-        (None, Some(0)) => html! { <p class="pm-text">{ i18n.t("triage.nothing_to_complete") }</p> },
-        (None, Some(n)) => html! { <p class="pm-text">{ i18n.t("triage.will_complete").replace("{count}", &n.to_string()) }</p> },
+        (None, Some(n)) if n.changed == 0 => html! { <p class="pm-text">{ i18n.t("triage.nothing_to_complete") }</p> },
+        (None, Some(n)) => html! {
+            <>
+                <p class="pm-text">{ i18n.t("triage.will_complete").replace("{count}", &n.changed.to_string()) }</p>
+                if n.downloads_deleted > 0 {
+                    <div class="pm-callout">
+                        <i class="ph ph-trash"></i>
+                        <span>{ i18n.t("triage.will_delete_downloads").replace("{count}", &n.downloads_deleted.to_string()) }</span>
+                    </div>
+                }
+            </>
+        },
         (None, None) => html! { <p class="pm-text">{ i18n.t("triage.counting") }</p> },
     };
-    let disabled = *busy || !matches!(*count, Some(n) if n > 0);
+    let disabled = *busy || !matches!(*count, Some(n) if n.changed > 0);
     let close = props.on_close.reform(|_: MouseEvent| ());
 
     html! {

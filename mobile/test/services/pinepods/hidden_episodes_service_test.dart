@@ -39,10 +39,16 @@ void main() {
       return http.Response('{"changed": 412}', 200);
     });
 
-    expect(await service.completePodcast(9, before: DateTime(2024, 3, 7, 23, 30), preview: true), 412);
+    expect(await service.completePodcast(9, before: DateTime(2024, 3, 7, 23, 30), preview: true),
+        (episodes: 412, downloadsDeleted: 0));
     expect(body, {'before': '2024-03-07', 'preview': true});
     await service.completePodcast(9);
     expect(body, {'before': null, 'preview': false});
+  });
+
+  test('a preview says how many downloads go with it', () async {
+    final service = serviceWith((_) async => http.Response('{"changed": 412, "downloads_deleted": 3}', 200));
+    expect(await service.completePodcast(9, preview: true), (episodes: 412, downloadsDeleted: 3));
   });
 
   test('a server without the endpoints is told apart from a missing podcast', () async {

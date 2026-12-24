@@ -30,10 +30,18 @@ pub async fn call_set_podcast_feed(server: &str, api_key: &str, podcast_id: i32,
     Ok(send::<_, PodcastFeed>("PUT", &url, api_key, &PodcastFeed { feed }).await?.feed)
 }
 
+#[derive(Deserialize, Clone, Copy, PartialEq)]
+pub struct PodcastCompleted {
+    pub changed: u64,
+    /// With a preview, the server downloads that get deleted as a result. Older servers don't say.
+    #[serde(default)]
+    pub downloads_deleted: u64,
+}
+
 /// Mark a podcast's episodes as completed, all of them or those published before a day
 /// (`YYYY-MM-DD`). With `preview`, only count them.
-pub async fn call_complete_podcast(server: &str, api_key: &str, podcast_id: i32, before: Option<&str>, preview: bool) -> Result<u64, Error> {
+pub async fn call_complete_podcast(server: &str, api_key: &str, podcast_id: i32, before: Option<&str>, preview: bool) -> Result<PodcastCompleted, Error> {
     let url = format!("{server}/api/data/podcast/{podcast_id}/complete");
     let body = serde_json::json!({ "before": before, "preview": preview });
-    Ok(send::<_, Changed>("POST", &url, api_key, &body).await?.changed)
+    send("POST", &url, api_key, &body).await
 }

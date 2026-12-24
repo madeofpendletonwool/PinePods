@@ -389,6 +389,22 @@ async fn a_hidden_episode_leaves_the_feed_and_undo_brings_it_back() {
 }
 
 #[wasm_bindgen_test]
+async fn completing_a_podcast_says_how_many_downloads_go_with_it() {
+    for (deleted, warns) in [(3, true), (0, false)] {
+        answer_api_with(json!({ "/api/data/podcast/9/complete": { "changed": 412, "downloads_deleted": deleted } }));
+        sign_in();
+        let (root, app) = render(Page::CompleteEpisodes).await;
+        let body: web_sys::Element = web_sys::window().unwrap().document().unwrap().body().unwrap().into();
+        let shown = text_once_shown(&body, &["412 episodes"]).await;
+        close(root, app);
+        sign_out();
+        assert_eq!(shown.contains("deletes server downloads about an hour later: 3"), warns, "{shown}");
+        assert_eq!(shown.contains("deletes server downloads"), warns, "{shown}");
+    }
+}
+
+/// An older server doesn't mention downloads.
+#[wasm_bindgen_test]
 async fn completing_a_podcast_says_how_many_episodes_first() {
     answer_api_with(json!({ "/api/data/podcast/9/complete": { "changed": 412 } }));
     sign_in();
@@ -401,6 +417,7 @@ async fn completing_a_podcast_says_how_many_episodes_first() {
     close(root, app);
     sign_out();
     assert_shows(&shown, "412 episodes will be marked as completed");
+    assert!(!shown.contains("deletes server downloads"), "{shown}");
     assert!(enabled, "can confirm once counted");
 }
 

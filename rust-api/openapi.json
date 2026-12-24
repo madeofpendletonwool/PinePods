@@ -8458,7 +8458,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EpisodesChanged"
+                  "$ref": "#/components/schemas/PodcastCompleted"
                 }
               }
             }
@@ -19805,6 +19805,29 @@
           },
           "playback_speed_customized": {
             "type": "boolean"
+          }
+        }
+      },
+      "PodcastCompleted": {
+        "type": "object",
+        "required": [
+          "changed"
+        ],
+        "properties": {
+          "changed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many episodes were marked, or would be with `preview`.",
+            "minimum": 0
+          },
+          "downloads_deleted": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Only with `preview`: how many of their server downloads \"delete downloads when finished\"\nwould delete about an hour later. 0 when that setting is off.",
+            "minimum": 0
           }
         }
       },

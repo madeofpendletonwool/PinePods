@@ -36,6 +36,13 @@ pub(super) fn playlist_conditions(podcast_ids: Option<&[i32]>, label_ids: &[i32]
     out
 }
 
+/// What completing a podcast covers.
+pub struct CompletedPodcast {
+    pub changed: u64,
+    /// With a preview: the server downloads "delete when finished" would remove afterwards.
+    pub downloads_deleted: Option<u64>,
+}
+
 /// Which episodes a bulk completion covers.
 enum Scope<'a> {
     Ids(&'a [i32]),
@@ -166,9 +173,8 @@ impl DatabasePool {
 
     /// Mark every episode and video of a podcast (and those merged into it) as completed, or only
     /// those published before `before`, the start of that day in the user's timezone. Hidden and
-    /// already completed ones are left as they are. With `preview` nothing changes. Returns how
-    /// many it covers.
-    pub async fn complete_podcast(&self, user_id: i32, podcast_id: i32, before: Option<chrono::NaiveDate>, preview: bool) -> AppResult<u64> {
+    /// already completed ones are left as they are. With `preview` nothing changes.
+    pub async fn complete_podcast(&self, user_id: i32, podcast_id: i32, before: Option<chrono::NaiveDate>, preview: bool) -> AppResult<CompletedPodcast> {
         let before = match before {
             Some(day) => {
                 let tz = self.get_time_info(user_id).await?.timezone.parse::<Tz>().unwrap_or(Tz::UTC);
@@ -179,11 +185,14 @@ impl DatabasePool {
         let mut podcasts = vec![podcast_id];
         podcasts.extend(self.get_merged_podcast_ids(podcast_id).await?);
         let scope = Scope::Podcasts(&podcasts, before);
-        let mut total = 0;
-        for youtube in [false, true] {
-            total += self.complete_scope(user_id, &scope, youtube, preview).await?;
-        }
-        Ok(total)
+        let episodes = self.complete_scope(user_id, &scope, false, preview).await?;
+        let videos = self.complete_scope(user_id, &scope, true, preview).await?;
+        // Video downloads aren't part of that cleanup.
+        let downloads_deleted = match preview {
+            true => Some(self.count_downloads_deleted_when_finished(user_id, &episodes).await?),
+            false => None,
+        };
+        Ok(CompletedPodcast { changed: (episodes.len() + videos.len()) as u64, downloads_deleted })
     }
 
     /// Which of these episodes or videos are in the user's podcasts.
@@ -222,7 +231,8 @@ impl DatabasePool {
         Ok(())
     }
 
-    async fn complete_scope(&self, user_id: i32, scope: &Scope<'_>, youtube: bool, preview: bool) -> AppResult<u64> {
+    /// Returns the ids it completed, or would with `preview`.
+    async fn complete_scope(&self, user_id: i32, scope: &Scope<'_>, youtube: bool, preview: bool) -> AppResult<Vec<i32>> {
         let before = scope.before();
         // Hidden episodes someone marks one by one do complete; a whole podcast skips them.
         let skip_hidden = matches!(scope, Scope::Podcasts(..));
@@ -263,7 +273,7 @@ impl DatabasePool {
             },
         });
         if preview || ids.is_empty() {
-            return Ok(ids.len() as u64);
+            return Ok(ids);
         }
         for chunk in ids.chunks(ID_CHUNK) {
             let list = id_list(chunk);
@@ -299,7 +309,7 @@ impl DatabasePool {
         let done: Vec<_> = ids.iter().map(|id| (*id, youtube)).collect();
         self.dequeue_episodes(user_id, &done).await?;
         self.forget_playlist_counts(user_id);
-        Ok(ids.len() as u64)
+        Ok(ids)
     }
 
     /// Whether a podcast's episodes show in the main feed; `None` when it isn't the user's.

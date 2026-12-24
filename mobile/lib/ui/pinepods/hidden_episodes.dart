@@ -9,6 +9,7 @@ import 'package:pinepods_mobile/entities/pinepods_episode.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/ui/pinepods/collection_sheets.dart' show collectionsClient;
+import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
 import 'package:pinepods_mobile/ui/pinepods/labels.dart';
 
 /// An episode as (id, is YouTube); the two number separately.
@@ -130,6 +131,7 @@ class _CompleteEpisodesSheetState extends State<CompleteEpisodesSheet> {
   late bool _byDate = widget.beforeDate;
   DateTime _date = DateTime.now();
   int? _count;
+  int _downloadsDeleted = 0;
   String? _error;
   bool _busy = false;
   // The latest count asked for; answers to earlier ones are dropped.
@@ -151,7 +153,12 @@ class _CompleteEpisodesSheetState extends State<CompleteEpisodesSheet> {
     });
     try {
       final n = await widget.service.completePodcast(widget.podcastId, before: _before, preview: true);
-      if (mounted && asked == _asked) setState(() => _count = n);
+      if (mounted && asked == _asked) {
+        setState(() {
+          _count = n.episodes;
+          _downloadsDeleted = n.downloadsDeleted;
+        });
+      }
     } catch (e) {
       if (mounted && asked == _asked) setState(() => _error = triageError(e));
     }
@@ -181,7 +188,7 @@ class _CompleteEpisodesSheetState extends State<CompleteEpisodesSheet> {
     try {
       final n = await widget.service.completePodcast(widget.podcastId, before: _before);
       LabelStore.instance.refreshInboxCount(widget.service);
-      if (mounted) Navigator.of(context).pop(n);
+      if (mounted) Navigator.of(context).pop(n.episodes);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -235,6 +242,18 @@ class _CompleteEpisodesSheetState extends State<CompleteEpisodesSheet> {
                 style: _error != null ? TextStyle(color: theme.colorScheme.error) : null,
               ),
             ),
+            if (_error == null && count != null && _downloadsDeleted > 0)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(PhosphorIconsRegular.trash, size: 18, color: theme.colorScheme.error),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(l.completing_deletes_downloads(_downloadsDeleted))),
+                  ],
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
               child: FilledButton(

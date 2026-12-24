@@ -143,6 +143,16 @@ pub struct CompletePodcastRequest {
     pub preview: bool,
 }
 
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct PodcastCompleted {
+    /// How many episodes were marked, or would be with `preview`.
+    pub changed: u64,
+    /// Only with `preview`: how many of their server downloads "delete downloads when finished"
+    /// would delete about an hour later. 0 when that setting is off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub downloads_deleted: Option<u64>,
+}
+
 #[utoipa::path(
     post,
     path = "/podcast/{podcast_id}/complete",
@@ -153,7 +163,7 @@ pub struct CompletePodcastRequest {
     request_body = CompletePodcastRequest,
     security(("api_key" = [])),
     responses(
-        (status = 200, description = "How many episodes were marked, or would be with `preview`", body = EpisodesChanged),
+        (status = 200, description = "How many episodes were marked, or would be with `preview`", body = PodcastCompleted),
         (status = 401, description = "Invalid or missing API key"),
         (status = 404, description = "No such podcast"),
     ),
@@ -163,9 +173,9 @@ pub async fn complete_podcast(
     Path(podcast_id): Path<i32>,
     headers: HeaderMap,
     Json(request): Json<CompletePodcastRequest>,
-) -> Result<Json<EpisodesChanged>, AppError> {
+) -> Result<Json<PodcastCompleted>, AppError> {
     let user_id = caller(&state, &headers).await?;
     require_podcast_owner(&state, user_id, podcast_id).await?;
-    let changed = state.db_pool.complete_podcast(user_id, podcast_id, request.before, request.preview).await?;
-    Ok(Json(EpisodesChanged { changed }))
+    let done = state.db_pool.complete_podcast(user_id, podcast_id, request.before, request.preview).await?;
+    Ok(Json(PodcastCompleted { changed: done.changed, downloads_deleted: done.downloads_deleted }))
 }
