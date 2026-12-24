@@ -14284,7 +14284,7 @@ button.ln-row-time { cursor: pointer; }
 button.ln-row-time:hover { color: var(--accent-color); }
 .ln-row-time i { font-size: 11px; }
 .ln-row-whole { font-size: 13px; color: var(--text-secondary-color); }
-.ln-row-text { margin: 4px 0 0; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ln-row-text { margin: 4px 0 0; color: var(--text-color); font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ln-row-transcript {
     margin: 6px 0 0; padding: 0 0 0 10px;
     border-left: 2px solid var(--border-color);
@@ -14319,12 +14319,11 @@ button.ln-pick { width: 26px; height: 26px; flex: none; opacity: 0; }
 .ln-pick-bar > span { flex: 1; }
 
 /* Editor */
-.ln-times { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+.ln-times { display: grid; gap: 12px; margin-top: 12px; }
 .ln-time-row { display: flex; align-items: center; gap: 6px; }
 .ln-time-row .pm-input { min-width: 0; font-variant-numeric: tabular-nums; }
 .ln-time-row .inbox-tool { white-space: nowrap; }
 .ln-delete { margin-right: auto; }
-@media (max-width: 480px) { .ln-times { grid-template-columns: 1fr; } }
 
 /* The page with everything */
 .ln-search {
