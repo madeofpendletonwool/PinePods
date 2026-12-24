@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use pinepods_core::api::Episode;
 
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::icons::Ph;
 use crate::ui::actions::{self, Change};
 use crate::ui::shell::Route;
@@ -335,6 +335,21 @@ impl RowMenu {
             self.item("episode.unsave", Ph::BookmarkSimple, Change::Unsave, cx)
         } else {
             self.item("episode.save", Ph::BookmarkSimple, Change::Save, cx)
+        })
+        .map(|menu| {
+            crate::ui::devices::online(cx)
+                .into_iter()
+                .fold(menu, |menu, device| {
+                    menu.item(
+                        PopupMenuItem::new(tf(cx, "devices.play_on", &[("name", &device.label())]))
+                            .icon(Ph::Devices)
+                            .on_click(move |_, _, cx| {
+                                cx.global::<crate::session::Session>()
+                                    .remote()
+                                    .play_on(&device.device_id, key)
+                            }),
+                    )
+                })
         })
         .item({
             let (label, icon, run) = crate::downloads::menu_item(ep, cx);

@@ -3,10 +3,11 @@
 
 use crate::ui::Labelled as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, Size, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use pinepods_core::api::{Chapter, EpisodeKey};
@@ -19,6 +20,7 @@ use std::time::Duration;
 use crate::icons::Ph;
 use crate::settings::Settings;
 use crate::ui::actions;
+use crate::ui::controls::{self, SeekBar};
 use crate::ui::motion::PlayIcon;
 use crate::ui::player::Player;
 use crate::ui::{clock, cover};
@@ -29,15 +31,11 @@ const NARROW: Pixels = px(1080.);
 /// How long a skip notice stays up.
 const NOTICE_FOR: Duration = Duration::from_millis(3200);
 
-pub(crate) const SPEEDS: &[f32] = &[0.75, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
-
 pub struct PlayerBar {
     player: Entity<Player>,
-    seek: Entity<SliderState>,
+    seek: Entity<SeekBar>,
     volume: Entity<SliderState>,
-    /// The seek bar is being dragged, so playback updates don't move it.
-    seeking: bool,
-    /// Likewise the volume slider.
+    /// The volume slider is being dragged, so playback updates don't move it.
     adjusting_volume: bool,
     /// Chapters of the episode playing, for the one under the title.
     chapters: Vec<Chapter>,
@@ -50,7 +48,7 @@ pub struct PlayerBar {
 
 impl PlayerBar {
     pub fn new(player: Entity<Player>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let seek = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.001));
+        let seek = cx.new(|cx| SeekBar::new(player.clone(), window, cx));
         let volume = cx.new(|cx| {
             SliderState::new()
                 .min(0.)
@@ -60,21 +58,6 @@ impl PlayerBar {
         });
         let subscriptions = vec![
             cx.observe_in(&player, window, |bar, _, window, cx| bar.sync(window, cx)),
-            cx.subscribe_in(
-                &seek,
-                window,
-                |bar, _, event: &SliderEvent, _, cx| match event {
-                    SliderEvent::Change(_) => bar.seeking = true,
-                    SliderEvent::Release(value) => {
-                        bar.seeking = false;
-                        let total = bar.player.read(cx).state().total_duration;
-                        let target = total.mul_f32(value.start().clamp(0.0, 1.0));
-                        if let Some(session) = cx.try_global::<crate::session::Session>() {
-                            let _ = session.playback().seek(target);
-                        }
-                    }
-                },
-            ),
             cx.subscribe_in(
                 &volume,
                 window,
@@ -96,7 +79,6 @@ impl PlayerBar {
             player,
             seek,
             volume,
-            seeking: false,
             adjusting_volume: false,
             chapters: Vec::new(),
             chapters_for: None,
@@ -219,25 +201,8 @@ impl PlayerBar {
             self.volume
                 .update(cx, |slider, cx| slider.set_value(volume, window, cx));
         }
-        if !self.seeking {
-            let state = self.player.read(cx).state();
-            let total = state.total_duration.as_secs_f32();
-            let fraction = if total > 0.0 {
-                state.current_position.as_secs_f32() / total
-            } else {
-                0.0
-            };
-            self.seek.update(cx, |seek, cx| {
-                seek.set_value(fraction.clamp(0.0, 1.0), window, cx)
-            });
-        }
         cx.notify();
     }
-}
-
-fn speed_label(speed: f32) -> String {
-    let text = format!("{speed:.2}");
-    format!("{}×", text.trim_end_matches('0').trim_end_matches('.'))
 }
 
 impl Render for PlayerBar {
@@ -284,7 +249,7 @@ impl Render for PlayerBar {
 
         let now_playing = h_flex()
             .id("now-playing")
-            .w(if narrow { px(240.) } else { px(300.) })
+            .w(if narrow { px(220.) } else { px(340.) })
             .cursor_pointer()
             .on_click(|_, window, cx| {
                 window.dispatch_action(Box::new(actions::ToggleNowPlaying), cx)
@@ -360,6 +325,7 @@ impl Render for PlayerBar {
                         Button::new("skip-back")
                             .icon(Ph::ArrowCounterClockwise)
                             .ghost()
+                            .disabled(state.live)
                             .labelled(crate::i18n::tf(
                                 cx,
                                 "player.skip_back",
@@ -372,6 +338,7 @@ impl Render for PlayerBar {
                         Button::new("skip-forward")
                             .icon(Ph::ArrowClockwise)
                             .ghost()
+                            .disabled(state.live)
                             .labelled(crate::i18n::tf(
                                 cx,
                                 "player.skip_forward",
@@ -381,37 +348,18 @@ impl Render for PlayerBar {
                     ),
             )
             .when(!narrow, |col| {
-                col.child(
-                    h_flex()
-                        .w_full()
-                        .max_w(px(640.))
-                        .gap_3()
-                        .child(
-                            div()
-                                .w(px(56.))
-                                .text_xs()
-                                .text_right()
-                                .text_color(muted)
-                                .child(clock(position)),
-                        )
-                        .child(div().flex_1().child(
-                            Slider::new(&self.seek).accessibility_label(t(cx, "player.seek")),
-                        ))
-                        .child(
-                            div()
-                                .w(px(56.))
-                                .text_xs()
-                                .text_color(muted)
-                                .child(clock(total)),
-                        ),
-                )
+                col.child(h_flex().w_full().max_w(px(640.)).child(self.seek.clone()))
             })
             .when(narrow, |col| {
-                col.child(div().text_xs().text_color(muted).child(format!(
-                    "{} / {}",
-                    clock(position),
-                    clock(total)
-                )))
+                col.child(if state.live {
+                    controls::live_badge(cx).into_any_element()
+                } else {
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(format!("{} / {}", clock(position), clock(total)))
+                        .into_any_element()
+                })
             })
             .when(buffering, |col| {
                 col.child(
@@ -432,10 +380,10 @@ impl Render for PlayerBar {
             });
 
         let extras = h_flex()
-            .w(if narrow { px(220.) } else { px(300.) })
+            .w(if narrow { px(270.) } else { px(340.) })
             .flex_shrink_0()
             .justify_end()
-            .gap_2()
+            .gap_1()
             .when(
                 state.skips.ads + state.skips.silences > 0 && !narrow,
                 |row| {
@@ -446,26 +394,23 @@ impl Render for PlayerBar {
                     )
                 },
             )
-            .child(
-                Button::new("speed")
-                    .label(speed_label(speed))
-                    .ghost()
-                    .small()
-                    .tooltip(t(cx, "player.speed"))
-                    .dropdown_menu(move |menu, _, _| {
-                        SPEEDS.iter().fold(menu, |menu, &choice| {
-                            menu.item(
-                                PopupMenuItem::new(speed_label(choice))
-                                    .checked((choice - speed).abs() < 0.01)
-                                    .on_click(move |_, _, cx| actions::set_speed(choice, cx)),
-                            )
-                        })
-                    }),
-            )
+            .when(!narrow, |row| {
+                row.child(controls::flag_button("bar-flag", Size::Small, cx))
+            })
+            .child(controls::sleep_button(
+                "bar-sleep",
+                state.sleep,
+                state.live,
+                Size::Small,
+                cx,
+            ))
+            .children(crate::ui::devices::button("bar-devices", Size::Small, cx))
+            .child(controls::speed_button("speed", speed, cx))
             .child(Icon::new(volume_icon).small().text_color(muted))
             .child(
                 div()
-                    .w(px(96.))
+                    .w(px(if narrow { 64. } else { 88. }))
+                    .mr_1()
                     .child(Slider::new(&self.volume).accessibility_label(t(cx, "player.volume"))),
             )
             .child(
@@ -529,15 +474,5 @@ impl Render for PlayerBar {
             ))
             .children(notice)
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn speed_labels() {
-        assert_eq!(super::speed_label(1.0), "1×");
-        assert_eq!(super::speed_label(1.25), "1.25×");
-        assert_eq!(super::speed_label(1.5), "1.5×");
     }
 }

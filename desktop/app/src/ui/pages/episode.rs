@@ -15,6 +15,7 @@ use crate::icons::{Fill, Ph};
 use crate::runtime;
 use crate::session::Session;
 use crate::ui::actions::{self, Change};
+use crate::ui::notes::NotesSection;
 use crate::ui::player::Player;
 use crate::ui::shell;
 use crate::ui::transcript::{TranscriptView, dev_tab_is_transcript};
@@ -28,6 +29,7 @@ pub struct EpisodePage {
     people: Vec<CreditedPerson>,
     player: Entity<Player>,
     transcript: Entity<TranscriptView>,
+    my_notes: Entity<NotesSection>,
     showing_transcript: bool,
     _tasks: Vec<Task<()>>,
     _observe: Subscription,
@@ -106,7 +108,9 @@ impl EpisodePage {
             view
         });
         let _observe_transcript = cx.observe(&transcript, |_, _, cx| cx.notify());
+        let my_notes = cx.new(|cx| NotesSection::episode(episode.key(), cx));
         Self {
+            my_notes,
             episode,
             chapters: Vec::new(),
             loading: true,
@@ -511,6 +515,7 @@ impl Render for EpisodePage {
                         .child(crate::ui::skeleton::paragraph(7)),
                 )
             })
+            .child(div().max_w(px(760.)).child(self.my_notes.clone()))
             .children(self.notes_and_transcript(notes, cx))
     }
 }

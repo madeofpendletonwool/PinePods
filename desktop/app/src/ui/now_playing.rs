@@ -7,7 +7,9 @@ use std::time::Duration;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, Size, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use pinepods_core::api::{Chapter, EpisodeKey};
@@ -18,6 +20,7 @@ use crate::runtime;
 use crate::session::Session;
 use crate::settings::Settings;
 use crate::ui::actions::{self, CloseNowPlaying};
+use crate::ui::controls::{self, SeekBar};
 use crate::ui::cover::Cover;
 use crate::ui::motion::PlayIcon;
 use crate::ui::player::Player;
@@ -34,6 +37,7 @@ enum Tab {
 
 pub struct NowPlaying {
     player: Entity<Player>,
+    seek: Entity<SeekBar>,
     /// The episode the chapters are for.
     loaded_for: Option<EpisodeKey>,
     chapters: Vec<Chapter>,
@@ -44,15 +48,17 @@ pub struct NowPlaying {
 }
 
 impl NowPlaying {
-    pub fn new(player: Entity<Player>, cx: &mut Context<Self>) -> Self {
+    pub fn new(player: Entity<Player>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let _observe = cx.observe(&player, |view, _, cx| {
             view.load_chapters(cx);
             cx.notify();
         });
         let transcript = cx.new(|cx| TranscriptView::new(player.clone(), true, cx));
         cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
+        let seek = cx.new(|cx| SeekBar::new(player.clone(), window, cx));
         let mut view = Self {
             player,
+            seek,
             loaded_for: None,
             chapters: Vec::new(),
             transcript,
@@ -142,6 +148,19 @@ impl NowPlaying {
                     .when(active, |row| {
                         row.child(Icon::new(Ph::SpeakerHigh).small().text_color(accent))
                     })
+                    .when_some(web_link(chapter.url.as_deref()), |row, url| {
+                        row.child(
+                            Button::new(("np-chapter-link", i))
+                                .icon(Ph::ArrowSquareOut)
+                                .ghost()
+                                .xsmall()
+                                .labelled(t(cx, "episode.chapter_link"))
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.open_url(&url)
+                                }),
+                        )
+                    })
             }))
             .into_any_element()
     }
@@ -168,12 +187,14 @@ impl Render for NowPlaying {
         let settings = cx.global::<Settings>();
         let (back, forward) = (settings.skip_back_secs, settings.skip_forward_secs);
         let position = state.current_position.as_secs_f64();
-        let total = state.total_duration.as_secs();
-        let fraction = if total > 0 {
-            (position / total as f64).clamp(0.0, 1.0) as f32
-        } else {
-            0.0
-        };
+        // A chapter can bring its own picture.
+        let art_url = self
+            .chapters
+            .iter()
+            .rfind(|c| c.start <= position)
+            .and_then(|c| c.img.clone())
+            .filter(|url| !url.is_empty())
+            .unwrap_or_else(|| episode.episode_artwork.clone());
 
         let play = div()
             .id("np-play")
@@ -219,12 +240,7 @@ impl Render for NowPlaying {
                             .size_full()
                             .rounded(px(16.))
                             .shadow_2xl()
-                            .child(Cover::new(
-                                "np-art",
-                                &episode.episode_artwork,
-                                None,
-                                px(16.),
-                            ))
+                            .child(Cover::new("np-art", &art_url, None, px(16.)))
                             .with_spring(
                                 "np-art-scale",
                                 SpringAnimation::new(SpringConfig::new(170., 22., 1.))
@@ -280,33 +296,7 @@ impl Render for NowPlaying {
                             .child(episode.episode_title.clone()),
                     ),
             )
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap_1()
-                    .child(
-                        div()
-                            .h(px(4.))
-                            .w_full()
-                            .rounded_full()
-                            .bg(theme.muted)
-                            .child(
-                                div()
-                                    .h_full()
-                                    .rounded_full()
-                                    .bg(accent)
-                                    .w(relative(fraction)),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(clock(position as u64))
-                            .child(format!("-{}", clock(total.saturating_sub(position as u64)))),
-                    ),
-            )
+            .child(self.seek.clone())
             .child(
                 h_flex()
                     .gap_6()
@@ -317,6 +307,7 @@ impl Render for NowPlaying {
                             .ghost()
                             .large()
                             .rounded_full()
+                            .disabled(state.live)
                             .labelled(tf(cx, "player.skip_back", &[("seconds", &back)]))
                             .on_click(|_, _, cx| actions::skip_back(cx)),
                     )
@@ -327,9 +318,24 @@ impl Render for NowPlaying {
                             .ghost()
                             .large()
                             .rounded_full()
+                            .disabled(state.live)
                             .labelled(tf(cx, "player.skip_forward", &[("seconds", &forward)]))
                             .on_click(|_, _, cx| actions::skip_forward(cx)),
                     ),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(controls::speed_button("np-speed", state.speed, cx))
+                    .child(controls::sleep_button(
+                        "np-sleep",
+                        state.sleep,
+                        state.live,
+                        Size::Medium,
+                        cx,
+                    ))
+                    .child(controls::flag_button("np-flag", Size::Medium, cx))
+                    .children(crate::ui::devices::button("np-devices", Size::Medium, cx)),
             );
 
         let notes = episode.episode_description.trim().to_string();
@@ -468,4 +474,10 @@ impl Render for NowPlaying {
             )
             .into_any_element()
     }
+}
+
+/// A chapter's link, if it's one a browser should open.
+fn web_link(url: Option<&str>) -> Option<String> {
+    let url = url?.trim();
+    (url.starts_with("https://") || url.starts_with("http://")).then(|| url.to_string())
 }

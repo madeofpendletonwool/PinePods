@@ -3,7 +3,9 @@
 pub mod actions;
 pub mod collections;
 pub mod complete;
+pub mod controls;
 pub mod cover;
+pub mod devices;
 pub mod episode_row;
 pub mod labels;
 pub mod login;

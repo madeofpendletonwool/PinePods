@@ -29,6 +29,10 @@ impl Session {
         &self.services.playback
     }
 
+    pub fn remote(&self) -> &pinepods_core::nowplaying::NowPlaying {
+        &self.services.remote
+    }
+
     pub fn display_name(&self) -> String {
         let user = &self.auth.user_details;
         user.Fullname

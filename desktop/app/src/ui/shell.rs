@@ -410,8 +410,9 @@ const OVERLAY_OUT: Duration = Duration::from_millis(200);
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let player = cx.new(Player::new);
+        crate::ui::devices::Devices::start(window, cx);
         let player_bar = cx.new(|cx| PlayerBar::new(player.clone(), window, cx));
-        let now_playing = cx.new(|cx| NowPlaying::new(player.clone(), cx));
+        let now_playing = cx.new(|cx| NowPlaying::new(player.clone(), window, cx));
         // Nothing to show once playback stops.
         cx.observe(&player, |shell: &mut Shell, player, cx| {
             if player.read(cx).state().current_episode.is_none() && shell.overlay != Overlay::Hidden

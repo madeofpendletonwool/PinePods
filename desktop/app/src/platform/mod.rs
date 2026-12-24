@@ -324,7 +324,7 @@ fn step_speed(up: bool, cx: &mut App) {
 
 /// The next speed the player bar offers above or below `now`.
 fn next_speed(now: f32, up: bool) -> Option<f32> {
-    let speeds = crate::ui::player_bar::SPEEDS.iter().copied();
+    let speeds = crate::ui::controls::SPEEDS.iter().copied();
     if up {
         speeds.into_iter().find(|&s| s > now + 0.01)
     } else {

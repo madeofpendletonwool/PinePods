@@ -34,6 +34,15 @@ pub struct ThemeSettings {
     pub dark_theme: Option<String>,
 }
 
+/// What the server has for an episode, besides what its feed links to.
+#[derive(Debug, Clone, Default)]
+pub struct Transcripts {
+    pub made: Option<StoredTranscript>,
+    pub uploaded: Option<StoredTranscript>,
+    /// False on servers from before uploads.
+    pub can_upload: bool,
+}
+
 /// SponsorBlock, for skipping parts of YouTube videos.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
@@ -876,18 +885,8 @@ impl HttpApi {
     }
 
     /// The transcript the server made and the one the user uploaded.
-    pub async fn episode_transcripts(
-        &self,
-        episode_id: i64,
-    ) -> ApiResult<(Option<StoredTranscript>, Option<StoredTranscript>)> {
-        #[derive(Deserialize)]
-        struct R {
-            #[serde(default)]
-            transcript: Option<StoredTranscript>,
-            #[serde(default)]
-            uploaded: Option<StoredTranscript>,
-        }
-        let r: R = self
+    pub async fn episode_transcripts(&self, episode_id: i64) -> ApiResult<Transcripts> {
+        let raw: serde_json::Value = self
             .get(
                 "/api/data/episode_transcript",
                 &[
@@ -896,7 +895,16 @@ impl HttpApi {
                 ],
             )
             .await?;
-        Ok((r.transcript, r.uploaded))
+        let read = |name: &str| {
+            raw.get(name)
+                .filter(|v| !v.is_null())
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+        };
+        Ok(Transcripts {
+            made: read("transcript"),
+            uploaded: read("uploaded"),
+            can_upload: raw.get("uploaded").is_some(),
+        })
     }
 
     pub async fn remove_uploaded_transcript(&self, episode_id: i64) -> ApiResult<()> {

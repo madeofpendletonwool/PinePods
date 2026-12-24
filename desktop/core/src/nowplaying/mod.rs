@@ -27,7 +27,8 @@ use crate::api::http::normalize_server_url;
 use crate::api::{Api, Episode, EpisodeKey};
 use crate::playback::Playback;
 use device::DeviceId;
-use protocol::{Action, CAPABILITIES, CLOSE_REPLACED, Device, Incoming, Outgoing};
+pub use protocol::{Action, Device};
+use protocol::{CAPABILITIES, CLOSE_REPLACED, Incoming, Outgoing};
 use report::{Periodic, ReportClock, report_of};
 
 /// Set to `1` or `true` to run without the socket.
@@ -192,6 +193,11 @@ impl NowPlaying {
 
     pub fn state(&self) -> RemoteState {
         self.state.borrow().clone()
+    }
+
+    /// Changes as devices come, go and play.
+    pub fn subscribe(&self) -> watch::Receiver<RemoteState> {
+        self.state.clone()
     }
 
     /// Sends a transport command to another device.

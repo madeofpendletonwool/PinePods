@@ -85,6 +85,7 @@
     "episode_count_one": "1 episode",
     "load_failed": "Couldn't load this page",
     "loading": "Loading…",
+    "more": "More",
     "refresh": "Refresh",
     "show_more": "Show more",
     "something_went_wrong": "Something went wrong",
@@ -102,6 +103,14 @@
     "nothing": "Nothing left to mark.",
     "pick_day": "Pick a day",
     "title": "Mark as completed"
+  },
+  "devices": {
+    "idle": "Idle",
+    "none": "Pinepods isn't open anywhere else. Your other devices show up here while they're connected.",
+    "play_here": "Play here",
+    "play_on": "Play on {name}",
+    "send_to": "Send to {name}",
+    "title": "Other devices"
   },
   "downloads": {
     "back_online": "Connected to the server again",
@@ -165,6 +174,7 @@
   },
   "episode": {
     "add_to_queue": "Add to queue",
+    "chapter_link": "Open the chapter's link",
     "chapters": "Chapters",
     "copy_share_link": "Copy share link",
     "delete_download": "Delete download",
@@ -384,6 +394,7 @@
   },
   "player": {
     "buffering": "Buffering…",
+    "live": "Live",
     "pause": "Pause",
     "play": "Play",
     "reconnecting": "Reconnecting…",
@@ -676,6 +687,12 @@
     "users_you": "You",
     "version": "Version {version}"
   },
+  "sleep": {
+    "end_of_episode": "End of episode",
+    "minutes": "{count} minutes",
+    "off": "Turn off",
+    "title": "Sleep timer"
+  },
   "stats": {
     "active_days": "Days listening",
     "all_time": "All time",
@@ -717,11 +734,26 @@
     "minutes": "{minutes}m"
   },
   "transcript": {
+    "ai": "AI",
+    "built_in": "Built-in",
+    "find": "Find in transcript",
     "generate": "Make a transcript",
     "generating": "A transcript is being made. Check back in a few minutes.",
+    "make_highlight": "Make highlight",
+    "next_match": "Next match",
     "none": "This episode has no transcript.",
+    "pick_line": "Highlight from or to this line",
+    "picked": "Highlight {range}",
+    "previous_match": "Previous match",
+    "remove": "Remove uploaded transcript",
+    "replace": "Replace uploaded transcript",
     "started": "Transcribing. This can take a few minutes.",
-    "title": "Transcript"
+    "title": "Transcript",
+    "too_big": "That file is over 5 MB.",
+    "upload": "Upload a transcript",
+    "upload_done": "Transcript added",
+    "uploaded": "Uploaded",
+    "wrong_type": "Choose an .srt, .vtt or .txt file."
   },
   "tray": {
     "nothing_playing": "Nothing playing",
