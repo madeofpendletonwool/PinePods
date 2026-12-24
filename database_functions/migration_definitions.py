@@ -9703,7 +9703,7 @@ def migration_151_youtube_waiting_videos(conn, db_type: str) -> None:
                 CREATE TABLE IF NOT EXISTS "YouTubeWaitingVideos" (
                     feedid INTEGER NOT NULL REFERENCES "Feeds"(feedid) ON DELETE CASCADE,
                     youtubevideoid TEXT NOT NULL,
-                    lastliveat INTEGER NOT NULL,
+                    lastliveat BIGINT NOT NULL,
                     PRIMARY KEY (feedid, youtubevideoid)
                 )
             """)
