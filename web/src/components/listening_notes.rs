@@ -500,7 +500,7 @@ pub fn note_row(props: &NoteRowProps) -> Html {
                 if let Some(span) = span_text(note) {
                     if note.available {
                         <button type="button" class="ln-row-time" onclick={on_play} title={i18n.t("notes.play_from_here")}>
-                            <i class="ph-fill ph-play"></i>{ span }
+                            <i class="ph ph-play"></i>{ span }
                         </button>
                     } else {
                         <span class="ln-row-time">{ span }</span>
