@@ -244,7 +244,7 @@ pub struct PlaylistRules {
     pub podcast_order: Option<String>,
 }
 
-/// The rules as the server tells them: lengths in seconds, nothing missing.
+/// The rules as they come with a playlist's episodes: lengths in minutes there, too.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct PlaylistRulesInfo {
@@ -283,8 +283,8 @@ impl From<PlaylistRulesInfo> for PlaylistRules {
             play_progress_min: i.play_progress_min,
             play_progress_max: i.play_progress_max,
             time_filter_hours: i.time_filter_hours,
-            min_duration: i.min_duration.map(|s| s / 60),
-            max_duration: i.max_duration.map(|s| s / 60),
+            min_duration: i.min_duration,
+            max_duration: i.max_duration,
             sort_order: if i.sort_order.is_empty() {
                 "date_desc".into()
             } else {
