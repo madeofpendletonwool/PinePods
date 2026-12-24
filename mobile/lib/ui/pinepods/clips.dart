@@ -455,13 +455,19 @@ class _ClipEditorState extends State<ClipEditor> {
                       tooltip: l.clips_delete,
                       onPressed: _busy ? null : _delete,
                     ),
-                    const Spacer(),
-                    TextButton(onPressed: _busy ? null : _save, child: Text(l.save)),
-                    const SizedBox(width: 8),
-                    FilledButton.icon(
-                      onPressed: _busy ? null : () => _save(share: true),
-                      icon: const Icon(PhosphorIconsRegular.shareNetwork, size: 18),
-                      label: Text(l.clips_share),
+                    Expanded(
+                      child: Wrap(
+                        alignment: WrapAlignment.end,
+                        spacing: 8,
+                        children: [
+                          TextButton(onPressed: _busy ? null : _save, child: Text(l.save)),
+                          FilledButton.icon(
+                            onPressed: _busy ? null : () => _save(share: true),
+                            icon: const Icon(PhosphorIconsRegular.shareNetwork, size: 18),
+                            label: Text(l.clips_share),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),

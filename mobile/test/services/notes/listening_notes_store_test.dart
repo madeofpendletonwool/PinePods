@@ -24,6 +24,7 @@ class FakeServer {
   final Map<String, Map<String, dynamic>> notes = {};
   final List<String> calls = [];
   bool online = true;
+  bool clips = false;
 
   /// Store the next note but lose the answer.
   bool loseNextAnswer = false;
@@ -74,7 +75,7 @@ class FakeServer {
         notes.removeWhere((_, n) => n['note_id'] == id);
         return http.Response('{}', 200);
       default:
-        return http.Response(jsonEncode({'notes': notes.values.toList(), 'total': notes.length}), 200);
+        return http.Response(jsonEncode({'notes': notes.values.toList(), 'total': notes.length, if (clips) 'clips': true}), 200);
     }
   }
 }
@@ -284,6 +285,29 @@ void main() {
     expect(store.on(target), isEmpty);
     expect(store.on(const NoteTarget.episode(11, isYoutube: true)), hasLength(1));
     expect(store.on(const NoteTarget.podcast(11)).single.text, 'all of it');
+  });
+
+  test('a clip goes straight to the server and is refused aloud', () async {
+    const draft = ListeningNote(clientId: 'c', item: NoteItem.episode, episodeId: 11, start: 40, end: 70);
+    final clip = await store.addClip(draft, snap: true);
+    expect([server.notes['c']!['clip'], server.notes['c']!['snap'], server.notes['c']!['end']], [true, true, 70]);
+    expect(store.on(target).single.id, clip.id);
+
+    server.online = false;
+    await expectLater(store.addClip(draft), throwsA(isA<http.ClientException>()));
+    expect(await waiting(), isEmpty, reason: 'keeping it is up to whoever made it');
+  });
+
+  test('clips are only offered once the server says it has them', () async {
+    await store.load(target);
+    expect(store.clips, isFalse);
+    server.clips = true;
+    await store.load(target);
+    expect(store.clips, isTrue);
+    signIn(host: 'https://old.example.com');
+    server.clips = false;
+    await store.load(target);
+    expect(store.clips, isFalse);
   });
 
   test('client ids are long, random and plain', () {
