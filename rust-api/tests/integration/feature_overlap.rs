@@ -352,11 +352,13 @@ async fn the_december_columns_are_added_to_an_older_database() {
         ("AISettings", "AutoQueuedOnly"),
         ("Podcasts", "PodcastPriority"),
         ("Playlists", "PodcastOrder"),
+        ("Episodes", "EditedMetadata"),
+        ("Podcasts", "AudioOnly"),
     ];
     for (table, column) in columns {
         exec(&l.app, &format!(r#"ALTER TABLE "{table}" DROP COLUMN {column}"#)).await;
     }
-    let versions = ["130", "132", "133", "135", "136", "137", "138", "140", "141", "142", "143", "144", "145", "151"];
+    let versions = ["130", "132", "133", "135", "136", "137", "138", "140", "141", "142", "143", "144", "145", "148", "149", "151"];
     exec(&l.app, r#"DROP TABLE "ListeningNotes""#).await;
     exec(&l.app, r#"DROP TABLE "YouTubeWaitingVideos""#).await;
     rerun_migrations(&l.app, &versions).await;
@@ -434,4 +436,51 @@ async fn a_note_keeps_a_single_episode_and_finds_it_again() {
     let again = l.post("add_single_episode", add(&url, "Noted")).await;
     let note = notes().await;
     assert_eq!((&note["available"], &note["episode_id"]), (&json!(true), &again["episode_id"]));
+}
+
+/// What the statistics, Rewind and the home page say about the user's listening.
+async fn statistics(l: &Library) -> Value {
+    let now = chrono::Utc::now();
+    let get = |path: &'static str, period: Option<String>| async move {
+        let mut request = l.app.get(&format!("/api/data/{path}")).key(&l.user).query("user_id", l.user.id);
+        if let Some(period) = period {
+            request = request.query("period", period);
+        }
+        request.send().await.ok_json()
+    };
+    json!([
+        get("get_stats", None).await,
+        get("get_extended_stats", None).await,
+        get("listening_report", None).await,
+        get("rewind", Some(now.format("%Y").to_string())).await["report"],
+        get("rewind", Some(now.format("%Y-%m").to_string())).await["report"],
+        get("home_overview", None).await["weekly_stats"],
+    ])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_a_bulk_completion_brings_the_statistics_back() {
+    let l = library(5).await;
+    // One heard before the log began, one today, the rest never.
+    exec(&l.app, &format!(
+        r#"INSERT INTO "UserEpisodeHistory" (UserID, EpisodeID, ListenDate, ListenDuration, ListenedSeconds) VALUES ({}, {}, '2026-02-03 04:05:06', 600, 600)"#,
+        l.user.id, l.eps[0]
+    ))
+    .await;
+    l.app.post("/api/data/progress").key(&l.user)
+        .json(&json!({ "client": "web", "updates": [{ "episode_id": l.eps[1], "position": 60.0, "listened": 60.0 }] }))
+        .send().await.assert_ok();
+    let before = statistics(&l).await;
+
+    let all = json!({ "episode_ids": l.eps, "is_youtube": false });
+    l.post("bulk_mark_episodes_completed", all.clone()).await;
+    assert_eq!(statistics(&l).await[2]["finished"], 5);
+    l.post("bulk_mark_episodes_uncompleted", all.clone()).await;
+    assert_eq!(statistics(&l).await, before);
+
+    // The whole podcast at once, too.
+    l.app.post(&format!("/api/data/podcast/{}/complete", l.pod)).key(&l.user).json(&json!({})).send().await.assert_ok();
+    assert_eq!(statistics(&l).await[2]["finished"], 5);
+    l.post("bulk_mark_episodes_uncompleted", all).await;
+    assert_eq!(statistics(&l).await, before);
 }

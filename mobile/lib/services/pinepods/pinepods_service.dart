@@ -2456,8 +2456,8 @@ class PinepodsService {
 
   // --- Bulk episode actions (multi-select) -------------------------------
 
-  /// POST /api/data/bulk_<action>: `mark_episodes_completed`, `save_episodes`,
-  /// `queue_episodes` or `download_episodes`. Returns the server's summary.
+  /// POST /api/data/bulk_<action>: `mark_episodes_completed`,
+  /// `mark_episodes_uncompleted`, `save_episodes`, `queue_episodes` or `download_episodes`. Returns the server's summary.
   Future<String> bulkEpisodeAction(
       String action, List<int> episodeIds, int userId, bool isYoutube) async {
     _requireAuth();

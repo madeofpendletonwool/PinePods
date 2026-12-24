@@ -30,8 +30,6 @@ const TIMEOUT: Duration = Duration::from_secs(280);
 const QUEUE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Temp files older than this were left by a server that stopped mid-export.
 const STALE: Duration = Duration::from_secs(3600);
-/// Containers ffmpeg may read. Leaves out playlists (HLS, concat), which can point elsewhere.
-const FORMATS: &str = "mp3,mov,mp4,m4a,aac,ogg,flac,wav,matroska,webm,mpegts,aiff,caf,asf";
 
 /// Exports running at once, server-wide.
 static SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
@@ -197,14 +195,11 @@ async fn fetch(db: &DatabasePool, user_id: i32, episode_id: i32, url: &str) -> A
 }
 
 async fn run_ffmpeg(path: &Path, start: f64, seconds: f64, title: &str, show: &str) -> AppResult<Vec<u8>> {
-    // `file:` keeps a path from being read as another protocol.
-    let mut input = std::ffi::OsString::from("file:");
-    input.push(path);
     let mut child = tokio::process::Command::new("ffmpeg")
         .args(["-hide_banner", "-nostats", "-nostdin", "-loglevel", "error"])
-        .args(["-protocol_whitelist", "file", "-format_whitelist", FORMATS])
+        .args(super::ffmpeg::EPISODE_FILE)
         .args(["-ss", &format!("{start:.3}"), "-t", &format!("{seconds:.3}"), "-i"])
-        .arg(input)
+        .arg(super::ffmpeg::input(path))
         .args(["-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1"])
         .args(["-metadata", &format!("title={title}"), "-metadata", &format!("artist={show}")])
         // A constant bit rate without the Xing header, which can't be filled in on a pipe.
@@ -244,11 +239,25 @@ mod tests {
 
     #[tokio::test]
     async fn playlists_are_not_followed() {
-        let secret = TempAudio(temp("secret.mp3"));
-        std::fs::write(&secret.0, b"x").unwrap();
-        let list = TempAudio(temp("episode.mp3"));
-        std::fs::write(&list.0, format!("#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\n{}\n#EXT-X-ENDLIST\n", secret.0.display())).unwrap();
-        assert!(run_ffmpeg(&list.0, 0.0, 1.0, "", "").await.is_err());
+        let sound = TempAudio(temp("sound.mp3"));
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=2"])
+            .arg(&sound.0)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        assert!(run_ffmpeg(&sound.0, 0.0, 1.0, "", "").await.is_ok());
+        let name = sound.0.file_name().unwrap().to_str().unwrap();
+        let lists = [
+            format!("#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\n{}\n#EXT-X-ENDLIST\n", sound.0.display()),
+            // A plain name: ffmpeg itself turns down whole paths here.
+            format!("ffconcat version 1.0\nfile {name}\n"),
+        ];
+        for text in lists {
+            let list = TempAudio(temp("episode.mp3"));
+            std::fs::write(&list.0, &text).unwrap();
+            assert!(run_ffmpeg(&list.0, 0.0, 1.0, "", "").await.is_err(), "{text}");
+        }
     }
 
     #[test]

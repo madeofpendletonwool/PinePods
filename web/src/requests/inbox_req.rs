@@ -61,7 +61,7 @@ async fn fail(response: Response) -> Error {
     Error::msg(msg)
 }
 
-pub(super) async fn get<T: DeserializeOwned>(url: &str, api_key: &str) -> Result<T, Error> {
+pub(crate) async fn get<T: DeserializeOwned>(url: &str, api_key: &str) -> Result<T, Error> {
     let response = Request::get(url).header("Api-Key", api_key).send().await?;
     if response.ok() {
         Ok(response.json::<T>().await?)
@@ -70,7 +70,7 @@ pub(super) async fn get<T: DeserializeOwned>(url: &str, api_key: &str) -> Result
     }
 }
 
-pub(super) async fn send<B: Serialize, T: DeserializeOwned>(method: &str, url: &str, api_key: &str, body: &B) -> Result<T, Error> {
+pub(crate) async fn send<B: Serialize, T: DeserializeOwned>(method: &str, url: &str, api_key: &str, body: &B) -> Result<T, Error> {
     let builder = match method {
         "PUT" => Request::put(url),
         "DELETE" => Request::delete(url),

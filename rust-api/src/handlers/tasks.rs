@@ -304,6 +304,8 @@ pub async fn cleanup_tasks_internal(state: &AppState) -> AppResult<()> {
         tracing::warn!("Deleting feeds without subscribers failed: {}", e);
     }
 
+    crate::services::audio_only::remove_old().await;
+
     tracing::info!("Cleanup tasks completed successfully");
 
     Ok(())

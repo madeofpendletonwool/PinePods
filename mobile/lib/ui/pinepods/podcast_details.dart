@@ -30,6 +30,7 @@ import 'package:pinepods_mobile/ui/pinepods/people/add_people_sheet.dart';
 import 'package:pinepods_mobile/ui/pinepods/people/people_widgets.dart';
 import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/ui/pinepods/listening_notes.dart';
+import 'package:pinepods_mobile/ui/pinepods/podcasts.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_audio_service.dart';
 import 'package:pinepods_mobile/bloc/podcast/audio_bloc.dart';
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
@@ -112,6 +113,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
   // server that supports adding people.
   PodcastCredits _credits = const PodcastCredits();
   int? _peoplePodcastId;
+  late List<String> _categories = visibleCategories(_podcast.categories);
 
   // Sort and filter state
   EpisodeSortDirection _sortDirection = EpisodeSortDirection.newestFirst;
@@ -1513,6 +1515,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
           if (podcastId != null && podcastId > 0) {
             // People load alongside the episodes rather than after them.
             unawaited(_loadPeople(podcastId));
+            unawaited(_loadCategories(podcastId, userId));
             // Get episodes from server
             episodes = await _pinepodsService.getPodcastEpisodes(userId, podcastId, hidden: showHidden);
             print('Loaded ${episodes.length} episodes from server for podcastId: $podcastId');
@@ -1593,6 +1596,19 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
         _isLoading = false;
         _errorMessage = L.of(context)!.failed_to_load_episodes;
       });
+    }
+  }
+
+  // Most screens open this page without the podcast's categories.
+  Future<void> _loadCategories(int podcastId, int userId) async {
+    try {
+      final details = await _pinepodsService.getPodcastDetailsById(podcastId, userId);
+      final categories = details?['categories'];
+      if (mounted && categories is Map) {
+        setState(() => _categories = visibleCategories(categories.map((k, v) => MapEntry('$k', '$v'))));
+      }
+    } catch (e) {
+      debugPrint('Error loading podcast categories: $e');
     }
   }
 
@@ -2348,6 +2364,9 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
                           context, [for (final id in _selectedIds) (id, _isYoutube)], !_showHidden);
                       if (done && mounted) _setSelecting(false);
                     }),
+                    action(PhosphorIconsRegular.circle, L.of(context)!.mark_unplayed_label,
+                        () => _bulkAction('mark_episodes_uncompleted',
+                            apply: (e) => _updateEpisodeProperty(e, completed: false))),
                     action(PhosphorIconsRegular.cloudArrowDown, L.of(context)!.download,
                         () => _bulkAction('download_episodes')),
                   ],
@@ -2562,6 +2581,24 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
             if (_podcast.description.isNotEmpty) ...[
               const SizedBox(height: 14),
               _ExpandableDescription(description: _podcast.description, accent: accent),
+            ],
+            if (_categories.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final category in _categories)
+                    SizedBox(
+                      height: 34,
+                      child: FilterPill(
+                        label: category,
+                        selected: false,
+                        onTap: () => openPodcastCategory(context, category),
+                      ),
+                    ),
+                ],
+              ),
             ],
             if (_credits.people.isNotEmpty || _peoplePodcastId != null) ...[
               const SizedBox(height: 16),

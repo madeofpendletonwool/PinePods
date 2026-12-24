@@ -2584,6 +2584,45 @@ pub async fn call_bulk_mark_episodes_completed(
     }
 }
 
+pub async fn call_bulk_mark_episodes_uncompleted(
+    server_name: &String,
+    api_key: &Option<String>,
+    request_data: &BulkEpisodeActionRequest,
+) -> Result<String, Error> {
+    let url = format!("{}/api/data/bulk_mark_episodes_uncompleted", server_name);
+    let api_key_ref = api_key
+        .as_deref()
+        .ok_or_else(|| anyhow::Error::msg("API key is missing"))?;
+
+    let request_body = serde_json::to_string(request_data)
+        .map_err(|e| anyhow::Error::msg(format!("Serialization Error: {}", e)))?;
+
+    let response = Request::post(&url)
+        .header("Api-Key", api_key_ref)
+        .header("Content-Type", "application/json")
+        .body(request_body)?
+        .send()
+        .await?;
+
+    if response.ok() {
+        // The podcast list's unplayed counts change with completion.
+        cache::invalidate_prefix(&format!("{}/api/data/return_pods", server_name));
+        let response_body: BulkEpisodeActionResponse =
+            response.json().await.map_err(|e| anyhow::Error::new(e))?;
+        Ok(response_body.message)
+    } else {
+        let error_text = response
+            .text()
+            .await
+            .unwrap_or_else(|_| String::from("Failed to read error message"));
+        Err(anyhow::Error::msg(format!(
+            "Failed to bulk mark episodes uncompleted: {} - {}",
+            response.status_text(),
+            error_text
+        )))
+    }
+}
+
 #[allow(dead_code)]
 pub async fn call_bulk_save_episodes(
     server_name: &String,

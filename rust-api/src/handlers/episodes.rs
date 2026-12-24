@@ -57,6 +57,55 @@ pub async fn bulk_mark_episodes_completed(
     }))
 }
 
+/// Mark several episodes as unplayed
+#[utoipa::path(
+    post,
+    path = "/bulk_mark_episodes_uncompleted",
+    tag = "episodes",
+    summary = "Bulk mark episodes uncompleted",
+    request_body = BulkEpisodeActionRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = BulkEpisodeActionResponse),
+        (status = 401, description = "Invalid or missing API key"),
+    ),
+)]
+pub async fn bulk_mark_episodes_uncompleted(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<BulkEpisodeActionRequest>,
+) -> AppResult<Json<BulkEpisodeActionResponse>> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+    if state.db_pool.get_user_id_from_api_key(&api_key).await? != request.user_id {
+        return Err(AppError::forbidden("You can only mark episodes as unplayed for yourself!"));
+    }
+
+    let is_youtube = request.is_youtube.unwrap_or(false);
+    require_episodes_owner(&state, request.user_id, &request.episode_ids, is_youtube).await?;
+    let mut processed_count = 0;
+    let mut failed_count = 0;
+    for episode_id in request.episode_ids {
+        let result = state
+            .db_pool
+            .uncomplete_episode(episode_id, request.user_id, is_youtube, crate::services::sync::SyncOrigin::Pinepods, true)
+            .await;
+        match result {
+            Ok(()) => processed_count += 1,
+            Err(e) => {
+                tracing::warn!("Marking episode {} as unplayed failed: {}", episode_id, e);
+                failed_count += 1;
+            }
+        }
+    }
+
+    Ok(Json(BulkEpisodeActionResponse {
+        message: format!("Marked {processed_count} episodes as unplayed"),
+        processed_count,
+        failed_count: (failed_count > 0).then_some(failed_count),
+    }))
+}
+
 // Bulk save episodes
 #[utoipa::path(
     post,

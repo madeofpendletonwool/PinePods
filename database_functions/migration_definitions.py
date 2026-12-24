@@ -9617,6 +9617,67 @@ def migration_145_listening_notes(conn, db_type: str) -> None:
 
 
 @register_migration(
+    "148",
+    "episode_edited_metadata",
+    "Episodes.EditedMetadata: details of a local episode the user edited",
+    requires=["005"],
+    sqlite=True,
+)
+def migration_148_episode_edited_metadata(conn, db_type: str) -> None:
+    """Lists (comma-separated, by lowercase column name) the details the user changed by hand,
+    like Podcasts.EditedMetadata, so they can be reset to what the file's tags say."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Episodes")')
+            exists = any(row[1].lower() == "editedmetadata" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "Episodes", "EditedMetadata")
+        if not exists:
+            # SQLite reports a column by its declared name, and its schema is all lowercase.
+            table, column, kind = {
+                "postgresql": ('"Episodes"', "EditedMetadata", "VARCHAR(255)"),
+                "sqlite": ('"Episodes"', "editedmetadata", "TEXT"),
+            }.get(db_type, ("Episodes", "EditedMetadata", "VARCHAR(255)"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "149",
+    "podcast_audio_only",
+    "Podcasts.AudioOnly: play this podcast's video episodes without their picture",
+    requires=["005"],
+    sqlite=True,
+)
+def migration_149_podcast_audio_only(conn, db_type: str) -> None:
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Podcasts")')
+            exists = any(row[1].lower() == "audioonly" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "Podcasts", "AudioOnly")
+        if not exists:
+            table, column, default = {
+                "postgresql": ('"Podcasts"', "AudioOnly", "FALSE"),
+                "sqlite": ('"Podcasts"', "audioonly", "0"),
+            }.get(db_type, ("Podcasts", "AudioOnly", "FALSE"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} BOOLEAN NOT NULL DEFAULT {default}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
     "151",
     "youtube_waiting_videos",
     "YouTubeWaitingVideos: live streams and premieres to add once their recording is up",

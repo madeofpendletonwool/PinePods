@@ -1301,6 +1301,45 @@
         ]
       }
     },
+    "/api/data/bulk_mark_episodes_uncompleted": {
+      "post": {
+        "tags": [
+          "episodes"
+        ],
+        "summary": "Bulk mark episodes uncompleted",
+        "operationId": "bulk_mark_episodes_uncompleted",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkEpisodeActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkEpisodeActionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/bulk_queue_episodes": {
       "post": {
         "tags": [
@@ -3301,6 +3340,154 @@
           },
           "401": {
             "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/episode/{episode_id}/details": {
+      "get": {
+        "tags": [
+          "local"
+        ],
+        "summary": "Get a local episode's editable details",
+        "operationId": "get_episode_details",
+        "parameters": [
+          {
+            "name": "episode_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpisodeDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The episode is from a feed"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such episode"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "local"
+        ],
+        "summary": "Edit a local episode's details",
+        "description": "Changes the title, description, date or artwork of an episode from a local folder. The audio file isn't touched, and later scans of the folder keep the edits.",
+        "operationId": "update_episode_details",
+        "parameters": [
+          {
+            "name": "episode_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateEpisodeDetails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpisodeDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid value, or the episode is from a feed"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such episode"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/episode/{episode_id}/details/reset": {
+      "post": {
+        "tags": [
+          "local"
+        ],
+        "summary": "Undo the edits to a local episode",
+        "description": "Reads the edited details from the file's tags again.",
+        "operationId": "reset_episode_details",
+        "parameters": [
+          {
+            "name": "episode_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpisodeDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The episode is from a feed"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such episode, or its file is missing"
           }
         },
         "security": [
@@ -9034,6 +9221,101 @@
         ]
       }
     },
+    "/api/data/podcast/{podcast_id}/audio_only": {
+      "get": {
+        "tags": [
+          "podcasts"
+        ],
+        "summary": "Whether a podcast's video episodes play as audio only",
+        "operationId": "get_podcast_audio_only",
+        "parameters": [
+          {
+            "name": "podcast_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PodcastAudioOnly"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such podcast"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "podcasts"
+        ],
+        "summary": "Play a podcast's video episodes as audio only",
+        "description": "Players show no picture for this podcast's video episodes. Episodes downloaded to the server can be streamed as sound alone with `audio_only` on `/stream/{episode_id}`; others are still downloaded from the feed's host as video.",
+        "operationId": "set_podcast_audio_only",
+        "parameters": [
+          {
+            "name": "podcast_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PodcastAudioOnly"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PodcastAudioOnly"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such podcast"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/podcast/{podcast_id}/auto_refresh": {
       "get": {
         "tags": [
@@ -9753,6 +10035,96 @@
           },
           "401": {
             "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/podcasts/bulk_remove": {
+      "post": {
+        "tags": [
+          "podcasts"
+        ],
+        "summary": "Unsubscribe from several podcasts",
+        "operationId": "bulk_remove_podcasts",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkPodcastIds"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkPodcastResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "More than 1000 podcasts"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "One of the podcasts isn't yours; nothing was removed"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/podcasts/bulk_update": {
+      "post": {
+        "tags": [
+          "podcasts"
+        ],
+        "summary": "Change settings of several podcasts",
+        "operationId": "bulk_update_podcasts",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkPodcastUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkPodcastResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid category, or more than 1000 podcasts"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "One of the podcasts isn't yours; nothing was changed"
           }
         },
         "security": [
@@ -12201,6 +12573,18 @@
             }
           },
           {
+            "name": "audio_only",
+            "in": "query",
+            "description": "For a downloaded video episode: send its sound as an audio file instead of the video. The first\nrequest for an episode waits while the server takes the sound out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "episode_id",
             "in": "path",
             "required": true,
@@ -12260,6 +12644,18 @@
             "schema": {
               "type": [
                 "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "audio_only",
+            "in": "query",
+            "description": "For a downloaded video episode: send its sound as an audio file instead of the video. The first\nrequest for an episode waits while the server takes the sound out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
                 "null"
               ]
             }
@@ -17362,6 +17758,101 @@
           }
         }
       },
+      "BulkPodcastIds": {
+        "type": "object",
+        "required": [
+          "podcast_ids"
+        ],
+        "properties": {
+          "podcast_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        }
+      },
+      "BulkPodcastResult": {
+        "type": "object",
+        "required": [
+          "podcast_ids"
+        ],
+        "properties": {
+          "podcast_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "The podcasts that were changed or removed."
+          }
+        }
+      },
+      "BulkPodcastUpdate": {
+        "type": "object",
+        "description": "The podcasts to change and what to change. Settings left out stay as they are.",
+        "required": [
+          "podcast_ids"
+        ],
+        "properties": {
+          "podcast_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          "favorite": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "add_category": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Added to the podcasts that don't have it yet."
+          },
+          "auto_download": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Download new episodes to the server."
+          },
+          "auto_queue": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Add new episodes to the queue."
+          },
+          "auto_refresh": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Refresh the podcasts on schedule."
+          },
+          "inbox": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Show new episodes in the inbox."
+          },
+          "notifications": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Send notifications for new episodes."
+          }
+        }
+      },
       "BulkTranscribeEpisodesRequest": {
         "type": "object",
         "required": [
@@ -19104,6 +19595,44 @@
               "type": "integer",
               "format": "int32"
             }
+          }
+        }
+      },
+      "EpisodeDetails": {
+        "type": "object",
+        "description": "The editable details of a local episode.",
+        "required": [
+          "episode_id",
+          "title",
+          "description",
+          "pub_date",
+          "artwork_url",
+          "edited"
+        ],
+        "properties": {
+          "episode_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "pub_date": {
+            "type": "string",
+            "description": "UTC, `YYYY-MM-DDTHH:MM:SS`."
+          },
+          "artwork_url": {
+            "type": "string"
+          },
+          "edited": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The details edited by hand: `title`, `description`, `pub_date`, `artwork_url`."
           }
         }
       },
@@ -21407,7 +21936,8 @@
           "playback_speed",
           "start_skip",
           "end_skip",
-          "playback_speed_customized"
+          "playback_speed_customized",
+          "audio_only"
         ],
         "properties": {
           "playback_speed": {
@@ -21424,6 +21954,10 @@
           },
           "playback_speed_customized": {
             "type": "boolean"
+          },
+          "audio_only": {
+            "type": "boolean",
+            "description": "Play this podcast's video episodes without their picture."
           }
         }
       },
@@ -21434,6 +21968,18 @@
           "alternate",
           "priority"
         ]
+      },
+      "PodcastAudioOnly": {
+        "type": "object",
+        "required": [
+          "audio_only"
+        ],
+        "properties": {
+          "audio_only": {
+            "type": "boolean",
+            "description": "Video episodes play without their picture."
+          }
+        }
       },
       "PodcastCompleted": {
         "type": "object",
@@ -25248,6 +25794,39 @@
           },
           "date_format": {
             "type": "string"
+          }
+        }
+      },
+      "UpdateEpisodeDetails": {
+        "type": "object",
+        "description": "Fields left out stay as they are.",
+        "properties": {
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain text or HTML, shown like a feed's episode notes."
+          },
+          "pub_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ISO 8601; UTC unless it carries an offset. A date alone means midnight."
+          },
+          "artwork_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An `http(s)` address or one of this server's `/api/local-media/` images. Empty for none."
           }
         }
       },

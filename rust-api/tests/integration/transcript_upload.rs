@@ -5,9 +5,9 @@ use crate::harness::sql;
 use crate::harness::*;
 
 const MULTIPART: &str = "multipart/form-data; boundary=pinepodstestboundary";
-const SRT: &[u8] = b"1\n00:00:01,000 --> 00:00:04,000\nWelcome aboard\n\n2\n00:01:30,500 --> 00:01:35,000\nToday <i>zeppelins</i> --> and more\n";
+pub(crate) const SRT: &[u8] = b"1\n00:00:01,000 --> 00:00:04,000\nWelcome aboard\n\n2\n00:01:30,500 --> 00:01:35,000\nToday <i>zeppelins</i> --> and more\n";
 
-async fn upload(app: &TestApp, key: &TestUser, user_id: i32, episode: i32, name: &str, file: &[u8]) -> TestResponse {
+pub(crate) async fn upload(app: &TestApp, key: &TestUser, user_id: i32, episode: i32, name: &str, file: &[u8]) -> TestResponse {
     let mut body = Vec::new();
     for (field, value) in [("episode_id", episode), ("user_id", user_id)] {
         body.extend(format!("--pinepodstestboundary\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n{value}\r\n").bytes());
@@ -22,7 +22,7 @@ async fn remove(app: &TestApp, key: &TestUser, user_id: i32, episode: i32) -> Te
     app.delete("/api/data/uploaded_transcript").key(key).query("episode_id", episode).query("user_id", user_id).send().await
 }
 
-async fn stored(app: &TestApp, u: &TestUser, episode: i32) -> Value {
+pub(crate) async fn stored(app: &TestApp, u: &TestUser, episode: i32) -> Value {
     app.get("/api/data/episode_transcript").key(u).query("episode_id", episode).query("user_id", u.id).send().await.ok_json()
 }
 

@@ -596,6 +596,12 @@ impl DatabasePool {
 
     // Mark episode as uncompleted - matches Python mark_episode_uncompleted function
     pub async fn mark_episode_uncompleted(&self, episode_id: i32, user_id: i32, is_youtube: bool, origin: crate::services::sync::SyncOrigin) -> AppResult<()> {
+        self.uncomplete_episode(episode_id, user_id, is_youtube, origin, false).await
+    }
+
+    /// With `keep_date` the episode counts as last played when it was, not now: statistics and
+    /// playlists go by that date.
+    pub async fn uncomplete_episode(&self, episode_id: i32, user_id: i32, is_youtube: bool, origin: crate::services::sync::SyncOrigin, keep_date: bool) -> AppResult<()> {
         let log = crate::services::sync::events::should_log(self, user_id, origin).await;
         dialect_match!(self, {
             pg(pool) => {
@@ -608,18 +614,20 @@ impl DatabasePool {
                         .execute(&mut *transaction)
                         .await?;
                     
-                    q::query(r#"UPDATE "UserVideoHistory" SET listenduration = 0, listendate = NOW() WHERE userid = $1 AND videoid = $2"#)
+                    q::query(r#"UPDATE "UserVideoHistory" SET listenduration = 0, listendate = CASE WHEN $3 THEN listendate ELSE NOW() END WHERE userid = $1 AND videoid = $2"#)
                         .bind(user_id)
                         .bind(episode_id)
+                        .bind(keep_date)
                         .execute(&mut *transaction)
                         .await?;
                 } else {
                     // Handle regular episode
                     q::pick(set_completed_pg, set_completed_lite)(&mut transaction, user_id, &[episode_id], false).await?;
                     
-                    q::query(r#"UPDATE "UserEpisodeHistory" SET listenduration = 0, listendate = NOW() WHERE userid = $1 AND episodeid = $2"#)
+                    q::query(r#"UPDATE "UserEpisodeHistory" SET listenduration = 0, listendate = CASE WHEN $3 THEN listendate ELSE NOW() END WHERE userid = $1 AND episodeid = $2"#)
                         .bind(user_id)
                         .bind(episode_id)
+                        .bind(keep_date)
                         .execute(&mut *transaction)
                         .await?;
                 }
@@ -644,7 +652,8 @@ impl DatabasePool {
                         .execute(&mut *transaction)
                         .await?;
                     
-                    sqlx::query("UPDATE UserVideoHistory SET ListenDuration = 0, ListenDate = NOW() WHERE UserID = ? AND VideoID = ?")
+                    sqlx::query("UPDATE UserVideoHistory SET ListenDuration = 0, ListenDate = IF(?, ListenDate, NOW()) WHERE UserID = ? AND VideoID = ?")
+                        .bind(keep_date)
                         .bind(user_id)
                         .bind(episode_id)
                         .execute(&mut *transaction)
@@ -653,7 +662,8 @@ impl DatabasePool {
                     // Handle regular episode
                     set_completed_mysql(&mut transaction, user_id, &[episode_id], false).await?;
                     
-                    sqlx::query("UPDATE UserEpisodeHistory SET ListenDuration = 0, ListenDate = NOW() WHERE UserID = ? AND EpisodeID = ?")
+                    sqlx::query("UPDATE UserEpisodeHistory SET ListenDuration = 0, ListenDate = IF(?, ListenDate, NOW()) WHERE UserID = ? AND EpisodeID = ?")
+                        .bind(keep_date)
                         .bind(user_id)
                         .bind(episode_id)
                         .execute(&mut *transaction)
@@ -1418,7 +1428,7 @@ impl DatabasePool {
     }
 
     // Resolve account defaults and podcast overrides in one database round trip.
-    pub async fn get_play_episode_details(&self, user_id: i32, podcast_id: i32, _is_youtube: bool) -> AppResult<(f64, i32, i32, bool)> {
+    pub async fn get_play_episode_details(&self, user_id: i32, podcast_id: i32, _is_youtube: bool) -> AppResult<(f64, i32, i32, bool, bool)> {
         dialect_match!(self, {
             pg(pool) => {
                 let row = q::query(r#"
@@ -1428,7 +1438,8 @@ impl DatabasePool {
                     ) AS playback_speed,
                     COALESCE(p.startskip, 0) AS start_skip,
                     COALESCE(p.endskip, 0) AS end_skip,
-                    COALESCE(p.playbackspeedcustomized, FALSE) AS customized
+                    COALESCE(p.playbackspeedcustomized, FALSE) AS customized,
+                    COALESCE(p.audioonly, FALSE) AS audio_only
                     FROM "Users" u
                     LEFT JOIN "Podcasts" p ON p.userid = u.userid AND p.podcastid = $2
                     WHERE u.userid = $1
@@ -1443,8 +1454,9 @@ impl DatabasePool {
                         row.try_get("start_skip")?,
                         row.try_get("end_skip")?,
                         row.try_get("customized")?,
+                        row.try_get("audio_only")?,
                     )),
-                    None => Ok((1.0, 0, 0, false)),
+                    None => Ok((1.0, 0, 0, false, false)),
                 }
             },
             mysql(pool) => {
@@ -1455,7 +1467,8 @@ impl DatabasePool {
                     ) AS playback_speed,
                     COALESCE(p.StartSkip, 0) AS start_skip,
                     COALESCE(p.EndSkip, 0) AS end_skip,
-                    COALESCE(p.PlaybackSpeedCustomized, FALSE) AS customized
+                    COALESCE(p.PlaybackSpeedCustomized, FALSE) AS customized,
+                    COALESCE(p.AudioOnly, FALSE) AS audio_only
                     FROM Users u
                     LEFT JOIN Podcasts p ON p.UserID = u.UserID AND p.PodcastID = ?
                     WHERE u.UserID = ?
@@ -1470,8 +1483,9 @@ impl DatabasePool {
                         row.try_get("start_skip")?,
                         row.try_get("end_skip")?,
                         row.try_get("customized")?,
+                        row.try_get("audio_only")?,
                     )),
-                    None => Ok((1.0, 0, 0, false)),
+                    None => Ok((1.0, 0, 0, false, false)),
                 }
             },
         })

@@ -41,6 +41,8 @@ use wasm_bindgen_futures::{spawn_local, JsFuture};
 use web_sys::UrlSearchParams;
 use web_sys::{window, Headers, Request, RequestInit, Response};
 use yew::prelude::*;
+use crate::components::episode_edit_modal::EpisodeEditModal;
+use crate::requests::episode_details_req::EpisodeDetails;
 use crate::components::modal::{CopyField, Modal, ModalSize};
 use yew::{function_component, html, Html};
 use yew_router::history::BrowserHistory;
@@ -2155,6 +2157,7 @@ pub fn epsiode() -> Html {
     enum ModalState {
         Hidden,
         ShowShare,
+        Edit,
     }
 
     let on_close_modal = {
@@ -2271,6 +2274,29 @@ pub fn epsiode() -> Html {
         }
     };
 
+    let on_details_saved = {
+        let page_state = page_state.clone();
+        let modal_state = modal_state.clone();
+        Callback::from(move |details: EpisodeDetails| {
+            if let PageState::Ok(episode) = &*page_state {
+                let mut episode = episode.clone();
+                episode.episodetitle = details.title;
+                episode.episodedescription = details.description;
+                episode.episodepubdate = details.pub_date;
+                episode.episodeartwork = details.artwork_url;
+                page_state.set(PageState::Ok(episode));
+            }
+            modal_state.set(ModalState::Hidden);
+        })
+    };
+    // Only local podcasts' episodes can be edited: a feed's are shared by its subscribers.
+    let can_edit = *ep_in_db
+        && matches!(&*page_state, PageState::Ok(e) if !e.is_youtube && e.episodeurl.starts_with("local://"));
+    let open_edit = {
+        let modal_state = modal_state.clone();
+        Callback::from(move |_: MouseEvent| modal_state.set(ModalState::Edit))
+    };
+
     let page_state = page_state.clone();
     html! {
         <>
@@ -2283,6 +2309,16 @@ pub fn epsiode() -> Html {
             {
                 match *modal_state {
                 ModalState::ShowShare => share_url_modal,
+                ModalState::Edit => match &*page_state {
+                    PageState::Ok(episode) => html! {
+                        <EpisodeEditModal
+                            episode_id={episode.episodeid}
+                            on_close={let modal_state = modal_state.clone(); move |_| modal_state.set(ModalState::Hidden)}
+                            on_saved={on_details_saved.clone()}
+                        />
+                    },
+                    _ => html! {},
+                },
                 _ => html! {},
                 }
             }
@@ -2861,6 +2897,15 @@ pub fn epsiode() -> Html {
                                                 >
                                                     <i class="ph ph-share-network"></i>
                                                 </button>
+                                                if can_edit {
+                                                    <button
+                                                        onclick={open_edit.clone()}
+                                                        class="ep-mobile-action-btn"
+                                                        title={i18n.t("episode_edit.title").to_string()}
+                                                    >
+                                                        <i class="ph ph-pencil-simple"></i>
+                                                    </button>
+                                                }
                                             </div>
                                         }
                                     } else {
@@ -3046,6 +3091,12 @@ pub fn epsiode() -> Html {
                                                 } else {
                                                     html! { <span class="ep-actions-note item_container-text">{ &i18n_this_item_contains_no_media }</span> }
                                                 } }
+                                                if can_edit {
+                                                    <button class="ep-action" onclick={open_edit.clone()} title={i18n.t("episode_edit.title").to_string()}>
+                                                        <i class="ph ph-pencil-simple"></i>
+                                                        <span>{ i18n.t("episode_edit.title") }</span>
+                                                    </button>
+                                                }
                                                 <button class="ep-action" onclick={create_share_link.clone()} title={i18n_share_episode.clone()}>
                                                     <i class="ph ph-share-network"></i>
                                                     <span>{ &i18n_share_episode }</span>

@@ -58,6 +58,7 @@ mod recommendations;
 mod local_podcasts;
 mod single_episodes;
 mod youtube_waiting;
+pub use local_podcasts::LocalEpisode;
 mod description_text;
 pub mod inbox;
 mod triage;

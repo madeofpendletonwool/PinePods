@@ -7,6 +7,7 @@ use crate::components::context::{AppState, CollectionModalState, EpisodeNavigati
 use crate::requests::episode::Episode;
 use crate::components::gen_components::{FallbackImage, Search_nav, UseScrollToTop};
 use crate::components::gen_funcs::{
+    category_url,
     format_error_message, get_default_sort_direction, get_filter_preference, set_filter_preference,
 };
 use crate::components::loading::Loading;
@@ -23,7 +24,7 @@ use crate::requests::pod_req::{
     call_get_auto_delete_on_complete, call_set_podcast_auto_delete_on_complete,
     call_get_ad_skip_auto_activate, call_adjust_ad_skip_auto_activate,
     call_bulk_download_episodes, call_bulk_transcribe_episodes,
-    call_bulk_mark_episodes_completed, call_bulk_queue_episodes, call_bulk_save_episodes,
+    call_bulk_mark_episodes_completed, call_bulk_mark_episodes_uncompleted, call_bulk_queue_episodes, call_bulk_save_episodes,
     call_check_podcast, call_clear_playback_speed, call_download_all_podcast,
     call_enable_auto_download, call_enable_auto_play_next, call_enable_auto_queue,
     call_fetch_podcasting_2_pod_data, call_get_auto_download_status,
@@ -527,6 +528,7 @@ pub fn episode_layout() -> Html {
     let i18n_select_unplayed = i18n.t("episodes_layout.select_unplayed").to_string();
     let i18n_select_in_progress = i18n.t("episodes_layout.select_in_progress").to_string();
     let i18n_mark_complete = i18n.t("episodes_layout.mark_complete").to_string();
+    let i18n_mark_incomplete = i18n.t("episodes_layout.mark_incomplete").to_string();
     let i18n_queue_episodes = i18n.t("episodes_layout.queue_episodes").to_string();
     let i18n_download_episodes = i18n.t("episodes_layout.download_episodes").to_string();
     let i18n_no_episodes_found = i18n.t("episodes_layout.no_episodes_found").to_string();
@@ -3249,6 +3251,10 @@ pub fn episode_layout() -> Html {
                         <span class="toggle-track"><span class="toggle-thumb"></span></span>
                     </span>
                 </label>
+                <crate::components::audio_only::AudioOnlySetting
+                    podcast_id={*podcast_id}
+                    has_video={podcast_feed_results.as_ref().is_some_and(|r| r.episodes.iter().any(|e| e.is_video))}
+                />
                 <label class="pm-setting">
                     <span class="pm-setting-text">
                         <span class="pm-setting-title">{ label_text(&i18n.t("triage.show_in_feed")) }</span>
@@ -5053,7 +5059,7 @@ pub fn episode_layout() -> Html {
                                                         if categories.is_empty() { html! {} } else { html! {
                                                             <div class="ep-mobile-categories">
                                                                 { for categories.iter().map(|category_name| {
-                                                                    html! { <span class="category-box">{ category_name }</span> }
+                                                                    category_link(category_name, &history)
                                                                 })}
                                                             </div>
                                                         } }
@@ -5218,7 +5224,7 @@ pub fn episode_layout() -> Html {
                                                             if categories.is_empty() { html! {} } else { html! {
                                                                 <div class="pd-banner-cats">
                                                                     { for categories.iter().map(|category_name| {
-                                                                        html! { <span class="category-box">{ category_name }</span> }
+                                                                        category_link(category_name, &history)
                                                                     }) }
                                                                 </div>
                                                             } }
@@ -5620,6 +5626,54 @@ pub fn episode_layout() -> Html {
                                                             {&i18n_mark_complete}
                                                         </button>
 
+                                                        // Mark Incomplete button
+                                                        <button
+                                                            onclick={
+                                                                let selected_ids = selected_ids.clone();
+                                                                let api_key = api_key.clone();
+                                                                let server_name = server_name.clone();
+                                                                let selected_episodes = selected_episodes.clone();
+                                                                Callback::from(move |_| {
+                                                                    let selected_ids = selected_ids.clone();
+                                                                    let api_key = api_key.clone();
+                                                                    let server_name = server_name.clone();
+                                                                    let selected_episodes = selected_episodes.clone();
+                                                                    spawn_local(async move {
+                                                                        let request = BulkEpisodeActionRequest {
+                                                                            episode_ids: selected_ids,
+                                                                            user_id: user_id_value,
+                                                                            is_youtube: Some(is_youtube_feed),
+                                                                            position: None,
+                                                                        };
+                                                                        match call_bulk_mark_episodes_uncompleted(
+                                                                            &server_name.unwrap_or_default(),
+                                                                            &api_key.flatten(),
+                                                                            &request
+                                                                        ).await {
+                                                                            Ok(message) => {
+                                                                                Dispatch::<EpisodeStatusState>::global().reduce_mut(|state| {
+                                                                                    state.completed_episodes.retain(|id| !request.episode_ids.contains(id));
+                                                                                });
+                                                                                Dispatch::<NotificationState>::global().reduce_mut(|state| {
+                                                                                    state.info_message = Some(message);
+                                                                                });
+                                                                                selected_episodes.set(HashSet::new());
+                                                                            }
+                                                                            Err(e) => {
+                                                                                Dispatch::<NotificationState>::global().reduce_mut(|state| {
+                                                                                    state.error_message = Some(format!("Error: {}", e));
+                                                                                });
+                                                                            }
+                                                                        }
+                                                                    });
+                                                                })
+                                                            }
+                                                            class="btn btn-secondary"
+                                                        >
+                                                            <i class="ph ph-circle"></i>
+                                                            {&i18n_mark_incomplete}
+                                                        </button>
+
                                                         // Save button
                                                         <button
                                                             onclick={
@@ -5989,6 +6043,24 @@ pub fn episode_layout() -> Html {
             </div>
 
         }
+}
+
+/// A category on the podcast page: opens the library filtered to it.
+fn category_link(name: &str, history: &BrowserHistory) -> Html {
+    let url = category_url("/podcasts", Some(name));
+    let onclick = {
+        let history = history.clone();
+        let url = url.clone();
+        Callback::from(move |e: MouseEvent| {
+            // Leave opening in a new tab to the browser.
+            if e.ctrl_key() || e.meta_key() || e.shift_key() {
+                return;
+            }
+            e.prevent_default();
+            history.push(url.clone());
+        })
+    };
+    html! { <a class="category-box" href={url} {onclick}>{ name }</a> }
 }
 
 /// Category names worth showing: no blanks, each name once (ignoring case), in key order so the

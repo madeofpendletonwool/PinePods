@@ -7,6 +7,7 @@ use crate::components::audio::on_play_click;
 use crate::components::audio_player_bar::AudioPlayerBar;
 use crate::components::context::{AppState, PodcastState, UIState};
 use crate::components::gen_components::{on_shownotes_click, proxied_image_url, FallbackImage, Search_nav, UseScrollToTop};
+use crate::components::gen_funcs::{category_from_query, category_url};
 use crate::components::i18n::use_translation;
 use crate::components::link_episode::LinkEpisodeButton;
 use crate::components::page_cache;
@@ -24,6 +25,7 @@ use std::collections::HashMap;
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yew_router::history::{BrowserHistory, History};
+use yew_router::hooks::use_location;
 use yewdux::prelude::*;
 
 const SPOTLIGHT_LEN: usize = 5;
@@ -71,6 +73,13 @@ const LANGUAGES: &[(&str, &str)] = &[
     ("ko", "한국어"),
     ("zh", "中文"),
 ];
+
+/// The Podcast Index category for a feed's category. Feeds use Apple's names, and the index splits
+/// those with an "&" ("Society & Culture") in two, so the first half it knows is used.
+fn resolve_category(asked: &str, known: &[&str]) -> Option<String> {
+    let find = |name: &str| known.iter().find(|k| k.eq_ignore_ascii_case(name.trim())).map(|k| k.to_string());
+    find(asked).or_else(|| asked.split(['&', ',', '/']).find_map(find))
+}
 
 fn category_icon(name: &str) -> &'static str {
     FEATURED_CATEGORIES
@@ -216,7 +225,6 @@ pub fn discover() -> Html {
     let server_name = post_state.auth_details.as_ref().map(|a| a.server_name.clone());
     let user_id = post_state.user_details.as_ref().map(|u| u.UserID);
 
-    let category = use_state(|| None::<String>);
     let language = {
         let ui = i18n.get_current_language().to_string();
         use_state(move || default_language(&ui))
@@ -227,13 +235,24 @@ pub fn discover() -> Html {
     let show_all_categories = use_state(|| false);
     let recommendations = use_state(|| None::<Vec<RecommendedPodcast>>);
     let hosts = use_state(Vec::<DiscoverHost>::new);
+    let categories_known = use_state(|| false);
     let search_on = crate::components::context::use_server_features().search;
+    let asked_category = use_location().and_then(|l| category_from_query(l.query_str()));
+    let names: Vec<&str> = categories
+        .iter()
+        .map(|c| c.name.as_str())
+        .chain(FEATURED_CATEGORIES.iter().map(|(name, _)| *name))
+        .collect();
+    let category = asked_category.as_deref().and_then(|asked| resolve_category(asked, &names));
+    // A name the featured ones don't cover has to wait for the full list.
+    let category_ready = category.is_some() || asked_category.is_none() || *categories_known;
 
     // Things that don't depend on the filter: categories, picks, hosts, and which shows
     // the user follows (so the tiles don't each ask).
     {
         let (api_key, server_name) = (api_key.clone(), server_name.clone());
         let (categories, recommendations, hosts) = (categories.clone(), recommendations.clone(), hosts.clone());
+        let categories_known = categories_known.clone();
         use_effect_with((server_name.clone(), user_id, search_on), move |_| {
             if let (Some(server), Some(key), Some(uid), true) = (server_name, api_key, user_id, search_on) {
                 spawn_local(async move {
@@ -248,6 +267,7 @@ pub fn discover() -> Html {
                         v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
                         categories.set(v);
                     }
+                    categories_known.set(true);
                     recommendations.set(Some(recs.unwrap_or_default()));
                     if let Ok(v) = top {
                         hosts.set(v);
@@ -270,9 +290,9 @@ pub fn discover() -> Html {
         let (api_key, server_name) = (api_key.clone(), server_name.clone());
         let (feed, episodes_failed) = (feed.clone(), episodes_failed.clone());
         use_effect_with(
-            ((*category).clone(), (*language).clone(), server_name.clone(), search_on),
-            move |(cat, lang, _, _)| {
-                if let (Some(server), Some(key), Some(uid), true) = (server_name, api_key, user_id, search_on) {
+            (category.clone(), (*language).clone(), server_name.clone(), search_on && category_ready),
+            move |(cat, lang, _, ready)| {
+                if let (Some(server), Some(key), Some(uid), true) = (server_name, api_key, user_id, *ready) {
                     let cache_key = page_cache::key(
                         &format!("discover:{}:{}", cat.clone().unwrap_or_default(), lang),
                         &server,
@@ -307,9 +327,8 @@ pub fn discover() -> Html {
     }
 
     let on_category = {
-        let category = category.clone();
         Callback::from(move |cat: Option<String>| {
-            category.set(cat);
+            BrowserHistory::new().replace(category_url("/discover", cat.as_deref()));
             if let Some(w) = web_sys::window() {
                 w.scroll_to_with_x_and_y(0.0, 0.0);
             }
@@ -345,7 +364,7 @@ pub fn discover() -> Html {
     let loading = feed.is_none();
     let spotlight: Vec<UnifiedPodcast> = trending.iter().take(SPOTLIGHT_LEN).cloned().collect();
     let chart: Vec<UnifiedPodcast> = trending.iter().skip(SPOTLIGHT_LEN).take(CHART_LEN).cloned().collect();
-    let scope = match (*category).as_ref() {
+    let scope = match category.as_ref() {
         Some(c) => i18n.t("discover.trending_in").replace("{category}", c),
         None => i18n.t("discover.trending_everywhere"),
     };
@@ -362,7 +381,7 @@ pub fn discover() -> Html {
         .collect();
 
     let chip = |name: Option<String>, icon: &str, label: String| -> Html {
-        let active = *category == name;
+        let active = category == name;
         let onclick = {
             let on_category = on_category.clone();
             Callback::from(move |_: MouseEvent| on_category.emit(name.clone()))
@@ -903,5 +922,21 @@ fn chart_row(props: &ChartRowProps) -> Html {
                 <i class={classes!("ph", if follow.loading { "ph-spinner-gap" } else if follow.is_added { "ph-check" } else { "ph-plus" })}></i>
             </button>
         </li>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wasm_bindgen_test::*;
+
+    #[wasm_bindgen_test]
+    fn feed_categories_find_their_index_category() {
+        let known = ["Society", "Culture", "News", "TV"];
+        let resolve = |c: &str| resolve_category(c, &known);
+        assert_eq!(resolve("news").as_deref(), Some("News"));
+        assert_eq!(resolve("Society & Culture").as_deref(), Some("Society"));
+        assert_eq!(resolve("Movies & TV").as_deref(), Some("TV"));
+        assert_eq!(resolve("My own list"), None);
     }
 }
