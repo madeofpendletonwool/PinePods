@@ -407,6 +407,17 @@ impl DatabasePool {
                     ((completed as f64 / total as f64) * 100.0).round() as i32
                 } else { 0 };
 
+                // Finished: heard nearly to the end, or marked as completed, alone or in bulk
+                let finished: i64 = q::query_scalar(r#"
+                    SELECT COUNT(*) FROM (
+                        SELECT ues.episodeid FROM "UserEpisodeState" ues WHERE ues.userid = $1 AND ues.completed = TRUE
+                        UNION
+                        SELECT ueh.episodeid FROM "UserEpisodeHistory" ueh
+                        INNER JOIN "Episodes" e ON ueh.episodeid = e.episodeid
+                        WHERE ueh.userid = $1 AND ueh.listenduration >= e.episodeduration * 0.9 AND e.episodeduration > 0
+                    ) finished
+                "#).bind(user_id).fetch_one(pool).await?;
+
                 // Longest episode listened
                 let longest_row = q::query(r#"
                     SELECT e.episodeid, e.episodetitle, e.episodeduration, p.podcastname
@@ -479,7 +490,7 @@ impl DatabasePool {
                     "top_podcasts": top_podcasts,
                     "favorite_categories": favorite_categories,
                     "completion_rate": completion_rate,
-                    "episodes_completed": completed,
+                    "episodes_completed": finished,
                     "episodes_listened": total,
                     "longest_episode": longest_episode,
                     "listening_badge": listening_badge,
@@ -557,6 +568,17 @@ impl DatabasePool {
                     ((completed as f64 / total as f64) * 100.0).round() as i32
                 } else { 0 };
 
+                // Finished: heard nearly to the end, or marked as completed, alone or in bulk
+                let finished: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM (
+                         SELECT ues.EpisodeID FROM UserEpisodeState ues WHERE ues.UserID = ? AND ues.Completed = 1
+                         UNION
+                         SELECT ueh.EpisodeID FROM UserEpisodeHistory ueh
+                         INNER JOIN Episodes e ON ueh.EpisodeID = e.EpisodeID
+                         WHERE ueh.UserID = ? AND ueh.ListenDuration >= e.EpisodeDuration * 0.9 AND e.EpisodeDuration > 0
+                     ) finished"
+                ).bind(user_id).bind(user_id).fetch_one(pool).await?;
+
                 // Longest episode
                 let longest_row = sqlx::query(
                     "SELECT e.EpisodeID as episodeid, e.EpisodeTitle as episodetitle,
@@ -631,7 +653,7 @@ impl DatabasePool {
                     "top_podcasts": top_podcasts,
                     "favorite_categories": favorite_categories,
                     "completion_rate": completion_rate,
-                    "episodes_completed": completed,
+                    "episodes_completed": finished,
                     "episodes_listened": total,
                     "longest_episode": longest_episode,
                     "listening_badge": listening_badge,

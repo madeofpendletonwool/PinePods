@@ -289,6 +289,9 @@ async fn bulk_completed_episodes_leave_playlists_and_add_no_listening_time() {
     let old = format!(r#"SELECT COUNT(*) FROM "UserEpisodeState" WHERE UserID = {} AND CompletedAt < '2021-01-01'"#, user.id);
     assert_eq!(int(&app, &old).await, Some(1));
     assert_eq!((report["finished"].clone(), report["seconds"].clone()), (json!(3), json!(60)));
+    let all_time = app.get("/api/data/get_extended_stats").key(&user).query("user_id", user.id).send().await.ok_json();
+    assert_eq!(all_time["episodes_completed"], json!(eps.len()), "all time agrees with the months: {all_time}");
+    assert_eq!(all_time["completion_rate"], json!(0), "of the episodes started, by how much was heard");
 }
 
 #[tokio::test(flavor = "multi_thread")]
