@@ -591,7 +591,7 @@ pub fn oidc_settings() -> Html {
         let update_trigger = update_trigger.clone();
         let _dispatch = _dispatch.clone();
 
-        use_effect_with(*update_trigger, move |_| {
+        use_effect_with((effect_state.auth_details.as_ref().and_then(|ud| ud.api_key.clone()), *update_trigger), move |_| {
             let server_name = effect_state
                 .auth_details
                 .as_ref()
