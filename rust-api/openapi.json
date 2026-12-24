@@ -1077,6 +1077,474 @@
         ]
       }
     },
+    "/api/data/ask": {
+      "post": {
+        "tags": [
+          "ask"
+        ],
+        "summary": "Ask about the transcripts of your podcasts",
+        "description": "Starts answering in the background; read the answer from `/ask/{ask_id}`. One question at a time per user.",
+        "operationId": "ask",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Being answered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskStarted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No question, or a too long one"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "The podcast, episode or conversation isn't yours"
+          },
+          "409": {
+            "description": "Your last question is still being answered"
+          },
+          "429": {
+            "description": "Too many questions in the last hour, or the server is busy"
+          },
+          "503": {
+            "description": "AI is off or has no language model"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/ask/catch_up": {
+      "get": {
+        "tags": [
+          "ask"
+        ],
+        "summary": "The newest unplayed episodes of a podcast with their summaries",
+        "operationId": "get_catch_up",
+        "parameters": [
+          {
+            "name": "podcast_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to five episodes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatchUp"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "Not one of your podcasts"
+          },
+          "503": {
+            "description": "AI is off or has no language model"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "ask"
+        ],
+        "summary": "Summarise the newest unplayed episodes of a podcast",
+        "operationId": "start_catch_up",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CatchUpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Being made, as far as they aren't there already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatchUp"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "Not one of your podcasts"
+          },
+          "429": {
+            "description": "Too many in the last hour, or the server is busy"
+          },
+          "503": {
+            "description": "AI is off or has no language model"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/ask/summary": {
+      "get": {
+        "tags": [
+          "ask"
+        ],
+        "summary": "An episode's summary, or how far it is",
+        "operationId": "get_summary",
+        "parameters": [
+          {
+            "name": "episode_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "Not one of your episodes"
+          },
+          "503": {
+            "description": "AI is off or has no language model"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "ask"
+        ],
+        "summary": "Summarise an episode from its transcript",
+        "description": "Made once and kept. One made from a transcript you uploaded is only yours; otherwise everybody with the episode shares it.",
+        "operationId": "start_summary",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SummaryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Being made, or already there",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The episode has no transcript"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "Not one of your episodes"
+          },
+          "429": {
+            "description": "Too many in the last hour, or the server is busy"
+          },
+          "503": {
+            "description": "AI is off or has no language model"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/ask/threads": {
+      "get": {
+        "tags": [
+          "ask"
+        ],
+        "summary": "Your earlier conversations, latest first",
+        "operationId": "list_threads",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most 100 (default 30).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The conversations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskThreads"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "503": {
+            "description": "AI is off or has no language model"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "ask"
+        ],
+        "summary": "Delete all your conversations",
+        "operationId": "delete_all_threads",
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskDeleted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "503": {
+            "description": "AI is off or has no language model"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/ask/threads/{thread_id}": {
+      "get": {
+        "tags": [
+          "ask"
+        ],
+        "summary": "A conversation: its questions and answers, oldest first",
+        "operationId": "get_thread",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "description": "The conversation",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskThread"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "Not one of your conversations"
+          },
+          "503": {
+            "description": "AI is off or has no language model"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "ask"
+        ],
+        "summary": "Delete a conversation",
+        "operationId": "delete_thread",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "description": "The conversation",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted; `deleted` is 0 when there was none",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskDeleted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "503": {
+            "description": "AI is off or has no language model"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/ask/{ask_id}": {
+      "get": {
+        "tags": [
+          "ask"
+        ],
+        "summary": "A question and its answer, once there is one",
+        "operationId": "get_question",
+        "parameters": [
+          {
+            "name": "ask_id",
+            "in": "path",
+            "description": "From asking",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The question",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskQuestion"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "Not one of your questions"
+          },
+          "503": {
+            "description": "AI is off or has no language model"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/auto_complete_episodes": {
       "get": {
         "tags": [
@@ -17344,6 +17812,347 @@
           }
         }
       },
+      "AskAnswer": {
+        "type": "object",
+        "required": [
+          "claims",
+          "sources",
+          "episodes",
+          "searched"
+        ],
+        "properties": {
+          "claims": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Claim"
+            },
+            "description": "The answer, sentence by sentence. Plain text."
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AskSource"
+            }
+          },
+          "episodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AskEpisode"
+            },
+            "description": "The episodes `sources` are from, as far as they are still yours."
+          },
+          "nothing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NothingFound",
+                "description": "Why there are no claims."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "searched": {
+            "type": "integer",
+            "description": "How many transcripts were searched.",
+            "minimum": 0
+          }
+        }
+      },
+      "AskDeleted": {
+        "type": "object",
+        "required": [
+          "deleted"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Questions deleted.",
+            "minimum": 0
+          }
+        }
+      },
+      "AskEpisode": {
+        "type": "object",
+        "description": "An episode as the ask pages show and play it.",
+        "required": [
+          "episode_id",
+          "podcast_id",
+          "title",
+          "podcast",
+          "artwork",
+          "audio_url",
+          "duration",
+          "published"
+        ],
+        "properties": {
+          "episode_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "podcast_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "podcast": {
+            "type": "string"
+          },
+          "artwork": {
+            "type": "string"
+          },
+          "audio_url": {
+            "type": "string"
+          },
+          "duration": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds."
+          },
+          "published": {
+            "type": "string",
+            "description": "`YYYY-MM-DDTHH:MM:SS`, empty when unknown."
+          }
+        }
+      },
+      "AskQuestion": {
+        "type": "object",
+        "required": [
+          "ask_id",
+          "thread_id",
+          "question",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "ask_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "thread_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "question": {
+            "type": "string"
+          },
+          "podcast_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "episode_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "status": {
+            "type": "string",
+            "description": "`running`, `done` or `failed`."
+          },
+          "stage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Stage",
+                "description": "While running."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed: `stopped`, `unreachable`, `refused`, `timeout`, `interrupted` or `failed`."
+          },
+          "answer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AskAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds since 1970."
+          }
+        }
+      },
+      "AskRequest": {
+        "type": "object",
+        "required": [
+          "question"
+        ],
+        "properties": {
+          "question": {
+            "type": "string",
+            "description": "At most 500 characters."
+          },
+          "podcast_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Only episodes of this podcast."
+          },
+          "episode_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Only this episode."
+          },
+          "thread_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The conversation this follows up on."
+          }
+        }
+      },
+      "AskSource": {
+        "type": "object",
+        "description": "Something that was said, backing a claim.",
+        "required": [
+          "episode_id",
+          "text"
+        ],
+        "properties": {
+          "episode_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "start": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Seconds into the episode; null for transcripts without times."
+          },
+          "text": {
+            "type": "string",
+            "description": "The words of the transcript; empty when the episode isn't one of yours anymore."
+          }
+        }
+      },
+      "AskStarted": {
+        "type": "object",
+        "required": [
+          "ask_id",
+          "thread_id"
+        ],
+        "properties": {
+          "ask_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "thread_id": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "AskThread": {
+        "type": "object",
+        "required": [
+          "thread_id",
+          "questions"
+        ],
+        "properties": {
+          "thread_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AskQuestion"
+            }
+          }
+        }
+      },
+      "AskThreadInfo": {
+        "type": "object",
+        "required": [
+          "thread_id",
+          "question",
+          "questions",
+          "created_at"
+        ],
+        "properties": {
+          "thread_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "question": {
+            "type": "string",
+            "description": "Its first question."
+          },
+          "questions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many questions it has."
+          },
+          "podcast_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "episode_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "about": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the podcast or episode it's about."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "AskThreads": {
+        "type": "object",
+        "required": [
+          "threads"
+        ],
+        "properties": {
+          "threads": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AskThreadInfo"
+            }
+          }
+        }
+      },
       "AutoAdDetectRequest": {
         "type": "object",
         "required": [
@@ -17877,6 +18686,48 @@
           }
         }
       },
+      "CatchUp": {
+        "type": "object",
+        "required": [
+          "episodes"
+        ],
+        "properties": {
+          "episodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatchUpEpisode"
+            },
+            "description": "The newest unplayed episodes, latest first."
+          }
+        }
+      },
+      "CatchUpEpisode": {
+        "type": "object",
+        "required": [
+          "episode",
+          "summary"
+        ],
+        "properties": {
+          "episode": {
+            "$ref": "#/components/schemas/AskEpisode"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/SummaryView"
+          }
+        }
+      },
+      "CatchUpRequest": {
+        "type": "object",
+        "required": [
+          "podcast_id"
+        ],
+        "properties": {
+          "podcast_id": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "CheckPodcastResponse": {
         "type": "object",
         "required": [
@@ -17916,6 +18767,27 @@
               "$ref": "#/components/schemas/Suggestion"
             },
             "description": "What could be trusted to allow it."
+          }
+        }
+      },
+      "Claim": {
+        "type": "object",
+        "description": "One sentence of an answer and the sources (from 1) that back it.",
+        "required": [
+          "text",
+          "sources"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Numbers of entries in `sources`."
           }
         }
       },
@@ -21365,6 +22237,14 @@
           }
         }
       },
+      "NothingFound": {
+        "type": "string",
+        "description": "Why there is no answer.",
+        "enum": [
+          "no_transcripts",
+          "no_answer"
+        ]
+      },
       "NotificationSettingsRequest": {
         "type": "object",
         "required": [
@@ -24744,6 +25624,16 @@
           }
         }
       },
+      "Stage": {
+        "type": "string",
+        "description": "What a question is waiting for.",
+        "enum": [
+          "waiting",
+          "searching",
+          "reading",
+          "writing"
+        ]
+      },
       "StoreStateRequest": {
         "type": "object",
         "required": [
@@ -24843,6 +25733,106 @@
           },
           "value": {
             "type": "string"
+          }
+        }
+      },
+      "SummaryPoint": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "start": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Seconds into the episode; null for transcripts without times."
+          }
+        }
+      },
+      "SummaryRequest": {
+        "type": "object",
+        "required": [
+          "episode_id"
+        ],
+        "properties": {
+          "episode_id": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "SummaryStatus": {
+        "type": "string",
+        "enum": [
+          "no_transcript",
+          "none",
+          "running",
+          "ready",
+          "failed"
+        ]
+      },
+      "SummaryView": {
+        "type": "object",
+        "required": [
+          "episode_id",
+          "status",
+          "progress",
+          "points"
+        ],
+        "properties": {
+          "episode_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SummaryStatus"
+          },
+          "progress": {
+            "type": "number",
+            "format": "double",
+            "description": "While running, from 0 to 1."
+          },
+          "stage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Stage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed: `stopped`, `unreachable`, `refused`, `timeout` or `failed`."
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SummaryPoint"
+            }
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Which transcript it's made from: `generated`, `feed` or `upload` (then only you see it)."
           }
         }
       },
@@ -26675,6 +27665,10 @@
     {
       "name": "notes",
       "description": "Private listening notes: marks, highlights and notes on episodes and podcasts"
+    },
+    {
+      "name": "ask",
+      "description": "Questions about podcast transcripts, and episode summaries. Only there while AI is on and a language model is set up"
     },
     {
       "name": "settings",
