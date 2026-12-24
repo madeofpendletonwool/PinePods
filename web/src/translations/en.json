@@ -1551,6 +1551,7 @@
     "try_different_keywords": "Try searching again with a different set of keywords."
   },
   "podcasts": {
+    "discover_category": "Find {category} podcasts in Discover",
     "add_channel": "Add Channel",
     "add_custom_podcast": "Add Custom Podcast",
     "add_feed": "Add Feed",

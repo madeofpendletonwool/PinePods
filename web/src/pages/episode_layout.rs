@@ -5,6 +5,7 @@ use crate::components::context::{AppState, CollectionModalState, EpisodeNavigati
 use crate::requests::episode::Episode;
 use crate::components::gen_components::{FallbackImage, Search_nav, UseScrollToTop};
 use crate::components::gen_funcs::{
+    category_url,
     format_error_message, get_default_sort_direction, get_filter_preference, set_filter_preference,
 };
 use crate::components::loading::Loading;
@@ -4934,7 +4935,7 @@ pub fn episode_layout() -> Html {
                                                         if categories.is_empty() { html! {} } else { html! {
                                                             <div class="ep-mobile-categories">
                                                                 { for categories.iter().map(|category_name| {
-                                                                    html! { <span class="category-box">{ category_name }</span> }
+                                                                    category_link(category_name, &history)
                                                                 })}
                                                             </div>
                                                         } }
@@ -5096,7 +5097,7 @@ pub fn episode_layout() -> Html {
                                                             if categories.is_empty() { html! {} } else { html! {
                                                                 <div class="pd-banner-cats">
                                                                     { for categories.iter().map(|category_name| {
-                                                                        html! { <span class="category-box">{ category_name }</span> }
+                                                                        category_link(category_name, &history)
                                                                     }) }
                                                                 </div>
                                                             } }
@@ -5769,6 +5770,24 @@ pub fn episode_layout() -> Html {
             </div>
 
         }
+}
+
+/// A category on the podcast page: opens the library filtered to it.
+fn category_link(name: &str, history: &BrowserHistory) -> Html {
+    let url = category_url("/podcasts", Some(name));
+    let onclick = {
+        let history = history.clone();
+        let url = url.clone();
+        Callback::from(move |e: MouseEvent| {
+            // Leave opening in a new tab to the browser.
+            if e.ctrl_key() || e.meta_key() || e.shift_key() {
+                return;
+            }
+            e.prevent_default();
+            history.push(url.clone());
+        })
+    };
+    html! { <a class="category-box" href={url} {onclick}>{ name }</a> }
 }
 
 /// Category names worth showing: no blanks, each name once (ignoring case), in key order so the

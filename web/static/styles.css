@@ -2155,6 +2155,12 @@ input[type="range"]::-moz-range-thumb {
     border-radius: 4px;
     /* Slightly rounded corners */
     font-size: 0.8em;
+    text-decoration: none;
+    transition: opacity 0.15s ease-out;
+}
+
+a.category-box:hover {
+    opacity: 0.8;
 }
 
 .download-button {
@@ -9537,6 +9543,7 @@ body.search-takeover-open .drawer-icon { display: none; }
     margin: 12px 0 0;
 }
 .pfb-chips::-webkit-scrollbar { display: none; }
+.pfb-discover { margin-top: 8px; }
 
 /* Collections tab row — extra breathing room above the search bar below it */
 .collections-tabs { margin-bottom: 14px; }

@@ -3,7 +3,7 @@ use crate::components::audio::AudioPlayer;
 use crate::components::click_events::create_on_title_click;
 use crate::components::context::{AppState, ExpandedDescriptions, FilterState, NotificationState, PodcastFeedState, UIState, UserPreferencesState};
 use crate::components::gen_components::{empty_message, FallbackImage, Search_nav, UseScrollToTop};
-use crate::components::gen_funcs::format_error_message;
+use crate::components::gen_funcs::{category_from_query, category_url, format_error_message};
 use crate::components::safehtml::SafeHtml;
 use crate::requests::pod_req;
 use crate::requests::pod_req::PodcastExtra;
@@ -20,7 +20,8 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use crate::components::modal::{ConfirmModal, Modal};
 use yew::{function_component, html, Html};
-use yew_router::history::BrowserHistory;
+use yew_router::history::{BrowserHistory, History};
+use yew_router::hooks::use_location;
 use yewdux::prelude::*;
 
 // Add this enum to define the layout options
@@ -392,7 +393,8 @@ pub fn podcasts() -> Html {
     let i18n_feed_url_placeholder = i18n.t("podcasts.feed_url_placeholder").to_string();
 
     // filter selections
-    let selected_category = use_state(|| None as Option<String>);
+    let selected_category = use_location().and_then(|l| category_from_query(l.query_str()));
+    let discover_on = crate::components::context::use_server_features().search;
 
     let dispatch_layout = prefs_dispatch.clone();
     use_effect_with((), move |_| {
@@ -941,7 +943,7 @@ pub fn podcasts() -> Html {
                         // Apply category filter
                         let matches_category = if let Some(cat) = selected_cat.as_ref() {
                             if let Some(ref categories) = podcast.categories {
-                                categories.values().any(|c| c.trim() == cat)
+                                categories.values().any(|c| c.trim().eq_ignore_ascii_case(cat))
                             } else {
                                 false
                             }
@@ -1020,15 +1022,15 @@ pub fn podcasts() -> Html {
     );
 
     let on_filter_click = {
-        let selected_category = selected_category.clone();
-        Callback::from(move |category: String| {
-            selected_category.set(Some(category.clone()));
+        let history = history.clone();
+        Callback::from(move |category: Option<String>| {
+            history.replace(category_url("/podcasts", category.as_deref()));
         })
     };
 
     // Add this function to clear filters and force a complete re-render
     let reset_filter = {
-        let selected_category = selected_category.clone();
+        let history = history.clone();
         let search_term = search_term.clone();
         let sort_direction = sort_direction.clone();
         let force_update = use_state(|| 0); // Add this state to force re-rendering
@@ -1037,7 +1039,7 @@ pub fn podcasts() -> Html {
             web_sys::console::log_1(&"Clearing all filters and resetting podcast list...".into());
 
             // Clear all filters
-            selected_category.set(None);
+            history.replace("/podcasts");
             search_term.set(String::new());
             sort_direction.set(Some(SortDirection::AlphaAsc)); // Reset to default sort
 
@@ -1120,14 +1122,16 @@ pub fn podcasts() -> Html {
                                 </button>
                                 {
                                     if let Some(categories) = &filter_state.category_filter_list {
+                                        let mut categories = categories.clone();
+                                        categories.sort_by_key(|c| c.to_lowercase());
                                         categories.iter().map(|category| {
                                             let category_clone = category.clone();
-                                            let is_selected = selected_category.as_ref().map_or(false, |selected| selected == category);
+                                            let is_selected = selected_category.as_ref().map_or(false, |selected| selected.eq_ignore_ascii_case(category));
                                             let on_filter_click_clone = on_filter_click.clone();
                                             html! {
                                                 <button
                                                     onclick={Callback::from(move |_| {
-                                                        on_filter_click_clone.emit(category_clone.clone());
+                                                        on_filter_click_clone.emit((!is_selected).then(|| category_clone.clone()));
                                                     })}
                                                     class={classes!("sp-chip", if is_selected { "is-active" } else { "" })}
                                                 >
@@ -1140,6 +1144,21 @@ pub fn podcasts() -> Html {
                                     }
                                 }
                             </div>
+                            if let Some(category) = selected_category.as_ref().filter(|_| discover_on) {
+                                <div class="pfb-discover">
+                                    <button
+                                        class="sp-chip"
+                                        onclick={
+                                            let history = history.clone();
+                                            let url = category_url("/discover", Some(category));
+                                            Callback::from(move |_: MouseEvent| history.push(url.clone()))
+                                        }
+                                    >
+                                        <i class="ph ph-compass"></i>
+                                        <span>{ i18n.t("podcasts.discover_category").replace("{category}", category) }</span>
+                                    </button>
+                                </div>
+                            }
                         </div>
                     </div>
                 }

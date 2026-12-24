@@ -434,3 +434,14 @@ fn an_automatic_completion_is_read_from_the_progress_answer() {
     .unwrap();
     assert_eq!(answer.completed(), vec![4]);
 }
+
+#[wasm_bindgen_test]
+fn category_addresses_round_trip() {
+    for name in ["News", "Society & Culture", "Musik + Kunst", "100% Käse"] {
+        let url = category_url("/podcasts", Some(name));
+        let query = url.strip_prefix("/podcasts?").unwrap();
+        assert_eq!(category_from_query(query).as_deref(), Some(name));
+    }
+    assert_eq!(category_url("/podcasts", None), "/podcasts");
+    assert_eq!(category_from_query("category=%20"), None);
+}

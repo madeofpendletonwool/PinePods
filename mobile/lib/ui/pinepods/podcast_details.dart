@@ -25,6 +25,7 @@ import 'package:pinepods_mobile/ui/widgets/episode_context_menu.dart';
 import 'package:pinepods_mobile/ui/pinepods/episode_details.dart';
 import 'package:pinepods_mobile/ui/pinepods/people/add_people_sheet.dart';
 import 'package:pinepods_mobile/ui/pinepods/people/people_widgets.dart';
+import 'package:pinepods_mobile/ui/pinepods/podcasts.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_audio_service.dart';
 import 'package:pinepods_mobile/bloc/podcast/audio_bloc.dart';
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
@@ -106,6 +107,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
   // server that supports adding people.
   PodcastCredits _credits = const PodcastCredits();
   int? _peoplePodcastId;
+  late List<String> _categories = visibleCategories(_podcast.categories);
 
   // Sort and filter state
   EpisodeSortDirection _sortDirection = EpisodeSortDirection.newestFirst;
@@ -1340,6 +1342,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
           if (podcastId != null && podcastId > 0) {
             // People load alongside the episodes rather than after them.
             unawaited(_loadPeople(podcastId));
+            unawaited(_loadCategories(podcastId, userId));
             // Get episodes from server
             episodes = await _pinepodsService.getPodcastEpisodes(userId, podcastId);
             print('Loaded ${episodes.length} episodes from server for podcastId: $podcastId');
@@ -1415,6 +1418,19 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
         _isLoading = false;
         _errorMessage = L.of(context)!.failed_to_load_episodes;
       });
+    }
+  }
+
+  // Most screens open this page without the podcast's categories.
+  Future<void> _loadCategories(int podcastId, int userId) async {
+    try {
+      final details = await _pinepodsService.getPodcastDetailsById(podcastId, userId);
+      final categories = details?['categories'];
+      if (mounted && categories is Map) {
+        setState(() => _categories = visibleCategories(categories.map((k, v) => MapEntry('$k', '$v'))));
+      }
+    } catch (e) {
+      debugPrint('Error loading podcast categories: $e');
     }
   }
 
@@ -2363,6 +2379,24 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
             if (_podcast.description.isNotEmpty) ...[
               const SizedBox(height: 14),
               _ExpandableDescription(description: _podcast.description, accent: accent),
+            ],
+            if (_categories.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final category in _categories)
+                    SizedBox(
+                      height: 34,
+                      child: FilterPill(
+                        label: category,
+                        selected: false,
+                        onTap: () => openPodcastCategory(context, category),
+                      ),
+                    ),
+                ],
+              ),
             ],
             if (_credits.people.isNotEmpty || _peoplePodcastId != null) ...[
               const SizedBox(height: 16),
