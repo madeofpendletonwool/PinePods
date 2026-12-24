@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:logging/logging.dart';
 import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/core/download_presence.dart';
+import 'package:pinepods_mobile/core/media_type.dart';
 import 'package:pinepods_mobile/core/utils.dart';
 import 'package:pinepods_mobile/entities/downloadable.dart';
 import 'package:pinepods_mobile/entities/episode.dart';
@@ -91,6 +92,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
   final BehaviorSubject<AudioState> _playingState = BehaviorSubject<AudioState>.seeded(AudioState.none);
   final BehaviorSubject<double> _speedState = BehaviorSubject<double>.seeded(1.0);
   final _playPosition = BehaviorSubject<PositionState>();
+  final _videoState = BehaviorSubject<VideoState>.seeded(const VideoState.unknown());
   final _episodeEvent = BehaviorSubject<Episode?>(sync: true);
   final _playbackError = PublishSubject<int>();
   final _queueState = BehaviorSubject<QueueListState>();
@@ -257,6 +259,9 @@ class NativeAudioPlayerService extends AudioPlayerService {
           _speedState.add(speed);
         }
         break;
+      case 'video':
+        _handleVideoEvent(event);
+        break;
       case 'error':
         _handleErrorEvent(event);
         break;
@@ -346,6 +351,26 @@ class NativeAudioPlayerService extends AudioPlayerService {
       }
     }
   }
+
+  /// The player says whether there is a video track, which works for any server and any file.
+  /// Everything that shows video goes by this, so an "audio only" choice belongs here.
+  void _handleVideoEvent(Map<dynamic, dynamic> event) {
+    final hasVideo = event['hasVideo'] == true && !_isYoutubeStream(_currentEpisode);
+    _setVideoState(VideoState(
+      hasVideo: hasVideo,
+      width: hasVideo ? event['width'] as int? ?? 0 : 0,
+      height: hasVideo ? event['height'] as int? ?? 0 : 0,
+      rotation: hasVideo ? event['rotation'] as int? ?? 0 : 0,
+    ));
+  }
+
+  void _setVideoState(VideoState state) {
+    if (_videoState.value != state) _videoState.add(state);
+  }
+
+  /// YouTube is stored as audio on the server.
+  static bool _isYoutubeStream(Episode? episode) =>
+      Uri.tryParse(episode?.contentUrl ?? '')?.queryParameters['type'] == 'youtube';
 
   /// Native re-reports the same state with every position tick; only pass on
   /// real changes so listeners don't rebuild every second.
@@ -569,6 +594,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
     log.info('playEpisode: ${episode.title}, resume: $resume');
     _startWatch = Stopwatch()..start();
 
+    if (_currentEpisode?.guid != episode.guid) _setVideoState(const VideoState.unknown());
     _currentEpisode = episode;
     _currentEpisode!.played = false;
     _actualDurationReported = false;
@@ -606,6 +632,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
         'url': uri,
         'startPosition': _currentEpisode!.position,
         'isLocal': isLocal,
+        'mimeType': isLocal ? null : serverStreamType(episode),
         'speed': _playbackSpeed,
         'trimSilence': _trimSilence,
         'volumeBoost': _volumeBoost,
@@ -706,6 +733,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
     }
 
     _currentEpisode = null;
+    _setVideoState(const VideoState.unknown());
     _setPlayingState(AudioState.stopped);
   }
 
@@ -1466,6 +1494,9 @@ class NativeAudioPlayerService extends AudioPlayerService {
 
   @override
   ValueStream<PositionState> get playPosition => _playPosition.stream;
+
+  @override
+  ValueStream<VideoState> get videoState => _videoState.stream;
 
   @override
   ValueStream<double> get playbackSpeed => _speedState.stream;
