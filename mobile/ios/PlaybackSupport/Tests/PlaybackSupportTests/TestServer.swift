@@ -10,7 +10,7 @@ final class TestServer {
 
     enum Reply {
         case file(Data)
-        /// Promises the whole file but hangs up after some bytes of the body.
+        /// Promises the whole file but stops after some bytes of the body, until `hangUp`.
         case broken(Data, after: Int)
         case redirect(String)
         case status(Int)
@@ -21,6 +21,7 @@ final class TestServer {
     private let lock = NSLock()
     private var recorded: [Request] = []
     private var reply: Reply
+    private var stalled: [NWConnection] = []
 
     var requests: [Request] { lock.withLock { recorded } }
     var address: String { "http://127.0.0.1:\(listener.port!.rawValue)" }
@@ -43,6 +44,11 @@ final class TestServer {
     }
 
     func stop() { listener.cancel() }
+
+    /// Drop the connections that stopped partway.
+    func hangUp() {
+        lock.withLock { stalled.forEach { $0.cancel() }; stalled = [] }
+    }
 
     private func read(_ connection: NWConnection, _ soFar: Data) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, done, _ in
@@ -79,7 +85,7 @@ final class TestServer {
                 from = Int(range[0]) ?? 0
                 to = min(Int(range[1]) ?? to, to)
             }
-            var body = data.subdata(in: from..<(to + 1))
+            let body = data.subdata(in: from..<(to + 1))
             out = Data("""
             HTTP/1.1 206 Partial Content\r
             Content-Type: audio/x-wav\r
@@ -89,7 +95,11 @@ final class TestServer {
             \r
 
             """.utf8)
-            if case .broken(_, let count) = reply, body.count > count { body = body.prefix(count) }
+            if case .broken(_, let count) = reply, body.count > count {
+                lock.withLock { stalled.append(connection) }
+                connection.send(content: out + body.prefix(count), completion: .idempotent)
+                return
+            }
             out += body
         }
         connection.send(content: out, completion: .contentProcessed { _ in connection.cancel() })
