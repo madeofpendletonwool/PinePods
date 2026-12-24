@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// Condition that "delete when finished" removes download `de` of podcast `p` and user `u` once
+/// its episode was completed at `completed_at`, after the hour's grace.
+fn deleted_when_finished(mysql: bool, completed_at: &str) -> String {
+    let enabled = if mysql {
+        "COALESCE(p.AutoDeleteOnComplete, u.AutoDeleteOnComplete, 0) = 1"
+    } else {
+        "COALESCE(p.autodeleteoncomplete, u.autodeleteoncomplete, FALSE)"
+    };
+    format!(
+        "{enabled} AND p.FeedURL NOT LIKE 'local://%'
+         AND ({completed_at} IS NULL OR {completed_at} >= de.DownloadedDate)"
+    )
+}
+
 impl DatabasePool {
     // Get downloaded episodes - matches Python download_episode_list function
     pub async fn download_episode_list(&self, user_id: i32) -> AppResult<Vec<crate::handlers::podcasts::DownloadedEpisode>> {
@@ -958,24 +972,53 @@ impl DatabasePool {
         Ok(())
     }
 
+    // How many server downloads of these episodes auto_delete_finished_downloads would remove
+    // once the user completes them now.
+    pub async fn count_downloads_deleted_when_finished(&self, user_id: i32, episodes: &[i32]) -> AppResult<u64> {
+        let mut count = 0;
+        for chunk in episodes.chunks(1000) {
+            let ids = chunk.iter().map(i32::to_string).collect::<Vec<_>>().join(",");
+            // SAFETY: only integers and fixed conditions are formatted in.
+            count += dialect_match!(self, {
+                pg(pool) => q::query_scalar::<i64>(sqlx::AssertSqlSafe(format!(
+                    r#"SELECT COUNT(DISTINCT de.episodeid)
+                       FROM "DownloadedEpisodes" de
+                       JOIN "Episodes" e ON e.episodeid = de.episodeid
+                       JOIN "Podcasts" p ON p.feedid = e.feedid AND p.userid = de.userid
+                       JOIN "Users" u ON u.userid = de.userid
+                       WHERE de.userid = $1 AND de.episodeid IN ({ids}) AND {}"#,
+                    deleted_when_finished(false, "NOW()"))))
+                    .bind(user_id).fetch_one(pool).await?,
+                mysql(pool) => sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
+                    "SELECT COUNT(DISTINCT de.EpisodeID)
+                     FROM DownloadedEpisodes de
+                     JOIN Episodes e ON e.EpisodeID = de.EpisodeID
+                     JOIN Podcasts p ON p.FeedID = e.FeedID AND p.UserID = de.UserID
+                     JOIN Users u ON u.UserID = de.UserID
+                     WHERE de.UserID = ? AND de.EpisodeID IN ({ids}) AND {}",
+                    deleted_when_finished(true, "NOW()"))))
+                    .bind(user_id).fetch_one(pool).await?,
+            }) as u64;
+        }
+        Ok(count)
+    }
+
     // Delete server downloads of episodes the user has finished, when "delete when finished" is
     // on for that podcast (per-podcast AutoDeleteOnComplete, else the user's default). Only
     // downloads made before the episode was finished count, so re-downloading a finished episode
     // to hear it again keeps it, and an hour's grace lets the last minutes play out first.
     pub async fn auto_delete_finished_downloads(&self) -> AppResult<()> {
         let rows: Vec<(i32, i32, Option<String>)> = dialect_match!(self, {
-            pg(pool) => q::query(
+            pg(pool) => q::query(sqlx::AssertSqlSafe(format!(
                 r#"SELECT de.userid, de.episodeid, de.downloadedlocation
                    FROM "DownloadedEpisodes" de
                    JOIN "UserEpisodeState" s ON s.userid = de.userid AND s.episodeid = de.episodeid AND s.completed
                    JOIN "Episodes" e ON e.episodeid = de.episodeid
                    JOIN "Podcasts" p ON p.feedid = e.feedid AND p.userid = de.userid
                    JOIN "Users" u ON u.userid = de.userid
-                   WHERE COALESCE(p.autodeleteoncomplete, u.autodeleteoncomplete, FALSE)
-                     AND p.feedurl NOT LIKE 'local://%'
-                     AND (s.completedat IS NULL
-                          OR (s.completedat >= de.downloadeddate AND s.completedat < NOW() - INTERVAL '1 hour'))"#,
-            )
+                   WHERE {} AND (s.completedat IS NULL OR s.completedat < NOW() - INTERVAL '1 hour')"#,
+                deleted_when_finished(false, "s.completedat"),
+            )))
             .fetch_all(pool)
             .await?
             .iter()
@@ -985,18 +1028,16 @@ impl DatabasePool {
                 r.try_get("downloadedlocation").unwrap_or(None),
             ))
             .collect(),
-            mysql(pool) => sqlx::query(
+            mysql(pool) => sqlx::query(sqlx::AssertSqlSafe(format!(
                 "SELECT de.UserID, de.EpisodeID, de.DownloadedLocation
                  FROM DownloadedEpisodes de
                  JOIN UserEpisodeState s ON s.UserID = de.UserID AND s.EpisodeID = de.EpisodeID AND s.Completed = 1
                  JOIN Episodes e ON e.EpisodeID = de.EpisodeID
                  JOIN Podcasts p ON p.FeedID = e.FeedID AND p.UserID = de.UserID
                  JOIN Users u ON u.UserID = de.UserID
-                 WHERE COALESCE(p.AutoDeleteOnComplete, u.AutoDeleteOnComplete, 0) = 1
-                   AND p.FeedURL NOT LIKE 'local://%'
-                   AND (s.CompletedAt IS NULL
-                        OR (s.CompletedAt >= de.DownloadedDate AND s.CompletedAt < NOW() - INTERVAL 1 HOUR))",
-            )
+                 WHERE {} AND (s.CompletedAt IS NULL OR s.CompletedAt < NOW() - INTERVAL 1 HOUR)",
+                deleted_when_finished(true, "s.CompletedAt"),
+            )))
             .fetch_all(pool)
             .await?
             .iter()

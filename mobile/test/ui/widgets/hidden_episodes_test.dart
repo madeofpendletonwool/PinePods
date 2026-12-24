@@ -89,6 +89,19 @@ void main() {
     expect(done['before'], matches(r'^\d{4}-\d{2}-\d{2}$'));
   });
 
+  testWidgets('completing says how many downloads go with it, if any', (tester) async {
+    await openSheet(tester, (req) async {
+      final all = (jsonDecode(req.body) as Map<String, dynamic>)['before'] == null;
+      return http.Response('{"changed": 412, "downloads_deleted": ${all ? 3 : 0}}', 200);
+    });
+    expect(find.textContaining('3 server downloads will be deleted'), findsOneWidget);
+
+    await tester.tap(find.text('Published before'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('412 episodes'), findsOneWidget);
+    expect(find.textContaining('server download'), findsNothing);
+  });
+
   testWidgets('an older server says it needs an update', (tester) async {
     await openSheet(tester, (_) async => http.Response('', 404));
     expect(find.textContaining('needs an update'), findsOneWidget);

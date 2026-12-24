@@ -2745,6 +2745,14 @@
       }
     }
   },
+  "completing_deletes_downloads": "{count, plural, =1{1 server download will be deleted} other{{count} server downloads will be deleted}} about an hour later, because \"Delete downloads when finished\" is on.",
+  "@completing_deletes_downloads": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "episodes_completed": "{count, plural, =1{1 episode marked as completed} other{{count} episodes marked as completed}}",
   "@episodes_completed": {
     "placeholders": {

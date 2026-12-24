@@ -101,7 +101,7 @@ void main() {
       expect(await service.getPodcastFeedEnabled(_podcastId), isFalse);
       expect((await service.getRecentEpisodes(_userId)).total, 0);
       await service.setPodcastFeedEnabled(_podcastId, true);
-      expect(await service.completePodcast(_podcastId, preview: true), 3);
+      expect(await service.completePodcast(_podcastId, preview: true), (episodes: 3, downloadsDeleted: 0));
     });
 
     test('the home page loads', () async {

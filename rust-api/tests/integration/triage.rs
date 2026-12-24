@@ -322,3 +322,77 @@ async fn the_upgrade_can_run_again() {
     assert_eq!(page_ids(&app, &user, pod, "hidden").await, &eps[..1]);
     assert!(feed(&app, &user).await.is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_counts_the_downloads_that_go_with_it() {
+    let app = TestApp::new().await;
+    let user = app.user("tidy").await;
+    let now = chrono::Utc::now();
+    let mut show = Feed::new("Downloaded Show");
+    for n in 1..=7u32 {
+        show = show.episode(Episode::new(n).pub_date(now - chrono::Duration::days(80 - 10 * n as i64)));
+    }
+    let pod = app.subscribe(&user, &app.feed("tidy.xml", &show), 7).await;
+    let mut eps = Vec::new();
+    for n in 1..=7 {
+        eps.push(app.episode_id(&user, pod, &format!("Episode {n}")).await);
+    }
+    // Episode 7 isn't downloaded, and episode 6 has a date the cleanup leaves alone.
+    let tomorrow = (now + chrono::Duration::days(1)).format("%Y-%m-%d %H:%M:%S").to_string();
+    for (i, episode) in eps[..6].iter().enumerate() {
+        let date = if i == 5 { tomorrow.as_str() } else { "2026-01-01 10:00:00" };
+        exec(&app, &format!(
+            r#"INSERT INTO "DownloadedEpisodes" (UserID, EpisodeID, DownloadedDate, DownloadedSize, DownloadedLocation)
+               VALUES ({}, {episode}, '{date}', 5, '/nonexistent/{episode}.mp3')"#,
+            user.id
+        ))
+        .await;
+    }
+    mark(&app, &user, "hide", &eps[..1], false).await;
+    app.post("/api/data/mark_episode_completed").key(&user)
+        .json(&json!({ "episode_id": eps[1], "user_id": user.id, "is_youtube": false })).send().await.assert_ok();
+
+    let complete = |body: Value| {
+        let request = app.post(&format!("/api/data/podcast/{pod}/complete")).key(&user).json(&body);
+        async move { request.send().await.ok_json() }
+    };
+    let setting = |on: bool| {
+        let sql = format!(r#"UPDATE "Users" SET AutoDeleteOnComplete = {on} WHERE UserID = {}"#, user.id);
+        let app = &app;
+        async move { exec(app, &sql).await }
+    };
+    let own = |value: &str| {
+        let sql = format!(r#"UPDATE "Podcasts" SET AutoDeleteOnComplete = {value} WHERE PodcastID = {pod}"#);
+        let app = &app;
+        async move { exec(app, &sql).await }
+    };
+    let preview = json!({ "preview": true });
+    assert_eq!(complete(preview.clone()).await, json!({ "changed": 5, "downloads_deleted": 0 }), "off by default");
+    setting(true).await;
+    assert_eq!(complete(preview.clone()).await["downloads_deleted"], 3, "not the hidden or the completed one");
+    own("FALSE").await;
+    assert_eq!(complete(preview.clone()).await["downloads_deleted"], 0, "the podcast's own setting wins");
+    setting(false).await;
+    own("TRUE").await;
+    assert_eq!(complete(preview.clone()).await["downloads_deleted"], 3);
+    // Episode 3 is 50 days old, episode 4 is 40.
+    let cutoff = (now - chrono::Duration::days(45)).format("%Y-%m-%d").to_string();
+    assert_eq!(complete(json!({ "preview": true, "before": cutoff })).await, json!({ "changed": 1, "downloads_deleted": 1 }));
+    let feed_url = text(&app, &format!(r#"SELECT FeedURL FROM "Podcasts" WHERE PodcastID = {pod}"#)).await.unwrap();
+    exec(&app, &format!(r#"UPDATE "Podcasts" SET FeedURL = 'local://tidy/1' WHERE PodcastID = {pod}"#)).await;
+    assert_eq!(complete(preview.clone()).await["downloads_deleted"], 0, "local files are never deleted");
+    exec(&app, &format!(r#"UPDATE "Podcasts" SET FeedURL = '{feed_url}' WHERE PodcastID = {pod}"#)).await;
+
+    // The cleanup removes exactly what the preview said. Episode 2 was finished before and isn't due yet.
+    assert_eq!(complete(json!({})).await, json!({ "changed": 5 }), "only a preview says so");
+    let two_hours_ago = (now - chrono::Duration::hours(2)).format("%Y-%m-%d %H:%M:%S").to_string();
+    exec(&app, &format!(r#"UPDATE "UserEpisodeState" SET CompletedAt = '{two_hours_ago}' WHERE UserID = {} AND EpisodeID <> {}"#, user.id, eps[1])).await;
+    app.db().auto_delete_finished_downloads().await.unwrap();
+    let mut left = Vec::new();
+    for (i, episode) in eps.iter().enumerate() {
+        if int(&app, &format!(r#"SELECT COUNT(*) FROM "DownloadedEpisodes" WHERE EpisodeID = {episode}"#)).await == Some(1) {
+            left.push(i + 1);
+        }
+    }
+    assert_eq!(left, [1, 2, 6]);
+}

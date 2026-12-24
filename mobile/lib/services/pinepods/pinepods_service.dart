@@ -782,15 +782,20 @@ class PinepodsService {
   }
 
   /// Mark a podcast's episodes as completed: all of them, or those published before the day
-  /// [before]. With [preview], only count them.
-  Future<int> completePodcast(int podcastId, {DateTime? before, bool preview = false}) async {
+  /// [before]. With [preview], only count them, and the server downloads that get deleted as a
+  /// result (0 from servers that don't say).
+  Future<({int episodes, int downloadsDeleted})> completePodcast(int podcastId, {DateTime? before, bool preview = false}) async {
     _requireAuth();
     final day = before == null
         ? null
         : '${before.year.toString().padLeft(4, '0')}-${before.month.toString().padLeft(2, '0')}-${before.day.toString().padLeft(2, '0')}';
     final response = await _post(Uri.parse('$_server/api/data/podcast/$podcastId/complete'),
         headers: _jsonHeaders, body: jsonEncode({'before': day, 'preview': preview}));
-    return (_triageBody(response)['changed'] as num?)?.toInt() ?? 0;
+    final body = _triageBody(response);
+    return (
+      episodes: (body['changed'] as num?)?.toInt() ?? 0,
+      downloadsDeleted: (body['downloads_deleted'] as num?)?.toInt() ?? 0,
+    );
   }
 
   Future<List<EpisodeLabel>> getLabels() async {
