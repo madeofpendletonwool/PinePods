@@ -119,6 +119,11 @@ pub fn has_percentage(task: &TaskProgress) -> bool {
 fn is_done(status: &str) -> bool {
     status == "SUCCESS" || status == "FAILED"
 }
+/// How many ads a finished ad detection found; `None` if it didn't scan the episode.
+fn ads_found(task: &TaskProgress) -> Option<usize> {
+    (task.r#type == "detect_ads" && task.status == "SUCCESS").then_some(())?;
+    task.details.as_ref()?.get("ads")?.parse().ok()
+}
 /// Semantic kind driving color (`k-*` CSS classes).
 fn kind_class(status: &str) -> &'static str {
     match status {
@@ -305,6 +310,9 @@ pub fn notification_center() -> Html {
     let s_in_progress = i18n.t("notification_center.status_in_progress").to_string();
     let s_completed = i18n.t("notification_center.status_completed").to_string();
     let s_failed = i18n.t("notification_center.status_failed").to_string();
+    let s_no_ads = i18n.t("notification_center.no_ads_found").to_string();
+    let s_one_ad = i18n.t("notification_center.one_ad_found").to_string();
+    let s_ads = i18n.t("notification_center.ads_found").to_string();
 
     let l_activity = i18n.t("notification_center.activity").to_string();
     let l_clear = i18n.t("notification_center.clear").to_string();
@@ -603,7 +611,12 @@ pub fn notification_center() -> Html {
             .cloned()
             .unwrap_or_else(|| type_label(&task.r#type));
         let podcast = task.details.as_ref().and_then(|d| d.get("podcast_name")).cloned();
-        let sub = task.sub_line();
+        let sub = match ads_found(task) {
+            Some(0) => Some(s_no_ads.clone()),
+            Some(1) => Some(s_one_ad.clone()),
+            Some(n) => Some(s_ads.replace("{count}", &n.to_string())),
+            None => task.sub_line(),
+        };
         let id = task.task_id.clone();
         let on_dismiss = dismiss_task.clone();
         let on_cancel = cancel_task.clone();
@@ -1200,6 +1213,20 @@ mod tests {
         assert_eq!(kind_class("PENDING"), "queued");
         assert_eq!(kind_class("DOWNLOADING"), "active");
         assert_eq!(kind_class("FAILED"), "failed");
+    }
+
+    #[wasm_bindgen_test]
+    fn only_a_finished_scan_says_how_many_ads_it_found() {
+        let scan = |status: &str, ads: &str| TaskProgress {
+            r#type: "detect_ads".to_string(),
+            details: Some(HashMap::from([("ads".to_string(), ads.to_string())])),
+            ..task("a", status, 100.0, None)
+        };
+        assert_eq!(ads_found(&scan("SUCCESS", "3")), Some(3));
+        assert_eq!(ads_found(&scan("SUCCESS", "0")), Some(0));
+        assert_eq!(ads_found(&scan("SUCCESS", "null")), None);
+        assert_eq!(ads_found(&scan("FAILED", "3")), None);
+        assert_eq!(ads_found(&task("a", "SUCCESS", 100.0, None)), None);
     }
 
     #[wasm_bindgen_test]

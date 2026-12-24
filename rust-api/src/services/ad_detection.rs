@@ -263,6 +263,7 @@ async fn ensure_transcript_segments(
 const MAX_AD_SHARE: f64 = 0.5;
 
 /// Detect ads for an episode: ensure a transcript exists, run the LLM, store the ad ranges.
+/// Returns how many ads were found, or `None` if it was already scanned or is being scanned.
 /// `user_id` is who asked (see [`ensure_transcript_segments`]); `None` for automatic runs.
 pub async fn detect_episode_ads(
     db_pool: &DatabasePool,
@@ -270,13 +271,13 @@ pub async fn detect_episode_ads(
     force: bool,
     user_id: Option<i32>,
     progress: &AiProgress,
-) -> Result<usize, String> {
+) -> Result<Option<usize>, String> {
     if !ai_client::ad_detection_active(db_pool).await {
         return Err("AI features are off or ad detection is not configured".to_string());
     }
     if !force && already_detected(db_pool, episode_id).await {
         debug!("Episode {} already ad-scanned; skipping", episode_id);
-        return Ok(0);
+        return Ok(None);
     }
 
     // Skip if another detection for this episode is already running.
@@ -284,7 +285,7 @@ pub async fn detect_episode_ads(
         let mut set = in_flight().lock().map_err(|_| "in-flight lock poisoned".to_string())?;
         if set.contains(&episode_id) {
             debug!("Episode {} ad detection already in progress; skipping", episode_id);
-            return Ok(0);
+            return Ok(None);
         }
         set.insert(episode_id);
     }
@@ -313,7 +314,7 @@ pub async fn detect_episode_ads(
         .collect();
     let n = store_ad_segments(db_pool, episode_id, &spans).await?;
     debug!("Ad detection stored {} ad span(s) for episode {}", n, episode_id);
-    Ok(n)
+    Ok(Some(n))
 }
 
 /// Chain hook run at the tail of a successful transcription: if any subscriber to the episode's

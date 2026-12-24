@@ -365,6 +365,22 @@ async fn a_span_covering_most_of_the_episode_is_ignored() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_finished_detection_says_how_many_ads_it_found_unless_it_did_not_scan() {
+    let s = show().await;
+    let mut updates = s.app.state.task_manager.subscribe_to_progress();
+    for expected in [json!(1), Value::Null] {
+        start_detection(&s.app, &s.user, s.episode).await;
+        let ads = loop {
+            let update = tokio::time::timeout(std::time::Duration::from_secs(30), updates.recv()).await.unwrap().unwrap();
+            if update.task_type == "detect_ads" && update.completed_at.is_some() {
+                break update.details["result"]["ads"].clone();
+            }
+        };
+        assert_eq!(ads, expected);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn with_auto_activate_off_ads_wait_for_confirmation_and_each_user_decides() {
     let s = show().await;
     use_llm(&s.app, "llm").await;

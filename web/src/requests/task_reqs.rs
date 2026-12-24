@@ -90,6 +90,14 @@ struct RawTaskProgress {
     pub total: Option<i32>,
 }
 
+/// Adds a finished task's result fields to its details.
+fn add_result(details: &mut HashMap<String, String>, result: &Value) {
+    for (key, value) in result.as_object().into_iter().flatten() {
+        let text = value.as_str().map_or_else(|| value.to_string(), str::to_string);
+        details.insert(key.clone(), text);
+    }
+}
+
 // Convert BackendTaskInfo to TaskProgress
 impl From<BackendTaskInfo> for TaskProgress {
     fn from(backend_task: BackendTaskInfo) -> Self {
@@ -97,22 +105,7 @@ impl From<BackendTaskInfo> for TaskProgress {
         let mut details: HashMap<String, String> = HashMap::new();
 
         if let Some(result) = &backend_task.result {
-            // Try to extract useful information from result
-            if let Some(obj) = result.as_object() {
-                for (key, value) in obj {
-                    match value {
-                        Value::String(s) => {
-                            details.insert(key.clone(), s.clone());
-                        }
-                        Value::Number(n) => {
-                            details.insert(key.clone(), n.to_string());
-                        }
-                        _ => {
-                            details.insert(key.clone(), value.to_string().trim_matches('"').to_string());
-                        }
-                    }
-                }
-            }
+            add_result(&mut details, result);
         }
 
         if let Some(title) = &backend_task.episode_title {
@@ -358,6 +351,7 @@ pub async fn connect_to_task_websocket(
                                                             );
                                                         }
                                                     }
+                                                    ("result", result) => add_result(&mut details, result),
                                                     // Handle normal string cases
                                                     (_, Value::String(s)) => {
                                                         details.insert(key.clone(), s.clone());

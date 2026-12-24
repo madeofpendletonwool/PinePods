@@ -1154,7 +1154,10 @@
     "task_nextcloud_auth": "Nextcloud Auth",
     "task_playlist_update": "Playlist Update",
     "task_cleanup": "Cleanup",
-    "task_refresh_hosts": "Refresh Hosts"
+    "task_refresh_hosts": "Refresh Hosts",
+    "ads_found": "{count} ads found",
+    "no_ads_found": "No ads found",
+    "one_ad_found": "1 ad found"
   },
   "notifications": {
     "access_token": "Access Token",
