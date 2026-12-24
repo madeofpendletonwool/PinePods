@@ -7,11 +7,11 @@
   },
   "identifier": "com.gooseberrydevelopment.pinepods",
   "productName": "Pinepods",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "app": {
     "withGlobalTauri": true,
     "security": {
-      "csp": null
+      "csp": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'"
     },
     "windows": [
       {
@@ -19,7 +19,9 @@
         "height": 1000,
         "resizable": true,
         "title": "Pinepods",
-        "width": 1200
+        "width": 1200,
+        "label": "main",
+        "visible": false
       }
     ]
   },
@@ -52,7 +54,7 @@
       "exceptionDomain": "",
       "frameworks": [],
       "providerShortName": null,
-      "signingIdentity": null
+      "signingIdentity": "-"
     },
     "resources": [],
     "shortDescription": "",
@@ -61,6 +63,24 @@
       "certificateThumbprint": null,
       "digestAlgorithm": "sha256",
       "timestampUrl": ""
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "pinepods",
+          "pinepods-subscribe",
+          "podcast",
+          "itpc"
+        ]
+      }
+    },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVDRDNENDlDMjVBRDNGNkEKUldScVA2MGxuTlRUN0xiVDVUOEgyRGFlSFJ5SXVNZ0J6eE44czdCdjhSYmtjcDdSTEVsOTVxdEQK",
+      "endpoints": [
+        "https://github.com/madeofpendletonwool/PinePods/releases/latest/download/latest.json"
+      ]
     }
   }
 }

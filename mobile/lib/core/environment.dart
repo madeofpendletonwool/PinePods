@@ -32,8 +32,8 @@ class Environment {
   static const _applicationName = 'Pinepods'; // i18n-ignore
   static const _applicationUrl =
       'https://github.com/madeofpendletonwool/pinepods';
-  static const _projectVersion = '0.9.2';
-  static const _build = '20252816';
+  static const _projectVersion = '0.9.3';
+  static const _build = '20253072';
 
   static var _agentString = userAgentAppString;
 

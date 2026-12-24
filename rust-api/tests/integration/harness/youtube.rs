@@ -3,7 +3,8 @@
 //!
 //! The stub is installed once per test process (`YTDLP_PATH`). For each `watch?v=<id>` argument
 //! it prints `videos/<id>.json`, for a `/channel/<id>` argument `channels/<id>.jsonl` (or the
-//! channel page `channels/<id>.json` under `--dump-single-json`), and fails like yt-dlp for
+//! channel page `channels/<id>.json` under `--dump-single-json`), for a `/@<handle>` argument
+//! `handles/<handle>.json`, and fails like yt-dlp for
 //! anything it has no file for. Tests isolate themselves by id (channel and video
 //! ids embed the test's tag).
 
@@ -25,7 +26,13 @@ for a in "$@"; do
   case "$a" in
     *watch\?v=*)
       id="${a##*v=}"
-      if [ -f "$dir/videos/$id.json" ]; then cat "$dir/videos/$id.json"; echo; else echo "ERROR: [youtube] $id: Video unavailable" >&2; status=1; fi ;;
+      if [ -f "$dir/videos/$id.json" ]; then cat "$dir/videos/$id.json"; echo
+      elif [ -f "$dir/videos/$id.error" ]; then echo "ERROR: [youtube] $id: $(cat "$dir/videos/$id.error")" >&2; status=1
+      elif [ -f "$dir/videos/$id.blocked" ]; then echo "ERROR: [youtube] $id: Sign in to confirm you're not a bot. Use --cookies-from-browser or --cookies for the authentication." >&2; status=1
+      else echo "ERROR: [youtube] $id: Video unavailable" >&2; status=1; fi ;;
+    */@*)
+      h="${a##*/@}"; h="${h%%/*}"
+      if [ -f "$dir/handles/$h.json" ]; then cat "$dir/handles/$h.json"; else echo "ERROR: [youtube:tab] @$h: This channel does not exist." >&2; status=1; fi ;;
     */channel/*)
       ch="${a#*/channel/}"; ch="${ch%%/*}"
       if [ $single = 1 ]; then file="$dir/channels/$ch.json"; else file="$dir/channels/$ch.jsonl"; fi
@@ -40,6 +47,7 @@ pub fn install_stub(dir: &Path) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir.join("videos")).unwrap();
     std::fs::create_dir_all(dir.join("channels")).unwrap();
+    std::fs::create_dir_all(dir.join("handles")).unwrap();
     let bin = dir.join("yt-dlp");
     std::fs::write(&bin, STUB).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -53,6 +61,8 @@ pub struct Video {
     pub title: String,
     pub published: DateTime<Utc>,
     pub duration: u32,
+    /// What the channel's feed links it as.
+    pub short: bool,
 }
 
 #[derive(Clone)]
@@ -73,6 +83,7 @@ impl Channel {
             title: format!("Video {n}"),
             published: Utc::now() - Duration::days(days_ago) - Duration::minutes(n as i64),
             duration: 600 + n,
+            short: false,
             id,
         });
         self.videos.sort_by(|a, b| b.published.cmp(&a.published));
@@ -85,6 +96,15 @@ impl Channel {
         let v = self.videos.iter_mut().find(|v| v.id.ends_with(&format!("v{n}"))).unwrap();
         v.title = title.to_string();
         v.duration = minutes * 60;
+        self
+    }
+
+    /// Add a Short (linked as `/shorts/<id>` in the feed).
+    pub fn short(mut self, n: u32, days_ago: i64) -> Self {
+        self = self.video(n, days_ago);
+        let v = self.videos.iter_mut().find(|v| v.id.ends_with(&format!("v{n}"))).unwrap();
+        v.short = true;
+        v.duration = 45;
         self
     }
 
@@ -103,13 +123,14 @@ impl Channel {
             .map(|v| {
                 format!(
                     r#"<entry><id>yt:video:{id}</id><yt:videoId>{id}</yt:videoId><yt:channelId>{ch}</yt:channelId>
-<title>{title}</title><link rel="alternate" href="https://www.youtube.com/watch?v={id}"/>
+<title>{title}</title><link rel="alternate" href="https://www.youtube.com/{page}{id}"/>
 <author><name>{name}</name></author><published>{date}</published><updated>{date}</updated>
 <media:group><media:title>{title}</media:title><media:thumbnail url="https://i.ytimg.com/vi/{id}/hqdefault.jpg" width="480" height="360"/>
 <media:description>About {title}</media:description>
 <media:community><media:starRating count="3" average="5.00" min="1" max="5"/><media:statistics views="{views}"/></media:community></media:group></entry>
 "#,
                     id = v.id,
+                    page = if v.short { "shorts/" } else { "watch?v=" },
                     ch = self.id,
                     title = v.title,
                     name = self.name,
@@ -180,9 +201,37 @@ impl TestApp {
         std::fs::write(dir.join("channels").join(format!("{}.json", channel.id)), page.to_string()).unwrap();
     }
 
+    /// Let yt-dlp resolve `@handle` to this channel.
+    pub fn publish_handle(&self, channel: &Channel, handle: &str) {
+        let page = json!({ "id": channel.id, "channel_id": channel.id, "channel": channel.name });
+        std::fs::write(self.ytdlp_dir().join("handles").join(format!("{handle}.json")), page.to_string()).unwrap();
+    }
+
     /// Make yt-dlp unable to read this video (members-only, removed, ...).
     pub fn hide_video(&self, video_id: &str) {
         let _ = std::fs::remove_file(self.ytdlp_dir().join("videos").join(format!("{video_id}.json")));
+    }
+
+    /// Make yt-dlp fail this video with `message`.
+    pub fn fail_video(&self, video_id: &str, message: &str) {
+        self.hide_video(video_id);
+        std::fs::write(self.ytdlp_dir().join("videos").join(format!("{video_id}.error")), message).unwrap();
+    }
+
+    /// Replace fields of what yt-dlp says about a published video.
+    pub fn patch_video(&self, channel: &Channel, n: u32, fields: serde_json::Value) {
+        let video = channel.videos.iter().find(|v| v.id == channel.video_id(n)).unwrap();
+        let mut json = channel.video_json(video);
+        json.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        let dir = self.ytdlp_dir().join("videos");
+        std::fs::write(dir.join(format!("{}.json", video.id)), json.to_string()).unwrap();
+        let _ = std::fs::remove_file(dir.join(format!("{}.error", video.id)));
+    }
+
+    /// Make yt-dlp fail this video with YouTube's bot check.
+    pub fn block_video(&self, video_id: &str) {
+        self.hide_video(video_id);
+        std::fs::write(self.ytdlp_dir().join("videos").join(format!("{video_id}.blocked")), "").unwrap();
     }
 
     /// Feed requests for the channel so far.

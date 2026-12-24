@@ -14,6 +14,21 @@ pub fn calculate_gravatar_hash(email: &String) -> String {
     format!("{:x}", md5::compute(email.to_lowercase()))
 }
 
+/// The `category` a library or Discover address asks for.
+pub fn category_from_query(query: &str) -> Option<String> {
+    let value = web_sys::UrlSearchParams::new_with_str(query).ok()?.get("category")?;
+    let value = value.trim();
+    (!value.is_empty()).then(|| value.to_string())
+}
+
+/// `path` filtered to a category, or unfiltered.
+pub fn category_url(path: &str, category: Option<&str>) -> String {
+    match category {
+        Some(c) => format!("{path}?category={}", js_sys::encode_uri_component(c)),
+        None => path.to_string(),
+    }
+}
+
 pub fn generate_gravatar_url(email: &Option<String>, size: usize) -> String {
     let hash = calculate_gravatar_hash(&email.clone().unwrap_or_default());
     format!("https://gravatar.com/avatar/{}?s={}", hash, size)
@@ -272,6 +287,29 @@ pub fn parse_opml(opml_content: &str) -> Vec<(String, String)> {
     podcasts
 }
 
+/// Hand `content` to the browser as a download named `file_name`.
+pub fn save_bytes(file_name: &str, mime_type: &str, content: &[u8]) {
+    let parts = js_sys::Array::new();
+    parts.push(&js_sys::Uint8Array::from(content));
+    let options = web_sys::BlobPropertyBag::new();
+    options.set_type(mime_type);
+    let Ok(blob) = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options) else { return };
+    let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else { return };
+    if let Some(document) = web_sys::window().and_then(|w| w.document()) {
+        if let Ok(a) = document.create_element("a") {
+            let a: web_sys::HtmlAnchorElement = a.unchecked_into();
+            a.set_href(&url);
+            a.set_download(file_name);
+            a.click();
+        }
+    }
+    // Firefox cancels the download if the URL goes away in the same tick.
+    Timeout::new(1_000, move || {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    })
+    .forget();
+}
+
 /// Format time in seconds to HH:MM:SS
 pub fn format_time(time_in_seconds: i32) -> String {
     // regular integer division rounds toward zero
@@ -323,28 +361,6 @@ pub fn convert_time_to_seconds(time: &str) -> Result<u32, Box<dyn std::error::Er
         }
         _ => Err("Invalid time format".into()),
     }
-}
-
-/// Removes all <img> tags from html
-pub fn strip_images_from_html(html: &str) -> String {
-    let document = web_sys::window().unwrap().document().unwrap();
-
-    // Create a temporary div to parse the HTML
-    let temp_div = document.create_element("div").unwrap();
-    temp_div.set_inner_html(html);
-
-    // Remove all img elements
-    if let Ok(images) = temp_div.query_selector_all("img") {
-        for i in 0..images.length() {
-            if let Some(img) = images.item(i) {
-                if let Some(parent) = img.parent_node() {
-                    let _ = parent.remove_child(&img);
-                }
-            }
-        }
-    }
-
-    temp_div.inner_html()
 }
 
 #[hook]

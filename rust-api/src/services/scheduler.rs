@@ -28,6 +28,7 @@ pub enum JobKind {
     Nightly,
     Cleanup,
     FeedTranscripts,
+    SponsorBlock,
 }
 
 impl JobKind {
@@ -38,6 +39,7 @@ impl JobKind {
             JobKind::Nightly => "nightly tasks",
             JobKind::Cleanup => "cleanup",
             JobKind::FeedTranscripts => "feed transcripts",
+            JobKind::SponsorBlock => "SponsorBlock check",
         }
     }
 }
@@ -45,7 +47,7 @@ impl JobKind {
 /// At most one run per job kind at a time; a run that would overlap the previous one is skipped.
 #[derive(Default)]
 pub struct SingleFlight {
-    running: [AtomicBool; 5],
+    running: [AtomicBool; 6],
 }
 
 impl SingleFlight {
@@ -139,13 +141,18 @@ impl BackgroundScheduler {
             })
         })?;
 
-        // Delete server downloads of finished episodes (for users who turned that on) hourly,
-        // so they don't sit around until the 6-hourly cleanup.
+        // Delete server downloads of finished episodes, and automatic downloads beyond the newest
+        // to keep (for users who turned those on), hourly, so they don't sit around until the
+        // 6-hourly cleanup.
         let finished_state = app_state.clone();
         let finished_job = Job::new_async("0 15 * * * *", move |_uuid, _l| {
             let state = finished_state.clone();
             Box::pin(async move {
-                guarded(JobKind::Cleanup, async move { state.db_pool.auto_delete_finished_downloads().await }).await;
+                guarded(JobKind::Cleanup, async move {
+                    state.db_pool.auto_delete_finished_downloads().await?;
+                    state.db_pool.prune_auto_downloads(None).await.map(|_| ())
+                })
+                .await;
             })
         })?;
 
@@ -194,6 +201,15 @@ impl BackgroundScheduler {
             })
         })?;
 
+        // Look up the SponsorBlock segments of videos whose check is due, a batch every 10 minutes.
+        let sponsorblock_state = app_state.clone();
+        let sponsorblock_job = Job::new_async("40 2/10 * * * *", move |_uuid, _l| {
+            let state = sponsorblock_state.clone();
+            Box::pin(async move {
+                guarded(JobKind::SponsorBlock, crate::services::sponsorblock::run_due(&state.db_pool, &state.config)).await;
+            })
+        })?;
+
         // Add jobs to scheduler
         self.scheduler.add(refresh_job).await?;
         self.scheduler.add(sync_job).await?;
@@ -204,6 +220,19 @@ impl BackgroundScheduler {
         self.scheduler.add(backup_job).await?;
         self.scheduler.add(ytdlp_job).await?;
         self.scheduler.add(transcripts_job).await?;
+        self.scheduler.add(sponsorblock_job).await?;
+
+        // A public demo deletes its visitors' accounts once their session is over.
+        if app_state.config.demo.enabled {
+            let demo_state = app_state.clone();
+            let demo_job = Job::new_async("30 */5 * * * *", move |_uuid, _l| {
+                let state = demo_state.clone();
+                Box::pin(async move {
+                    guarded(JobKind::Cleanup, async move { crate::services::demo::reap_expired(&state).await.map(|_| ()) }).await;
+                })
+            })?;
+            self.scheduler.add(demo_job).await?;
+        }
 
         // Start the scheduler
         self.scheduler.start().await?;

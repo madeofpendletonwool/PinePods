@@ -190,6 +190,74 @@ impl DatabasePool {
         Ok(())
     }
 
+    /// A podcast's priority, from -2 to 2. `None` when the user has no such podcast.
+    pub async fn get_podcast_priority(&self, podcast_id: i32, user_id: i32) -> AppResult<Option<i32>> {
+        Ok(dialect_match!(self, {
+            pg(pool) => {
+                q::query_scalar::<i32>(r#"SELECT podcastpriority FROM "Podcasts" WHERE podcastid = $1 AND userid = $2"#)
+                    .bind(podcast_id)
+                    .bind(user_id)
+                    .fetch_optional(pool)
+                    .await?
+            },
+            mysql(pool) => {
+                sqlx::query_scalar::<_, i32>("SELECT PodcastPriority FROM Podcasts WHERE PodcastID = ? AND UserID = ?")
+                    .bind(podcast_id)
+                    .bind(user_id)
+                    .fetch_optional(pool)
+                    .await?
+            },
+        }))
+    }
+
+    pub async fn set_podcast_priority(&self, podcast_id: i32, user_id: i32, priority: i32) -> AppResult<()> {
+        dialect_match!(self, {
+            pg(pool) => {
+                q::query(r#"UPDATE "Podcasts" SET podcastpriority = $1 WHERE podcastid = $2 AND userid = $3"#)
+                    .bind(priority)
+                    .bind(podcast_id)
+                    .bind(user_id)
+                    .execute(pool)
+                    .await?;
+            },
+            mysql(pool) => {
+                sqlx::query("UPDATE Podcasts SET PodcastPriority = ? WHERE PodcastID = ? AND UserID = ?")
+                    .bind(priority)
+                    .bind(podcast_id)
+                    .bind(user_id)
+                    .execute(pool)
+                    .await?;
+            },
+        });
+        Ok(())
+    }
+
+    /// The user's podcasts with a priority other than normal.
+    pub async fn podcast_priorities(&self, user_id: i32) -> AppResult<HashMap<i32, i32>> {
+        let mut priorities = HashMap::new();
+        dialect_match!(self, {
+            pg(pool) => {
+                let rows = q::query(r#"SELECT podcastid, podcastpriority FROM "Podcasts" WHERE userid = $1 AND podcastpriority <> 0"#)
+                    .bind(user_id)
+                    .fetch_all(pool)
+                    .await?;
+                for row in &rows {
+                    priorities.insert(row.try_get("podcastid")?, row.try_get("podcastpriority")?);
+                }
+            },
+            mysql(pool) => {
+                let rows = sqlx::query("SELECT PodcastID, PodcastPriority FROM Podcasts WHERE UserID = ? AND PodcastPriority <> 0")
+                    .bind(user_id)
+                    .fetch_all(pool)
+                    .await?;
+                for row in &rows {
+                    priorities.insert(row.try_get("PodcastID")?, row.try_get("PodcastPriority")?);
+                }
+            },
+        });
+        Ok(priorities)
+    }
+
     /// Whether the scheduled refresh and Refresh all check this podcast. `None` when the user has
     /// no such podcast.
     pub async fn get_auto_refresh(&self, podcast_id: i32, user_id: i32) -> AppResult<Option<bool>> {
@@ -762,6 +830,29 @@ impl DatabasePool {
         Ok(())
     }
 
+    // Per-podcast number of automatic downloads to keep (0 = all); None goes back to the default.
+    pub async fn set_podcast_keep_latest_downloads(&self, user_id: i32, podcast_id: i32, count: Option<i32>) -> AppResult<()> {
+        dialect_match!(self, {
+            pg(pool) => {
+                q::query(r#"UPDATE "Podcasts" SET keeplatestdownloads = $1 WHERE podcastid = $2 AND userid = $3"#)
+                    .bind(count)
+                    .bind(podcast_id)
+                    .bind(user_id)
+                    .execute(pool)
+                    .await?;
+            },
+            mysql(pool) => {
+                sqlx::query("UPDATE Podcasts SET KeepLatestDownloads = ? WHERE PodcastID = ? AND UserID = ?")
+                    .bind(count)
+                    .bind(podcast_id)
+                    .bind(user_id)
+                    .execute(pool)
+                    .await?;
+            },
+        });
+        Ok(())
+    }
+
     // Set podcast cover preference - per-podcast setting
     pub async fn set_podcast_cover_preference(&self, user_id: i32, podcast_id: i32, use_podcast_covers: bool) -> AppResult<()> {
         dialect_match!(self, {
@@ -917,5 +1008,73 @@ impl DatabasePool {
                 Ok(result.rows_affected() > 0)
             },
         })
+    }
+
+    /// Whether to play this podcast's video episodes without their picture. `None` when the user has no
+    /// such podcast.
+    pub async fn get_podcast_audio_only(&self, podcast_id: i32, user_id: i32) -> AppResult<Option<bool>> {
+        Ok(dialect_match!(self, {
+            pg(pool) => {
+                q::query_scalar::<bool>(r#"SELECT audioonly FROM "Podcasts" WHERE podcastid = $1 AND userid = $2"#)
+                    .bind(podcast_id)
+                    .bind(user_id)
+                    .fetch_optional(pool)
+                    .await?
+            },
+            mysql(pool) => {
+                sqlx::query_scalar::<_, i64>("SELECT CAST(AudioOnly AS SIGNED) FROM Podcasts WHERE PodcastID = ? AND UserID = ?")
+                    .bind(podcast_id)
+                    .bind(user_id)
+                    .fetch_optional(pool)
+                    .await?
+                    .map(|v| v != 0)
+            },
+        }))
+    }
+
+    /// False when the podcast isn't the user's.
+    pub async fn set_podcast_audio_only(&self, podcast_id: i32, user_id: i32, enabled: bool) -> AppResult<bool> {
+        let changed = dialect_match!(self, {
+            pg(pool) => {
+                q::query(r#"UPDATE "Podcasts" SET audioonly = $1 WHERE podcastid = $2 AND userid = $3"#)
+                    .bind(enabled)
+                    .bind(podcast_id)
+                    .bind(user_id)
+                    .execute(pool)
+                    .await?
+                    .rows_affected()
+            },
+            mysql(pool) => {
+                // MySQL counts only changed rows, so an unchanged value is checked for separately.
+                let n = sqlx::query("UPDATE Podcasts SET AudioOnly = ? WHERE PodcastID = ? AND UserID = ?")
+                    .bind(enabled)
+                    .bind(podcast_id)
+                    .bind(user_id)
+                    .execute(pool)
+                    .await?
+                    .rows_affected();
+                if n == 0 && self.get_podcast_audio_only(podcast_id, user_id).await?.is_some() { 1 } else { n }
+            },
+        });
+        Ok(changed > 0)
+    }
+
+    /// Whether an episode's file is a video.
+    pub async fn episode_is_video(&self, episode_id: i32) -> AppResult<bool> {
+        let video = dialect_match!(self, {
+            pg(pool) => {
+                q::query_scalar::<Option<bool>>(r#"SELECT is_video FROM "Episodes" WHERE episodeid = $1"#)
+                    .bind(episode_id)
+                    .fetch_optional(pool)
+                    .await?
+            },
+            mysql(pool) => {
+                sqlx::query_scalar::<_, Option<bool>>("SELECT IsVideo FROM Episodes WHERE EpisodeID = ?")
+                    .bind(episode_id)
+                    .fetch_optional(pool)
+                    .await?
+            },
+        });
+        Ok(video.flatten().unwrap_or(false))
     }
 }

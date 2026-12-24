@@ -33,9 +33,11 @@ pub(crate) async fn changes(
     let since = parse_since(q.get("since").map(String::as_str))?;
     let db = &state.db_pool;
     let device = db.gpodder_ensure_device(auth.user_id, &device).await?;
+    // Before the cursor is taken, so the rows it logs are in this answer, not only the next.
+    let pinepods_feeds = crate::services::sync::pinepods_feed::reconcile(db, auth.user_id).await?;
     let timestamp = download_cursor(db).await?;
     let (add, remove): (Vec<String>, Vec<String>) = if since == 0 {
-        (db.gpodder_library(auth.user_id).await?, Vec::new())
+        (db.gpodder_library_with(auth.user_id, pinepods_feeds).await?, Vec::new())
     } else {
         let changes = db.gpodder_subscription_changes(auth.user_id, since, device.id).await?;
         let (add, remove): (Vec<_>, Vec<_>) = changes.into_iter().partition(|(_, a)| *a);

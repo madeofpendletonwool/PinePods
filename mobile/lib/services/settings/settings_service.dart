@@ -15,6 +15,15 @@ abstract class SettingsService {
 
   String get theme;
 
+  /// Whether the app follows the device's light/dark mode, and the theme for
+  /// each (null until chosen).
+  bool get matchSystemTheme;
+  set matchSystemTheme(bool value);
+  String? get lightTheme;
+  set lightTheme(String? value);
+  String? get darkTheme;
+  set darkTheme(String? value);
+
   set theme(String value);
 
   bool get markDeletedEpisodesAsPlayed;
@@ -113,10 +122,28 @@ abstract class SettingsService {
   bool get autoPlayQueue;
   set autoPlayQueue(bool value);
 
+  /// Whether [autoPlayQueue] has been matched with the account's setting yet. It used to be
+  /// kept on the device only.
+  bool get autoPlayQueueSynced;
+  set autoPlayQueueSynced(bool value);
+
   /// Android: pause (rather than lower the volume) when another app plays a
   /// short sound such as a notification.
   bool get pauseForInterruptions;
   set pauseForInterruptions(bool value);
+
+  /// Start the last sleep timer again whenever playback starts. Off by default.
+  bool get keepSleepTimer;
+  set keepSleepTimer(bool value);
+
+  /// Limits [keepSleepTimer] to a time of day, as "fromMinutes-toMinutes"
+  /// (minutes after midnight; may wrap past midnight). Empty means any time.
+  String get sleepTimerWindow;
+  set sleepTimerWindow(String value);
+
+  /// The last sleep timer picked (see Sleep.encode); empty if none.
+  String get lastSleepTimer;
+  set lastSleepTimer(String value);
 
   /// UI language code (e.g. en, pt-BR, zh-Hans); empty follows the device.
   String get language;

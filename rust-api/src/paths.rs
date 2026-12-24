@@ -21,6 +21,16 @@ pub fn transcribe_tmp_dir() -> String {
     format!("{}/downloads/.transcribe-tmp", data_dir())
 }
 
+/// Remote audio fetched to cut a highlight from, deleted right after.
+pub fn highlight_tmp_dir() -> String {
+    format!("{}/downloads/.highlight-tmp", data_dir())
+}
+
+/// Sound taken out of downloaded videos. Rebuilt when needed.
+pub fn audio_only_dir() -> String {
+    format!("{}/downloads/.audio-only", data_dir())
+}
+
 pub fn backups_dir() -> String {
     format!("{}/backups", data_dir())
 }

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
+import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
 
 /// Outcome of checking whether a URL is a reachable PinePods server.
@@ -330,6 +331,7 @@ class PinepodsLoginService {
   /// Complete login flow (new secure MFA implementation)
   static Future<LoginResult> login(String serverUrl, String username, String password) async {
     try {
+      ServerConnection.instance.setSignInServer(serverUrl);
       // Step 1: Verify server
       final serverCheck = await checkServer(serverUrl);
       if (!serverCheck.isPinepods) {
@@ -578,6 +580,10 @@ class ApiConfig {
   final String? proxyProtocol;
   final String? reverseProxy;
   final String? peopleUrl;
+  /// False when the server has the search service turned off.
+  final bool searchEnabled;
+  /// False when the server has PodPeopleDB turned off.
+  final bool peopleEnabled;
 
   ApiConfig({
     this.apiUrl,
@@ -587,6 +593,8 @@ class ApiConfig {
     this.proxyProtocol,
     this.reverseProxy,
     this.peopleUrl,
+    this.searchEnabled = true,
+    this.peopleEnabled = true,
   });
 
   factory ApiConfig.fromJson(Map<String, dynamic> json) {
@@ -598,6 +606,8 @@ class ApiConfig {
       proxyProtocol: json['proxy_protocol'],
       reverseProxy: json['reverse_proxy'],
       peopleUrl: json['people_url'],
+      searchEnabled: json['search_enabled'] != false,
+      peopleEnabled: json['people_enabled'] != false,
     );
   }
 }

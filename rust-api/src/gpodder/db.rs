@@ -9,7 +9,7 @@ use sqlx::{MySqlConnection, Row};
 
 use crate::database::DatabasePool;
 use crate::error::{AppError, AppResult};
-use crate::services::sync::{shareable_feed, ActionKind, EpisodeAction};
+use crate::services::sync::{pinepods_feed, ActionKind, EpisodeAction, FeedSharing};
 use crate::database::dialect::{dialect_fn, dialect_match};
 
 const PG_NOW: &str = "SELECT FLOOR(EXTRACT(EPOCH FROM CLOCK_TIMESTAMP()))::BIGINT";
@@ -542,11 +542,22 @@ impl DatabasePool {
 
     // ---- subscriptions ------------------------------------------------------------------------
 
-    /// The library as clients see it: the user's shareable podcasts, then feeds a device or
-    /// target subscribed to that aren't imported yet (latest log action is `add`). Log rows
-    /// older than the old internal sync's last run (`Users.LastSyncTime`) were already handled
-    /// by it, so they don't count.
+    /// The library as clients see it: the podcasts shared as they are (see `FeedSharing`), the
+    /// others under their Pinepods feed (logging any change to those first), then feeds a device or target
+    /// subscribed to that aren't imported yet (latest log action is `add`). Log rows older than
+    /// the old internal sync's last run (`Users.LastSyncTime`) were already handled by it, so they
+    /// don't count.
     pub(crate) async fn gpodder_library(&self, user_id: i32) -> AppResult<Vec<String>> {
+        let pinepods_feeds = pinepods_feed::reconcile(self, user_id).await?;
+        self.gpodder_library_with(user_id, pinepods_feeds).await
+    }
+
+    /// `gpodder_library` for a caller that has just reconciled the Pinepods feeds.
+    pub(crate) async fn gpodder_library_with(
+        &self,
+        user_id: i32,
+        pinepods_feeds: Vec<pinepods_feed::PinepodsFeed>,
+    ) -> AppResult<Vec<String>> {
         let (podcasts, log): (Vec<(Option<String>, Option<String>, Option<String>, bool)>, Vec<(String, String)>) = dialect_match!(self, {
             pg(pool) => (
                 q::query_as(
@@ -589,20 +600,30 @@ impl DatabasePool {
                 .await?,
             ),
         });
+        let sharing = FeedSharing::of(self, user_id).await;
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         let mut all_feeds = HashSet::new();
         for (url, user, pass, yt) in podcasts {
             let Some(url) = url else { continue };
             all_feeds.insert(url.clone());
-            if shareable_feed(&url, user.as_deref(), pass.as_deref(), yt) && seen.insert(url.clone()) {
+            if !sharing.by_feed(&url, user.as_deref(), pass.as_deref(), yt) && seen.insert(url.clone()) {
                 out.push(url);
+            }
+        }
+        for feed in pinepods_feeds {
+            if seen.insert(feed.url.clone()) {
+                out.push(feed.url);
             }
         }
         let pending = fold_changes(log).into_iter().filter(|(_, add)| *add).map(|(u, _)| u);
         let in_flight = crate::services::sync::apply::in_flight_adds(user_id);
         for url in pending.chain(in_flight) {
-            if !all_feeds.contains(&url) && super::is_http(&url) && seen.insert(url.clone()) {
+            if !all_feeds.contains(&url)
+                && !pinepods_feed::is_own_feed_url(user_id, &url)
+                && super::is_http(&url)
+                && seen.insert(url.clone())
+            {
                 out.push(url);
             }
         }
@@ -981,6 +1002,7 @@ impl DatabasePool {
     /// Episodes of the user's podcasts published since `since`, newest first.
     pub(crate) async fn gpodder_new_episodes(&self, user_id: i32, since: i64) -> AppResult<Vec<NewEpisode>> {
         let since = DateTime::from_timestamp(since, 0).unwrap_or_default().naive_utc();
+        let sharing = FeedSharing::of(self, user_id).await;
         let rows = dialect_match!(self, {
             pg(pool) => q::query(
                 r#"SELECT e.episodeid AS id, e.episodetitle AS title, e.episodeurl AS url, e.episodedescription AS description,
@@ -996,7 +1018,7 @@ impl DatabasePool {
             .fetch_all(pool)
             .await?
             .iter()
-            .map(|r| new_episode(q::raw(r), r.try_get("yt")?))
+            .map(|r| new_episode(q::raw(r), r.try_get("yt")?, sharing))
             .collect::<AppResult<Vec<_>>>()?,
             mysql(pool) => sqlx::query(
                 "SELECT e.EpisodeID AS id, e.EpisodeTitle AS title, e.EpisodeURL AS url, e.EpisodeDescription AS description,
@@ -1012,7 +1034,7 @@ impl DatabasePool {
             .fetch_all(pool)
             .await?
             .iter()
-            .map(|r| new_episode(r, r.try_get::<Option<bool>, _>("yt")?.unwrap_or(false)))
+            .map(|r| new_episode(r, r.try_get::<Option<bool>, _>("yt")?.unwrap_or(false), sharing))
             .collect::<AppResult<Vec<_>>>()?,
         });
         Ok(rows.into_iter().flatten().collect())
@@ -1171,8 +1193,10 @@ impl DatabasePool {
     /// clients connecting to the server get it on their first sync. Skips episodes whose state is
     /// already logged (a Pinepods action at or after the history row's time). Returns the count.
     pub async fn gpodder_publish_episode_state(&self, user_id: i32) -> AppResult<u64> {
+        let pinepods_feeds = pinepods_feed::reconcile(self, user_id).await?;
+        // Podcasts shared as they are; none when every podcast goes under its Pinepods feed.
         // Position: the episode's duration if completed, else the saved position.
-        let inserted = dialect_match!(self, {
+        let inserted = if FeedSharing::of(self, user_id).await.all() { 0 } else { dialect_match!(self, {
             pg(pool) => {
                 let mut tx = q::begin(pool).await?;
                 q::pick(crate::services::sync::db::pg_lock_targets_shared, crate::services::sync::db::lite_lock_targets_shared)(&mut tx, user_id).await?;
@@ -1197,7 +1221,8 @@ impl DatabasePool {
                        ) s, (SELECT FLOOR(EXTRACT(EPOCH FROM CLOCK_TIMESTAMP()))::BIGINT AS t) n
                        WHERE s.pos > 0
                          AND NOT EXISTS (SELECT 1 FROM "GpodderSyncEpisodeActions" a
-                                         WHERE a.userid = $1 AND a.episodeid = s.episodeid AND a.origin = 'pinepods' AND a.timestamp >= s.ts)"#,
+                                         WHERE a.userid = $1 AND a.episodeid = s.episodeid AND a.podcasturl = s.feedurl
+                                           AND a.origin = 'pinepods' AND a.timestamp >= s.ts)"#,
                 )
                 .bind(user_id)
                 .bind(device)
@@ -1231,7 +1256,8 @@ impl DatabasePool {
                      ) s
                      WHERE s.pos > 0
                        AND NOT EXISTS (SELECT 1 FROM GpodderSyncEpisodeActions a
-                                       WHERE a.UserID = ? AND a.EpisodeID = s.EpisodeID AND a.Origin = 'pinepods' AND a.Timestamp >= s.ts)",
+                                       WHERE a.UserID = ? AND a.EpisodeID = s.EpisodeID AND a.PodcastURL = s.FeedURL
+                                         AND a.Origin = 'pinepods' AND a.Timestamp >= s.ts)",
                 )
                 .bind(user_id)
                 .bind(device)
@@ -1244,8 +1270,8 @@ impl DatabasePool {
                 tx.commit().await?;
                 n
             },
-        });
-        Ok(inserted)
+        }) };
+        Ok(inserted + pinepods_feed::publish_state(self, user_id, &pinepods_feeds).await?)
     }
 
     /// Devices, library and recent actions of the user's internal server, for the statistics view.
@@ -1562,7 +1588,7 @@ where
     }))
 }
 
-fn new_episode<R: Row>(r: &R, yt: bool) -> AppResult<Option<NewEpisode>>
+fn new_episode<R: Row>(r: &R, yt: bool, sharing: FeedSharing) -> AppResult<Option<NewEpisode>>
 where
     for<'a> &'a str: sqlx::ColumnIndex<R>,
     i32: for<'r> sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
@@ -1572,7 +1598,7 @@ where
     let podcast_url: String = r.try_get::<Option<String>, _>("purl")?.unwrap_or_default();
     let user: Option<String> = r.try_get("username")?;
     let pass: Option<String> = r.try_get("password")?;
-    if !shareable_feed(&podcast_url, user.as_deref(), pass.as_deref(), yt) {
+    if sharing.by_feed(&podcast_url, user.as_deref(), pass.as_deref(), yt) {
         return Ok(None);
     }
     Ok(Some(NewEpisode {

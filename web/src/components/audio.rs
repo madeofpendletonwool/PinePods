@@ -1,8 +1,12 @@
+use crate::components::audio_only::{plays_audio_only, sound_src, PictureButton};
 use crate::components::context::{AppState, EpisodeDetailState, EpisodeNavigationState, EpisodeStatusState, PodcastFeedState, UIState};
 use crate::components::context::NotificationState;
 use crate::components::gen_components::{EpisodeModal, FallbackImage};
 use crate::components::gen_funcs::format_time_rm_hour;
+use crate::components::listening_notes::{spans, use_item_notes, MarkButton};
 use crate::components::people::{PeopleLayout, PeopleStrip};
+use crate::requests::notes_req::NoteTarget;
+use crate::components::hls;
 use crate::components::player_ui::{ProgressLine, SeekBar, SpeedControl, VolumeControl};
 use crate::requests::people_req::call_get_episode_people;
 use crate::requests::episode::Episode;
@@ -17,8 +21,9 @@ use crate::requests::pod_req::{
     call_get_queued_episodes,
     call_increment_played,
     call_move_queue_episode_to_top,
+    call_reorder_queue,
     call_update_episode_duration,
-    QueuePodcastRequest, UpdateEpisodeDurationRequest,
+    QueuePodcastRequest, ReorderQueueItem, UpdateEpisodeDurationRequest,
 };
 use gloo_timers::callback::Interval;
 use crate::components::i18n::use_translation;
@@ -31,6 +36,7 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{window, HtmlAudioElement, HtmlElement};
 use yew::prelude::*;
+use crate::components::modal::Modal;
 use yew::{function_component, html, Callback, Html};
 use yew_router::history::{BrowserHistory, History};
 use yewdux::prelude::*;
@@ -51,6 +57,18 @@ pub struct AudioPlayerProps {
     pub offline: bool,
     pub is_youtube: bool,
     pub is_video: bool,
+}
+
+/// The queue after skipping `current` (id, is_youtube), with the episode to play first. The
+/// skipped one goes to the end with anything above it, so pressing Next again moves on and it
+/// still comes round later. Finished episodes are passed over. `None` when nothing else is queued.
+pub fn queue_after_skip(mut queue: Vec<Episode>, current: Option<(i32, bool)>) -> Option<Vec<Episode>> {
+    let is_current = |ep: &Episode| Some((ep.episodeid, ep.is_youtube)) == current;
+    // An episode played from outside the queue goes on to its top.
+    let from = queue.iter().position(is_current).map_or(0, |at| at + 1);
+    let next = (0..queue.len()).map(|i| (from + i) % queue.len()).find(|&i| !is_current(&queue[i]) && !queue[i].completed)?;
+    queue.rotate_left(next);
+    Some(queue)
 }
 
 #[function_component(AudioPlayer)]
@@ -78,7 +96,6 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
 
     // Capture i18n strings before they get moved
     let i18n_chapters = i18n.t("audio.chapters").to_string();
-    let i18n_close_modal = i18n.t("common.close_modal").to_string();
     let i18n_no_audio_playing = i18n.t("audio.no_audio_playing").to_string();
     let i18n_no_chapters_available = i18n.t("audio.no_chapters_available").to_string();
     let _i18n_shownotes = i18n.t("audio.shownotes").to_string();
@@ -218,6 +235,10 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
         .unwrap_or(false);
     let history = BrowserHistory::new();
     let episode_in_db = audio_state.episode_in_db.unwrap_or_default();
+    let item_notes = use_item_notes(
+        episode_id.filter(|id| episode_in_db && *id > 0).map(|id| NoteTarget::of_episode(id, is_youtube_vid)),
+    );
+    let marks = use_memo(item_notes, |notes| notes.as_ref().map(|n| spans(n)).unwrap_or_default());
     let progress: UseStateHandle<f64> = use_state(|| 0.0);
     let offline_status = audio_state
         .currently_playing
@@ -346,13 +367,15 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                     let api_key = api_key.clone(); // Clone to make it owned
                     let server_name = server_name.clone(); // Clone to make it owned
 
-                    // Fetch auto-skip segments (silence trim #727, ads #790) for this episode,
+                    // Fetch auto-skip segments (silence trim #727, ads #790, or a video's from
+                    // SponsorBlock) for this episode,
                     // dropping the previous episode's first so its ranges never skip this one.
                     dispatch.reduce_mut(|state| {
                         state.skip_segments = None;
                         state.ad_audio = None;
                     });
-                    if episode_id != 0 && !is_youtube_vid {
+                    if episode_id != 0 {
+                        let is_youtube = *is_youtube_vid;
                         let seg_dispatch = dispatch.clone();
                         let seg_api_key = api_key.clone();
                         let seg_server_name = server_name.clone();
@@ -362,6 +385,7 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                                 &seg_api_key,
                                 user_id,
                                 episode_id,
+                                is_youtube,
                             )
                             .await
                             {
@@ -501,7 +525,8 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                         .media_element
                         .as_ref()
                         .map(|m| m.current_time())
-                        .unwrap_or(state.current_time_seconds);
+                        .filter(|_| !hls::is_live(&cp.src))
+                        .unwrap_or(if hls::is_live(&cp.src) { 0.0 } else { state.current_time_seconds });
                     crate::requests::now_playing::send_report(
                         cp.episode_id,
                         cp.is_youtube,
@@ -532,7 +557,6 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
 
     // Effect for setting up an interval to update the current playback time
     // Clone `audio_ref` for `use_effect_with`
-    let state_clone = audio_state.clone();
     use_effect_with((offline_status.clone(), episode_id.clone()), {
         let audio_dispatch = _audio_dispatch.clone();
         let progress = progress.clone(); // Clone for the interval closure
@@ -543,6 +567,8 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
             let interval_handle: Rc<Cell<Option<Interval>>> = Rc::new(Cell::new(None));
             let interval_handle_clone = interval_handle.clone();
             let interval = Interval::new(1000, move || {
+                // Read now: turning a video's picture off or on replaces the element.
+                let state_clone = audio_dispatch.get();
                 // Support both new media_element and legacy audio_element
                 let (time_in_seconds, duration) = if let Some(media_element) = state_clone.media_element.as_ref() {
                     (media_element.current_time(), media_element.duration())
@@ -588,7 +614,7 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                             .ad_audio
                             .as_ref()
                             .map_or(true, |a| a.fits(duration, playing_server_copy));
-                    if let Some(segments) = &live_state.skip_segments {
+                    if let Some(segments) = live_state.skip_segments.as_ref().filter(|_| !hls::playing_live()) {
                         if let Some(seg) = segments.iter().find(|s| {
                             let applies = match s.kind.as_str() {
                                 "silence" => true,
@@ -628,7 +654,8 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                     progress.set(progress_percentage);
 
                     // Episode completion check only happens when we have valid duration
-                    if !duration.is_nan() && duration > 0.0 {
+                    // A live stream has no end to reach, even once the station stops it.
+                    if !duration.is_nan() && duration > 0.0 && !hls::playing_live() {
                         let end_pos_sec = end_pos.clone();
                         if time_in_seconds >= (duration - end_pos_sec.unwrap()) {
                             web_sys::console::log_1(&"Episode completed".into());
@@ -691,6 +718,10 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
 
                 let ended_closure = Closure::wrap(Box::new(move || {
                     web_sys::console::log_1(&"Episode ended event fired".into());
+                    // The station stopped: the episode isn't finished, and nothing follows it.
+                    if hls::playing_live() {
+                        return;
+                    }
 
                     // Check if we're already processing an ended event
                     if processing_ended_clone.get() {
@@ -849,6 +880,17 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                                 processing_flag_for_reset.set(false);
                                 return;
                             };
+                            if !crate::requests::setting_reqs::queue_plays_on(
+                                &queue_server,
+                                queue_key.as_deref().unwrap_or_default(),
+                                queue_user,
+                            )
+                            .await
+                            {
+                                audio_dispatch.reduce_mut(|state| state.audio_playing = Some(false));
+                                processing_flag_for_reset.set(false);
+                                return;
+                            }
                             web_sys::console::log_1(&"Fetching queued episodes...".into());
                             let queued_episodes_result = call_get_queued_episodes(
                                 &queue_server,
@@ -1006,15 +1048,25 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
     let skip_forward = Callback::from(|_: MouseEvent| crate::components::player_ui::seek_by(15.0));
     let skip_backward = Callback::from(|_: MouseEvent| crate::components::player_ui::seek_by(-15.0));
 
+    // The last skip as (from, to): the next episode takes a moment to load, and pressing Next again
+    // meanwhile goes on from it.
+    let last_skip = use_mut_ref(|| None::<((i32, bool), (i32, bool))>);
+    let playing = audio_state.currently_playing.as_ref().map(|p| (p.episode_id, p.is_youtube));
+    {
+        let last_skip = last_skip.clone();
+        use_effect_with(playing, move |_| {
+            *last_skip.borrow_mut() = None;
+        });
+    }
     let skip_episode = {
         let audio_dispatch = _audio_dispatch.clone();
         let server_name = server_name.clone();
         let api_key = api_key.clone();
         let user_id = user_id.clone();
-        let current_episode_id = episode_id.clone(); // Assuming this is correctly obtained elsewhere
         let audio_state = audio_state.clone();
 
         Callback::from(move |_: MouseEvent| {
+            let last_skip = last_skip.clone();
             let server_name = server_name.clone();
             let api_key = api_key.clone();
             let audio_dispatch = audio_dispatch.clone();
@@ -1030,35 +1082,42 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                     &user_id.clone().unwrap(),
                 )
                 .await;
-                if let Ok(episodes) = episodes_result {
-                    if let Some(current_episode) = episodes
-                        .iter()
-                        .find(|ep| ep.episodeid == current_episode_id.unwrap())
-                    {
-                        let current_queue_position =
-                            current_episode.queueposition.unwrap_or_default();
-
-                        if let Some(next_episode) = episodes
+                if let Ok(mut episodes) = episodes_result {
+                    episodes.sort_by_key(|ep| ep.queueposition.unwrap_or(i32::MAX));
+                    let current = match *last_skip.borrow() {
+                        Some((from, to)) if Some(from) == playing => Some(to),
+                        _ => playing,
+                    };
+                    if let Some(queue) = queue_after_skip(episodes, current) {
+                        let next_episode = queue[0].clone();
+                        *last_skip.borrow_mut() =
+                            playing.map(|from| (from, (next_episode.episodeid, next_episode.is_youtube)));
+                        let order = queue
                             .iter()
-                            .find(|ep| ep.queueposition == Some(current_queue_position + 1))
+                            .map(|ep| ReorderQueueItem { episode_id: ep.episodeid, is_youtube: ep.is_youtube })
+                            .collect();
+                        if let Err(e) = call_reorder_queue(
+                            server_name.as_deref().unwrap_or_default(),
+                            api_key.as_ref().unwrap(),
+                            &user_id.unwrap(),
+                            order,
+                        )
+                        .await
                         {
-                            on_play_click(
-                                next_episode.clone(),
-                                api_key.clone().unwrap().unwrap(),
-                                user_id.unwrap(),
-                                server_name.clone().unwrap(),
-                                audio_dispatch.clone(),
-                                audio_state.clone(),
-                                false,
-                                false,
-                                None,
-                            )
-                            .emit(MouseEvent::new("click").unwrap());
-                        } else {
-                            audio_dispatch.reduce_mut(|state| {
-                                state.audio_playing = Some(false);
-                            });
+                            web_sys::console::log_1(&format!("Failed to move the skipped episode: {e}").into());
                         }
+                        on_play_click(
+                            next_episode,
+                            api_key.clone().unwrap().unwrap(),
+                            user_id.unwrap(),
+                            server_name.clone().unwrap(),
+                            audio_dispatch.clone(),
+                            audio_state.clone(),
+                            false,
+                            false,
+                            None,
+                        )
+                        .emit(MouseEvent::new("click").unwrap());
                     }
                 } else {
                     // Handle the error, maybe log it or show a user-facing message
@@ -1120,31 +1179,14 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
             page_state.set(PageState::Shown);
         })
     };
-    let stop_propagation = Callback::from(|e: MouseEvent| {
-        e.stop_propagation();
-    });
     let audio_dispatch = _audio_dispatch.clone();
     let chapter_select_modal = html! {
-        <div id="chapter-select-modal" tabindex="-1" aria-hidden="true"
-            class="chapter-select-modal fixed top-0 right-0 left-0 flex justify-center items-center w-full h-[calc(100%-1rem)] max-h-full bg-black bg-opacity-25"
-            onclick={on_close_modal.clone()}>  // Add this onclick handler
-            <div class="modal-container relative p-4 w-full max-w-md max-h-full rounded-lg shadow"
-                onclick={stop_propagation.clone()}>  // Add this to prevent clicks inside the modal from closing it
-                <div class="modal-container relative rounded-lg shadow">
-                    // Header remains the same
-                    <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t">
-                        <h3 class="text-xl font-semibold">{&i18n_chapters}</h3>
-                        <button onclick={on_close_modal.clone()}
-                            class="end-2.5 text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ms-auto inline-flex justify-center items-center">
-                            <svg class="w-3 h-3" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 14 14">
-                                <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m1 1 6 6m0 0 6 6M7 7l6-6M7 7l-6 6"/>
-                            </svg>
-                            <span class="sr-only">{&i18n_close_modal}</span>
-                        </button>
-                    </div>
-
-                    // Updated chapters list
-                    <div class="p-4 md:p-5 max-h-[70vh] overflow-y-auto">
+        <Modal
+            title={i18n_chapters.clone()}
+            icon={Some(AttrValue::Static("ph-list-numbers"))}
+            on_close={on_close_modal.reform(|_: ()| MouseEvent::new("click").unwrap())}
+        >
+            <div class="pm-chapters">
                         { if let Some(chapters) = &audio_state.episode_chapters {
                             if let Some(audio_props) = &audio_state.currently_playing {
                                 chapters.iter().enumerate().map(|(index, chapter)| {
@@ -1230,15 +1272,13 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                                     }
                                 }).collect::<Html>()
                             } else {
-                                html! { <div class="text-center p-4">{&i18n_no_audio_playing}</div> }
+                                html! { <div class="pm-list-empty">{&i18n_no_audio_playing}</div> }
                             }
                         } else {
-                            html! { <div class="text-center p-4">{&i18n_no_chapters_available}</div> }
+                            html! { <div class="pm-list-empty">{&i18n_no_chapters_available}</div> }
                         }}
-                    </div>
-                </div>
             </div>
-        </div>
+        </Modal>
     };
 
     let audio_state = _audio_dispatch.get();
@@ -1457,7 +1497,7 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                             } }
                         </div>
 
-                        <SeekBar duration={audio_props.duration_sec} chapters={chapters.clone()}
+                        <SeekBar duration={audio_props.duration_sec} chapters={chapters.clone()} marks={marks.clone()}
                             stacked={true} class={classes!("player-fs-seek")} />
 
                         // Transport controls
@@ -1493,10 +1533,12 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                                 on_change={update_volume_closure.clone()}
                                 class={classes!("pp-hover-only")}
                             />
+                            <PictureButton />
                             {
                                 if episode_in_db {
                                     html! {
                                         <>
+                                        <MarkButton />
                                         <button onclick={Callback::from(move |e: MouseEvent| {
                                             on_shownotes_click.emit(e);
                                         })} class="player-btn" title="Show notes">
@@ -1559,7 +1601,7 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                                 <i class="ph ph-skip-forward"></i>
                             </button>
                         </div>
-                        <SeekBar duration={audio_props.duration_sec} chapters={chapters.clone()}
+                        <SeekBar duration={audio_props.duration_sec} chapters={chapters.clone()} marks={marks.clone()}
                             class={classes!("player-bar-seek")} />
                     </div>
                     // Right: volume (pointer devices), play on phones, expand
@@ -1569,6 +1611,9 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                             on_change={update_volume_closure}
                             class={classes!("pp-hover-only", "pp-bar-volume")}
                         />
+                        if episode_in_db {
+                            <span class="ln-bar-mark"><MarkButton /></span>
+                        }
                         <button onclick={toggle_playback.clone()} class="player-btn pp-play pp-play--sm pp-phone-only" title={play_label.clone()} aria-label={play_label.clone()}>
                             { play_icon(playing) }
                         </button>
@@ -1761,6 +1806,72 @@ pub fn on_play_click(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// The length of the audio or video at `audio_src`; `None` when it can't be played.
+pub async fn get_actual_duration(audio_src: &str) -> Option<f64> {
+    if hls::is_hls(audio_src) {
+        return hls::length(audio_src).await.recorded();
+    }
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_futures::JsFuture;
+
+    // Create a temporary audio element
+    let window = web_sys::window()?;
+    let document = window.document()?;
+    let audio_element = document.create_element("audio").ok()?;
+    let audio: HtmlAudioElement = audio_element.dyn_into().ok()?;
+
+    // Set the source
+    audio.set_src(audio_src);
+
+    // Create a promise that resolves when metadata is loaded
+    let promise = js_sys::Promise::new(&mut |resolve, reject| {
+        let resolve_clone = resolve.clone();
+        let reject_clone = reject.clone();
+        let big_audio = audio.clone();
+        // Set up loadedmetadata event listener
+        let onloadedmetadata = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            let duration = big_audio.duration();
+            if !duration.is_nan() && !duration.is_infinite() && duration > 0.0 {
+                resolve_clone
+                    .call1(&JsValue::UNDEFINED, &JsValue::from_f64(duration))
+                    .unwrap();
+            } else {
+                reject_clone
+                    .call1(&JsValue::UNDEFINED, &JsValue::from_str("Invalid duration"))
+                    .unwrap();
+            }
+        })
+            as Box<dyn FnMut(_)>);
+
+        // Set up error handler
+        let onerror = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            reject
+                .call1(
+                    &JsValue::UNDEFINED,
+                    &JsValue::from_str("Failed to load metadata"),
+                )
+                .unwrap();
+        }) as Box<dyn FnMut(_)>);
+
+        audio.set_onloadedmetadata(Some(onloadedmetadata.as_ref().unchecked_ref()));
+        audio.set_onerror(Some(onerror.as_ref().unchecked_ref()));
+
+        // Preload metadata only
+        audio.set_preload("metadata");
+        audio.load();
+
+        // Prevent closures from being dropped
+        onloadedmetadata.forget();
+        onerror.forget();
+    });
+
+    // Convert promise to future and await it with timeout
+    match JsFuture::from(promise).await {
+        Ok(value) => value.as_f64(),
+        Err(_) => None,
+    }
+}
+
 fn play_episode(
     mut episode: Episode,
     api_key: String,
@@ -1956,7 +2067,6 @@ fn play_episode(
         };
 
         // NEW CODE: Analyze the actual audio duration before playing
-        let src_for_analysis = src.clone();
         let audio_dispatch_for_duration = audio_dispatch.clone();
         let server_name_for_player = server_name.clone();
         let api_key_for_player = api_key.clone();
@@ -1967,77 +2077,28 @@ fn play_episode(
         let artworkurl = episode.episodeartwork.clone();
         let episode = episode.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            // Function to get actual duration from audio file
-            async fn get_actual_duration(audio_src: &str) -> Option<f64> {
-                use wasm_bindgen::JsCast;
-                use wasm_bindgen_futures::JsFuture;
-
-                // Create a temporary audio element
-                let window = web_sys::window()?;
-                let document = window.document()?;
-                let audio_element = document.create_element("audio").ok()?;
-                let audio: HtmlAudioElement = audio_element.dyn_into().ok()?;
-
-                // Set the source
-                audio.set_src(audio_src);
-
-                // Create a promise that resolves when metadata is loaded
-                let promise = js_sys::Promise::new(&mut |resolve, reject| {
-                    let resolve_clone = resolve.clone();
-                    let reject_clone = reject.clone();
-                    let big_audio = audio.clone();
-                    // Set up loadedmetadata event listener
-                    let onloadedmetadata = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-                        let duration = big_audio.duration();
-                        if !duration.is_nan() && !duration.is_infinite() && duration > 0.0 {
-                            resolve_clone
-                                .call1(&JsValue::UNDEFINED, &JsValue::from_f64(duration))
-                                .unwrap();
-                        } else {
-                            reject_clone
-                                .call1(&JsValue::UNDEFINED, &JsValue::from_str("Invalid duration"))
-                                .unwrap();
-                        }
-                    })
-                        as Box<dyn FnMut(_)>);
-
-                    // Set up error handler
-                    let onerror = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-                        reject
-                            .call1(
-                                &JsValue::UNDEFINED,
-                                &JsValue::from_str("Failed to load metadata"),
-                            )
-                            .unwrap();
-                    }) as Box<dyn FnMut(_)>);
-
-                    audio.set_onloadedmetadata(Some(onloadedmetadata.as_ref().unchecked_ref()));
-                    audio.set_onerror(Some(onerror.as_ref().unchecked_ref()));
-
-                    // Preload metadata only
-                    audio.set_preload("metadata");
-                    audio.load();
-
-                    // Prevent closures from being dropped
-                    onloadedmetadata.forget();
-                    onerror.forget();
-                });
-
-                // Convert promise to future and await it with timeout
-                match JsFuture::from(promise).await {
-                    Ok(value) => value.as_f64(),
-                    Err(_) => None,
+            // Get the actual duration
+            let mut src = src;
+            let mut is_video = episode.is_video;
+            let mut actual_duration_sec = None;
+            if plays_audio_only(&server_name_for_player, &api_key_for_player, user_id, &episode).await {
+                is_video = false;
+                if let Some(sound) = sound_src(&src) {
+                    actual_duration_sec = get_actual_duration(&sound).await;
+                    if actual_duration_sec.is_some() {
+                        src = sound;
+                    }
                 }
             }
-
-            // Get the actual duration
-            let actual_duration_sec = get_actual_duration(&src_for_analysis).await;
+            if actual_duration_sec.is_none() {
+                actual_duration_sec = get_actual_duration(&src).await;
+            }
 
             // Use the actual duration if available, otherwise fall back to provided duration
             let final_duration_sec = actual_duration_sec.unwrap_or(episode.episodeduration as f64);
 
             // Set actual duration in db
-            if (final_duration_sec as i32) != episode.episodeduration {
+            if (final_duration_sec as i32) != episode.episodeduration && !hls::is_live(&src) {
                 let req = UpdateEpisodeDurationRequest {
                     episode_id: episode.episodeid,
                     new_duration: final_duration_sec as i32,
@@ -2089,7 +2150,7 @@ fn play_episode(
                                     final_duration_sec,
                                 )
                                 .await;
-                                let start_pos_sec = resume.max(start_skip as f64);
+                                let start_pos_sec = if hls::is_live(&src) { 0.0 } else { resume.max(start_skip as f64) };
                                 let end_pos_sec = end_skip as f64;
 
                                 let dispatch_for_media = audio_dispatch_for_duration.clone();
@@ -2115,10 +2176,10 @@ fn play_episode(
                                         end_pos_sec: end_pos_sec as f64,
                                         offline: false,
                                         is_youtube: episode.is_youtube,
-                                        is_video: episode.is_video,
+                                        is_video,
                                     });
                                     // Use new media_element that supports both audio and video
-                                    audio_state.set_media_source(src.to_string(), episode.is_video, dispatch_for_media);
+                                    audio_state.set_media_source(src.to_string(), is_video, dispatch_for_media);
                                     let session_vol = audio_state.effective_volume();
                                     if let Some(media) = &audio_state.media_element {
                                         media.set_current_time(start_pos_sec);
@@ -2172,10 +2233,10 @@ fn play_episode(
                         end_pos_sec: 0.0,
                         offline: false,
                         is_youtube: episode.is_youtube,
-                        is_video: episode.is_video,
+                        is_video,
                     });
                     // Use new media_element that supports both audio and video
-                    audio_state.set_media_source(src.to_string(), episode.is_video, dispatch_for_media);
+                    audio_state.set_media_source(src.to_string(), is_video, dispatch_for_media);
                     let session_vol = audio_state.effective_volume();
                     if let Some(media) = &audio_state.media_element {
                         // Apply the live session volume to the new element (#828/#775)
@@ -2268,6 +2329,9 @@ pub fn on_play_click_offline(
 
                     // Function to get actual duration from audio file
                     async fn get_actual_duration(audio_src: &str) -> Option<f64> {
+                        if hls::is_hls(audio_src) {
+                            return hls::length(audio_src).await.recorded();
+                        }
                         use wasm_bindgen::JsCast;
                         use wasm_bindgen_futures::JsFuture;
 
@@ -2424,6 +2488,9 @@ pub fn on_play_click_shared(
         wasm_bindgen_futures::spawn_local(async move {
             // Function to get actual duration from audio file
             async fn get_actual_duration(audio_src: &str) -> Option<f64> {
+                if hls::is_hls(audio_src) {
+                    return hls::length(audio_src).await.recorded();
+                }
                 use wasm_bindgen::JsCast;
                 use wasm_bindgen_futures::JsFuture;
 

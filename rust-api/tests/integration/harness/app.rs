@@ -30,9 +30,20 @@ static COUNTER: AtomicU32 = AtomicU32::new(0);
 
 /// IDs handed out in a test's database start at `slot * SLOT_WIDTH`. Valkey is shared by
 /// every test, and many keys embed user/episode ids (now-playing, rate limits, caches), so
-/// giving each test a disjoint id range keeps parallel tests from seeing each other's state.
+/// giving each test a disjoint id range keeps tests from seeing each other's state. What a run
+/// leaves behind lives on for days, so ranges are counted in Valkey itself.
 const SLOT_WIDTH: i64 = 10_000;
 const SLOTS: u64 = 200_000; // * SLOT_WIDTH stays below i32::MAX
+
+async fn next_slot(env: &TestEnv, n: u32) -> u64 {
+    if env.backend == Backend::Sqlite {
+        return n as u64 % SLOTS + 1; // its in-memory store ends with the test
+    }
+    let client = redis::Client::open((env.valkey_host.as_str(), env.valkey_port)).unwrap();
+    let mut conn = client.get_multiplexed_async_connection().await.expect("connect test valkey");
+    let used: u64 = redis::cmd("INCR").arg("integration-tests:slot").query_async(&mut conn).await.unwrap();
+    used % SLOTS + 1
+}
 
 #[derive(Clone, Debug)]
 pub struct TestUser {
@@ -61,11 +72,16 @@ impl TestApp {
 
     /// Build an app after letting the test tweak the server config (e.g. OIDC settings).
     pub async fn with_config(tweak: impl FnOnce(&mut Config)) -> TestApp {
+        Self::with_config_and_fixtures(|config, _| tweak(config)).await
+    }
+
+    /// Like [`with_config`](Self::with_config), for settings that point at fixture URLs.
+    pub async fn with_config_and_fixtures(tweak: impl FnOnce(&mut Config, &Fixtures)) -> TestApp {
         init_logging();
         let env = env::env();
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
         let pid = std::process::id();
-        let slot = ((pid as u64).wrapping_mul(7919) + n as u64) % SLOTS + 1;
+        let slot = next_slot(env, n).await;
         let tag = format!("{pid:x}{n:x}");
         let db_name = match env.backend {
             Backend::Sqlite => env::sqlite_dir().join(format!("pt_{tag}.db")).to_string_lossy().into_owned(),
@@ -133,10 +149,15 @@ impl TestApp {
             api: ApiConfig {
                 search_api_url: fixtures.url("search-api/api/search"),
                 people_api_url: fixtures.url("people-api"),
+                search_enabled: true,
+                people_enabled: true,
                 youtube_feed_url: fixtures.url("youtube/{channel_id}.xml"),
+                sponsorblock_enabled: true,
+                sponsorblock_api_url: fixtures.url("sponsorblock"),
             },
+            demo: Default::default(),
         };
-        tweak(&mut config);
+        tweak(&mut config, &fixtures);
 
         let db_pool = DatabasePool::new(&config).await.expect("connect test database");
         let redis_client = RedisClient::new(&config).await.expect("connect test valkey (or the in-memory store)");
@@ -149,7 +170,7 @@ impl TestApp {
         let task_spawner = Arc::new(pinepods_api::services::tasks::TaskSpawner::new(
             task_manager.clone(),
             db_pool.clone(),
-        ));
+        ).with_demo(config.demo.enabled));
         let state = AppState {
             db_pool,
             redis_client: redis_client.clone(),

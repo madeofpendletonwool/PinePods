@@ -42,8 +42,9 @@ pub struct TranscriptMatch {
 }
 
 /// Matching rows ranked per episode: an episode with both a generated and a feed transcript
-/// uses the generated one, whose timings follow the audio the server plays.
-const PICK_ONE: &str = "ROW_NUMBER() OVER (PARTITION BY t.episodeid ORDER BY CASE WHEN t.source = 'generated' THEN 0 ELSE 1 END, t.transcriptid DESC)";
+/// uses the generated one, whose timings follow the audio the server plays, then one the user
+/// uploaded.
+const PICK_ONE: &str = "ROW_NUMBER() OVER (PARTITION BY t.episodeid ORDER BY CASE WHEN t.source = 'generated' THEN 0 WHEN t.source = 'upload' THEN 1 ELSE 2 END, t.transcriptid DESC)";
 
 fn pub_date(d: Option<chrono::NaiveDateTime>) -> String {
     d.map(|d| d.format("%Y-%m-%dT%H:%M:%S").to_string()).unwrap_or_default()
@@ -121,7 +122,7 @@ impl DatabasePool {
                     FROM (
                         SELECT t.transcriptid, t.episodeid, {PICK_ONE} AS rn
                         FROM "EpisodeTranscripts" t
-                        WHERE t.status = 'complete' AND t.episodeid IN (
+                        WHERE t.status = 'complete' AND (t.userid IS NULL OR t.userid = $1) AND t.episodeid IN (
                             SELECT e2.episodeid FROM "Episodes" e2 JOIN "Podcasts" p2 ON p2.feedid = e2.feedid WHERE p2.userid = $1)
                           AND {matches}
                     ) m
@@ -174,7 +175,7 @@ impl DatabasePool {
                         SELECT t.TranscriptID AS transcriptid, t.EpisodeID AS episodeid,
                                {pick} AS rn
                         FROM EpisodeTranscripts t
-                        WHERE t.Status = 'complete' AND t.EpisodeID IN (
+                        WHERE t.Status = 'complete' AND (t.UserID IS NULL OR t.UserID = ?) AND t.EpisodeID IN (
                             SELECT e2.EpisodeID FROM Episodes e2 JOIN Podcasts p2 ON p2.FeedID = e2.FeedID WHERE p2.UserID = ?)
                           AND MATCH(t.TranscriptText) AGAINST (? IN BOOLEAN MODE)
                     ) m
@@ -192,6 +193,7 @@ impl DatabasePool {
                     LIMIT ? OFFSET ?
                 "#, pick = PICK_ONE.replace("t.episodeid", "t.EpisodeID").replace("t.source", "t.Source").replace("t.transcriptid", "t.TranscriptID"));
                 let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(user_id)
                     .bind(user_id)
                     .bind(boolean_mode_query(terms))
                     .bind(user_id)
@@ -224,6 +226,7 @@ impl DatabasePool {
                 JOIN "Episodes" e ON e.episodeid = t.episodeid
                 JOIN "Podcasts" p ON p.feedid = e.feedid
                 WHERE p.userid = $1 AND t.status = 'complete' AND t.transcripttext IS NOT NULL
+                  AND (t.userid IS NULL OR t.userid = p.userid)
             "#)
             .bind(user_id)
             .fetch_one(pool)
@@ -233,6 +236,7 @@ impl DatabasePool {
                 JOIN Episodes e ON e.EpisodeID = t.EpisodeID
                 JOIN Podcasts p ON p.FeedID = e.FeedID
                 WHERE p.UserID = ? AND t.Status = 'complete' AND t.TranscriptText IS NOT NULL
+                  AND (t.UserID IS NULL OR t.UserID = p.UserID)
             ")
             .bind(user_id)
             .fetch_one(pool)

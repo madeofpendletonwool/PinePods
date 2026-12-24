@@ -92,6 +92,11 @@ async fn download_episode_and_wait(
     let filename = format!("{}_{}_{}_{}.mp3", pub_date_str, safe_episode_title, user_id, episode_id);
     let file_path = download_dir.join(&filename);
     
+    let _lock = crate::services::audio_processing::EpisodeDownloadLock::acquire(episode_id).await;
+    if db_pool.check_downloaded(user_id, episode_id, false).await? {
+        return Ok(episode_title);
+    }
+
     // Link another user's download of this episode instead of fetching it again (see
     // spawn_download_podcast_episode).
     let reused = crate::services::audio_processing::reuse_download(db_pool, episode_id, user_id, &file_path).await;
@@ -105,13 +110,7 @@ async fn download_episode_and_wait(
 
         // Download the file. Redirects are re-validated by the same guard so a
         // public URL cannot 30x-redirect into the internal network.
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                match crate::services::url_guard::ensure_safe_public_url(attempt.url().as_str()) {
-                    Ok(()) => attempt.follow(),
-                    Err(_) => attempt.stop(),
-                }
-            }))
+        let client = crate::services::url_guard::guarded_client()
             .build()
             .map_err(|e| crate::error::AppError::Internal(format!("Failed to build HTTP client: {}", e)))?;
         let mut response = client.get(&episode_url)
@@ -124,8 +123,10 @@ async fn download_episode_and_wait(
         if !response.status().is_success() {
             return Err(crate::error::AppError::Internal(format!("Server returned error: {}", response.status())));
         }
-        ensure_not_web_page(&response)?;
+        ensure_episode_file(&response)?;
     
+        // A leftover here may be a link other users play from: replace it, don't write into it.
+        let _ = std::fs::remove_file(&file_path);
         let mut file = std::fs::File::create(&file_path)
             .map_err(|e| crate::error::AppError::Internal(format!("Failed to create file: {}", e)))?;
     
@@ -180,6 +181,66 @@ async fn download_episode_and_wait(
 
     tracing::info!("Successfully downloaded episode {} - {}", episode_id, episode_title);
     Ok(episode_title)
+}
+
+/// Record a completed YouTube download in `DownloadedVideos` so it appears on the
+/// Downloads page and in the per-video "downloaded" badge. This mirrors the podcast
+/// episode path (which inserts into `DownloadedEpisodes`); the YouTube download workers
+/// previously wrote the audio file to disk but never registered it, leaving the download
+/// orphaned. Idempotent: no-op when the row already exists.
+async fn record_youtube_download(
+    db_pool: &crate::database::DatabasePool,
+    user_id: i32,
+    video_id: i32,
+    output_path: &str,
+) -> AppResult<()> {
+    let file_size = tokio::fs::metadata(output_path)
+        .await
+        .map(|m| m.len() as i64)
+        .unwrap_or(0);
+    dialect_match!(db_pool, {
+        pg(pool) => {
+            let existing = q::query(r#"SELECT 1 FROM "DownloadedVideos" WHERE userid = $1 AND videoid = $2"#)
+                .bind(user_id)
+                .bind(video_id)
+                .fetch_optional(pool)
+                .await?;
+            if existing.is_none() {
+                q::query(r#"INSERT INTO "DownloadedVideos" (userid, videoid, downloadedsize, downloadedlocation) VALUES ($1, $2, $3, $4)"#)
+                    .bind(user_id)
+                    .bind(video_id)
+                    .bind(file_size)
+                    .bind(output_path)
+                    .execute(pool)
+                    .await?;
+                q::query(r#"UPDATE "UserStats" SET episodesdownloaded = episodesdownloaded + 1 WHERE userid = $1"#)
+                    .bind(user_id)
+                    .execute(pool)
+                    .await?;
+            }
+        },
+        mysql(pool) => {
+            let existing = sqlx::query("SELECT 1 FROM DownloadedVideos WHERE UserID = ? AND VideoID = ?")
+                .bind(user_id)
+                .bind(video_id)
+                .fetch_optional(pool)
+                .await?;
+            if existing.is_none() {
+                sqlx::query("INSERT INTO DownloadedVideos (UserID, VideoID, DownloadedSize, DownloadedLocation) VALUES (?, ?, ?, ?)")
+                    .bind(user_id)
+                    .bind(video_id)
+                    .bind(file_size)
+                    .bind(output_path)
+                    .execute(pool)
+                    .await?;
+                sqlx::query("UPDATE UserStats SET EpisodesDownloaded = EpisodesDownloaded + 1 WHERE UserID = ?")
+                    .bind(user_id)
+                    .execute(pool)
+                    .await?;
+            }
+        },
+    });
+    Ok(())
 }
 
 /// Run one transcription under an existing task, publishing live progress from the AI sidecar.
@@ -245,11 +306,31 @@ async fn run_transcribe_task(
 pub struct TaskSpawner {
     task_manager: Arc<TaskManager>,
     db_pool: DatabasePool,
+    /// A public demo: refuse downloads and AI work, however they are started.
+    demo: bool,
 }
 
 impl TaskSpawner {
     pub fn new(task_manager: Arc<TaskManager>, db_pool: DatabasePool) -> Self {
-        Self { task_manager, db_pool }
+        Self { task_manager, db_pool, demo: false }
+    }
+
+    /// Refuse downloads and AI work (`DEMO_MODE`).
+    pub fn with_demo(mut self, demo: bool) -> Self {
+        self.demo = demo;
+        self
+    }
+
+    fn refuse_on_demo(&self) -> AppResult<()> {
+        if self.demo {
+            Err(crate::error::AppError::forbidden(crate::services::demo::DISABLED_MESSAGE))
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn is_demo(&self) -> bool {
+        self.demo
     }
 
     pub fn db_pool(&self) -> &DatabasePool {
@@ -359,6 +440,16 @@ impl ProgressReporter for TaskProgressReporter {
 impl TaskSpawner {
     // Download task spawners for podcast episodes and YouTube videos
     pub async fn spawn_download_podcast_episode(&self, episode_id: i32, user_id: i32) -> AppResult<String> {
+        self.spawn_episode_download(episode_id, user_id, false).await
+    }
+
+    /// A download auto-download starts, marked so "keep the latest N" may remove it later.
+    pub async fn spawn_auto_download_podcast_episode(&self, episode_id: i32, user_id: i32) -> AppResult<String> {
+        self.spawn_episode_download(episode_id, user_id, true).await
+    }
+
+    async fn spawn_episode_download(&self, episode_id: i32, user_id: i32, auto: bool) -> AppResult<String> {
+        self.refuse_on_demo()?;
         let db_pool = self.db_pool.clone();
         
         // Create task with episode_id as item_id for frontend compatibility
@@ -453,6 +544,11 @@ impl TaskSpawner {
                 let status_message = format!("Preparing {}", episode_title);
                 task_manager.update_task_progress_with_details(&task_id_clone, 10.0, Some(status_message.clone()), Some(episode_id), Some("podcast_download".to_string()), Some(episode_title.clone())).await?;
                 
+                // The enclosure URL comes from the feed, so it can point anywhere.
+                crate::services::url_guard::ensure_safe_public_url_async(&episode_url)
+                    .await
+                    .map_err(|reason| crate::error::AppError::internal(&format!("Refusing to download episode URL: {}", reason)))?;
+
                 // Create download directory structure like Python version
                 let safe_podcast_name = podcast_name.chars()
                     .map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' })
@@ -488,6 +584,19 @@ impl TaskSpawner {
                 let status_message = format!("Connecting to {}", episode_title);
                 task_manager.update_task_progress_with_details(&task_id_clone, 20.0, Some(status_message), Some(episode_id), Some("podcast_download".to_string()), Some(episode_title.clone())).await?;
                 
+                let lock = crate::services::audio_processing::EpisodeDownloadLock::acquire(episode_id).await;
+                // Asked for twice at once: the first one made the download.
+                if db_pool.check_downloaded(user_id, episode_id, false).await? {
+                    if !auto {
+                        db_pool.mark_download_manual(user_id, episode_id).await?;
+                    }
+                    return Ok(serde_json::json!({
+                        "episode_id": episode_id,
+                        "user_id": user_id,
+                        "status": "already_downloaded"
+                    }));
+                }
+
                 // Another user's server download of this episode is linked instead of fetched
                 // again, so everyone plays the copy ads were detected on.
                 let reused = crate::services::audio_processing::reuse_download(&db_pool, episode_id, user_id, &file_path).await;
@@ -496,13 +605,15 @@ impl TaskSpawner {
                 } else {
                     // Download the file. Send a podcast-client User-Agent first; some hosts
                     // (e.g. Buzzsprout) reject requests without one with 403 Forbidden.
-                    let client = reqwest::Client::new();
+                    let client = crate::services::url_guard::guarded_client()
+                        .build()
+                        .map_err(|e| crate::error::AppError::internal(&format!("Failed to build HTTP client: {}", e)))?;
                     let build_request = |client: &reqwest::Client, user_agent: &str| {
                         let mut request = client
                             .get(&episode_url)
                             .header("User-Agent", user_agent)
                             .header("Accept", "*/*");
-                        if let Some((username, password)) = crate::services::http::feed_credentials(feed_username.as_deref(), feed_password.as_deref()) {
+                        if let Some((username, password)) = crate::services::http::feed_credentials_for(&episode_url, feed_url.as_deref().unwrap_or_default(), feed_username.as_deref(), feed_password.as_deref()) {
                             request = request.basic_auth(username, Some(password));
                         }
                         request
@@ -529,10 +640,13 @@ impl TaskSpawner {
                     if !response.status().is_success() {
                         return Err(crate::error::AppError::internal(&format!("Server returned error: {}", response.status())));
                     }
-                    ensure_not_web_page(&response)?;
+                    ensure_episode_file(&response)?;
 
                     let total_size = response.content_length().unwrap_or(0);
                     let mut downloaded = 0;
+                    // A leftover here may be a link other users play from: replace it, don't
+                    // write into it.
+                    let _ = std::fs::remove_file(&file_path);
                     let mut file = std::fs::File::create(&file_path)
                         .map_err(|e| crate::error::AppError::internal(&format!("Failed to create file: {}", e)))?;
                 
@@ -632,13 +746,14 @@ impl TaskSpawner {
                 dialect_match!(&db_pool, {
                     pg(pool) => {
                         q::query(r#"
-                            INSERT INTO "DownloadedEpisodes" (userid, episodeid, downloadedsize, downloadedlocation)
-                            VALUES ($1, $2, $3, $4)
+                            INSERT INTO "DownloadedEpisodes" (userid, episodeid, downloadedsize, downloadedlocation, autodownloaded)
+                            VALUES ($1, $2, $3, $4, $5)
                         "#)
                         .bind(user_id)
                         .bind(episode_id)
                         .bind(downloaded as i64)
                         .bind(file_path.to_string_lossy().as_ref())
+                        .bind(auto)
                         .execute(pool)
                         .await?;
 
@@ -652,13 +767,14 @@ impl TaskSpawner {
                     },
                     mysql(pool) => {
                         sqlx::query("
-                            INSERT INTO DownloadedEpisodes (UserID, EpisodeID, DownloadedSize, DownloadedLocation)
-                            VALUES (?, ?, ?, ?)
+                            INSERT INTO DownloadedEpisodes (UserID, EpisodeID, DownloadedSize, DownloadedLocation, AutoDownloaded)
+                            VALUES (?, ?, ?, ?, ?)
                         ")
                         .bind(user_id)
                         .bind(episode_id)
                         .bind(downloaded as i64)
                         .bind(file_path.to_string_lossy().as_ref())
+                        .bind(auto)
                         .execute(pool)
                         .await?;
 
@@ -672,6 +788,15 @@ impl TaskSpawner {
                     },
                 });
                 
+                drop(lock);
+
+                // The new episode is safely here; older automatic downloads may make room.
+                if auto {
+                    if let Err(e) = db_pool.prune_auto_downloads(Some((user_id, episode_id))).await {
+                        tracing::warn!("Could not remove older automatic downloads: {}", e);
+                    }
+                }
+
                 let status_message = format!("Downloaded {}", episode_title);
                 task_manager.update_task_progress_with_details(&task_id_clone, 100.0, Some(status_message), Some(episode_id), Some("podcast_download".to_string()), Some(episode_title.clone())).await?;
 
@@ -687,11 +812,15 @@ impl TaskSpawner {
 
                 // Ads the user asked to find once this download finished, else the usual
                 // auto-transcription (which also moves ad times onto this copy when needed).
+                let queued = crate::services::auto_processing::take_queued_download(episode_id, user_id);
                 if crate::services::ad_detection::take_detect_after_download(episode_id, user_id) {
                     let spawner = TaskSpawner::new(task_manager.clone(), db_pool.clone());
                     if let Err(e) = spawner.spawn_detect_ads(episode_id, user_id, true).await {
                         tracing::warn!("Could not start ad detection for episode {}: {}", episode_id, e);
                     }
+                } else if queued {
+                    let spawner = TaskSpawner::new(task_manager.clone(), db_pool.clone());
+                    crate::services::auto_processing::after_queued_download(&spawner, episode_id, user_id).await;
                 } else {
                     crate::services::transcription::after_download(db_pool.clone(), episode_id, user_id);
                 }
@@ -715,6 +844,7 @@ impl TaskSpawner {
                     }
                 }
                 Err(e) => {
+                    crate::services::auto_processing::take_queued_download(episode_id, user_id);
                     if let Err(err) = task_manager_for_completion
                         .fail_task(&task_id_for_completion, e.to_string())
                         .await
@@ -731,6 +861,7 @@ impl TaskSpawner {
     /// Manually (re-)run silence detection for a single episode as a tracked background task.
     /// `force` re-analyzes even if the episode was already processed.
     pub async fn spawn_detect_silence(&self, episode_id: i32, user_id: i32, force: bool) -> AppResult<String> {
+        self.refuse_on_demo()?;
         let db_pool = self.db_pool.clone();
         self.spawn_simple_task(
             "detect_silence".to_string(),
@@ -751,6 +882,7 @@ impl TaskSpawner {
     /// progress (streamed from the AI sidecar) so the queue shows a moving percentage rather than
     /// sitting on "pending" for a long episode.
     pub async fn spawn_transcribe_episode(&self, episode_id: i32, user_id: i32, force: bool) -> AppResult<String> {
+        self.refuse_on_demo()?;
         let task_id = self
             .task_manager
             .create_task_with_item_id("transcribe_episode".to_string(), user_id, Some(episode_id))
@@ -766,6 +898,7 @@ impl TaskSpawner {
     /// they run one at a time so a batch doesn't load the AI sidecar with parallel Whisper jobs.
     /// Batches wait behind each other.
     pub async fn spawn_bulk_transcribe(&self, episode_ids: Vec<i32>, user_id: i32, force: bool) -> AppResult<Vec<String>> {
+        self.refuse_on_demo()?;
         static BULK_TRANSCRIBE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
         let mut jobs = Vec::with_capacity(episode_ids.len());
@@ -795,8 +928,9 @@ impl TaskSpawner {
     }
 
     /// Detect ads for a single episode as a tracked background task, reporting live progress
-    /// (streamed from the AI sidecar's detection windows). Transcribes first if needed (#790).
+    /// (one step per detection window). Transcribes first if needed (#790).
     pub async fn spawn_detect_ads(&self, episode_id: i32, user_id: i32, force: bool) -> AppResult<String> {
+        self.refuse_on_demo()?;
         use std::sync::atomic::{AtomicU32, Ordering};
         use std::time::Duration;
 
@@ -857,6 +991,7 @@ impl TaskSpawner {
 
     /// Pull a model into the AI sidecar as a tracked background task, reporting download progress.
     pub async fn spawn_pull_model(&self, spec: crate::services::ai_client::PullSpec, user_id: i32) -> AppResult<String> {
+        self.refuse_on_demo()?;
         use std::sync::atomic::{AtomicU32, Ordering};
         use std::time::Duration;
 
@@ -918,6 +1053,7 @@ impl TaskSpawner {
     }
 
     pub async fn spawn_download_youtube_video(&self, video_id: i32, user_id: i32) -> AppResult<String> {
+        self.refuse_on_demo()?;
         self.spawn_task(
             "download_video".to_string(),
             user_id,
@@ -963,6 +1099,9 @@ impl TaskSpawner {
                 // Check if file already exists
                 if tokio::fs::metadata(&output_path).await.is_ok() {
                     tracing::info!("Video {} already downloaded", video_title);
+                    // The file may predate download recording; make sure the download is
+                    // registered so it appears on the Downloads page.
+                    record_youtube_download(&db_pool, user_id, video_id, &output_path).await?;
                     return Ok(serde_json::json!({
                         "video_id": video_id,
                         "status": "already_downloaded",
@@ -985,7 +1124,11 @@ impl TaskSpawner {
                         } else {
                             tracing::warn!("Could not read duration from MP3 file: {}", output_path);
                         }
-                        
+
+                        // Record the download so it appears on the Downloads page and
+                        // in the per-video "downloaded" badge.
+                        record_youtube_download(&db_pool, user_id, video_id, &output_path).await?;
+
                         Ok(serde_json::json!({
                             "video_id": video_id,
                             "user_id": user_id,
@@ -1004,6 +1147,7 @@ impl TaskSpawner {
     }
 
     pub async fn spawn_download_all_podcast_episodes(&self, podcast_id: i32, user_id: i32) -> AppResult<String> {
+        self.refuse_on_demo()?;
         // Create the task first
         let task_id = self.task_manager.create_task("download_all_episodes".to_string(), user_id).await?;
         let task_manager = self.task_manager.clone();
@@ -1028,6 +1172,7 @@ impl TaskSpawner {
                             FROM "Episodes" e
                             LEFT JOIN "DownloadedEpisodes" de ON e.episodeid = de.episodeid AND de.userid = $2
                             WHERE e.feedid = (SELECT feedid FROM "Podcasts" WHERE podcastid = $1) AND de.episodeid IS NULL
+                              AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" hs WHERE hs.episodeid = e.episodeid AND hs.userid = $2 AND hs.hidden = TRUE)
                             ORDER BY e.episodepubdate DESC
                         "#)
                             .bind(podcast_id)
@@ -1045,10 +1190,12 @@ impl TaskSpawner {
                             FROM Episodes e
                             LEFT JOIN DownloadedEpisodes de ON e.EpisodeID = de.EpisodeID AND de.UserID = ?
                             WHERE e.FeedID = (SELECT FeedID FROM Podcasts WHERE PodcastID = ?) AND de.EpisodeID IS NULL
+                              AND NOT EXISTS (SELECT 1 FROM UserEpisodeState hs WHERE hs.EpisodeID = e.EpisodeID AND hs.UserID = ? AND hs.Hidden = 1)
                             ORDER BY e.EpisodePubDate DESC
                         ")
                             .bind(user_id)
                             .bind(podcast_id)
+                            .bind(user_id)
                             .fetch_all(pool)
                             .await?;
                         
@@ -1151,6 +1298,7 @@ impl TaskSpawner {
     }
 
     pub async fn spawn_download_all_youtube_videos(&self, channel_id: i32, user_id: i32) -> AppResult<String> {
+        self.refuse_on_demo()?;
         self.spawn_task(
             "download_all_videos".to_string(),
             user_id,
@@ -1167,12 +1315,14 @@ impl TaskSpawner {
                             .map_err(|e| crate::error::AppError::internal(&format!("Failed to get videos: {}", e)))?;
                         
                         rows.into_iter().map(|row| {
+                            let video_id: i32 = row.try_get("videoid")
+                                .map_err(|e| crate::error::AppError::internal(&format!("Failed to get video ID: {}", e)))?;
                             let youtube_video_id: String = row.try_get("youtubevideoid")
                                 .map_err(|e| crate::error::AppError::internal(&format!("Failed to get YouTube video ID: {}", e)))?;
                             let video_title: String = row.try_get("videotitle")
                                 .map_err(|e| crate::error::AppError::internal(&format!("Failed to get video title: {}", e)))?;
-                            Ok((youtube_video_id, video_title))
-                        }).collect::<Result<Vec<(String, String)>, crate::error::AppError>>()?
+                            Ok((video_id, youtube_video_id, video_title))
+                        }).collect::<Result<Vec<(i32, String, String)>, crate::error::AppError>>()?
                     },
                     mysql(pool) => {
                         let rows = sqlx::query("SELECT VideoID, YouTubeVideoID, VideoTitle FROM YouTubeVideos WHERE PodcastID = ?")
@@ -1182,12 +1332,14 @@ impl TaskSpawner {
                             .map_err(|e| crate::error::AppError::internal(&format!("Failed to get videos: {}", e)))?;
                         
                         rows.into_iter().map(|row| {
+                            let video_id: i32 = row.try_get("VideoID")
+                                .map_err(|e| crate::error::AppError::internal(&format!("Failed to get video ID: {}", e)))?;
                             let youtube_video_id: String = row.try_get("YouTubeVideoID")
                                 .map_err(|e| crate::error::AppError::internal(&format!("Failed to get YouTube video ID: {}", e)))?;
                             let video_title: String = row.try_get("VideoTitle")
                                 .map_err(|e| crate::error::AppError::internal(&format!("Failed to get video title: {}", e)))?;
-                            Ok((youtube_video_id, video_title))
-                        }).collect::<Result<Vec<(String, String)>, crate::error::AppError>>()?
+                            Ok((video_id, youtube_video_id, video_title))
+                        }).collect::<Result<Vec<(i32, String, String)>, crate::error::AppError>>()?
                     },
                 });
                 
@@ -1196,7 +1348,7 @@ impl TaskSpawner {
                 let mut already_downloaded = 0;
                 let mut failed = 0;
                 
-                for (index, (youtube_video_id, video_title)) in videos_data.iter().enumerate() {
+                for (index, (video_id, youtube_video_id, video_title)) in videos_data.iter().enumerate() {
                     
                     let output_path = format!("{}/{}.mp3", crate::paths::youtube_downloads_dir(), youtube_video_id);
                     
@@ -1207,6 +1359,9 @@ impl TaskSpawner {
                     // Check if file already exists
                     if tokio::fs::metadata(&output_path).await.is_ok() {
                         tracing::info!("Video {} already downloaded", video_title);
+                        // The file may predate download recording; register it so it
+                        // appears on the Downloads page.
+                        record_youtube_download(&db_pool, user_id, *video_id, &output_path).await?;
                         already_downloaded += 1;
                         continue;
                     }
@@ -1227,6 +1382,10 @@ impl TaskSpawner {
                             } else {
                                 tracing::warn!("Could not read duration from MP3 file: {}", output_path);
                             }
+
+                            // Record the download so it appears on the Downloads page and
+                            // in the per-video "downloaded" badge.
+                            record_youtube_download(&db_pool, user_id, *video_id, &output_path).await?;
                         }
                         Err(e) => {
                             tracing::error!("Failed to download {}: {}", video_title, e);
@@ -1368,18 +1527,36 @@ fn is_web_page(content_type: &str) -> bool {
     media_type.eq_ignore_ascii_case("text/html") || media_type.eq_ignore_ascii_case("application/xhtml+xml")
 }
 
-/// A web page is never an episode, however the feed labels it.
-fn ensure_not_web_page(response: &reqwest::Response) -> Result<(), crate::error::AppError> {
+/// An HLS stream: a list of short pieces, not a file, and endless when it's live.
+fn is_stream(content_type: &str, url: &reqwest::Url) -> bool {
+    let media_type = content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+    matches!(media_type.as_str(), "application/vnd.apple.mpegurl" | "application/x-mpegurl" | "audio/mpegurl" | "audio/x-mpegurl")
+        || url.path().to_ascii_lowercase().ends_with(".m3u8")
+}
+
+/// A web page or a stream is never an episode's file, however the feed labels it.
+pub(crate) fn ensure_episode_file(response: &reqwest::Response) -> Result<(), crate::error::AppError> {
     let content_type = response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok());
     if content_type.is_some_and(is_web_page) {
         return Err(crate::error::AppError::Internal(format!("Episode URL returned a web page: {}", response.url())));
+    }
+    if is_stream(content_type.unwrap_or_default(), response.url()) {
+        return Err(crate::error::AppError::Internal("This episode is a stream (HLS), which can be played but not downloaded".to_string()));
     }
     Ok(())
 }
 
 #[cfg(test)]
-mod web_page_tests {
-    use super::is_web_page;
+mod episode_file_tests {
+    use super::{is_stream, is_web_page};
+
+    #[test]
+    fn recognises_streams() {
+        let url = |u: &str| reqwest::Url::parse(u).unwrap();
+        assert!(is_stream("", &url("https://radio.example/live.m3u8?token=1")));
+        assert!(is_stream("application/vnd.apple.mpegURL", &url("https://radio.example/live")));
+        assert!(!is_stream("audio/mpeg", &url("https://radio.example/show.mp3")));
+    }
 
     #[test]
     fn recognises_web_pages_only() {

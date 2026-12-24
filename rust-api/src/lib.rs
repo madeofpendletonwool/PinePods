@@ -68,6 +68,17 @@ pub struct AppState {
     pub merged_episodes: crate::services::episode_aliases::MergedEpisodes,
 }
 
+impl AppState {
+    /// Whether episodes may be downloaded to the server: the admin's switch, and never on a
+    /// public demo.
+    pub async fn downloads_enabled(&self) -> error::AppResult<bool> {
+        if self.config.demo.enabled {
+            return Ok(false);
+        }
+        self.db_pool.download_status().await
+    }
+}
+
 /// Builds the spec-aware router. Handlers annotated with `#[utoipa::path]` and
 /// registered via `routes!` are collected into the OpenAPI document; route groups
 /// nested as plain `Router`s still serve but are not yet in the spec. Migrate a group
@@ -103,15 +114,19 @@ pub fn create_app(state: AppState) -> Router {
         // Routes/services that intentionally stay out of the API spec
         .route("/api/placeholder/{width}/{height}", get(handlers::proxy::placeholder_image))
         .merge(gpodder::router())
-        .nest_service("/api/local-media", ServeDir::new(paths::local_media_dir()))
+        // Artwork only: images can't send a key, but audio goes through the authenticated stream.
+        .nest_service("/api/local-media/_artwork", ServeDir::new(format!("{}/_artwork", paths::local_media_dir())))
         // Raw spec for tooling/docs builds, plus the interactive Scalar UI at /api/docs
         .route("/api/openapi.json", get(move || {
             let spec = spec.clone();
             async move { axum::Json(spec) }
         }))
         .merge(Scalar::with_url("/api/docs", api))
+        // A public demo refuses downloads, uploads, mail and server management.
+        .layer(axum::middleware::from_fn_with_state(state.clone(), services::demo::guard))
         // Episode ids of merged copies point at the episode they became.
         .layer(axum::middleware::from_fn_with_state(state.clone(), services::episode_aliases::follow_merged_episodes))
+        .layer(axum::middleware::from_fn(contain_api_responses))
         // Middleware stack
         .layer(
             ServiceBuilder::new()
@@ -134,6 +149,25 @@ pub fn create_app(state: AppState) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024 * 1024)) // 2GB limit for massive backup files
         )
         .with_state(state)
+}
+
+/// The API shares an origin with the web app, whose API key lives in localStorage. Nothing served
+/// from here (proxied images, media, artwork) may run script if a browser opens it directly.
+async fn contain_api_responses(request: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    use axum::http::{header, HeaderValue};
+    // The only two routes that are pages with their own scripts.
+    let path = request.uri().path();
+    let is_page = path.starts_with("/api/docs") || path == "/api/auth/callback";
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    if !is_page {
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("sandbox allow-downloads; script-src 'none'; object-src 'none'"),
+        );
+    }
+    response
 }
 
 /// The request URI for logs, with the values of credential-like query parameters (websockets
@@ -174,6 +208,10 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         // Search service and Podping (admin)
         .routes(routes!(handlers::update_services::get_update_services))
         .routes(routes!(handlers::update_services::set_podping))
+        // Private networks and host names the server may fetch from (admin)
+        .routes(routes!(handlers::trusted_networks::list_trusted_networks, handlers::trusted_networks::add_trusted_network))
+        .routes(routes!(handlers::trusted_networks::remove_trusted_network))
+        .routes(routes!(handlers::trusted_networks::check_trusted_url))
         // Durable in-app notifications (Activity center messages)
         .routes(routes!(handlers::notifications::list_notifications))
         .routes(routes!(handlers::notifications::mark_notification_read))
@@ -185,6 +223,9 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::auth::get_user))
         .routes(routes!(handlers::auth::get_user_details_by_id))
         .routes(routes!(handlers::auth::get_self_service_status))
+        // Public demo mode
+        .routes(routes!(handlers::demo::demo_status))
+        .routes(routes!(handlers::demo::get_demo_session, handlers::demo::start_demo_session))
         .routes(routes!(handlers::auth::get_public_oidc_providers))
         .routes(routes!(handlers::auth::create_first_admin))
         .routes(routes!(handlers::auth::get_config))
@@ -202,6 +243,11 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::auth::update_podcast_count_display))
         .routes(routes!(handlers::auth::get_auto_queue_new_podcasts))
         .routes(routes!(handlers::auth::update_auto_queue_new_podcasts))
+        .routes(routes!(handlers::auth::get_auto_play_queue))
+        .routes(routes!(handlers::auth::update_auto_play_queue))
+        .routes(routes!(handlers::auth::get_new_podcast_defaults))
+        .routes(routes!(handlers::auth::set_new_podcast_default))
+        .routes(routes!(handlers::auth::apply_option_to_podcasts))
         .routes(routes!(handlers::auth::user_admin_check))
         .routes(routes!(handlers::auth::import_opml))
         .routes(routes!(handlers::auth::import_progress))
@@ -224,10 +270,21 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::inbox::clear_inbox))
         .routes(routes!(handlers::inbox::get_inbox_settings, handlers::inbox::set_inbox_settings))
         .routes(routes!(handlers::inbox::get_podcast_inbox, handlers::inbox::set_podcast_inbox))
+        .routes(routes!(handlers::audio_only::get_podcast_audio_only, handlers::audio_only::set_podcast_audio_only))
         .routes(routes!(handlers::inbox::list_labels, handlers::inbox::create_label))
         .routes(routes!(handlers::inbox::list_label_assignments))
         .routes(routes!(handlers::inbox::update_label, handlers::inbox::delete_label))
         .routes(routes!(handlers::inbox::set_label_episodes))
+        // Hidden episodes, podcasts left out of the feed, back catalogues
+        .routes(routes!(handlers::triage::hide_episodes))
+        .routes(routes!(handlers::triage::unhide_episodes))
+        .routes(routes!(handlers::triage::get_podcast_feed, handlers::triage::set_podcast_feed))
+        .routes(routes!(handlers::triage::complete_podcast))
+        // Listening notes: marks, highlights and notes on episodes and podcasts
+        .routes(routes!(handlers::listening_notes::list_notes, handlers::listening_notes::create_note))
+        .routes(routes!(handlers::listening_notes::export_notes))
+        .routes(routes!(handlers::listening_notes::highlight_audio))
+        .routes(routes!(handlers::listening_notes::update_note, handlers::listening_notes::delete_note))
         .routes(routes!(handlers::podcasts::merge_podcasts))
         .routes(routes!(handlers::podcasts::unmerge_podcast))
         .routes(routes!(handlers::podcasts::get_merged_podcasts))
@@ -239,12 +296,15 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::podcasts::check_podcast))
         .routes(routes!(handlers::podcasts::check_episode_in_db))
         .routes(routes!(handlers::podcasts::resolve_feed_episode))
+        .routes(routes!(handlers::episode_link::find_linked_episode))
+        .routes(routes!(handlers::episode_link::add_single_episode))
         .routes(routes!(handlers::podcasts::queue_episode))
         .routes(routes!(handlers::podcasts::queue_episode_to_top))
         .routes(routes!(handlers::nowplaying::now_playing_devices))
         .routes(routes!(handlers::podcasts::remove_queued_episode))
         .routes(routes!(handlers::podcasts::get_queued_episodes))
         .routes(routes!(handlers::podcasts::reorder_queue))
+        .routes(routes!(handlers::podcasts::sort_queue))
         .routes(routes!(handlers::podcasts::clear_all_queue))
         .routes(routes!(handlers::podcasts::save_episode))
         .routes(routes!(handlers::podcasts::remove_saved_episode))
@@ -275,6 +335,9 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::podcasts::update_episode_duration))
         // Bulk episode operations
         .routes(routes!(handlers::episodes::bulk_mark_episodes_completed))
+        .routes(routes!(handlers::episodes::bulk_mark_episodes_uncompleted))
+        .routes(routes!(handlers::podcast_bulk::bulk_update_podcasts))
+        .routes(routes!(handlers::podcast_bulk::bulk_remove_podcasts))
         .routes(routes!(handlers::episodes::bulk_save_episodes))
         .routes(routes!(handlers::episodes::bulk_queue_episodes))
         .routes(routes!(handlers::episodes::bulk_download_episodes))
@@ -291,6 +354,7 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::podcasts::get_stats))
         .routes(routes!(handlers::podcasts::get_extended_stats))
         .routes(routes!(handlers::podcasts::get_listening_report))
+        .routes(routes!(handlers::podcasts::get_rewind))
         .routes(routes!(handlers::podcasts::get_pinepods_version))
         .routes(routes!(handlers::podcasts::search_data))
         .routes(routes!(handlers::podcasts::proxy_search))
@@ -327,6 +391,8 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::people::lookup_person))
         .routes(routes!(handlers::people::followed_people))
         .routes(routes!(handlers::people::contribute_people))
+        .routes(routes!(handlers::people::contribution_target))
+        .routes(routes!(handlers::people::remove_local_person))
         .routes(routes!(handlers::people::person_profile))
         .routes(routes!(handlers::people::follow_person, handlers::people::unfollow_person))
         .routes(routes!(handlers::podcasts::update_feed_cutoff_days))
@@ -334,9 +400,11 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::podcasts::youtube_episodes))
         .routes(routes!(handlers::podcasts::remove_youtube_channel))
         .routes(routes!(handlers::podcasts::stream_episode))
+        .routes(routes!(handlers::podcasts::stream_transcript))
         .routes(routes!(handlers::podcasts::get_rss_key))
         .routes(routes!(handlers::podcasts::mark_episode_uncompleted))
         .routes(routes!(handlers::settings::set_theme))
+        .routes(routes!(handlers::settings::update_theme_settings))
         .routes(routes!(handlers::settings::get_custom_themes))
         .routes(routes!(handlers::settings::create_custom_theme, handlers::settings::delete_custom_theme))
         .routes(routes!(handlers::settings::get_user_info))
@@ -397,6 +465,8 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::settings::add_custom_podcast))
         .routes(routes!(handlers::local_podcast::add_local_podcast))
         .routes(routes!(handlers::local_podcast::add_local_podcast_artwork))
+        .routes(routes!(handlers::episode_details::get_episode_details, handlers::episode_details::update_episode_details))
+        .routes(routes!(handlers::episode_details::reset_episode_details))
         .routes(routes!(handlers::local_podcast::refresh_local_podcast))
         .routes(routes!(handlers::local_podcast::list_local_directories))
         .routes(routes!(handlers::local_podcast::detect_local_cover))
@@ -418,8 +488,11 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::youtube::check_youtube_channel))
         .routes(routes!(handlers::youtube::get_youtube_video_filter))
         .routes(routes!(handlers::youtube::update_youtube_video_filter))
+        .routes(routes!(handlers::youtube::get_sponsorblock_settings))
+        .routes(routes!(handlers::youtube::update_sponsorblock_settings))
         .routes(routes!(handlers::settings::enable_auto_download))
         .routes(routes!(handlers::settings::enable_auto_queue))
+        .routes(routes!(handlers::settings::set_podcast_priority))
         .routes(routes!(handlers::settings::enable_auto_play_next))
         .routes(routes!(handlers::settings::adjust_skip_times))
         .routes(routes!(handlers::settings::ai_status))
@@ -427,6 +500,7 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::settings::bulk_transcribe_episodes))
         .routes(routes!(handlers::settings::get_episode_transcript))
         .routes(routes!(handlers::settings::export_episode_transcript))
+        .routes(routes!(handlers::transcript_upload::upload_transcript, handlers::transcript_upload::remove_uploaded_transcript))
         .routes(routes!(handlers::settings::adjust_auto_transcribe))
         .routes(routes!(handlers::settings::get_auto_transcribe))
         .routes(routes!(handlers::settings::adjust_silence_trim))
@@ -441,6 +515,7 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::settings::get_ad_skip_auto_activate))
         .routes(routes!(handlers::settings::get_ai_settings, handlers::settings::update_ai_settings))
         .routes(routes!(handlers::settings::set_ai_enabled))
+        .routes(routes!(handlers::settings::set_ai_auto_defaults))
         .routes(routes!(handlers::settings::get_ytdlp_settings, handlers::settings::update_ytdlp_settings))
         .routes(routes!(handlers::settings::trigger_ytdlp_update))
         .routes(routes!(handlers::settings::get_ai_models))
@@ -455,6 +530,9 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::settings::set_auto_delete_on_complete_user))
         .routes(routes!(handlers::settings::set_use_gravatar))
         .routes(routes!(handlers::settings::set_podcast_auto_delete_on_complete))
+        .routes(routes!(handlers::settings::get_keep_latest_downloads))
+        .routes(routes!(handlers::settings::set_keep_latest_downloads_user))
+        .routes(routes!(handlers::settings::set_podcast_keep_latest_downloads))
         .routes(routes!(handlers::settings::set_podcast_cover_preference))
         .routes(routes!(handlers::settings::clear_podcast_cover_preference))
         .routes(routes!(handlers::settings::toggle_podcast_notifications))
@@ -535,6 +613,7 @@ fn create_sync_routes() -> OpenApiRouter<AppState> {
     use handlers::sync_settings as s;
     OpenApiRouter::new()
         .routes(routes!(s::get_server, s::put_server))
+        .routes(routes!(s::put_pinepods_feeds))
         .routes(routes!(s::list_app_passwords, s::create_app_password))
         .routes(routes!(s::revoke_app_password))
         .routes(routes!(s::dismiss_notice))

@@ -8,7 +8,8 @@ use crate::requests::setting_reqs::{
     call_dismiss_sync_notice, call_get_sync_server, call_get_sync_stats, call_get_sync_target,
     call_list_app_passwords, call_list_sync_devices, call_remove_sync_device,
     call_rename_sync_device, call_revoke_app_password, call_run_sync, call_save_sync_target,
-    call_set_sync_server, call_test_sync_target, initiate_nextcloud_login, AppPasswordEntry,
+    call_set_sync_pinepods_feeds, call_set_sync_server, call_test_sync_target, initiate_nextcloud_login,
+    AppPasswordEntry,
     CreatedAppPassword, NextcloudAuthRequest, SyncDeviceEntry, SyncServerInfo, SyncStats,
     SyncTargetCredentials, SyncTargetInfo, SyncTestResponse,
 };
@@ -17,6 +18,7 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
+use crate::components::modal::{CopyField, Modal};
 use yew_router::prelude::Link;
 use yewdux::prelude::*;
 
@@ -216,6 +218,23 @@ fn server_section(props: &ServerProps) -> Html {
         })
     };
 
+    let on_feeds_toggle = {
+        let (auth, toggling, on_change) = (auth.clone(), toggling.clone(), props.on_change.clone());
+        let on = server.pinepods_feeds;
+        Callback::from(move |_: MouseEvent| {
+            let Some((server_name, api_key)) = auth.clone() else { return };
+            let (toggling, on_change) = (toggling.clone(), on_change.clone());
+            toggling.set(true);
+            spawn_local(async move {
+                if let Err(e) = call_set_sync_pinepods_feeds(&server_name, &api_key, !on).await {
+                    notify_error(e.to_string());
+                }
+                toggling.set(false);
+                on_change.emit(());
+            });
+        })
+    };
+
     // Without a configured public URL, the address this browser reached Pinepods at is the best guess.
     let url = if server.server_url_configured {
         server.server_url.clone()
@@ -268,6 +287,23 @@ fn server_section(props: &ServerProps) -> Html {
                         <div class="settings-row-desc">{ i18n.t("sync_settings.password_hint") }</div>
                     </div>
                     <div class="settings-row-control"><code class="sync-code">{ server.username.clone() }</code></div>
+                </div>
+                <div class="settings-row">
+                    <div>
+                        <div class="settings-row-label">{ i18n.t("sync_settings.pinepods_feeds_toggle") }</div>
+                        <div class="settings-row-desc">{ i18n.t("sync_settings.pinepods_feeds_desc") }</div>
+                    </div>
+                    <div class="settings-row-control">
+                        <label class="toggle">
+                            <input
+                                type="checkbox"
+                                checked={server.pinepods_feeds}
+                                disabled={*toggling}
+                                onclick={on_feeds_toggle}
+                            />
+                            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                        </label>
+                    </div>
                 </div>
                 <AppPasswords />
                 <ServerDevices />
@@ -345,28 +381,26 @@ fn app_passwords() -> Html {
     html! {
         <>
             if let Some(p) = (*created).clone() {
-                <div class="fixed top-0 right-0 left-0 z-50 flex justify-center items-center w-full h-full bg-black bg-opacity-25">
-                    <div class="modal-container relative p-4 w-full max-w-md rounded-lg shadow">
-                        <div class="flex flex-col items-start p-4 md:p-5">
-                            <h3 style="font-size:16px;font-weight:600;color:var(--text-color);margin-bottom:8px;">
-                                { i18n.t("sync_settings.app_password_created") }
-                            </h3>
-                            <p style="font-size:13px;color:var(--text-secondary-color);">{ i18n.t("sync_settings.app_password_shown_once") }</p>
-                            <p style="font-size:13px;color:var(--text-secondary-color);margin-top:4px;">{ p.label.clone() }</p>
-                            <div class="mfa-code-box mt-4 p-4 rounded-md overflow-x-auto whitespace-nowrap max-w-full">{ p.password.clone() }</div>
-                            <div class="flex" style="gap:8px;margin-top:16px;">
-                                <button class="btn btn-secondary" onclick={{
-                                    let password = p.password.clone();
-                                    let copied = i18n.t("sync_settings.copied").to_string();
-                                    Callback::from(move |_: MouseEvent| { copy_text(&password); notify_info(copied.clone()); })
-                                }}>
-                                    <i class="ph ph-copy"></i>{ i18n.t("sync_settings.copy") }
-                                </button>
-                                <button class="btn btn-primary" onclick={close}>{ i18n.t("sync_settings.done") }</button>
-                            </div>
-                        </div>
+                <Modal
+                    title={i18n.t("sync_settings.app_password_created")}
+                    subtitle={Some(AttrValue::from(p.label.clone()))}
+                    icon={Some(AttrValue::Static("ph-key"))}
+                    on_close={{
+                        let created = created.clone();
+                        Callback::from(move |_: ()| created.set(None))
+                    }}
+                    footer={html! {
+                        <button class="pm-btn pm-btn--primary" onclick={close}>
+                            <i class="ph ph-check"></i>{ i18n.t("sync_settings.done") }
+                        </button>
+                    }}
+                >
+                    <div class="pm-callout pm-callout--warn">
+                        <i class="ph ph-warning"></i>
+                        <span>{ i18n.t("sync_settings.app_password_shown_once") }</span>
                     </div>
-                </div>
+                    <CopyField value={p.password.clone()} />
+                </Modal>
             }
             <div class="settings-section-subhead">{ i18n.t("sync_settings.app_passwords") }</div>
             <div class="settings-row">

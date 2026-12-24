@@ -74,7 +74,13 @@ async fn main() -> AppResult<()> {
     // Initialize task management
     let task_manager = Arc::new(TaskManager::new(redis_client.clone(), db_pool.clone(), instance_id.clone()));
     task_manager.spawn_liveness();
-    let task_spawner = Arc::new(TaskSpawner::new(task_manager.clone(), db_pool.clone()));
+    let task_spawner = Arc::new(TaskSpawner::new(task_manager.clone(), db_pool.clone()).with_demo(config.demo.enabled));
+    if config.demo.enabled {
+        info!(
+            "🧪 Demo mode: visitors get throwaway accounts for {} minutes (at most {} at once); downloads, uploads, mail and server management are off",
+            config.demo.session_minutes, config.demo.max_sessions
+        );
+    }
     let websocket_manager = Arc::new(WebSocketManager::new());
     let now_playing_manager = Arc::new(handlers::nowplaying::NowPlayingManager::new());
     let import_progress_manager = Arc::new(ImportProgressManager::new(redis_client.clone()));
@@ -103,6 +109,13 @@ async fn main() -> AppResult<()> {
         Ok(on) => app_state.ai_available.set_enabled(on),
         Err(e) => tracing::warn!("Could not read the AI on/off setting, leaving AI on: {}", e),
     }
+    // Private networks the admin lets feeds be fetched from; loaded before anything fetches.
+    if let Err(e) = services::trusted_networks::reload(&app_state.db_pool).await {
+        tracing::warn!("Loading trusted networks failed: {}", e);
+    }
+    services::trusted_networks::spawn_reloader(app_state.db_pool.clone());
+
+    services::highlight_audio::clean_up_leftovers();
 
     // Start the AI sidecar health monitor (no-op if PINEPODS_AI_URL is unset).
     services::ai_client::spawn_health_monitor(app_state.ai_available.clone());

@@ -88,9 +88,15 @@ impl IntoResponse for AppError {
             AppError::TooManyRequests(_) => (StatusCode::TOO_MANY_REQUESTS, "Too many requests"),
         };
 
+        // These carry driver and filesystem detail that only belongs in the log below.
+        let message = match &self {
+            AppError::Database(_) | AppError::Redis(_) | AppError::Io(_) | AppError::Config(_) => error_message.to_string(),
+            _ => self.to_string(),
+        };
+
         let body = Json(json!({
             "error": error_message,
-            "message": self.to_string(),
+            "message": message,
             "status_code": status.as_u16(),
         }));
 

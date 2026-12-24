@@ -5,15 +5,22 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use web_sys::FormData;
 
-#[derive(Deserialize, Debug, PartialEq, Clone)]
-pub struct GetThemeResponse {
-    theme: String,
+/// The fixed theme, and the ones to follow the system with. Older servers send only `theme`.
+#[derive(Serialize, Deserialize, Debug, Default, PartialEq, Clone)]
+pub struct ThemeSettings {
+    pub theme: String,
+    #[serde(default)]
+    pub match_system: Option<bool>,
+    #[serde(default)]
+    pub light_theme: Option<String>,
+    #[serde(default)]
+    pub dark_theme: Option<String>,
 }
 pub async fn call_get_theme(
     server_name: String,
     api_key: String,
     user_id: &i32,
-) -> Result<String, anyhow::Error> {
+) -> Result<ThemeSettings, anyhow::Error> {
     let url = format!("{}/api/data/get_theme/{}", server_name, user_id);
     let api_key_ref = api_key.as_str();
 
@@ -24,13 +31,44 @@ pub async fn call_get_theme(
         .await?;
 
     if response.ok() {
-        let response_body = response.json::<GetThemeResponse>().await?;
-        Ok(response_body.theme)
+        Ok(response.json::<ThemeSettings>().await?)
     } else {
         Err(Error::msg(format!(
             "Error getting theme. Is the server reachable? Server Response: {}",
             response.status_text()
         )))
+    }
+}
+
+/// Changes to the match-system settings; `None` leaves a field as it is.
+#[derive(Serialize, Debug, Default, PartialEq, Clone)]
+pub struct UpdateThemeSettingsRequest {
+    pub user_id: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_system: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub light_theme: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dark_theme: Option<String>,
+}
+
+/// A server that predates the endpoint answers 404: the choice then stays in this browser.
+pub async fn call_update_theme_settings(
+    server_name: &str,
+    api_key: &str,
+    request: &UpdateThemeSettingsRequest,
+) -> Result<(), Error> {
+    let url = format!("{}/api/data/user/theme_settings", server_name);
+    let response = Request::put(&url)
+        .header("Api-Key", api_key)
+        .header("Content-Type", "application/json")
+        .body(serde_json::to_string(request)?)?
+        .send()
+        .await?;
+    if response.ok() || response.status() == 404 {
+        Ok(())
+    } else {
+        Err(Error::msg(format!("Error updating theme: {}", response.status_text())))
     }
 }
 
@@ -2457,6 +2495,198 @@ pub async fn call_update_auto_queue_new_podcasts(
     Ok(())
 }
 
+/// Whether the next episode in the queue starts when one ends (#754).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AutoPlayQueueSetting {
+    pub user_id: i32,
+    pub enabled: bool,
+}
+
+pub async fn call_get_auto_play_queue(
+    server_name: String,
+    api_key: String,
+    user_id: i32,
+) -> Result<bool, Error> {
+    let url = format!("{}/api/data/get_auto_play_queue/{}", server_name, user_id);
+    let response = Request::get(&url)
+        .header("Api-Key", &api_key)
+        .send()
+        .await
+        .map_err(|e| Error::msg(format!("Network error: {}", e)))?;
+    if !response.ok() {
+        return Err(Error::msg(format!("Error getting queue auto-play: {}", response.status_text())));
+    }
+    let setting: AutoPlayQueueSetting = response.json().await?;
+    AUTO_PLAY_QUEUE.with(|v| v.set(setting.enabled));
+    Ok(setting.enabled)
+}
+
+pub async fn call_update_auto_play_queue(
+    server_name: String,
+    api_key: String,
+    user_id: i32,
+    enabled: bool,
+) -> Result<(), Error> {
+    let url = format!("{}/api/data/update_auto_play_queue", server_name);
+    let response = Request::put(&url)
+        .header("Api-Key", &api_key)
+        .header("Content-Type", "application/json")
+        .json(&AutoPlayQueueSetting { user_id, enabled })
+        .map_err(|e| Error::msg(format!("Failed to serialize request: {}", e)))?
+        .send()
+        .await
+        .map_err(|e| Error::msg(format!("Network error: {}", e)))?;
+    if !response.ok() {
+        return Err(Error::msg(format!("Error updating queue auto-play: {}", response.status_text())));
+    }
+    AUTO_PLAY_QUEUE.with(|v| v.set(enabled));
+    Ok(())
+}
+
+thread_local! {
+    static AUTO_PLAY_QUEUE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// The setting as the server has it now, or as last seen when it can't be asked.
+pub async fn queue_plays_on(server_name: &str, api_key: &str, user_id: i32) -> bool {
+    match call_get_auto_play_queue(server_name.to_string(), api_key.to_string(), user_id).await {
+        Ok(enabled) => enabled,
+        Err(_) => AUTO_PLAY_QUEUE.with(std::cell::Cell::get),
+    }
+}
+
+/// A user's SponsorBlock settings.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct SponsorBlockSettings {
+    /// False when the server has SponsorBlock turned off.
+    #[serde(default)]
+    pub available: bool,
+    pub enabled: bool,
+    #[serde(default)]
+    pub categories: Vec<String>,
+}
+
+async fn sponsorblock_response(response: gloo_net::http::Response) -> Result<SponsorBlockSettings, Error> {
+    if !response.ok() {
+        let text = response.text().await.unwrap_or_default();
+        return Err(Error::msg(crate::components::gen_funcs::format_error_message(&text)));
+    }
+    Ok(response.json().await?)
+}
+
+pub async fn call_get_sponsorblock_settings(
+    server_name: &str,
+    api_key: &str,
+    user_id: i32,
+) -> Result<SponsorBlockSettings, Error> {
+    let url = format!("{}/api/data/sponsorblock_settings?user_id={}", server_name, user_id);
+    sponsorblock_response(Request::get(&url).header("Api-Key", api_key).send().await?).await
+}
+
+/// Saves the settings and returns them as the server stored them.
+pub async fn call_update_sponsorblock_settings(
+    server_name: &str,
+    api_key: &str,
+    user_id: i32,
+    settings: &SponsorBlockSettings,
+) -> Result<SponsorBlockSettings, Error> {
+    let url = format!("{}/api/data/update_sponsorblock_settings", server_name);
+    let body = serde_json::json!({
+        "user_id": user_id,
+        "enabled": settings.enabled,
+        "categories": settings.categories,
+    });
+    let response = Request::post(&url).header("Api-Key", api_key).json(&body)?.send().await?;
+    sponsorblock_response(response).await
+}
+
+/// The options a podcast starts with when the user subscribes (#592).
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[serde(default)]
+pub struct NewPodcastDefaults {
+    pub auto_download: bool,
+    pub auto_queue: bool,
+    pub notifications: bool,
+    pub auto_play_next: bool,
+    pub trim_silence: bool,
+}
+
+impl NewPodcastDefaults {
+    fn field(&mut self, option: &str) -> Option<&mut bool> {
+        match option {
+            "auto_download" => Some(&mut self.auto_download),
+            "auto_queue" => Some(&mut self.auto_queue),
+            "notifications" => Some(&mut self.notifications),
+            "auto_play_next" => Some(&mut self.auto_play_next),
+            "trim_silence" => Some(&mut self.trim_silence),
+            _ => None,
+        }
+    }
+
+    pub fn get(&self, option: &str) -> bool {
+        self.clone().field(option).is_some_and(|value| *value)
+    }
+
+    pub fn set(&mut self, option: &str, enabled: bool) {
+        if let Some(value) = self.field(option) {
+            *value = enabled;
+        }
+    }
+}
+
+async fn option_request(
+    request: gloo_net::http::RequestBuilder,
+    api_key: &Option<String>,
+    body: Option<serde_json::Value>,
+) -> Result<gloo_net::http::Response, Error> {
+    let api_key = api_key.as_deref().ok_or_else(|| Error::msg("API key is missing"))?;
+    let request = request.header("Api-Key", api_key);
+    let response = match body {
+        Some(body) => request.json(&body)?.send().await?,
+        None => request.send().await?,
+    };
+    if !response.ok() {
+        return Err(Error::msg(response.text().await.unwrap_or_else(|_| response.status_text())));
+    }
+    Ok(response)
+}
+
+pub async fn call_get_new_podcast_defaults(
+    server_name: &str,
+    api_key: &Option<String>,
+    user_id: i32,
+) -> Result<NewPodcastDefaults, Error> {
+    let url = format!("{}/api/data/new_podcast_defaults/{}", server_name, user_id);
+    Ok(option_request(Request::get(&url), api_key, None).await?.json().await?)
+}
+
+/// Returns all the defaults as they are now.
+pub async fn call_set_new_podcast_default(
+    server_name: &str,
+    api_key: &Option<String>,
+    user_id: i32,
+    option: &str,
+    enabled: bool,
+) -> Result<NewPodcastDefaults, Error> {
+    let url = format!("{}/api/data/new_podcast_defaults", server_name);
+    let body = serde_json::json!({ "user_id": user_id, "option": option, "enabled": enabled });
+    Ok(option_request(Request::put(&url), api_key, Some(body)).await?.json().await?)
+}
+
+/// Change an option on every podcast the user has; returns how many changed.
+pub async fn call_apply_option_to_podcasts(
+    server_name: &str,
+    api_key: &Option<String>,
+    user_id: i32,
+    option: &str,
+    enabled: bool,
+) -> Result<i64, Error> {
+    let url = format!("{}/api/data/apply_option_to_podcasts", server_name);
+    let body = serde_json::json!({ "user_id": user_id, "option": option, "enabled": enabled });
+    let result: serde_json::Value = option_request(Request::post(&url), api_key, Some(body)).await?.json().await?;
+    Ok(result["updated"].as_i64().unwrap_or(0))
+}
+
 pub async fn call_get_default_volume(
     server_name: String,
     api_key: String,
@@ -3384,6 +3614,8 @@ pub struct SyncServerInfo {
     pub server_url: String,
     pub server_url_configured: bool,
     pub notice: Option<String>,
+    #[serde(default)]
+    pub pinepods_feeds: bool,
 }
 
 #[derive(Deserialize, Debug, Clone, PartialEq)]
@@ -3542,6 +3774,15 @@ pub async fn call_set_sync_server(server_name: &str, api_key: &str, enabled: boo
     sync_send(sync_request("PUT", server_name, api_key, "/server").json(&serde_json::json!({ "enabled": enabled }))).await
 }
 
+pub async fn call_set_sync_pinepods_feeds(
+    server_name: &str,
+    api_key: &str,
+    enabled: bool,
+) -> Result<SyncServerInfo, Error> {
+    let body = serde_json::json!({ "enabled": enabled });
+    sync_send(sync_request("PUT", server_name, api_key, "/server/pinepods-feeds").json(&body)).await
+}
+
 pub async fn call_dismiss_sync_notice(server_name: &str, api_key: &str) -> Result<serde_json::Value, Error> {
     sync_send(sync_request("DELETE", server_name, api_key, "/notice").build()).await
 }
@@ -3664,8 +3905,15 @@ pub async fn call_dismiss_import(server_name: &str, api_key: &str, id: i32) -> R
 
 // ---- search service and Podping (/api/data/update_services, admin) -------------------------------
 
+pub fn status_on() -> bool {
+    true
+}
+
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 pub struct SearchServiceStatus {
+    /// False when the server has search turned off (older servers: on).
+    #[serde(default = "crate::requests::setting_reqs::status_on")]
+    pub enabled: bool,
     pub url: String,
     pub reachable: bool,
     pub latency_ms: Option<u64>,
@@ -3705,4 +3953,82 @@ pub async fn call_get_update_services(server_name: &str, api_key: &str) -> Resul
 pub async fn call_set_podping(server_name: &str, api_key: &str, enabled: bool) -> Result<UpdateServices, Error> {
     let url = format!("{}/api/data/update_services/podping", server_name);
     sync_send(Request::put(&url).header("Api-Key", api_key).header("Content-Type", "application/json").json(&serde_json::json!({ "enabled": enabled }))).await
+}
+
+// Admin: private networks and host names the server may fetch from.
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct TrustedNetwork {
+    pub id: i32,
+    pub value: String,
+    pub label: Option<String>,
+    /// "network", "host" or "host_suffix".
+    pub kind: String,
+    pub address_kind: Option<String>,
+    pub first: Option<String>,
+    pub last: Option<String>,
+    pub prefix_len: Option<u8>,
+    pub max_prefix_len: Option<u8>,
+    pub address_count: Option<u64>,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct TrustedNetworks {
+    pub entries: Vec<TrustedNetwork>,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct AddTrustedNetworkResult {
+    pub entry: Option<TrustedNetwork>,
+    pub error: Option<String>,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct AddressReport {
+    pub ip: String,
+    pub kind: String,
+    pub block: Option<String>,
+    /// "public", "trusted", "blocked" or "never".
+    pub verdict: String,
+    pub trusted_by: Option<String>,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct UrlReport {
+    pub host: Option<String>,
+    pub allowed: bool,
+    pub error: Option<String>,
+    pub addresses: Vec<AddressReport>,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct TrustSuggestion {
+    /// "host", "address" or "block".
+    pub kind: String,
+    pub value: String,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct CheckUrlResult {
+    pub report: UrlReport,
+    pub suggestions: Vec<TrustSuggestion>,
+}
+
+pub async fn call_get_trusted_networks(server_name: &str, api_key: &str) -> Result<TrustedNetworks, Error> {
+    let url = format!("{}/api/data/trusted_networks", server_name);
+    sync_send(Request::get(&url).header("Api-Key", api_key).build()).await
+}
+
+pub async fn call_add_trusted_network(server_name: &str, api_key: &str, value: &str, label: Option<&str>) -> Result<AddTrustedNetworkResult, Error> {
+    let url = format!("{}/api/data/trusted_networks", server_name);
+    sync_send(Request::post(&url).header("Api-Key", api_key).header("Content-Type", "application/json").json(&serde_json::json!({ "value": value, "label": label }))).await
+}
+
+pub async fn call_remove_trusted_network(server_name: &str, api_key: &str, id: i32) -> Result<serde_json::Value, Error> {
+    let url = format!("{}/api/data/trusted_networks/{}", server_name, id);
+    sync_send(Request::delete(&url).header("Api-Key", api_key).build()).await
+}
+
+pub async fn call_check_trusted_url(server_name: &str, api_key: &str, target: &str) -> Result<CheckUrlResult, Error> {
+    let url = format!("{}/api/data/trusted_networks/check", server_name);
+    sync_send(Request::post(&url).header("Api-Key", api_key).header("Content-Type", "application/json").json(&serde_json::json!({ "url": target }))).await
 }

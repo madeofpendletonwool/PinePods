@@ -96,6 +96,9 @@ jobs:
       - name: Set up uv (schema migrations)
         uses: ./.github/actions/setup-uv
 
+      - name: Database startup unit tests
+        run: python -m unittest discover -s startup -p 'test_*.py'
+
       - name: Install migration dependencies
         run: |
           # Backup tests run the real dump tools, which must match the server's major version.
@@ -124,7 +127,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: "3.47.9"
+          flutter-version: "3.50.3"
           channel: "stable"
           cache: true
 

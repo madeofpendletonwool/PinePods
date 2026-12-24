@@ -42,7 +42,7 @@ pub fn ytdlp_settings() -> Html {
         let last_result = last_result.clone();
         let server_name = server_name.clone();
         let api_key = api_key.clone();
-        use_effect_with(*refresh, move |_| {
+        use_effect_with((api_key.clone(), *refresh), move |_| {
             if let Some(server_name) = server_name {
                 wasm_bindgen_futures::spawn_local(async move {
                     // Admin-only endpoint: success also tells us the user is an admin.

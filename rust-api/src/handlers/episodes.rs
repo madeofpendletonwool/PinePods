@@ -57,6 +57,55 @@ pub async fn bulk_mark_episodes_completed(
     }))
 }
 
+/// Mark several episodes as unplayed
+#[utoipa::path(
+    post,
+    path = "/bulk_mark_episodes_uncompleted",
+    tag = "episodes",
+    summary = "Bulk mark episodes uncompleted",
+    request_body = BulkEpisodeActionRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = BulkEpisodeActionResponse),
+        (status = 401, description = "Invalid or missing API key"),
+    ),
+)]
+pub async fn bulk_mark_episodes_uncompleted(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<BulkEpisodeActionRequest>,
+) -> AppResult<Json<BulkEpisodeActionResponse>> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+    if state.db_pool.get_user_id_from_api_key(&api_key).await? != request.user_id {
+        return Err(AppError::forbidden("You can only mark episodes as unplayed for yourself!"));
+    }
+
+    let is_youtube = request.is_youtube.unwrap_or(false);
+    require_episodes_owner(&state, request.user_id, &request.episode_ids, is_youtube).await?;
+    let mut processed_count = 0;
+    let mut failed_count = 0;
+    for episode_id in request.episode_ids {
+        let result = state
+            .db_pool
+            .uncomplete_episode(episode_id, request.user_id, is_youtube, crate::services::sync::SyncOrigin::Pinepods, true)
+            .await;
+        match result {
+            Ok(()) => processed_count += 1,
+            Err(e) => {
+                tracing::warn!("Marking episode {} as unplayed failed: {}", episode_id, e);
+                failed_count += 1;
+            }
+        }
+    }
+
+    Ok(Json(BulkEpisodeActionResponse {
+        message: format!("Marked {processed_count} episodes as unplayed"),
+        processed_count,
+        failed_count: (failed_count > 0).then_some(failed_count),
+    }))
+}
+
 // Bulk save episodes
 #[utoipa::path(
     post,
@@ -132,9 +181,13 @@ pub async fn bulk_queue_episodes(
     require_episodes_owner(&state, request.user_id, &request.episode_ids, is_youtube).await?;
     // The batch keeps its order, placed like a single add.
     let placement = crate::handlers::podcasts::resolve_queue_placement(&state, request.user_id, request.position, None).await?;
-    let (processed_count, failed_count) = state.db_pool
+    let (added, failed_count) = state.db_pool
         .bulk_queue_episodes(request.episode_ids, request.user_id, is_youtube, placement)
         .await?;
+    let processed_count = added.len() as i32;
+    if !is_youtube {
+        crate::services::auto_processing::episodes_queued(&state.task_spawner, added, request.user_id, Vec::new());
+    }
 
     let message = if failed_count > 0 {
         format!("Queued {} episodes, {} failed or already queued", processed_count, failed_count)
@@ -176,7 +229,7 @@ pub async fn bulk_download_episodes(
     }
 
     // Check if server downloads are enabled
-    let downloads_enabled = state.db_pool.download_status().await?;
+    let downloads_enabled = state.downloads_enabled().await?;
     if !downloads_enabled {
         return Err(AppError::forbidden("Server downloads are disabled by the administrator."));
     }
@@ -446,13 +499,19 @@ pub async fn download_episode_file(
 
     // Download the episode file. Send a podcast-client User-Agent first; some hosts
     // (e.g. Buzzsprout) reject requests without one with 403 Forbidden.
-    let client = reqwest::Client::new();
+    // The enclosure URL comes from the feed, so it can point anywhere.
+    crate::services::url_guard::ensure_safe_public_url_async(&episode_url)
+        .await
+        .map_err(|reason| AppError::bad_request(format!("Refusing to download episode URL: {reason}")))?;
+    let client = crate::services::url_guard::guarded_client()
+        .build()
+        .map_err(|e| AppError::internal(&format!("Failed to build HTTP client: {}", e)))?;
     let build_request = |user_agent: &str| {
         let mut request = client
             .get(&episode_url)
             .header("User-Agent", user_agent)
             .header("Accept", "*/*");
-        if let Some((username, password)) = crate::services::http::feed_credentials(feed_username.as_deref(), feed_password.as_deref()) {
+        if let Some((username, password)) = crate::services::http::feed_credentials_for(&episode_url, feed_url.as_deref().unwrap_or_default(), feed_username.as_deref(), feed_password.as_deref()) {
             request = request.basic_auth(username, Some(password));
         }
         request

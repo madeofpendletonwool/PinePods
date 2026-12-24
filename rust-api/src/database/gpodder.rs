@@ -2,10 +2,27 @@
 
 use super::*;
 
-// Nextcloud login data structure
-#[derive(Debug, Clone)]
-pub struct NextcloudLoginData {
-    pub raw_response: serde_json::Value,
+/// Nextcloud login flow v2: the page the user signs in on and where to poll for the result.
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+pub struct NextcloudLoginFlow {
+    pub poll: NextcloudLoginPoll,
+    pub login: String,
+}
+
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+pub struct NextcloudLoginPoll {
+    pub token: String,
+    pub endpoint: String,
+}
+
+impl NextcloudLoginFlow {
+    /// Only an answer shaped like Nextcloud's, with http(s) URLs, is passed on: the URL is the
+    /// user's, so the server must not hand back whatever some other service replied.
+    fn from_response(body: &[u8]) -> Option<Self> {
+        let flow: Self = serde_json::from_slice(body).ok()?;
+        let is_web_url = |u: &str| url::Url::parse(u).is_ok_and(|u| matches!(u.scheme(), "http" | "https"));
+        (is_web_url(&flow.login) && is_web_url(&flow.poll.endpoint) && !flow.poll.token.is_empty()).then_some(flow)
+    }
 }
 
 // gPodder status structure - matches Python get_user_gpodder_status response
@@ -17,29 +34,26 @@ pub struct GpodderStatus {
 
 impl DatabasePool {
     // Initiate Nextcloud login - matches Python initiate_nextcloud_login function exactly
-    pub async fn initiate_nextcloud_login(&self, _user_id: i32, nextcloud_url: &str) -> AppResult<NextcloudLoginData> {
+    pub async fn initiate_nextcloud_login(&self, _user_id: i32, nextcloud_url: &str) -> AppResult<NextcloudLoginFlow> {
         let client = reqwest::Client::new();
-        
-        // Call Nextcloud login flow v2 API
         let login_url = format!("{}/index.php/login/v2", nextcloud_url.trim_end_matches('/'));
-        
+
         let response = client
             .post(&login_url)
             .send()
             .await
-            .map_err(|e| AppError::internal(&format!("Failed to initiate Nextcloud login: {}", e)))?;
-        
+            .map_err(|e| AppError::bad_request(&format!("Couldn't reach Nextcloud: {}", e.without_url())))?;
+
         if !response.status().is_success() {
-            return Err(AppError::internal("Nextcloud login initiation failed"));
+            return Err(AppError::bad_request("Nextcloud login initiation failed"));
         }
-        
-        let json: serde_json::Value = response.json().await
-            .map_err(|e| AppError::internal(&format!("Failed to parse Nextcloud response: {}", e)))?;
-        
-        // Return the raw JSON response from Nextcloud to match Python behavior
-        Ok(NextcloudLoginData {
-            raw_response: json,
-        })
+
+        let body = response
+            .bytes()
+            .await
+            .map_err(|_| AppError::bad_request("Nextcloud login initiation failed"))?;
+        NextcloudLoginFlow::from_response(&body)
+            .ok_or_else(|| AppError::bad_request("That address didn't answer like a Nextcloud server"))
     }
 
     // Save Nextcloud credentials (from the login flow) as the user's sync target. The target save
@@ -455,5 +469,27 @@ impl DatabasePool {
                 Ok(true)
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NextcloudLoginFlow;
+
+    #[test]
+    fn only_a_nextcloud_shaped_answer_is_passed_on() {
+        let ok = br#"{"poll":{"token":"t","endpoint":"https://cloud.example/login/v2/poll"},"login":"https://cloud.example/login/v2/flow/x","extra":"dropped"}"#;
+        let flow = NextcloudLoginFlow::from_response(ok).unwrap();
+        assert_eq!(flow.poll.token, "t");
+        assert!(!serde_json::to_string(&flow).unwrap().contains("dropped"));
+
+        for bad in [
+            &br#"{"secret":"internal data"}"#[..],
+            br#"{"poll":{"token":"t","endpoint":"file:///etc/passwd"},"login":"https://a/"}"#,
+            br#"{"poll":{"token":"","endpoint":"https://a/"},"login":"https://a/"}"#,
+            br#"not json"#,
+        ] {
+            assert!(NextcloudLoginFlow::from_response(bad).is_none());
+        }
     }
 }

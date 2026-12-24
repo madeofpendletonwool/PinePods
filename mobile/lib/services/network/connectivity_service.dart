@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
+import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/services/pinepods/login_service.dart';
 
 /// App-wide online/offline state used to drive the offline experience (#935):
@@ -60,8 +61,15 @@ class ConnectivityService extends ChangeNotifier {
         (_) => refresh(),
         onError: (Object e) => _log.fine('connectivity stream error: $e'),
       );
+      ServerConnection.instance.addListener(_onServerAddressChanged);
     }
     return refresh();
+  }
+
+  /// With two addresses, [ServerConnection] already knows whether one of them works.
+  void _onServerAddressChanged() {
+    final connection = ServerConnection.instance;
+    if (connection.hasAlternate) _update(_isOnline, connection.activeAddress != null);
   }
 
   /// Re-evaluate connectivity + server reachability and notify listeners on any
@@ -80,7 +88,11 @@ class ConnectivityService extends ChangeNotifier {
     var reachable = false;
     if (online) {
       final url = _serverUrlProvider?.call();
-      if (url != null && url.isNotEmpty) {
+      final connection = ServerConnection.instance;
+      if (connection.hasAlternate) {
+        await connection.recheck();
+        reachable = connection.activeAddress != null;
+      } else if (url != null && url.isNotEmpty) {
         try {
           final result =
               await PinepodsLoginService.checkServer(url).timeout(_probeTimeout);
@@ -92,6 +104,10 @@ class ConnectivityService extends ChangeNotifier {
       }
     }
 
+    _update(online, reachable);
+  }
+
+  void _update(bool online, bool reachable) {
     if (online != _isOnline || reachable != _serverReachable) {
       _isOnline = online;
       _serverReachable = reachable;
@@ -103,6 +119,7 @@ class ConnectivityService extends ChangeNotifier {
   @override
   void dispose() {
     _sub?.cancel();
+    ServerConnection.instance.removeListener(_onServerAddressChanged);
     super.dispose();
   }
 }

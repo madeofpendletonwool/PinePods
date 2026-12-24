@@ -12,6 +12,58 @@ pub struct Config {
     pub email: EmailConfig,
     pub oidc: OIDCConfig,
     pub api: ApiConfig,
+    /// Public demo mode (`DEMO_MODE=true`); off on every normal install.
+    #[serde(default)]
+    pub demo: DemoConfig,
+}
+
+/// A public demo server: visitors get a throwaway account that is deleted after
+/// `session_minutes`, and anything that writes files, sends mail, reaches other servers or
+/// manages the server is refused (see `services::demo`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DemoConfig {
+    pub enabled: bool,
+    /// How long a demo account lives (`DEMO_SESSION_MINUTES`, default 120).
+    pub session_minutes: i64,
+    /// How many demo accounts may exist at once (`DEMO_MAX_SESSIONS`, default 50).
+    pub max_sessions: i64,
+    /// New demo accounts per client address per hour (`DEMO_SESSIONS_PER_IP_HOUR`, default 6).
+    pub sessions_per_ip_hour: usize,
+    /// Feeds each new demo account starts subscribed to (`DEMO_SEED_FEEDS`, comma separated).
+    pub seed_feeds: Vec<String>,
+}
+
+impl Default for DemoConfig {
+    fn default() -> Self {
+        Self { enabled: false, session_minutes: 120, max_sessions: 50, sessions_per_ip_hour: 6, seed_feeds: Vec::new() }
+    }
+}
+
+impl DemoConfig {
+    pub fn from_env() -> AppResult<Self> {
+        let enabled = matches!(
+            env_value("DEMO_MODE").map(|v| v.to_ascii_lowercase()).as_deref(),
+            Some("true" | "1" | "yes" | "on")
+        );
+        let defaults = Self::default();
+        let number = |name: &str, default: i64| -> AppResult<i64> {
+            match env_value(name) {
+                None => Ok(default),
+                Some(v) => v.parse::<i64>().ok().filter(|n| *n > 0).ok_or_else(|| {
+                    AppError::Config(format!("Invalid {name} '{v}': must be a whole number above 0"))
+                }),
+            }
+        };
+        Ok(Self {
+            enabled,
+            session_minutes: number("DEMO_SESSION_MINUTES", defaults.session_minutes)?,
+            max_sessions: number("DEMO_MAX_SESSIONS", defaults.max_sessions)?,
+            sessions_per_ip_hour: number("DEMO_SESSIONS_PER_IP_HOUR", defaults.sessions_per_ip_hour as i64)? as usize,
+            seed_feeds: env_value("DEMO_SEED_FEEDS")
+                .map(|v| v.split([',', '\n']).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect())
+                .unwrap_or_default(),
+        })
+    }
 }
 
 /// The hosted search and podcast-people services, used unless SEARCH_API_URL / PEOPLE_API_URL
@@ -25,6 +77,56 @@ pub fn env_value(name: &str) -> Option<String> {
     env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
+/// The server's public address from SERVER_URL, without a trailing slash. SERVER_URL holds the
+/// HOSTNAME the user set (Docker replaces HOSTNAME itself with the container id); unset, startup
+/// copies that container id in, so only an http(s) URL counts.
+pub fn server_url() -> Option<String> {
+    env_value("SERVER_URL")
+        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+        .map(|u| u.trim_end_matches('/').to_string())
+}
+
+/// A switch that is on unless set to false, 0, no or off.
+pub fn env_switch(name: &str) -> bool {
+    !matches!(env_value(name).map(|v| v.to_ascii_lowercase()).as_deref(), Some("false" | "0" | "no" | "off"))
+}
+
+/// `SEARCH_ENABLED=false` keeps the server from ever calling the search service: no Podcast
+/// Index/iTunes/YouTube search, no Discover, and no Podping through it. Podcasts can still be
+/// added by feed URL.
+pub fn search_enabled() -> bool {
+    env_switch("SEARCH_ENABLED")
+}
+
+/// `PEOPLE_ENABLED=false` keeps the server from ever calling PodPeopleDB. Hosts and guests
+/// from the feeds themselves, and people added by hand, still show.
+pub fn people_enabled() -> bool {
+    env_switch("PEOPLE_ENABLED")
+}
+
+pub fn search_api_url() -> String {
+    env_value("SEARCH_API_URL").unwrap_or_else(|| DEFAULT_SEARCH_API_URL.to_string())
+}
+
+pub fn people_api_url() -> String {
+    env_value("PEOPLE_API_URL").unwrap_or_else(|| DEFAULT_PEOPLE_API_URL.to_string())
+}
+
+/// The SponsorBlock server asked about YouTube videos, unless SPONSORBLOCK_API_URL names a mirror.
+pub const DEFAULT_SPONSORBLOCK_API_URL: &str = "https://sponsor.ajay.app";
+
+/// `SPONSORBLOCK_ENABLED=false` keeps the server from ever calling SponsorBlock, whatever users
+/// have turned on.
+pub fn sponsorblock_enabled() -> bool {
+    env_switch("SPONSORBLOCK_ENABLED")
+}
+
+pub fn sponsorblock_api_url() -> String {
+    env_value("SPONSORBLOCK_API_URL")
+        .map(|u| u.trim_end_matches('/').to_string())
+        .unwrap_or_else(|| DEFAULT_SPONSORBLOCK_API_URL.to_string())
+}
+
 /// VALKEY_<suffix>, else REDIS_<suffix>.
 fn valkey_env(suffix: &str) -> Option<String> {
     env_value(&format!("VALKEY_{suffix}")).or_else(|| env_value(&format!("REDIS_{suffix}")))
@@ -36,8 +138,13 @@ pub const YOUTUBE_FEED_URL: &str = "https://www.youtube.com/feeds/videos.xml?cha
 pub struct ApiConfig {
     pub search_api_url: String,
     pub people_api_url: String,
+    pub search_enabled: bool,
+    pub people_enabled: bool,
     /// A YouTube channel's RSS feed, with `{channel_id}` in place of the channel.
     pub youtube_feed_url: String,
+    pub sponsorblock_enabled: bool,
+    /// Without `/api/...` or a trailing slash.
+    pub sponsorblock_api_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -291,9 +398,13 @@ impl Config {
         };
 
         let api = ApiConfig {
-            search_api_url: env_value("SEARCH_API_URL").unwrap_or_else(|| DEFAULT_SEARCH_API_URL.to_string()),
-            people_api_url: env_value("PEOPLE_API_URL").unwrap_or_else(|| DEFAULT_PEOPLE_API_URL.to_string()),
+            search_api_url: search_api_url(),
+            people_api_url: people_api_url(),
+            search_enabled: search_enabled(),
+            people_enabled: people_enabled(),
             youtube_feed_url: YOUTUBE_FEED_URL.to_string(),
+            sponsorblock_enabled: sponsorblock_enabled(),
+            sponsorblock_api_url: sponsorblock_api_url(),
         };
 
         // Validate OIDC configuration
@@ -309,6 +420,7 @@ impl Config {
             email,
             oidc,
             api,
+            demo: DemoConfig::from_env()?,
         })
     }
 

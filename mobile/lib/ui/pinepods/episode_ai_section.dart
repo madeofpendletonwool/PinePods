@@ -1,12 +1,14 @@
 // lib/ui/pinepods/episode_ai_section.dart
 //
-// The AI features block on the episode details screen (#726 transcripts /
-// #790 ad-block). Shows the server-generated transcript as timecoded,
-// tap-to-seek lines (ad ranges highlighted), a per-ad Confirm/Deny review
-// list, and a Detect-ads button. The whole block hides unless the server
-// reports the AI sidecar as available.
+// Transcripts and AI features on the episode details screen (#726
+// transcripts / #790 ad-block). Shows the server-generated transcript or the
+// one the user uploaded as timecoded, tap-to-seek lines (ad ranges
+// highlighted), a per-ad Confirm/Deny review list, and a Detect-ads button.
+// Without AI on the server only the upload part is left; on servers that
+// can't store one either, the whole block hides.
 import 'dart:convert';
 import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -43,9 +45,16 @@ class EpisodeAiSection extends StatefulWidget {
 }
 
 class _EpisodeAiSectionState extends State<EpisodeAiSection> {
+  // The server's own limit.
+  static const _maxUpload = 5 * 1024 * 1024;
+
   bool _loading = true;
   AiStatus _aiStatus = const AiStatus();
   StoredTranscript? _transcript;
+  StoredTranscript? _uploaded;
+  bool _canUpload = false;
+  // Which one is shown when there are two.
+  bool _showUploaded = true;
   List<SkipSegment> _adSegments = const [];
   AdAudio? _adAudio;
   List<TranscriptCue> _cues = const [];
@@ -59,36 +68,107 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
 
   Future<void> _load() async {
     try {
-      final status = await widget.pinepodsService.getAiStatus();
-      if (!status.available) {
-        if (mounted) setState(() {
-          _aiStatus = status;
-          _loading = false;
-        });
-        return;
-      }
-
-      final results = await Future.wait([
-        widget.pinepodsService.getEpisodeTranscript(
+      final results = await Future.wait<Object>([
+        widget.pinepodsService.getAiStatus(),
+        widget.pinepodsService.getEpisodeTranscripts(
             widget.episode.episodeId, widget.userId),
         widget.pinepodsService.getEpisodeSkipInfo(
             widget.episode.episodeId, widget.userId),
       ]);
-      final transcript = results[0] as StoredTranscript?;
-      final info = results[1] as SkipInfo;
+      final status = results[0] as AiStatus;
+      final transcripts = results[1] as EpisodeTranscripts;
+      final info = results[2] as SkipInfo;
 
       if (mounted) {
         setState(() {
           _aiStatus = status;
-          _transcript = transcript;
+          // With AI off its results are hidden too.
+          _transcript = status.available ? transcripts.generated : null;
+          _uploaded = transcripts.uploaded;
+          _canUpload = transcripts.canUpload && !widget.episode.isYoutube;
           _adSegments = info.segments.where((s) => s.kind == 'ad').toList();
           _adAudio = info.adAudio;
-          _cues = transcript?.cues ?? const [];
+          _pickShown();
           _loading = false;
         });
       }
     } catch (e) {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// The transcript on screen: the user's own unless they switched.
+  StoredTranscript? get _shown =>
+      _uploaded != null && (_showUploaded || _transcript?.status != 'complete') ? _uploaded : _transcript;
+
+  void _pickShown() => _cues = _shown?.cues ?? const [];
+
+  Future<void> _upload() async {
+    if (_busy) return;
+    // Any file can be picked: phones don't agree on what type a .srt is. The
+    // server says no to anything that isn't a transcript.
+    PlatformFile? file;
+    try {
+      file = await FilePicker.pickFile(type: FileType.any);
+    } catch (e) {
+      _snack(L.current.could_not_open_file_picker(e.toString()));
+    }
+    if (file == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      if ((await file.length() ?? 0) > _maxUpload) {
+        _snack(L.current.transcript_too_large);
+        return;
+      }
+      final stored = await widget.pinepodsService.uploadTranscript(
+          widget.episode.episodeId, widget.userId, file.name, await file.readAsBytes());
+      if (!mounted) return;
+      setState(() {
+        _uploaded = stored;
+        _showUploaded = true;
+        _pickShown();
+      });
+      _snack(L.current.transcript_uploaded);
+    } catch (e) {
+      _snack(L.current.could_not_upload_transcript(e.toString()));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _removeUpload() async {
+    if (_busy) return;
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(L.of(context)!.remove_transcript),
+        content: Text(L.of(context)!.remove_transcript_confirm),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(L.of(context)!.cancel_button_label),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(L.of(context)!.remove_transcript),
+          ),
+        ],
+      ),
+    );
+    if (sure != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await widget.pinepodsService
+          .removeUploadedTranscript(widget.episode.episodeId, widget.userId);
+      if (!mounted) return;
+      setState(() {
+        _uploaded = null;
+        _pickShown();
+      });
+    } catch (e) {
+      _snack(L.current.could_not_remove_transcript(e.toString()));
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -224,8 +304,7 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
     if (_loading) {
       return const SizedBox.shrink();
     }
-    // Hide the whole block when the AI sidecar isn't wired up.
-    if (!_aiStatus.available) {
+    if (!_aiStatus.available && !_canUpload && _uploaded == null) {
       return const SizedBox.shrink();
     }
 
@@ -234,10 +313,11 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
       const SizedBox(height: 32),
       Row(
         children: [
-          Icon(PhosphorIconsRegular.sparkle, size: 20, color: theme.primaryColor),
+          Icon(_aiStatus.available ? PhosphorIconsRegular.sparkle : PhosphorIconsRegular.scroll,
+              size: 20, color: theme.primaryColor),
           const SizedBox(width: 8),
           Text(
-            L.of(context)!.ai_features_title,
+            _aiStatus.available ? L.of(context)!.ai_features_title : L.of(context)!.transcript_label,
             style: theme.textTheme.titleMedium!
                 .copyWith(fontWeight: FontWeight.bold),
           ),
@@ -282,8 +362,27 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
                 ? L.of(context)!.re_transcribe
                 : L.of(context)!.transcribe),
           ),
+        if (_canUpload)
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _upload,
+            icon: const Icon(PhosphorIconsRegular.uploadSimple, size: 18),
+            label: Text(_uploaded == null
+                ? L.of(context)!.upload_transcript
+                : L.of(context)!.replace_transcript),
+          ),
+        if (_uploaded != null)
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _removeUpload,
+            icon: const Icon(PhosphorIconsRegular.trash, size: 18),
+            label: Text(L.of(context)!.remove_transcript),
+          ),
       ],
     ));
+
+    if (_canUpload && _uploaded == null) {
+      children.add(const SizedBox(height: 8));
+      children.add(Text(L.of(context)!.upload_transcript_hint, style: theme.textTheme.bodySmall));
+    }
 
     // How the ad times relate to the copy this user plays.
     final accuracy = _adSegments.isEmpty ? null : _buildAdAccuracy(theme);
@@ -304,11 +403,28 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
       }
     }
 
-    // Timecoded, tap-to-seek transcript.
-    if (_cues.isNotEmpty) {
+    if (_uploaded != null && _transcript?.status == 'complete') {
+      children.add(const SizedBox(height: 16));
+      children.add(Wrap(spacing: 8, children: [
+        for (final own in const [true, false])
+          ChoiceChip(
+            label: Text(own ? L.of(context)!.uploaded_transcript : L.of(context)!.ai_transcript),
+            selected: _showUploaded == own,
+            onSelected: (_) => setState(() {
+              _showUploaded = own;
+              _pickShown();
+            }),
+          ),
+      ]));
+    }
+
+    // Timecoded, tap-to-seek transcript; plain text when it has no times.
+    final plain = _cues.isEmpty && _shown?.status == 'complete' ? _shown?.fullText?.trim() ?? '' : '';
+    if (_cues.isNotEmpty || plain.isNotEmpty) {
       children.add(const SizedBox(height: 8));
-      children.add(_buildTranscript(theme));
-    } else if (_transcript?.status == 'running') {
+      children.add(_buildTranscript(theme, plain));
+    }
+    if (_transcript?.status == 'running') {
       children.add(const SizedBox(height: 12));
       children.add(Row(
         children: [
@@ -445,14 +561,21 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
     }
   }
 
-  Widget _buildTranscript(ThemeData theme) {
+  Widget _buildTranscript(ThemeData theme, String plain) {
     return ExpansionTile(
       tilePadding: EdgeInsets.zero,
       title: Text(
         L.of(context)!.transcript_label,
         style: theme.textTheme.titleSmall!.copyWith(fontWeight: FontWeight.bold),
       ),
-      children: _cues.map((cue) {
+      children: _cues.isEmpty ? [
+        for (final line in plain.split('\n'))
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+            child: Text(line, style: theme.textTheme.bodyMedium),
+          ),
+      ] : _cues.map((cue) {
         final isAd = _cueIsAd(cue);
         return InkWell(
           onTap: () => widget.onSeek(Duration(seconds: cue.start.floor())),

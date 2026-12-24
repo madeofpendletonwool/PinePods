@@ -75,8 +75,9 @@ const PAGES: &[PageDef] = &[
         title: "settings.page_playback",
         group: Group::Personal,
         sections: &[
-            sec("playback", "ph-play-circle", "settings.playback_settings", Some("playback_settings.playback_preferences_description"), "speed volume skip forward back seek queue autoplay silence trim"),
-            sec("auto_delete", "ph-trash", "settings.auto_delete_settings", Some("auto_delete_settings.description"), "downloads cleanup storage finished remove"),
+            sec("playback", "ph-play-circle", "settings.playback_settings", Some("playback_settings.playback_preferences_description"), "speed volume skip forward back seek queue autoplay silence trim sponsorblock youtube sponsor intro"),
+            sec("auto_delete", "ph-trash", "settings.auto_delete_settings", Some("auto_delete_settings.description"), "downloads cleanup storage finished remove keep latest newest"),
+            sec("new_podcasts", "ph-plus-circle", "settings.new_podcast_settings", Some("new_podcast_settings.description"), "defaults new podcasts subscribe auto download notifications silence"),
         ],
     },
     PageDef {
@@ -96,6 +97,18 @@ const PAGES: &[PageDef] = &[
         group: Group::Personal,
         sections: &[
             sec("notifications", "ph-bell-ringing", "settings.notification_settings", None, "ntfy gotify apprise push alerts new episodes"),
+        ],
+    },
+    PageDef {
+        id: "desktop",
+        icon: "ph-desktop",
+        title: "settings.page_desktop",
+        group: Group::Personal,
+        sections: &[
+            sec("desktop_window", "ph-app-window", "desktop.window_settings", Some("desktop.window_settings_desc"), "tray close minimize background startup login launch boot mini player"),
+            sec("desktop_downloads", "ph-download-simple", "desktop.download_settings", Some("desktop.download_settings_desc"), "downloads offline automatic delete played finished storage computer"),
+            sec("desktop_notifications", "ph-bell", "desktop.notification_settings", Some("desktop.notification_settings_desc"), "notifications alerts new episodes downloads"),
+            sec("desktop_updates", "ph-arrow-circle-up", "desktop.update_settings", None, "update upgrade version release"),
         ],
     },
     PageDef {
@@ -171,6 +184,15 @@ const PAGES: &[PageDef] = &[
         ],
     },
     PageDef {
+        id: "network",
+        icon: "ph-shield-check",
+        title: "trusted_networks.title",
+        group: Group::Server,
+        sections: &[
+            sec("trusted_networks", "ph-shield-check", "trusted_networks.title", Some("trusted_networks.description"), "trusted private network lan local address ip host fetch blocked"),
+        ],
+    },
+    PageDef {
         id: "email",
         icon: "ph-envelope",
         title: "settings.email_settings",
@@ -205,6 +227,8 @@ fn page_visible(page: &PageDef, is_admin: bool, ai_available: bool) -> bool {
         (Group::Server, _) => is_admin,
         // Users only see AI when an admin has it on and the AI container is connected.
         (_, "ai") => is_admin || ai_available,
+        // Settings of the desktop app itself.
+        (_, "desktop") => crate::desktop::is_desktop(),
         _ => true,
     }
 }
@@ -220,6 +244,21 @@ fn query_param(query: &str, key: &str) -> Option<String> {
             .filter(|v| !v.is_empty())
             .map(str::to_string)
     })
+}
+
+/// Podcast Index matching. With search turned off only matching by id works, so say so.
+#[function_component(PodcastIndexSection)]
+fn podcast_index_section() -> Html {
+    let (i18n, _) = use_translation();
+    let search_on = crate::components::context::use_server_features().search;
+    html! {
+        <>
+            if !search_on {
+                <p class="settings-row-desc px-6 pt-4">{ i18n.t("podcast_index_matching.search_off") }</p>
+            }
+            <setting_components::podcast_index_matching::PodcastIndexMatching />
+        </>
+    }
 }
 
 fn section_body(id: &str, themes_trigger: &UseStateHandle<u32>) -> Html {
@@ -245,13 +284,18 @@ fn section_body(id: &str, themes_trigger: &UseStateHandle<u32>) -> Html {
         "display" => html! { <start_page_options::StartPageOptions /> },
         "playback" => html! { <playback_settings::PlaybackSettings /> },
         "auto_delete" => html! { <auto_delete_settings::AutoDeleteSettings /> },
+        "new_podcasts" => html! { <new_podcast_settings::NewPodcastSettings /> },
         "inbox" => html! { <inbox_settings::InboxSettings /> },
         "labels" => html! { <inbox_settings::LabelSettings /> },
         "notifications" => html! { <notifications::NotificationOptions /> },
+        "desktop_window" | "desktop_downloads" | "desktop_notifications" | "desktop_updates" => {
+            html! { <desktop_settings::DesktopSettings section={id.to_string()} /> }
+        }
         "custom_feed" => html! { <custom_feed::CustomFeed /> },
         "local_podcast" => html! { <local_podcast::LocalPodcast /> },
         "feed_problems" => html! { <feed_problems::FeedProblemsSection /> },
-        "podcast_index" => html! { <podcast_index_matching::PodcastIndexMatching /> },
+        "trusted_networks" => html! { <trusted_networks::TrustedNetworksSection /> },
+        "podcast_index" => html! { <PodcastIndexSection /> },
         "podcast_sync" => html! { <nextcloud_options::SyncOptions /> },
         "import" => html! { <import_options::ImportOptions /> },
         "export" => html! { <export_settings::ExportOptions /> },

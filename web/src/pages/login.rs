@@ -2,11 +2,12 @@ use crate::components::context::{AppState, NotificationState, UIState, UserPrefe
 use crate::components::gen_components::{AdminSetupData, FirstAdminModal};
 use crate::components::gen_funcs::format_error_message;
 use crate::components::login_shell::{CardHead, LoginField, LoginShell, PlayButton};
+use crate::components::modal::{Modal, OtpInput};
 use crate::components::gen_funcs::{encode_password, validate_user_input, ValidationError};
 use crate::components::notification_center::ToastNotification;
-use crate::components::setting_components::theme_options::initialize_default_theme;
 use crate::requests::login_requests::{self, call_check_mfa_enabled, call_create_first_admin};
 use crate::requests::login_requests::{call_add_login_user, AddUserRequest};
+use crate::requests::demo_requests::{call_demo_status, call_start_demo_session, DemoStatus};
 use crate::requests::login_requests::{
     call_first_login_done, call_get_public_oidc_providers, call_get_time_info,
     call_reset_password_create_code, call_self_service_login_status, call_setup_timezone_info,
@@ -14,7 +15,7 @@ use crate::requests::login_requests::{
     ResetCodePayload, ResetForgotPasswordPayload, TimeZoneInfo,
 };
 use crate::requests::setting_reqs::{
-    call_get_available_languages, call_get_startpage, call_get_theme, call_update_user_language,
+    call_get_available_languages, call_get_startpage, call_update_user_language,
     AvailableLanguage,
 };
 use base64::Engine;
@@ -75,7 +76,6 @@ pub fn login() -> Html {
     let i18n_date_format = i18n.t("login.date_format").to_string();
     let i18n_save_preferences = i18n.t("login.save_preferences").to_string();
     let i18n_mfa_login = i18n.t("login.mfa_login").to_string();
-    let i18n_or_continue_with = i18n.t("login.or_continue_with").to_string();
     let i18n_connect_different_server = i18n.t("login.connect_different_server").to_string();
     let _i18n_connect_local_server = i18n.t("login.connect_local_server").to_string();
     let i18n_admin_created_success = i18n.t("login.admin_created_success").to_string();
@@ -124,17 +124,82 @@ pub fn login() -> Html {
     let self_service_enabled = use_state(|| false); // State to store self-service status
     let effect_self_service = self_service_enabled.clone();
     let first_admin_created = use_state(|| true);
+    // Set when the status check fails: the API is unreachable, so neither sign-in nor
+    // first-admin setup can work, and the page says so instead of looking normal.
+    let api_unreachable = use_state(|| false);
     let oidc_providers = use_state(|| Vec::new());
     let disable_standard_login = use_state(|| false);
+    // Public demo servers offer a throwaway account instead of a sign-up.
+    let demo_status = use_state(|| None::<DemoStatus>);
+    let demo_starting = use_state(|| false);
+    let demo_error = use_state(|| None::<String>);
+    {
+        let demo_status = demo_status.clone();
+        use_effect_with((), move |_| {
+            if !crate::desktop::is_desktop() {
+                wasm_bindgen_futures::spawn_local(async move {
+                    let server_name = current_origin();
+                    let status = call_demo_status(&server_name).await;
+                    if status.enabled {
+                        demo_status.set(Some(status));
+                    }
+                });
+            }
+            || ()
+        });
+    }
+    let on_start_demo = {
+        let dispatch = dispatch.clone();
+        let demo_starting = demo_starting.clone();
+        let demo_error = demo_error.clone();
+        let failed_message = i18n.t("login.demo_failed").to_string();
+        Callback::from(move |e: MouseEvent| {
+            e.prevent_default();
+            if *demo_starting {
+                return;
+            }
+            demo_starting.set(true);
+            demo_error.set(None);
+            let dispatch = dispatch.clone();
+            let demo_starting = demo_starting.clone();
+            let demo_error = demo_error.clone();
+            let failed_message = failed_message.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let server_name = current_origin();
+                let result = async {
+                    let session = call_start_demo_session(&server_name).await?;
+                    let user_details =
+                        login_requests::call_get_user_details(&server_name, &session.api_key, &session.user_id).await?;
+                    let server_details = login_requests::call_get_api_config(&server_name, &session.api_key).await?;
+                    Ok::<_, anyhow::Error>((session, user_details, server_details))
+                }
+                .await;
+                match result {
+                    Ok((session, user_details, server_details)) => {
+                        let login_request = login_requests::LoginServerRequest {
+                            server_name,
+                            username: None,
+                            password: None,
+                            api_key: Some(session.api_key),
+                        };
+                        finish_verified_login(&dispatch, user_details, login_request, server_details).await;
+                    }
+                    Err(e) => {
+                        let message = e.to_string();
+                        demo_error.set(Some(if message.is_empty() { failed_message } else { message }));
+                        demo_starting.set(false);
+                    }
+                }
+            });
+        })
+    };
 
-    use_effect_with((), move |_| {
-        initialize_default_theme();
-        || ()
-    });
     let first_admin_create_effect = first_admin_created.clone();
+    let api_unreachable_effect = api_unreachable.clone();
     use_effect_with((), move |_| {
         let self_service_enabled = effect_self_service.clone();
         let first_admin_created = first_admin_create_effect.clone();
+        let api_unreachable = api_unreachable_effect.clone();
 
         wasm_bindgen_futures::spawn_local(async move {
             let window = web_sys::window().expect("no global `window` exists");
@@ -155,6 +220,7 @@ pub fn login() -> Html {
                     first_admin_created.set(admin_created);
                 }
                 Err(e) => {
+                    api_unreachable.set(true);
                     web_sys::console::log_1(
                         &format!("{}: {:?}", i18n_error_checking_status, e).into(),
                     );
@@ -239,12 +305,6 @@ pub fn login() -> Html {
             if let Some(window) = web_sys::window() {
                 if let Ok(local_storage) = window.local_storage() {
                     if let Some(storage) = local_storage {
-                        if let Ok(Some(stored_theme)) = storage.get_item("selected_theme") {
-                            // Set the theme using your existing theme change function
-                            crate::components::setting_components::theme_options::changeTheme(
-                                &stored_theme,
-                            );
-                        }
                         if let Ok(Some(user_state)) = storage.get_item("userState") {
                             let app_state_result = AppState::deserialize(&user_state);
 
@@ -318,6 +378,7 @@ pub fn login() -> Html {
                                                                             state.auth_details = Some(wasm_auth_details.clone());
                                                                             state.server_details = server_details.server_details;
                                                                         });
+                                                                            login_requests::refresh_server_details(server_name.clone(), api_key.clone());
                                                                             Dispatch::<UserPreferencesState>::global().reduce_mut(move |state| {
                                                                                 state.gravatar_url = Some(gravatar_url);
                                                                             });
@@ -332,22 +393,7 @@ pub fn login() -> Html {
                                                                             let theme_server =
                                                                                 server_name.clone();
                                                                             wasm_bindgen_futures::spawn_local(async move {
-                                                                            match call_get_theme(theme_server, theme_api, &wasm_user_id).await{
-                                                                                Ok(theme) => {
-                                                                                    crate::components::setting_components::theme_options::changeTheme(&theme);
-                                                                                    if let Some(window) = web_sys::window() {
-                                                                                        if let Ok(Some(local_storage)) = window.local_storage() {
-                                                                                            match local_storage.set_item("selected_theme", &theme) {
-                                                                                                Ok(_) => console::log_1(&"Updated theme in local storage".into()),
-                                                                                                Err(e) => console::log_1(&format!("Error updating theme in local storage: {:?}", e).into()),
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                                Err(_e) => {
-                                                                                    // console::log_1(&format!("Error getting theme: {:?}", e).into());
-                                                                                }
-                                                                            }
+                                                                            crate::components::theme::sync(theme_server, theme_api, wasm_user_id).await;
                                                                         });
                                                                             let time_server =
                                                                                 server_name.clone();
@@ -575,32 +621,7 @@ pub fn login() -> Html {
                                                 let theme_api = api_key.clone();
                                                 let theme_server = server_name.clone();
                                                 wasm_bindgen_futures::spawn_local(async move {
-                                                    match call_get_theme(
-                                                        theme_server,
-                                                        theme_api.unwrap(),
-                                                        &user_id,
-                                                    )
-                                                    .await
-                                                    {
-                                                        Ok(theme) => {
-                                                            crate::components::setting_components::theme_options::changeTheme(&theme);
-                                                            // Update the local storage with the new theme
-                                                            if let Some(window) = web_sys::window()
-                                                            {
-                                                                if let Ok(Some(local_storage)) =
-                                                                    window.local_storage()
-                                                                {
-                                                                    match local_storage.set_item("selected_theme", &theme) {
-                                                                        Ok(_) => console::log_1(&"Updated theme in local storage".into()),
-                                                                        Err(e) => console::log_1(&format!("Error updating theme in local storage: {:?}", e).into()),
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                        Err(_e) => {
-                                                            // console::log_1(&format!("Error getting theme: {:?}", e).into());
-                                                        }
-                                                    }
+                                                    crate::components::theme::sync(theme_server, theme_api.unwrap(), user_id).await;
                                                 });
                                                 let time_server = server_name.clone();
                                                 let time_api = api_key.clone();
@@ -1432,123 +1453,66 @@ pub fn login() -> Html {
     }
 
     let time_zone_setup_modal = html! {
-            <div class="modal-overlay">
-                <div class="item_container-text modal-content">
-                    // Header
-                    <div class="modal-header">
-                        <i class="ph ph-clock text-xl"></i>
-                        <h3 class="text-lg">{&i18n_initial_setup}</h3>
+        <Modal
+            title={i18n_initial_setup.clone()}
+            subtitle={Some(AttrValue::from(i18n.t("login.first_time_welcome")))}
+            icon={Some(AttrValue::Static("ph-hand-waving"))}
+            on_close={Callback::noop()}
+            dismissible=false
+            footer={html! {
+                <button type="submit" form="initial-setup-form" onclick={on_time_zone_submit} class="pm-btn pm-btn--primary">
+                    <i class="ph ph-check"></i>
+                    <span>{&i18n_save_preferences}</span>
+                </button>
+            }}
+        >
+            <form id="initial-setup-form" class="pm-body-form">
+                <div class="pm-grid">
+                    <div class="pm-field">
+                        <label class="pm-label" for="language"><i class="ph ph-translate"></i>{" "}{&i18n_language}</label>
+                        <select id="language" name="language" class="select" oninput={on_language_change.clone()} value={(*user_language).clone()}>
+                            { for available_languages.iter().map(|lang| {
+                                let selected = lang.code == *user_language;
+                                html! {
+                                    <option value={lang.code.clone()} selected={selected}>{&lang.name}</option>
+                                }
+                            })}
+                        </select>
                     </div>
-
-                    // Content
-                    <div class="modal-body">
-                        <form>
-                            <div class="modal-welcome">
-                                <i class="ph ph-hand-waving text-xl"></i>
-                                <p>
-    {&i18n.t("login.first_time_welcome")}
-                                </p>
-                            </div>
-
-                            <div class="modal-form-group">
-                                <label class="modal-label">
-                                    <i class="ph ph-translate"></i>
-                                    <span>{&i18n_language}</span>
-                                </label>
-                                <select
-                                    id="language"
-                                    name="language"
-                                    class="modal-select"
-                                    oninput={on_language_change.clone()}
-                                    value={(*user_language).clone()}
-                                >
-                                    { for available_languages.iter().map(|lang| {
-                                        let selected = lang.code == *user_language;
-                                        html! {
-                                            <option value={lang.code.clone()} selected={selected}>{&lang.name}</option>
-                                        }
-                                    })}
-                                </select>
-                            </div>
-
-                            <div class="modal-form-group">
-                                <label class="modal-label">
-                                    <i class="ph ph-clock-clockwise"></i>
-                                    <span>{&i18n_hour_format}</span>
-                                </label>
-                                <select
-                                    id="hour_format"
-                                    name="hour_format"
-                                    class="modal-select"
-                                    oninput={on_time_pref_change}
-                                    value={(*time_pref).to_string()}
-                                >
-                                    <option value="12" selected={*time_pref == 12}>{"12 Hour"}</option>
-                                    <option value="24" selected={*time_pref == 24}>{"24 Hour"}</option>
-                                </select>
-                            </div>
-
-                            <div class="modal-form-group">
-                                <label class="modal-label">
-                                    <i class="ph ph-globe"></i>
-                                    <span>{&i18n_time_zone}</span>
-                                </label>
-                                <select
-                                    id="time_zone"
-                                    name="time_zone"
-                                    class="modal-select"
-                                    oninput={on_tz_change}
-                                    value={(*time_zone).clone()}
-                                >
-                                    { for TZ_VARIANTS.iter().map(|tz| render_time_zone_option(*tz)) }
-                                </select>
-                            </div>
-
-                            <div class="modal-form-group">
-                                <label class="modal-label">
-                                    <i class="ph ph-calendar"></i>
-                                    <span>{&i18n_date_format}</span>
-                                </label>
-                                <select
-                                    id="date_format"
-                                    name="date_format"
-                                    class="modal-select"
-                                    oninput={on_df_change}
-                                    value={(*date_format).clone()}
-                                >
-                                    <option value="MDY" selected={*date_format == "MDY"}>{"MM-DD-YYYY"}</option>
-                                    <option value="DMY" selected={*date_format == "DMY"}>{"DD-MM-YYYY"}</option>
-                                    <option value="YMD" selected={*date_format == "YMD"}>{"YYYY-MM-DD"}</option>
-                                    <option value="JUL" selected={*date_format == "JUL"}>{ &i18n_date_format_julian }</option>
-                                    <option value="ISO" selected={*date_format == "ISO"}>{ &i18n_date_format_iso8601 }</option>
-                                    <option value="USA" selected={*date_format == "USA"}>{"MM/DD/YYYY"}</option>
-                                    <option value="EUR" selected={*date_format == "EUR"}>{"DD.MM.YYYY"}</option>
-                                    <option value="JIS" selected={*date_format == "JIS"}>{"YYYY-MM-DD"}</option>
-                                </select>
-                            </div>
-
-                            <button
-                                type="submit"
-                                onclick={on_time_zone_submit}
-                                class="modal-button"
-                            >
-                                <i class="ph ph-check"></i>
-                                <span>{&i18n_save_preferences}</span>
-                            </button>
-                        </form>
+                    <div class="pm-field">
+                        <label class="pm-label" for="hour_format"><i class="ph ph-clock-clockwise"></i>{" "}{&i18n_hour_format}</label>
+                        <select id="hour_format" name="hour_format" class="select" oninput={on_time_pref_change} value={(*time_pref).to_string()}>
+                            <option value="12" selected={*time_pref == 12}>{"12 Hour"}</option>
+                            <option value="24" selected={*time_pref == 24}>{"24 Hour"}</option>
+                        </select>
                     </div>
                 </div>
-            </div>
-        };
+                <div class="pm-field">
+                    <label class="pm-label" for="time_zone"><i class="ph ph-globe"></i>{" "}{&i18n_time_zone}</label>
+                    <select id="time_zone" name="time_zone" class="select" oninput={on_tz_change} value={(*time_zone).clone()}>
+                        { for TZ_VARIANTS.iter().map(|tz| render_time_zone_option(*tz)) }
+                    </select>
+                </div>
+                <div class="pm-field">
+                    <label class="pm-label" for="date_format"><i class="ph ph-calendar"></i>{" "}{&i18n_date_format}</label>
+                    <select id="date_format" name="date_format" class="select" oninput={on_df_change} value={(*date_format).clone()}>
+                        <option value="MDY" selected={*date_format == "MDY"}>{"MM-DD-YYYY"}</option>
+                        <option value="DMY" selected={*date_format == "DMY"}>{"DD-MM-YYYY"}</option>
+                        <option value="YMD" selected={*date_format == "YMD"}>{"YYYY-MM-DD"}</option>
+                        <option value="JUL" selected={*date_format == "JUL"}>{ &i18n_date_format_julian }</option>
+                        <option value="ISO" selected={*date_format == "ISO"}>{ &i18n_date_format_iso8601 }</option>
+                        <option value="USA" selected={*date_format == "USA"}>{"MM/DD/YYYY"}</option>
+                        <option value="EUR" selected={*date_format == "EUR"}>{"DD.MM.YYYY"}</option>
+                        <option value="JIS" selected={*date_format == "JIS"}>{"YYYY-MM-DD"}</option>
+                    </select>
+                </div>
+            </form>
+        </Modal>
+    };
 
     let on_mfa_change = {
         let mfa_code = mfa_code.clone();
-        Callback::from(move |e: InputEvent| {
-            mfa_code.set(
-                e.target_unchecked_into::<web_sys::HtmlInputElement>()
-                    .value(),
-            );
-        })
+        Callback::from(move |value: String| mfa_code.set(value))
     };
 
     let on_mfa_submit = {
@@ -1609,23 +1573,7 @@ pub fn login() -> Html {
                         let theme_api = api_key.clone();
                         let theme_server = server_name.clone();
                         wasm_bindgen_futures::spawn_local(async move {
-                            match call_get_theme(theme_server, theme_api, &user_id).await {
-                                Ok(theme) => {
-                                    crate::components::setting_components::theme_options::changeTheme(&theme);
-                                    // Update local storage with the new theme
-                                    if let Some(window) = web_sys::window() {
-                                        if let Ok(Some(local_storage)) = window.local_storage() {
-                                            match local_storage.set_item("selected_theme", &theme) {
-                                                Ok(_) => console::log_1(&"Updated theme in local storage".into()),
-                                                Err(e) => console::log_1(&format!("Error updating theme in local storage: {:?}", e).into()),
-                                            }
-                                        }
-                                    }
-                                }
-                                Err(_e) => {
-                                    // console::log_1(&format!("Error getting theme: {:?}", e).into());
-                                }
-                            }
+                            crate::components::theme::sync(theme_server, theme_api, user_id).await;
                         });
 
                         // Get time info
@@ -1754,6 +1702,38 @@ pub fn login() -> Html {
         })
     };
 
+    // A full code submits itself; the button only covers keyboard users.
+    let on_mfa_click = {
+        let mfa_code = mfa_code.clone();
+        let on_mfa_submit = on_mfa_submit.clone();
+        Callback::from(move |e: MouseEvent| {
+            e.prevent_default();
+            if mfa_code.len() == 6 {
+                on_mfa_submit.emit(e);
+            }
+        })
+    };
+    {
+        let on_mfa_submit = on_mfa_submit.clone();
+        let in_mfa = *page_state == PageState::MFAPrompt;
+        use_effect_with(((*mfa_code).clone(), in_mfa), move |(code, in_mfa)| {
+            if *in_mfa && code.len() == 6 {
+                if let Ok(click) = MouseEvent::new("click") {
+                    on_mfa_submit.emit(click);
+                }
+            }
+        });
+    }
+    {
+        // Leaving the prompt clears the code, so the next prompt starts empty.
+        let mfa_code = mfa_code.clone();
+        use_effect_with(*page_state == PageState::MFAPrompt, move |in_mfa| {
+            if !*in_mfa && !mfa_code.is_empty() {
+                mfa_code.set(String::new());
+            }
+        });
+    }
+
     let mfa_code_modal = html! {
         <div class="lp-panel" key="mfa">
             <CardHead
@@ -1762,16 +1742,17 @@ pub fn login() -> Html {
                 on_back={Some(on_close_modal.clone())}
             />
             <form action="#">
-                <LoginField
-                    id="mfa_code"
-                    label={i18n.t("auth.enter_mfa_code")}
-                    icon="ph-shield-check"
-                    inputmode={Some(AttrValue::Static("numeric"))}
-                    autocomplete={Some(AttrValue::Static("one-time-code"))}
-                    autofocus=true
-                    oninput={on_mfa_change}
-                />
-                <PlayButton label={i18n.t("login.verify")} icon="ph-shield-check" onclick={Some(on_mfa_submit)} />
+                <div class="lp-otp">
+                    <OtpInput
+                        id={Some(AttrValue::Static("mfa_code"))}
+                        label={Some(AttrValue::from(i18n.t("auth.enter_mfa_code")))}
+                        value={AttrValue::from((*mfa_code).clone())}
+                        on_change={on_mfa_change}
+                        autofocus=true
+                        disabled={mfa_code.len() == 6}
+                    />
+                </div>
+                <PlayButton label={i18n.t("login.verify")} icon="ph-shield-check" busy={mfa_code.len() == 6} onclick={Some(on_mfa_click)} />
             </form>
         </div>
     };
@@ -1791,122 +1772,50 @@ pub fn login() -> Html {
     let busy = *submitting && *page_state == PageState::Default;
     let server_host = window().and_then(|w| w.location().host().ok());
 
-    let oidc_block = if oidc_providers.is_empty() {
-        html! {}
-    } else {
-        html! {
-            <>
-                // The divider separates the OIDC buttons from the standard login form,
-                // so skip it when that form is hidden.
-                if !*disable_standard_login {
-                    <div class="lp-divider">{ &i18n_or_continue_with }</div>
-                }
-                <div class="lp-oidc">
-                    {
-                        oidc_providers.iter().map(|provider| {
-                                                    let button_style = format!(
-                                                        "background-color: {}; color: {}",
-                                                        provider.button_color, provider.button_text_color
-                                                    );
-                                                    let button_text_style = format!(
-                                                        "color: {}",
-                                                        provider.button_text_color
-                                                    );
-
-                                                    html! {
-                                                        <button
-                                                            class="lp-oidc-button" type="button"
-                                                            style={button_style}
-                                                            onclick={
-                                                                let auth_url = provider.authorization_url.clone();
-                                                                let i18n_oidc_login_failed = i18n_oidc_login_failed.clone();
-                                                                let client_id = provider.client_id.clone();
-                                                                let scope = provider.scope.clone();
-                                                                // let server_name = server_name.clone();
-                                                                let window = web_sys::window().expect("no global `window` exists");
-                                                                let location = window.location();
-                                                                let server_name = location
-                                                                    .origin()
-                                                                    .expect("should have an origin")
-                                                                    .trim_end_matches('/')
-                                                                    .to_string();
-
-                                                                Callback::from(move |_| {
-                                                                    let window = web_sys::window().unwrap();
-                                                                    let crypto = window.crypto().unwrap();
-                                                                    let mut random_bytes = [0u8; 16];
-                                                                    crypto.get_random_values_with_u8_array(&mut random_bytes).unwrap();
-                                                                    let state = random_bytes.iter()
-                                                                        .map(|b| format!("{:02x}", b))
-                                                                        .collect::<String>();
-
-                                                                    // Remembered here so the callback only finishes a login this browser started.
-                                                                    if let Ok(Some(storage)) = window.session_storage() {
-                                                                        let _ = storage.set_item(crate::components::oauth_callback::OIDC_STATE_KEY, &state);
-                                                                    }
-
-                                                                    // Generate PKCE (S256); always sent so PKCE-enforcing IdPs accept the flow
-                                                                    let mut verifier_bytes = [0u8; 32];
-                                                                    crypto.get_random_values_with_u8_array(&mut verifier_bytes).unwrap();
-                                                                    let code_verifier = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(verifier_bytes);
-                                                                    let code_challenge = login_requests::pkce_code_challenge_s256(&code_verifier);
-
-                                                                    let auth_url_clone = auth_url.clone();
-                                                                    let client_id_clone = client_id.clone();
-                                                                    let scope_clone = scope.clone();
-                                                                    let state_clone = state.clone();
-                                                                    let server_name_clone = server_name.clone();
-                                                                    let i18n_oidc_login_failed = i18n_oidc_login_failed.clone();
-
-                                                                    wasm_bindgen_futures::spawn_local(async move {
-                                                                        let origin = window.location().origin().unwrap();
-                                                                        let redirect_uri = format!("{}/api/auth/callback", origin);
-                                                                        match call_store_oidc_state(
-                                                                            server_name_clone,
-                                                                            state_clone.clone(),
-                                                                            client_id_clone.clone(),
-                                                                            Some(origin.clone()),
-                                                                            Some(code_verifier.clone()),
-                                                                            Some(redirect_uri.clone()),
-                                                                        ).await {
-                                                                            Ok(_) => {
-                                                                                let separator = if auth_url_clone.contains('?') { '&' } else { '?' };
-                                                                                let auth_url = format!(
-                                                                                    "{}{}client_id={}&redirect_uri={}&scope={}&response_type=code&state={}&code_challenge={}&code_challenge_method=S256",
-                                                                                    auth_url_clone,
-                                                                                    separator,
-                                                                                    urlencoding::encode(&client_id_clone),
-                                                                                    urlencoding::encode(&redirect_uri),
-                                                                                    urlencoding::encode(&scope_clone),
-                                                                                    state_clone,
-                                                                                    code_challenge
-                                                                                );
-                                                                                window.location().set_href(&auth_url).unwrap();
-                                                                            },
-                                                                            Err(e) => {
-                                                                                web_sys::console::log_1(&format!("Failed to store state: {:?}", e).into());
-                                                                                Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                                                                    state.error_message = Some(format!("{}: {}", i18n_oidc_login_failed, e));
-                                                                                });
-                                                                            }
-                                                                        }
-                                                                    });
-                                                                })
-                                                            }
-                                                        >
-                                                            if let Some(icon) = &provider.icon_svg {
-                                                                <div class="lp-oidc-icon">
-                                                                    {Html::from_html_unchecked(AttrValue::from(icon.clone()))}
-                                                                </div>
-                                                            }
-                                                            <span style={button_text_style}>{&provider.button_text}</span>
-                                                        </button>
-                                                    }
-                                                }).collect::<Html>()
+    let on_oidc = {
+        let i18n_oidc_login_failed = i18n_oidc_login_failed.clone();
+        Callback::from(move |provider: login_requests::OIDCProvider| {
+            let window = web_sys::window().expect("no global `window` exists");
+            let origin = window.location().origin().expect("should have an origin");
+            let server_name = origin.trim_end_matches('/').to_string();
+            let (state, code_verifier, code_challenge) = oidc_secrets();
+            // Remembered here so the callback only finishes a login this browser started.
+            if let Ok(Some(storage)) = window.session_storage() {
+                let _ = storage.set_item(crate::components::oauth_callback::OIDC_STATE_KEY, &state);
+            }
+            let i18n_oidc_login_failed = i18n_oidc_login_failed.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let redirect_uri = format!("{}/api/auth/callback", origin);
+                match call_store_oidc_state(
+                    server_name,
+                    state.clone(),
+                    provider.client_id.clone(),
+                    Some(origin.clone()),
+                    Some(code_verifier),
+                    Some(redirect_uri.clone()),
+                ).await {
+                    Ok(_) => {
+                        let auth_url = oidc_authorization_url(&provider, &redirect_uri, &state, &code_challenge);
+                        window.location().set_href(&auth_url).unwrap();
                     }
-                </div>
-            </>
-        }
+                    Err(e) => {
+                        web_sys::console::log_1(&format!("Failed to store state: {:?}", e).into());
+                        Dispatch::<NotificationState>::global().reduce_mut(|state| {
+                            state.error_message = Some(format!("{}: {}", i18n_oidc_login_failed, e));
+                        });
+                    }
+                }
+            });
+        })
+    };
+    // The divider separates the OIDC buttons from the standard login form, so skip it when
+    // that form is hidden.
+    let oidc_block = html! {
+        <OidcButtons
+            providers={(*oidc_providers).clone()}
+            divider={!*disable_standard_login}
+            onclick={on_oidc}
+        />
     };
 
     let main_panel = html! {
@@ -1915,6 +1824,35 @@ pub fn login() -> Html {
                 title={i18n.t("login.welcome_back")}
                 subtitle={Some(AttrValue::from(i18n.t("login.sign_in_subtitle")))}
             />
+            if let Some(demo) = (*demo_status).clone() {
+                <div class="lp-demo">
+                    <p class="lp-demo-title">{ i18n.t("login.demo_title") }</p>
+                    <p class="lp-demo-text">
+                        { i18n.t("login.demo_text").replace("{minutes}", &demo.session_minutes.to_string()) }
+                    </p>
+                    <PlayButton
+                        label={i18n.t("login.demo_button")}
+                        icon="ph-play"
+                        busy={*demo_starting}
+                        onclick={Some(on_start_demo.clone())}
+                    />
+                    if let Some(error) = (*demo_error).clone() {
+                        <p class="lp-demo-error" role="alert">{ error }</p>
+                    }
+                </div>
+                if !*disable_standard_login {
+                    <div class="lp-divider">{ i18n.t("login.demo_or_sign_in") }</div>
+                }
+            }
+            if *api_unreachable {
+                <div class="lp-alert" role="alert">
+                    <i class="ph ph-warning-circle" aria-hidden="true"></i>
+                    <div>
+                        <strong>{ i18n.t("login.api_unreachable_title") }</strong>
+                        <p>{ i18n.t("login.api_unreachable_body") }</p>
+                    </div>
+                </div>
+            }
             if !*disable_standard_login {
                 <form onsubmit={on_form_submit}>
                     <LoginField
@@ -1998,6 +1936,95 @@ pub fn login() -> Html {
     }
 }
 
+/// The server this page was served by.
+fn current_origin() -> String {
+    window()
+        .and_then(|w| w.location().origin().ok())
+        .unwrap_or_default()
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// A fresh OIDC `state`, and a PKCE verifier with its S256 challenge (always sent, so
+/// PKCE-enforcing providers accept the flow).
+fn oidc_secrets() -> (String, String, String) {
+    let crypto = web_sys::window().unwrap().crypto().unwrap();
+    let mut state_bytes = [0u8; 16];
+    crypto.get_random_values_with_u8_array(&mut state_bytes).unwrap();
+    let state = state_bytes.iter().map(|b| format!("{:02x}", b)).collect::<String>();
+    let mut verifier_bytes = [0u8; 32];
+    crypto.get_random_values_with_u8_array(&mut verifier_bytes).unwrap();
+    let code_verifier = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(verifier_bytes);
+    let code_challenge = login_requests::pkce_code_challenge_s256(&code_verifier);
+    (state, code_verifier, code_challenge)
+}
+
+/// The provider's sign-in page for this login.
+fn oidc_authorization_url(
+    provider: &login_requests::OIDCProvider,
+    redirect_uri: &str,
+    state: &str,
+    code_challenge: &str,
+) -> String {
+    let separator = if provider.authorization_url.contains('?') { '&' } else { '?' };
+    format!(
+        "{}{}client_id={}&redirect_uri={}&scope={}&response_type=code&state={}&code_challenge={}&code_challenge_method=S256",
+        provider.authorization_url,
+        separator,
+        urlencoding::encode(&provider.client_id),
+        urlencoding::encode(redirect_uri),
+        urlencoding::encode(&provider.scope),
+        state,
+        code_challenge
+    )
+}
+
+#[derive(Properties, PartialEq)]
+struct OidcButtonsProps {
+    providers: Vec<login_requests::OIDCProvider>,
+    divider: bool,
+    onclick: Callback<login_requests::OIDCProvider>,
+}
+
+/// A sign-in button for each OIDC provider the server offers.
+#[function_component(OidcButtons)]
+fn oidc_buttons(props: &OidcButtonsProps) -> Html {
+    let (i18n, _) = use_translation();
+    if props.providers.is_empty() {
+        return html! {};
+    }
+    html! {
+        <>
+            if props.divider {
+                <div class="lp-divider">{ i18n.t("login.or_continue_with") }</div>
+            }
+            <div class="lp-oidc">
+                { for props.providers.iter().map(|provider| {
+                    let button_style = format!(
+                        "background-color: {}; color: {}",
+                        provider.button_color, provider.button_text_color
+                    );
+                    let button_text_style = format!("color: {}", provider.button_text_color);
+                    let onclick = {
+                        let provider = provider.clone();
+                        props.onclick.reform(move |_: MouseEvent| provider.clone())
+                    };
+                    html! {
+                        <button class="lp-oidc-button" type="button" style={button_style} {onclick}>
+                            if let Some(icon) = &provider.icon_svg {
+                                <div class="lp-oidc-icon">
+                                    {Html::from_html_unchecked(AttrValue::from(icon.clone()))}
+                                </div>
+                            }
+                            <span style={button_text_style}>{&provider.button_text}</span>
+                        </button>
+                    }
+                }) }
+            </div>
+        </>
+    }
+}
+
 // Store a login that passed its second factor, load the user's theme and time settings, then
 // go to their start page.
 async fn finish_verified_login(
@@ -2023,12 +2050,7 @@ async fn finish_verified_login(
     if let Some(storage) = window.as_ref().and_then(|w| w.session_storage().ok().flatten()) {
         let _ = storage.set_item("isAuthenticated", "true");
     }
-    if let Ok(theme) = call_get_theme(server_name.clone(), api_key.clone(), &user_id).await {
-        crate::components::setting_components::theme_options::changeTheme(&theme);
-        if let Some(storage) = window.as_ref().and_then(|w| w.local_storage().ok().flatten()) {
-            let _ = storage.set_item("selected_theme", &theme);
-        }
-    }
+    crate::components::theme::sync(server_name.clone(), api_key.clone(), user_id).await;
     if let Ok(tz) = call_get_time_info(server_name.clone(), api_key.clone(), &user_id).await {
         Dispatch::<UserPreferencesState>::global().reduce_mut(move |state| {
             state.user_tz = Some(tz.timezone);
@@ -2038,6 +2060,34 @@ async fn finish_verified_login(
     }
     let start_page = call_get_startpage(&server_name, &api_key, &user_id).await.unwrap_or_default();
     BrowserHistory::new().push(if start_page.is_empty() { "/home" } else { start_page.as_str() });
+}
+
+/// The account behind the API key an OIDC sign-in returned, and whether its first-login
+/// setup is done.
+async fn load_oidc_login(
+    server: &str,
+    api_key: &str,
+) -> anyhow::Result<(
+    login_requests::GetUserDetails,
+    login_requests::LoginServerRequest,
+    login_requests::GetApiDetails,
+    bool,
+)> {
+    call_verify_key(server, api_key).await?;
+    let user_id = login_requests::call_get_user_id(server, api_key)
+        .await?
+        .retrieved_id
+        .ok_or_else(|| anyhow::anyhow!("the server found no user for this key"))?;
+    let user_details = login_requests::call_get_user_details(server, api_key, &user_id).await?;
+    let server_details = login_requests::call_get_api_config(server, api_key).await?;
+    let setup_done = call_first_login_done(server.to_string(), api_key.to_string(), &user_id).await?;
+    let login_request = login_requests::LoginServerRequest {
+        server_name: server.to_string(),
+        username: None,
+        password: None,
+        api_key: Some(api_key.to_string()),
+    };
+    Ok((user_details, login_request, server_details, setup_done))
 }
 
 #[function_component(ChangeServer)]
@@ -2090,6 +2140,81 @@ pub fn login() -> Html {
     let submitting = use_state(|| false);
     let user_language = use_state(|| "en".to_string());
     let available_languages: UseStateHandle<Vec<AvailableLanguage>> = use_state(Vec::new);
+
+    // OIDC in the desktop app: the providers of the server typed in, and sign-ins that finish
+    // in the system browser and come back as a pinepods:// link.
+    let oidc_server = server_name.trim().trim_end_matches('/').to_string();
+    let oidc_providers: UseStateHandle<(String, Vec<login_requests::OIDCProvider>)> =
+        use_state(Default::default);
+    {
+        let oidc_providers = oidc_providers.clone();
+        use_effect_with(oidc_server.clone(), move |server| {
+            let server = server.clone();
+            let looks_like_url = server.starts_with("http://") || server.starts_with("https://");
+            // Wait for typing to pause before asking the server.
+            let timeout = (crate::desktop::is_desktop() && looks_like_url).then(|| {
+                gloo_timers::callback::Timeout::new(500, move || {
+                    wasm_bindgen_futures::spawn_local(async move {
+                        let providers = call_get_public_oidc_providers(server.clone())
+                            .await
+                            .map(|r| r.providers)
+                            .unwrap_or_default();
+                        oidc_providers.set((server, providers));
+                    });
+                })
+            });
+            move || drop(timeout)
+        });
+    }
+    let shown_providers = if oidc_providers.0 == oidc_server { oidc_providers.1.clone() } else { Vec::new() };
+    let waiting_for_browser =
+        use_selector(|s: &crate::desktop::BrowserSignIn| s.pending.is_some());
+    let returned_link = use_selector(|s: &crate::desktop::BrowserSignIn| s.returned.clone());
+
+    let on_desktop_oidc = {
+        let i18n_oidc_login_failed = i18n.t("login.oidc_login_failed").to_string();
+        let i18n_browser_failed = i18n.t("desktop.sign_in_browser_failed").to_string();
+        let server = oidc_server.clone();
+        Callback::from(move |provider: login_requests::OIDCProvider| {
+            let server = server.clone();
+            let (state, code_verifier, code_challenge) = oidc_secrets();
+            let (i18n_oidc_login_failed, i18n_browser_failed) =
+                (i18n_oidc_login_failed.clone(), i18n_browser_failed.clone());
+            wasm_bindgen_futures::spawn_local(async move {
+                let redirect_uri = format!("{server}/api/auth/callback");
+                let sign_in = Dispatch::<crate::desktop::BrowserSignIn>::global();
+                let stored = call_store_oidc_state(
+                    server.clone(),
+                    state.clone(),
+                    provider.client_id.clone(),
+                    Some(crate::desktop::SIGN_IN_LINK.to_string()),
+                    Some(code_verifier),
+                    Some(redirect_uri.clone()),
+                )
+                .await;
+                let result = match stored {
+                    Err(e) => Err(format!("{i18n_oidc_login_failed}: {e}")),
+                    Ok(()) => {
+                        let pending = crate::desktop::PendingSignIn { server, state: state.clone() };
+                        sign_in.reduce_mut(move |s| s.pending = Some(pending));
+                        let url = oidc_authorization_url(&provider, &redirect_uri, &state, &code_challenge);
+                        crate::desktop::open_in_browser(url)
+                            .await
+                            .map_err(|e| format!("{i18n_browser_failed}: {e}"))
+                    }
+                };
+                if let Err(message) = result {
+                    sign_in.reduce_mut(|s| s.pending = None);
+                    crate::desktop::log_error(format!("OIDC sign-in: {message}"));
+                    Dispatch::<NotificationState>::global()
+                        .reduce_mut(move |s| s.error_message = Some(message));
+                }
+            });
+        })
+    };
+    let on_cancel_sign_in = Callback::from(|_: MouseEvent| {
+        Dispatch::<crate::desktop::BrowserSignIn>::global().reduce_mut(|s| s.pending = None);
+    });
 
 
     // Load available languages
@@ -2249,31 +2374,7 @@ pub fn login() -> Html {
                                                 let theme_api = api_key.clone();
                                                 let theme_server = server_name.clone();
                                                 wasm_bindgen_futures::spawn_local(async move {
-                                                    match call_get_theme(
-                                                        theme_server,
-                                                        theme_api.unwrap(),
-                                                        &user_id,
-                                                    )
-                                                    .await
-                                                    {
-                                                        Ok(theme) => {
-                                                            crate::components::setting_components::theme_options::changeTheme(&theme);
-                                                            if let Some(window) = web_sys::window()
-                                                            {
-                                                                if let Ok(Some(local_storage)) =
-                                                                    window.local_storage()
-                                                                {
-                                                                    match local_storage.set_item("selected_theme", &theme) {
-                                                                        Ok(_) => console::log_1(&"Updated theme in local storage".into()),
-                                                                        Err(e) => console::log_1(&format!("Error updating theme in local storage: {:?}", e).into()),
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                        Err(_e) => {
-                                                            // console::log_1(&format!("Error getting theme: {:?}", e).into());
-                                                        }
-                                                    }
+                                                    crate::components::theme::sync(theme_server, theme_api.unwrap(), user_id).await;
                                                 });
                                                 let time_server = server_name.clone();
                                                 let time_api = api_key.clone();
@@ -2587,123 +2688,66 @@ pub fn login() -> Html {
     }
 
     let time_zone_setup_modal = html! {
-            <div class="modal-overlay">
-                <div class="item_container-text modal-content">
-                    // Header
-                    <div class="item_container-text modal-header">
-                        <i class="ph ph-clock text-xl"></i>
-                        <h3 class="text-lg">{&i18n_initial_setup}</h3>
+        <Modal
+            title={i18n_initial_setup.clone()}
+            subtitle={Some(AttrValue::from(i18n.t("login.first_time_welcome")))}
+            icon={Some(AttrValue::Static("ph-hand-waving"))}
+            on_close={Callback::noop()}
+            dismissible=false
+            footer={html! {
+                <button type="submit" form="initial-setup-form" onclick={on_time_zone_submit} class="pm-btn pm-btn--primary">
+                    <i class="ph ph-check"></i>
+                    <span>{&i18n_save_preferences}</span>
+                </button>
+            }}
+        >
+            <form id="initial-setup-form" class="pm-body-form">
+                <div class="pm-grid">
+                    <div class="pm-field">
+                        <label class="pm-label" for="language"><i class="ph ph-translate"></i>{" "}{&i18n_language}</label>
+                        <select id="language" name="language" class="select" oninput={on_language_change.clone()} value={(*user_language).clone()}>
+                            { for available_languages.iter().map(|lang| {
+                                let selected = lang.code == *user_language;
+                                html! {
+                                    <option value={lang.code.clone()} selected={selected}>{&lang.name}</option>
+                                }
+                            })}
+                        </select>
                     </div>
-
-                    // Content
-                    <div class="modal-body">
-                        <form>
-                            <div class="modal-welcome">
-                                <i class="ph ph-hand-waving text-xl"></i>
-                                <p>
-    {&i18n.t("login.first_time_welcome")}
-                                </p>
-                            </div>
-
-                            <div class="modal-form-group">
-                                <label class="modal-label">
-                                    <i class="ph ph-translate"></i>
-                                    <span>{&i18n_language}</span>
-                                </label>
-                                <select
-                                    id="language"
-                                    name="language"
-                                    class="modal-select"
-                                    oninput={on_language_change.clone()}
-                                    value={(*user_language).clone()}
-                                >
-                                    { for available_languages.iter().map(|lang| {
-                                        let selected = lang.code == *user_language;
-                                        html! {
-                                            <option value={lang.code.clone()} selected={selected}>{&lang.name}</option>
-                                        }
-                                    })}
-                                </select>
-                            </div>
-
-                            <div class="modal-form-group">
-                                <label class="modal-label">
-                                    <i class="ph ph-clock-clockwise"></i>
-                                    <span>{&i18n_hour_format}</span>
-                                </label>
-                                <select
-                                    id="hour_format"
-                                    name="hour_format"
-                                    class="modal-select"
-                                    oninput={on_time_pref_change}
-                                    value={(*time_pref).to_string()}
-                                >
-                                    <option value="12" selected={*time_pref == 12}>{"12 Hour"}</option>
-                                    <option value="24" selected={*time_pref == 24}>{"24 Hour"}</option>
-                                </select>
-                            </div>
-
-                            <div class="modal-form-group">
-                                <label class="modal-label">
-                                    <i class="ph ph-globe"></i>
-                                    <span>{&i18n_time_zone}</span>
-                                </label>
-                                <select
-                                    id="time_zone"
-                                    name="time_zone"
-                                    class="modal-select"
-                                    oninput={on_tz_change}
-                                    value={(*time_zone).clone()}
-                                >
-                                    { for TZ_VARIANTS.iter().map(|tz| render_time_zone_option(*tz)) }
-                                </select>
-                            </div>
-
-                            <div class="modal-form-group">
-                                <label class="modal-label">
-                                    <i class="ph ph-calendar"></i>
-                                    <span>{&i18n_date_format}</span>
-                                </label>
-                                <select
-                                    id="date_format"
-                                    name="date_format"
-                                    class="modal-select"
-                                    oninput={on_df_change}
-                                    value={(*date_format).clone()}
-                                >
-                                    <option value="MDY" selected={*date_format == "MDY"}>{"MM-DD-YYYY"}</option>
-                                    <option value="DMY" selected={*date_format == "DMY"}>{"DD-MM-YYYY"}</option>
-                                    <option value="YMD" selected={*date_format == "YMD"}>{"YYYY-MM-DD"}</option>
-                                    <option value="JUL" selected={*date_format == "JUL"}>{ &i18n_date_format_julian }</option>
-                                    <option value="ISO" selected={*date_format == "ISO"}>{ &i18n_date_format_iso8601 }</option>
-                                    <option value="USA" selected={*date_format == "USA"}>{"MM/DD/YYYY"}</option>
-                                    <option value="EUR" selected={*date_format == "EUR"}>{"DD.MM.YYYY"}</option>
-                                    <option value="JIS" selected={*date_format == "JIS"}>{"YYYY-MM-DD"}</option>
-                                </select>
-                            </div>
-
-                            <button
-                                type="submit"
-                                onclick={on_time_zone_submit}
-                                class="modal-button"
-                            >
-                                <i class="ph ph-check"></i>
-                                <span>{&i18n_save_preferences}</span>
-                            </button>
-                        </form>
+                    <div class="pm-field">
+                        <label class="pm-label" for="hour_format"><i class="ph ph-clock-clockwise"></i>{" "}{&i18n_hour_format}</label>
+                        <select id="hour_format" name="hour_format" class="select" oninput={on_time_pref_change} value={(*time_pref).to_string()}>
+                            <option value="12" selected={*time_pref == 12}>{"12 Hour"}</option>
+                            <option value="24" selected={*time_pref == 24}>{"24 Hour"}</option>
+                        </select>
                     </div>
                 </div>
-            </div>
-        };
+                <div class="pm-field">
+                    <label class="pm-label" for="time_zone"><i class="ph ph-globe"></i>{" "}{&i18n_time_zone}</label>
+                    <select id="time_zone" name="time_zone" class="select" oninput={on_tz_change} value={(*time_zone).clone()}>
+                        { for TZ_VARIANTS.iter().map(|tz| render_time_zone_option(*tz)) }
+                    </select>
+                </div>
+                <div class="pm-field">
+                    <label class="pm-label" for="date_format"><i class="ph ph-calendar"></i>{" "}{&i18n_date_format}</label>
+                    <select id="date_format" name="date_format" class="select" oninput={on_df_change} value={(*date_format).clone()}>
+                        <option value="MDY" selected={*date_format == "MDY"}>{"MM-DD-YYYY"}</option>
+                        <option value="DMY" selected={*date_format == "DMY"}>{"DD-MM-YYYY"}</option>
+                        <option value="YMD" selected={*date_format == "YMD"}>{"YYYY-MM-DD"}</option>
+                        <option value="JUL" selected={*date_format == "JUL"}>{ &i18n_date_format_julian }</option>
+                        <option value="ISO" selected={*date_format == "ISO"}>{ &i18n_date_format_iso8601 }</option>
+                        <option value="USA" selected={*date_format == "USA"}>{"MM/DD/YYYY"}</option>
+                        <option value="EUR" selected={*date_format == "EUR"}>{"DD.MM.YYYY"}</option>
+                        <option value="JIS" selected={*date_format == "JIS"}>{"YYYY-MM-DD"}</option>
+                    </select>
+                </div>
+            </form>
+        </Modal>
+    };
 
     let on_mfa_change = {
         let mfa_code = mfa_code.clone();
-        Callback::from(move |e: InputEvent| {
-            mfa_code.set(
-                e.target_unchecked_into::<web_sys::HtmlInputElement>()
-                    .value(),
-            );
-        })
+        Callback::from(move |value: String| mfa_code.set(value))
     };
     let post_state = _app_dispatch.clone();
     let on_mfa_submit = {
@@ -2770,29 +2814,7 @@ pub fn login() -> Html {
                             let theme_api = api_key.clone();
                             let theme_server = server_name.clone();
                             wasm_bindgen_futures::spawn_local(async move {
-                                match call_get_theme(
-                                    theme_server.unwrap(),
-                                    theme_api.unwrap().unwrap(),
-                                    &user_id.unwrap(),
-                                )
-                                .await
-                                {
-                                    Ok(theme) => {
-                                        crate::components::setting_components::theme_options::changeTheme(&theme);
-                                        if let Some(window) = web_sys::window() {
-                                            if let Ok(Some(local_storage)) = window.local_storage()
-                                            {
-                                                match local_storage.set_item("selected_theme", &theme) {
-                                                    Ok(_) => console::log_1(&"Updated theme in local storage".into()),
-                                                    Err(e) => console::log_1(&format!("Error updating theme in local storage: {:?}", e).into()),
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Err(_e) => {
-                                        // console::log_1(&format!("Error getting theme: {:?}", e).into());
-                                    }
-                                }
+                                crate::components::theme::sync(theme_server.unwrap(), theme_api.unwrap().unwrap(), user_id.unwrap()).await;
                             });
                             let time_server = server_name.clone();
                             let time_api = api_key.clone();
@@ -2869,6 +2891,137 @@ pub fn login() -> Html {
         })
     };
 
+    // A full code submits itself; the button only covers keyboard users.
+    let on_mfa_click = {
+        let mfa_code = mfa_code.clone();
+        let on_mfa_submit = on_mfa_submit.clone();
+        Callback::from(move |e: MouseEvent| {
+            e.prevent_default();
+            if mfa_code.len() == 6 {
+                on_mfa_submit.emit(e);
+            }
+        })
+    };
+    {
+        let on_mfa_submit = on_mfa_submit.clone();
+        let in_mfa = *page_state == PageState::MFAPrompt;
+        use_effect_with(((*mfa_code).clone(), in_mfa), move |(code, in_mfa)| {
+            if *in_mfa && code.len() == 6 {
+                if let Ok(click) = MouseEvent::new("click") {
+                    on_mfa_submit.emit(click);
+                }
+            }
+        });
+    }
+    {
+        // Leaving the prompt clears the code, so the next prompt starts empty.
+        let mfa_code = mfa_code.clone();
+        use_effect_with(*page_state == PageState::MFAPrompt, move |in_mfa| {
+            if !*in_mfa && !mfa_code.is_empty() {
+                mfa_code.set(String::new());
+            }
+        });
+    }
+
+    // A sign-in link came back from the browser: check it belongs to the sign-in started here,
+    // then finish signing in like the web app's OIDC callback.
+    {
+        let dispatch = dispatch.clone();
+        let page_state = page_state.clone();
+        let submitting = submitting.clone();
+        let (temp_server_name, temp_api_key, temp_user_id) =
+            (temp_server_name.clone(), temp_api_key.clone(), temp_user_id.clone());
+        let messages = [
+            "desktop.sign_in_mismatch",
+            "oauth_callback.username_conflict",
+            "oauth_callback.no_access",
+            "oauth_callback.invalid_provider",
+            "oauth_callback.authentication_failed",
+        ]
+        .map(|key| i18n.t(key).to_string());
+        use_effect_with((*returned_link).clone(), move |link| {
+            if let Some(link) = link.clone() {
+                use crate::desktop::{read_sign_in_link, BrowserSignIn, SignInResult};
+                let sign_in = Dispatch::<BrowserSignIn>::global();
+                let pending = sign_in.get().pending.clone();
+                sign_in.reduce_mut(|s| {
+                    s.returned = None;
+                    s.pending = None;
+                });
+                let [mismatch, conflict, no_access, invalid_provider, failed] = messages;
+                let error = match read_sign_in_link(&link, pending.as_ref()) {
+                    SignInResult::NotStarted => {
+                        crate::desktop::log_error("ignored a sign-in link: no sign-in was started here".into());
+                        None
+                    }
+                    SignInResult::Mismatch => {
+                        crate::desktop::log_error("ignored a sign-in link that doesn't match the sign-in started here".into());
+                        Some(mismatch)
+                    }
+                    SignInResult::Failed(code) => {
+                        crate::desktop::log_error(format!("OIDC sign-in failed: {code}"));
+                        Some(match code.as_str() {
+                            "username_conflict" => conflict,
+                            "no_access" => no_access,
+                            "invalid_provider" => invalid_provider,
+                            _ => failed,
+                        })
+                    }
+                    SignInResult::SignedIn { server, api_key } => {
+                        submitting.set(true);
+                        wasm_bindgen_futures::spawn_local(async move {
+                            match load_oidc_login(&server, &api_key).await {
+                                Ok((user_details, login_request, server_details, true)) => {
+                                    finish_verified_login(&dispatch, user_details, login_request, server_details).await;
+                                }
+                                Ok((user_details, login_request, server_details, false)) => {
+                                    // First sign-in: ask for the time zone, as a password login does.
+                                    temp_server_name.set(server);
+                                    temp_api_key.set(api_key);
+                                    temp_user_id.set(user_details.UserID);
+                                    dispatch.reduce_mut(move |state| {
+                                        state.user_details = Some(user_details);
+                                        state.auth_details = Some(login_request);
+                                        state.server_details = Some(server_details);
+                                        state.store_app_state();
+                                    });
+                                    page_state.set(PageState::TimeZone);
+                                }
+                                Err(e) => {
+                                    submitting.set(false);
+                                    crate::desktop::log_error(format!("OIDC sign-in: could not load the account: {e}"));
+                                    Dispatch::<NotificationState>::global()
+                                        .reduce_mut(move |s| s.error_message = Some(failed));
+                                }
+                            }
+                        });
+                        None
+                    }
+                };
+                if let Some(message) = error {
+                    Dispatch::<NotificationState>::global()
+                        .reduce_mut(move |s| s.error_message = Some(message));
+                }
+            }
+            || ()
+        });
+    }
+
+    let waiting_panel = html! {
+        <div class="lp-panel" key="oidc-wait">
+            <CardHead
+                title={i18n.t("desktop.sign_in_waiting_title")}
+                subtitle={Some(AttrValue::from(i18n.t("desktop.sign_in_waiting_subtitle")))}
+                on_back={Some(on_cancel_sign_in.clone())}
+            />
+            <p class="lp-note">
+                <button type="button" class="lp-link" onclick={on_cancel_sign_in}>
+                    { i18n.t("desktop.sign_in_cancel") }
+                </button>
+            </p>
+        </div>
+    };
+
     let mfa_code_modal = html! {
         <div class="lp-panel" key="mfa">
             <CardHead
@@ -2877,16 +3030,17 @@ pub fn login() -> Html {
                 on_back={Some(on_close_modal.clone())}
             />
             <form action="#">
-                <LoginField
-                    id="mfa_code"
-                    label={i18n.t("auth.enter_mfa_code")}
-                    icon="ph-shield-check"
-                    inputmode={Some(AttrValue::Static("numeric"))}
-                    autocomplete={Some(AttrValue::Static("one-time-code"))}
-                    autofocus=true
-                    oninput={on_mfa_change}
-                />
-                <PlayButton label={i18n.t("login.verify")} icon="ph-shield-check" onclick={Some(on_mfa_submit)} />
+                <div class="lp-otp">
+                    <OtpInput
+                        id={Some(AttrValue::Static("mfa_code"))}
+                        label={Some(AttrValue::from(i18n.t("auth.enter_mfa_code")))}
+                        value={AttrValue::from((*mfa_code).clone())}
+                        on_change={on_mfa_change}
+                        autofocus=true
+                        disabled={mfa_code.len() == 6}
+                    />
+                </div>
+                <PlayButton label={i18n.t("login.verify")} icon="ph-shield-check" busy={mfa_code.len() == 6} onclick={Some(on_mfa_click)} />
             </form>
         </div>
     };
@@ -2932,11 +3086,13 @@ pub fn login() -> Html {
                 />
                 <PlayButton label={i18n_login_button.clone()} busy={busy} />
             </form>
+            <OidcButtons providers={shown_providers} divider=true onclick={on_desktop_oidc} />
         </div>
     };
 
     let card_body = match *page_state {
         PageState::MFAPrompt => mfa_code_modal,
+        _ if *waiting_for_browser => waiting_panel,
         _ => main_panel,
     };
 
@@ -2974,7 +3130,7 @@ pub fn login() -> Html {
 
 #[function_component(LogOut)]
 pub fn logout() -> Html {
-    // Clear local and session storage except for 'user_theme'
+    // Clear local and session storage except for the theme
     let window = web_sys::window().expect("no global `window` exists");
     let local_storage = window
         .local_storage()
@@ -2985,10 +3141,6 @@ pub fn logout() -> Html {
         .expect("sessionStorage not enabled")
         .expect("sessionStorage is null");
 
-    // Save 'user_theme' value
-    let selected_theme = local_storage
-        .get_item("selected_theme")
-        .expect("failed to get 'selected_theme'");
     let art_accents = local_storage
         .get_item(crate::components::art_accent::CardAppearance::STORAGE_KEY)
         .ok()
@@ -3000,17 +3152,12 @@ pub fn logout() -> Html {
     let restore_server = local_storage.get_item("pinepods_restore_server").ok().flatten();
 
     // Clear storages
-    local_storage.clear().expect("failed to clear localStorage");
+    crate::components::theme::keep_through(|| local_storage.clear())
+        .expect("failed to clear localStorage");
     session_storage
         .clear()
         .expect("failed to clear sessionStorage");
 
-    // Restore 'user_theme' value
-    if let Some(theme) = selected_theme {
-        local_storage
-            .set_item("selected_theme", &theme)
-            .expect("failed to set 'selected_theme'");
-    }
     if let Some(value) = art_accents {
         let _ = local_storage
             .set_item(crate::components::art_accent::CardAppearance::STORAGE_KEY, &value);

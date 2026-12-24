@@ -1,5 +1,7 @@
 mod components;
 mod desktop;
+mod desktop_background;
+mod desktop_player;
 mod pages;
 mod requests;
 
@@ -14,6 +16,7 @@ use crate::pages::feed::Feed;
 use crate::pages::history::PodHistory;
 use crate::pages::home::Home;
 use crate::pages::inbox::Inbox;
+use crate::pages::notes::Notes;
 use crate::components::labels::LabelPickerModal;
 use crate::pages::internal_error::InternalError;
 use crate::pages::not_found::NotFound;
@@ -59,6 +62,7 @@ fn switch(route: Route) -> Html {
         Route::EpisodeLayout => html! { <EpisodeLayout /> },
         Route::Feed => html! { <Feed /> },
         Route::Inbox => html! { <Inbox /> },
+        Route::Notes => html! { <Notes /> },
         Route::Home => html! { <Home /> },
         Route::Login => html! { <Login /> },
         Route::LogOut => html! { <LogOut /> },
@@ -168,9 +172,11 @@ fn language_manager() -> Html {
                 <Switch<Route> render={switch} />
             </NavigationHandler>
             <RestoreOverlay />
+            <crate::components::demo_banner::DemoBanner />
             <DesktopBridge />
             <CollectionPickerModal />
             <LabelPickerModal />
+            <crate::components::listening_notes::NoteEditorOverlay />
         </BrowserRouter>
     }
 }
@@ -190,11 +196,17 @@ fn main() {
         web_sys::console::error_1(&message.clone().into());
         desktop::log_now(&message);
     }));
+    crate::components::theme::start();
     wasm_bindgen_futures::spawn_local(async {
         futures::join!(
             crate::components::context::AppState::load_tauri_credentials(),
             crate::components::i18n::preload(),
         );
+        // The desktop app's mini player window: a remote for the player in the main window.
+        if desktop::is_mini_window() {
+            yew::Renderer::<desktop_player::MiniPlayerRoot>::new().render();
+            return;
+        }
         yew::Renderer::<Main>::new().render();
         // Follows the player for the whole visit and sends progress saved by an earlier one.
         crate::components::progress::start();
@@ -215,5 +227,29 @@ fn desktop_bridge() -> Html {
         }
         || ()
     });
-    html! {}
+    let texts = desktop::NativeTexts {
+        show: i18n.t("desktop.tray_show").to_string(),
+        play: i18n.t("desktop.play").to_string(),
+        pause: i18n.t("desktop.pause").to_string(),
+        back: i18n.t("desktop.back_15").to_string(),
+        forward: i18n.t("desktop.forward_15").to_string(),
+        mini_player: i18n.t("desktop.mini_player").to_string(),
+        quit: i18n.t("desktop.tray_quit").to_string(),
+        still_running: i18n.t("desktop.still_running").to_string(),
+        still_running_body: i18n.t("desktop.still_running_body").to_string(),
+    };
+    use_effect_with(texts, |texts| {
+        if desktop::is_desktop() {
+            desktop::set_native_texts(texts.clone());
+        }
+        || ()
+    });
+    html! {
+        if desktop::is_desktop() {
+            <>
+                <desktop_player::PlayerBridge />
+                <desktop_background::Background />
+            </>
+        }
+    }
 }

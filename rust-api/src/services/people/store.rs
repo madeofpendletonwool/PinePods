@@ -14,7 +14,7 @@ use crate::database::dialect::dialect_match;
 
 /// Bump to make every podcast re-apply its stored tags on the next refresh (when the way tags
 /// are written changes).
-const TAGS_VERSION: &str = "1";
+const TAGS_VERSION: &str = "2";
 const CHUNK: usize = 400;
 
 /// Serializes person creation and credit replacement, so two refreshes never create the same
@@ -113,7 +113,7 @@ async fn fill_missing(db: &DatabasePool, existing: &ExistingPerson, seed: &Perso
 
 /// Person ids for names seen in a feed, creating people that don't exist yet. Keyed by
 /// normalized name. Caller holds [`WRITE_LOCK`].
-async fn resolve_by_name(db: &DatabasePool, seeds: &[PersonSeed]) -> AppResult<HashMap<String, i32>> {
+pub(crate) async fn resolve_by_name(db: &DatabasePool, seeds: &[PersonSeed]) -> AppResult<HashMap<String, i32>> {
     // One seed per normalized name, keeping the first image/link any mention offers.
     let mut by_norm: HashMap<String, PersonSeed> = HashMap::new();
     let mut order = Vec::new();
@@ -230,8 +230,18 @@ pub(crate) async fn insert_credits(db: &DatabasePool, table: &str, owner: &str, 
 pub(crate) struct EpisodeKeys {
     pub by_guid: HashMap<String, i32>,
     pub by_url: HashMap<String, i32>,
-    /// episode id -> (chapters url, transcripts json) as stored.
-    pub stored: HashMap<i32, (Option<String>, Option<String>)>,
+    /// episode id -> what is stored of its tags.
+    pub stored: HashMap<i32, StoredTags>,
+}
+
+/// An episode's chapters and transcript links as stored on its row.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct StoredTags {
+    chapters_url: Option<String>,
+    /// JSON list of transcript links.
+    transcripts: Option<String>,
+    /// JSON list of the chapters written in the feed itself.
+    inline_chapters: Option<String>,
 }
 
 impl EpisodeKeys {
@@ -244,20 +254,25 @@ impl EpisodeKeys {
 pub(crate) async fn episode_keys(db: &DatabasePool, podcast_id: i32) -> AppResult<EpisodeKeys> {
     let rows = fetch_all!(
         db,
-        r#"SELECT episodeid AS episodeid, episodeguid AS guid, episodeurl AS url, chaptersurl AS chapters, transcriptsjson AS transcripts
+        r#"SELECT episodeid AS episodeid, episodeguid AS guid, episodeurl AS url, chaptersurl AS chapters, transcriptsjson AS transcripts,
+                  inlinechapters AS inlinechapters
            FROM "Episodes" WHERE feedid = (SELECT feedid FROM "Podcasts" WHERE podcastid = $1)"#,
         [podcast_id],
-        |r| (r.int("episodeid")? as i32, r.opt_str("guid")?, r.opt_str("url")?, r.opt_str("chapters")?, r.opt_str("transcripts")?)
+        |r| (r.int("episodeid")? as i32, r.opt_str("guid")?, r.opt_str("url")?, StoredTags {
+            chapters_url: r.opt_str("chapters")?,
+            transcripts: r.opt_str("transcripts")?,
+            inline_chapters: r.opt_str("inlinechapters")?,
+        })
     );
     let mut keys = EpisodeKeys { by_guid: HashMap::new(), by_url: HashMap::new(), stored: HashMap::new() };
-    for (id, guid, url, chapters, transcripts) in rows {
+    for (id, guid, url, tags) in rows {
         if let Some(g) = guid.filter(|g| !g.is_empty()) {
             keys.by_guid.entry(g).or_insert(id);
         }
         if let Some(u) = url.filter(|u| !u.is_empty()) {
             keys.by_url.entry(url_base(&u).to_string()).or_insert(id);
         }
-        keys.stored.insert(id, (chapters, transcripts));
+        keys.stored.insert(id, tags);
     }
     Ok(keys)
 }
@@ -301,7 +316,7 @@ pub async fn apply_feed_tags(db: &DatabasePool, podcast_id: i32, tags: &FeedTags
 
     let keys = episode_keys(db, podcast_id).await?;
     let mut episode_rows: Vec<CreditRow> = Vec::new();
-    let mut wanted: HashMap<i32, (Option<String>, Option<String>)> = HashMap::new();
+    let mut wanted: HashMap<i32, StoredTags> = HashMap::new();
     for item in &tags.items {
         let Some(episode_id) = keys.find(item.guid.as_deref(), item.enclosure_url.as_deref()) else { continue };
         for p in &item.people {
@@ -310,7 +325,10 @@ pub async fn apply_feed_tags(db: &DatabasePool, podcast_id: i32, tags: &FeedTags
             }
         }
         let transcripts = (!item.transcripts.is_empty()).then(|| serde_json::to_string(&item.transcripts).unwrap_or_default());
-        wanted.entry(episode_id).or_insert((item.chapters_url.clone(), transcripts));
+        let inline_chapters = (!item.inline_chapters.is_empty()).then(|| {
+            serde_json::Value::Array(item.inline_chapters.iter().map(|c| c.to_json()).collect()).to_string()
+        });
+        wanted.entry(episode_id).or_insert(StoredTags { chapters_url: item.chapters_url.clone(), transcripts, inline_chapters });
     }
     execute!(
         db,
@@ -320,12 +338,12 @@ pub async fn apply_feed_tags(db: &DatabasePool, podcast_id: i32, tags: &FeedTags
     insert_credits(db, "EpisodePeople", "episodeid", SOURCE_FEED, &episode_rows).await?;
 
     for (episode_id, stored) in &keys.stored {
-        let want = wanted.remove(episode_id).unwrap_or((None, None));
+        let want = wanted.remove(episode_id).unwrap_or_default();
         if &want != stored {
             execute!(
                 db,
-                r#"UPDATE "Episodes" SET chaptersurl = $1, transcriptsjson = $2 WHERE episodeid = $3"#,
-                [want.0, want.1, *episode_id]
+                r#"UPDATE "Episodes" SET chaptersurl = $1, transcriptsjson = $2, inlinechapters = $3 WHERE episodeid = $4"#,
+                [want.chapters_url, want.transcripts, want.inline_chapters, *episode_id]
             );
         }
     }
@@ -759,7 +777,8 @@ pub async fn library_episodes(
            LEFT JOIN "SavedEpisodes" s ON s.episodeid = e.episodeid AND s.userid = $2
            LEFT JOIN "EpisodeQueue" q ON q.episodeid = e.episodeid AND q.userid = $3 AND q.is_youtube = FALSE
            LEFT JOIN "DownloadedEpisodes" d ON d.episodeid = e.episodeid AND d.userid = $4
-           WHERE p.userid = $5 AND p.subscribed = TRUE AND (
+           WHERE p.userid = $5 AND p.subscribed = TRUE
+             AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" hs WHERE hs.episodeid = e.episodeid AND hs.userid = p.userid AND hs.hidden = TRUE) AND (
                e.episodeid IN (SELECT ep.episodeid FROM "EpisodePeople" ep WHERE ep.personid = $6)
                OR p.podcastid IN (SELECT pp.podcastid FROM "PodcastPeople" pp WHERE pp.personid = $7 AND pp.role IN ('host', 'co-host'))
            )
@@ -853,19 +872,28 @@ pub async fn channel_extras(db: &DatabasePool, podcast_id: i32) -> AppResult<cra
     Ok(raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
 }
 
-/// Stored chapters URL and transcripts for an episode.
-pub async fn episode_extras(
-    db: &DatabasePool,
-    episode_id: i32,
-) -> AppResult<(Option<String>, Vec<crate::services::podcasting2::Transcript>)> {
+/// What the feed says about an episode's chapters and transcripts.
+#[derive(Debug, Default)]
+pub struct EpisodeExtras {
+    pub chapters_url: Option<String>,
+    /// Chapters written in the feed itself, as a JSON array.
+    pub inline_chapters: Vec<serde_json::Value>,
+    pub transcripts: Vec<crate::services::podcasting2::Transcript>,
+}
+
+pub async fn episode_extras(db: &DatabasePool, episode_id: i32) -> AppResult<EpisodeExtras> {
     let row = fetch_optional!(
         db,
-        r#"SELECT chaptersurl AS chapters, transcriptsjson AS transcripts FROM "Episodes" WHERE episodeid = $1"#,
+        r#"SELECT chaptersurl AS chapters, transcriptsjson AS transcripts, inlinechapters AS inlinechapters FROM "Episodes" WHERE episodeid = $1"#,
         [episode_id],
-        |r| (r.opt_str("chapters")?, r.opt_str("transcripts")?)
+        |r| (r.opt_str("chapters")?, r.opt_str("transcripts")?, r.opt_str("inlinechapters")?)
     );
-    let (chapters, transcripts) = row.unwrap_or((None, None));
-    Ok((chapters, transcripts.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()))
+    let (chapters_url, transcripts, inline) = row.unwrap_or_default();
+    Ok(EpisodeExtras {
+        chapters_url,
+        inline_chapters: inline.and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default(),
+        transcripts: transcripts.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default(),
+    })
 }
 
 /// Podcasts whose feed tags have never been stored (added before this version, or never

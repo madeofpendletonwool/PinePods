@@ -15,9 +15,15 @@ class PinepodsEpisode {
   final bool queued;
   final bool downloaded;
   final bool isYoutube;
+
+  /// The feed says so. Not every endpoint and no older server does, so false means unknown.
+  final bool isVideo;
   final int? podcastId;
   final String? listenDate;
   final String? saveDate;
+
+  /// The user hid the episode. Older servers don't say.
+  final bool hidden;
 
   /// Absolute path to a locally-cached copy of [episodeArtwork], if one was
   /// downloaded alongside the audio. Lets the artwork render with no network
@@ -39,10 +45,12 @@ class PinepodsEpisode {
     required this.queued,
     required this.downloaded,
     required this.isYoutube,
+    this.isVideo = false,
     this.podcastId,
     this.listenDate,
     this.saveDate,
     this.localImagePath,
+    this.hidden = false,
   });
 
   factory PinepodsEpisode.fromJson(Map<String, dynamic> json) {
@@ -61,9 +69,11 @@ class PinepodsEpisode {
       queued: json['Queued'] ?? json['queued'] ?? false,
       downloaded: json['Downloaded'] ?? json['downloaded'] ?? false,
       isYoutube: json['Is_youtube'] ?? json['is_youtube'] ?? false,
+      isVideo: json['is_video'] == true,
       podcastId: json['Podcastid'] ?? json['podcastid'],
       listenDate: json['listendate'],
       saveDate: json['savedate'],
+      hidden: json['hidden'] == true,
     );
   }
 
@@ -85,10 +95,12 @@ class PinepodsEpisode {
       queued: queued,
       downloaded: downloaded,
       isYoutube: isYoutube,
+      isVideo: isVideo,
       podcastId: podcastId,
       listenDate: listenDate,
       saveDate: saveDate,
       localImagePath: localImagePath,
+      hidden: hidden,
     );
   }
 
@@ -108,6 +120,7 @@ class PinepodsEpisode {
       'queued': queued,
       'downloaded': downloaded,
       'is_youtube': isYoutube,
+      'is_video': isVideo,
       'podcastid': podcastId,
     };
   }

@@ -110,8 +110,23 @@ class AppSettings {
   /// Android: pause, rather than lower the volume, for another app's short sounds.
   final bool pauseForInterruptions;
 
+  /// Start the last sleep timer again whenever playback starts.
+  final bool keepSleepTimer;
+
+  /// Time of day [keepSleepTimer] applies in, "fromMinutes-toMinutes"; empty
+  /// for any time.
+  final String sleepTimerWindow;
+
   /// UI language code (e.g. en, pt-BR, zh-Hans); empty follows the device.
   final String language;
+
+  /// Follow the device's light/dark mode with [lightTheme] and [darkTheme]
+  /// instead of showing [theme].
+  final bool matchSystemTheme;
+
+  /// Theme names as stored on the server; null until chosen.
+  final String? lightTheme;
+  final String? darkTheme;
 
   AppSettings({
     required this.theme,
@@ -146,7 +161,12 @@ class AppSettings {
     this.artworkAccentColors = true,
     this.autoPlayQueue = true,
     this.pauseForInterruptions = true,
+    this.keepSleepTimer = false,
+    this.sleepTimerWindow = '',
     this.language = '',
+    this.matchSystemTheme = false,
+    this.lightTheme,
+    this.darkTheme,
   });
 
   AppSettings.sensibleDefaults()
@@ -182,7 +202,12 @@ class AppSettings {
         artworkAccentColors = true,
         autoPlayQueue = true,
         pauseForInterruptions = true,
-        language = '';
+        keepSleepTimer = false,
+        sleepTimerWindow = '',
+        language = '',
+        matchSystemTheme = false,
+        lightTheme = null,
+        darkTheme = null;
 
   AppSettings copyWith({
     String? theme,
@@ -217,7 +242,12 @@ class AppSettings {
     bool? artworkAccentColors,
     bool? autoPlayQueue,
     bool? pauseForInterruptions,
+    bool? keepSleepTimer,
+    String? sleepTimerWindow,
     String? language,
+    bool? matchSystemTheme,
+    String? lightTheme,
+    String? darkTheme,
   }) =>
       AppSettings(
         theme: theme ?? this.theme,
@@ -252,6 +282,11 @@ class AppSettings {
         artworkAccentColors: artworkAccentColors ?? this.artworkAccentColors,
         autoPlayQueue: autoPlayQueue ?? this.autoPlayQueue,
         pauseForInterruptions: pauseForInterruptions ?? this.pauseForInterruptions,
+        keepSleepTimer: keepSleepTimer ?? this.keepSleepTimer,
+        sleepTimerWindow: sleepTimerWindow ?? this.sleepTimerWindow,
         language: language ?? this.language,
+        matchSystemTheme: matchSystemTheme ?? this.matchSystemTheme,
+        lightTheme: lightTheme ?? this.lightTheme,
+        darkTheme: darkTheme ?? this.darkTheme,
       );
 }

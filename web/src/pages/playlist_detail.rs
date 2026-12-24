@@ -3,10 +3,12 @@ use crate::components::audio::on_play_click;
 use crate::components::audio_player_bar::AudioPlayerBar;
 use crate::components::context::{AppState, NotificationState, UIState};
 use crate::components::episode_list_view::EpisodeListView;
+use crate::components::triage::{no_longer_listed, HiddenRule};
 use crate::components::gen_components::{Search_nav, UseScrollToTop};
 use crate::components::loading::Loading;
 use crate::pages::playlists::{IconSelector, LabelSelector, PodcastSelector};
 use crate::requests::episode::Episode;
+use crate::components::podcast_order::{PodcastOrder, PodcastOrderSelect};
 use crate::requests::pod_req::{self, PlaylistInfo, Podcast, UpdatePlaylistRequest};
 use gloo_timers::future::TimeoutFuture;
 use crate::components::i18n::use_translation;
@@ -14,6 +16,7 @@ use std::rc::Rc;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
+use crate::components::modal::Modal;
 use yewdux::prelude::*;
 
 const PAGE_SIZE: i64 = 50;
@@ -48,7 +51,7 @@ pub fn playlist_detail(props: &Props) -> Html {
     let edit_min_duration = use_state(String::new);
     let edit_max_duration = use_state(String::new);
     let edit_sort_order = use_state(|| "date_desc".to_string());
-    let edit_group_by_podcast = use_state(|| false);
+    let edit_podcast_order = use_state(PodcastOrder::default);
     let edit_max_episodes = use_state(String::new);
     let edit_play_progress_min = use_state(String::new);
     let edit_play_progress_max = use_state(String::new);
@@ -125,7 +128,7 @@ pub fn playlist_detail(props: &Props) -> Html {
         let edit_min_duration = edit_min_duration.clone();
         let edit_max_duration = edit_max_duration.clone();
         let edit_sort_order = edit_sort_order.clone();
-        let edit_group_by_podcast = edit_group_by_podcast.clone();
+        let edit_podcast_order = edit_podcast_order.clone();
         let edit_max_episodes = edit_max_episodes.clone();
         let edit_play_progress_min = edit_play_progress_min.clone();
         let edit_play_progress_max = edit_play_progress_max.clone();
@@ -144,7 +147,8 @@ pub fn playlist_detail(props: &Props) -> Html {
                 edit_min_duration.set(info.min_duration.map(|v| v.to_string()).unwrap_or_default());
                 edit_max_duration.set(info.max_duration.map(|v| v.to_string()).unwrap_or_default());
                 edit_sort_order.set(info.sort_order.clone().unwrap_or_else(|| "date_desc".to_string()));
-                edit_group_by_podcast.set(info.group_by_podcast.unwrap_or(false));
+                edit_podcast_order
+                    .set(PodcastOrder::new(info.group_by_podcast.unwrap_or(false), info.podcast_order.as_deref()));
                 edit_max_episodes.set(info.max_episodes.map(|v| v.to_string()).unwrap_or_default());
                 edit_play_progress_min.set(info.play_progress_min.map(|v| v.to_string()).unwrap_or_default());
                 edit_play_progress_max.set(info.play_progress_max.map(|v| v.to_string()).unwrap_or_default());
@@ -212,6 +216,7 @@ pub fn playlist_detail(props: &Props) -> Html {
             let Some(user_id) = user_id.clone() else { return; };
             let Some(server_name) = server_name.clone() else { return; };
             loading_more.set(true);
+            let gone = no_longer_listed(&episodes, HiddenRule::Leave);
             let episodes = episodes.clone();
             let total = total.clone();
             let offset = offset.clone();
@@ -223,7 +228,7 @@ pub fn playlist_detail(props: &Props) -> Html {
                     &user_id,
                     playlist_id,
                     PAGE_SIZE,
-                    current_offset,
+                    current_offset - gone,
                 )
                 .await
                 {
@@ -231,7 +236,7 @@ pub fn playlist_detail(props: &Props) -> Html {
                     let new_offset = current_offset + page.episodes.len() as i64;
                     let mut all = (**episodes).clone();
                     all.extend(page.episodes);
-                    total.set(page.total);
+                    total.set(page.total + gone);
                     offset.set(new_offset);
                     episodes.set(Rc::new(all));
                     TimeoutFuture::new(0).await;
@@ -299,16 +304,6 @@ pub fn playlist_detail(props: &Props) -> Html {
         })
     };
 
-    let on_edit_modal_background_click = {
-        let show_edit_modal = show_edit_modal.clone();
-        Callback::from(move |_: MouseEvent| {
-            show_edit_modal.set(false);
-        })
-    };
-
-    let stop_propagation = Callback::from(|e: MouseEvent| {
-        e.stop_propagation();
-    });
 
     // Submit edit form
     let on_edit_submit = {
@@ -321,7 +316,7 @@ pub fn playlist_detail(props: &Props) -> Html {
         let edit_min_duration = edit_min_duration.clone();
         let edit_max_duration = edit_max_duration.clone();
         let edit_sort_order = edit_sort_order.clone();
-        let edit_group_by_podcast = edit_group_by_podcast.clone();
+        let edit_podcast_order = edit_podcast_order.clone();
         let edit_max_episodes = edit_max_episodes.clone();
         let edit_play_progress_min = edit_play_progress_min.clone();
         let edit_play_progress_max = edit_play_progress_max.clone();
@@ -359,7 +354,7 @@ pub fn playlist_detail(props: &Props) -> Html {
             let min_duration: Option<i32> = edit_min_duration.parse().ok();
             let max_duration: Option<i32> = edit_max_duration.parse().ok();
             let sort_order = (*edit_sort_order).clone();
-            let group_by_podcast = *edit_group_by_podcast;
+            let podcast_order = *edit_podcast_order;
             let max_episodes: Option<i32> = edit_max_episodes.parse().ok();
             let play_progress_min: Option<f32> = edit_play_progress_min.parse().ok();
             let play_progress_max: Option<f32> = edit_play_progress_max.parse().ok();
@@ -401,7 +396,8 @@ pub fn playlist_detail(props: &Props) -> Html {
                     min_duration,
                     max_duration,
                     sort_order: sort_order.clone(),
-                    group_by_podcast,
+                    group_by_podcast: podcast_order.group_by_podcast(),
+                    podcast_order: podcast_order.podcast_order(),
                     max_episodes,
                     icon_name: icon.clone(),
                     play_progress_min,
@@ -527,6 +523,7 @@ pub fn playlist_detail(props: &Props) -> Html {
                                         backend_can_load_more={*offset < *total}
                                         loading_more={*loading_more}
                                         on_load_more={on_load_more.clone()}
+                                        hidden_rule={HiddenRule::Leave}
                                     />
                                 </div>
                             }
@@ -539,32 +536,30 @@ pub fn playlist_detail(props: &Props) -> Html {
 
             // Edit playlist modal
             if *show_edit_modal {
-                <div
-                    tabindex="-1"
-                    aria-hidden="true"
-                    class="fixed inset-0 z-50 overflow-y-auto bg-black bg-opacity-25"
-                    onclick={on_edit_modal_background_click}
+                <Modal
+                    title={i18n.t("playlist_detail.edit_playlist")}
+                    icon={Some(AttrValue::Static("ph-pencil-simple"))}
+                    on_close={on_edit_modal_close.reform(|_: ()| MouseEvent::new("click").unwrap())}
+                    footer={html! {
+                        <>
+                            <button type="button" class="pm-btn pm-btn--ghost" onclick={on_edit_modal_close.clone()}>{&i18n.t("common.cancel")}</button>
+                            <button type="submit" form="edit-playlist-form" onclick={on_edit_submit} disabled={*edit_saving} class="pm-btn pm-btn--primary">
+                                if *edit_saving {
+                                    <span class="pm-spinner"></span>
+                                } else {
+                                    <i class="ph ph-floppy-disk"></i>
+                                }
+                                {&i18n.t("playlist_detail.edit_save")}
+                            </button>
+                        </>
+                    }}
                 >
-                    <div class="flex min-h-full items-center justify-center p-4">
-                        <div class="modal-container relative w-full max-w-md rounded-lg shadow" onclick={stop_propagation}>
-                            <div class="flex items-center justify-between p-4 md:p-5 border-b rounded-t">
-                                <h3 class="text-xl font-semibold">
-                                    {&i18n.t("playlist_detail.edit_playlist")}
-                                </h3>
-                                <button onclick={on_edit_modal_close} class="end-2.5 text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ms-auto inline-flex justify-center items-center dark:hover:bg-gray-600 dark:hover:text-white">
-                                    <svg class="w-3 h-3" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 14 14">
-                                        <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m1 1 6 6m0 0 6 6M7 7l6-6M7 7l-6 6"/>
-                                    </svg>
-                                    <span class="sr-only">{&i18n.t("common.close")}</span>
-                                </button>
-                            </div>
-                            <div class="p-4 md:p-5">
-                                <form class="space-y-4" action="#">
-                                    <div>
-                                        <label class="block mb-2 text-sm font-medium">{&i18n.t("playlists.name")}</label>
+                    <form id="edit-playlist-form" class="pm-body-form" action="#">
+                                    <div class="pm-field">
+                                        <label class="pm-label">{&i18n.t("playlists.name")}</label>
                                         <input
                                             type="text"
-                                            class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                                            class="input"
                                             value={(*edit_name).clone()}
                                             oninput={let edit_name = edit_name.clone(); Callback::from(move |e: InputEvent| {
                                                 let input: HtmlInputElement = e.target_unchecked_into();
@@ -573,10 +568,10 @@ pub fn playlist_detail(props: &Props) -> Html {
                                         />
                                     </div>
 
-                                    <div>
-                                        <label class="block mb-2 text-sm font-medium">{&i18n.t("playlists.description")}</label>
+                                    <div class="pm-field">
+                                        <label class="pm-label">{&i18n.t("playlists.description")}</label>
                                         <textarea
-                                            class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                                            class="input"
                                             value={(*edit_description).clone()}
                                             oninput={let edit_description = edit_description.clone(); Callback::from(move |e: InputEvent| {
                                                 let input: HtmlInputElement = e.target_unchecked_into();
@@ -585,8 +580,8 @@ pub fn playlist_detail(props: &Props) -> Html {
                                         />
                                     </div>
 
-                                    <div>
-                                        <label class="block mb-2 text-sm font-medium">{&i18n.t("playlists.icon")}</label>
+                                    <div class="pm-field">
+                                        <label class="pm-label">{&i18n.t("playlists.icon")}</label>
                                         <IconSelector
                                             selected_icon={(*edit_icon_name).clone()}
                                             on_select={let edit_icon_name = edit_icon_name.clone(); Callback::from(move |new_icon| {
@@ -595,16 +590,16 @@ pub fn playlist_detail(props: &Props) -> Html {
                                         />
                                     </div>
 
-                                    <div>
-                                        <label class="block mb-2 text-sm font-medium">{&i18n.t("labels.playlist_filter")}</label>
+                                    <div class="pm-field">
+                                        <label class="pm-label">{&i18n.t("labels.playlist_filter")}</label>
                                         <LabelSelector
                                             selected={(*edit_selected_labels).clone()}
                                             on_change={let s = edit_selected_labels.clone(); Callback::from(move |v| s.set(v))}
                                         />
                                     </div>
 
-                                    <div>
-                                        <label class="block mb-2 text-sm font-medium">{&i18n.t("playlist_detail.edit_filter_by_podcasts")}</label>
+                                    <div class="pm-field">
+                                        <label class="pm-label">{&i18n.t("playlist_detail.edit_filter_by_podcasts")}</label>
                                         {
                                             if *edit_loading_podcasts {
                                                 html! { <Loading/> }
@@ -625,45 +620,45 @@ pub fn playlist_detail(props: &Props) -> Html {
                                         }
                                     </div>
 
-                                    <div>
-                                        <label class="block mb-2 text-sm font-medium">{&i18n.t("playlist_detail.edit_episode_status")}</label>
-                                        <div class="space-y-2">
-                                            <label class="flex items-center gap-2 cursor-pointer">
+                                    <div class="pm-field">
+                                        <label class="pm-label">{&i18n.t("playlist_detail.edit_episode_status")}</label>
+                                        <div class="pm-stack pm-stack--tight">
+                                            <label class="pm-check">
                                                 <input type="checkbox"
                                                     checked={*edit_include_unplayed}
                                                     onchange={let edit_include_unplayed = edit_include_unplayed.clone(); Callback::from(move |_| {
                                                         edit_include_unplayed.set(!*edit_include_unplayed);
                                                     })}
                                                 />
-                                                <span class="text-sm">{&i18n.t("playlist_detail.edit_include_unplayed")}</span>
+                                                <span>{&i18n.t("playlist_detail.edit_include_unplayed")}</span>
                                             </label>
-                                            <label class="flex items-center gap-2 cursor-pointer">
+                                            <label class="pm-check">
                                                 <input type="checkbox"
                                                     checked={*edit_include_partially_played}
                                                     onchange={let edit_include_partially_played = edit_include_partially_played.clone(); Callback::from(move |_| {
                                                         edit_include_partially_played.set(!*edit_include_partially_played);
                                                     })}
                                                 />
-                                                <span class="text-sm">{&i18n.t("playlist_detail.edit_include_partially_played")}</span>
+                                                <span>{&i18n.t("playlist_detail.edit_include_partially_played")}</span>
                                             </label>
-                                            <label class="flex items-center gap-2 cursor-pointer">
+                                            <label class="pm-check">
                                                 <input type="checkbox"
                                                     checked={*edit_include_played}
                                                     onchange={let edit_include_played = edit_include_played.clone(); Callback::from(move |_| {
                                                         edit_include_played.set(!*edit_include_played);
                                                     })}
                                                 />
-                                                <span class="text-sm">{&i18n.t("playlist_detail.edit_include_played")}</span>
+                                                <span>{&i18n.t("playlist_detail.edit_include_played")}</span>
                                             </label>
                                         </div>
                                     </div>
 
-                                    <div class="grid grid-cols-2 gap-4">
-                                        <div>
-                                            <label class="block mb-2 text-sm font-medium">{&i18n.t("playlist_detail.edit_min_duration")}</label>
+                                    <div class="pm-form-grid">
+                                        <div class="pm-field">
+                                            <label class="pm-label">{&i18n.t("playlist_detail.edit_min_duration")}</label>
                                             <input
                                                 type="number"
-                                                class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                                                class="input"
                                                 value={(*edit_min_duration).clone()}
                                                 oninput={let edit_min_duration = edit_min_duration.clone(); Callback::from(move |e: InputEvent| {
                                                     let input: HtmlInputElement = e.target_unchecked_into();
@@ -671,11 +666,11 @@ pub fn playlist_detail(props: &Props) -> Html {
                                                 })}
                                             />
                                         </div>
-                                        <div>
-                                            <label class="block mb-2 text-sm font-medium">{&i18n.t("playlist_detail.edit_max_duration")}</label>
+                                        <div class="pm-field">
+                                            <label class="pm-label">{&i18n.t("playlist_detail.edit_max_duration")}</label>
                                             <input
                                                 type="number"
-                                                class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                                                class="input"
                                                 value={(*edit_max_duration).clone()}
                                                 oninput={let edit_max_duration = edit_max_duration.clone(); Callback::from(move |e: InputEvent| {
                                                     let input: HtmlInputElement = e.target_unchecked_into();
@@ -685,10 +680,10 @@ pub fn playlist_detail(props: &Props) -> Html {
                                         </div>
                                     </div>
 
-                                    <div>
-                                        <label class="block mb-2 text-sm font-medium">{&i18n.t("playlists.sort_order")}</label>
+                                    <div class="pm-field">
+                                        <label class="pm-label">{&i18n.t("playlists.sort_order")}</label>
                                         <select
-                                            class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                                            class="input"
                                             value={(*edit_sort_order).clone()}
                                             onchange={let edit_sort_order = edit_sort_order.clone(); Callback::from(move |e: Event| {
                                                 let input: HtmlInputElement = e.target_unchecked_into();
@@ -702,12 +697,17 @@ pub fn playlist_detail(props: &Props) -> Html {
                                         </select>
                                     </div>
 
-                                    <div class="grid grid-cols-2 gap-4">
-                                        <div>
-                                            <label class="block mb-2 text-sm font-medium">{&i18n.t("playlist_detail.edit_min_progress")}</label>
+                                    <PodcastOrderSelect
+                                        value={*edit_podcast_order}
+                                        on_change={let edit_podcast_order = edit_podcast_order.clone(); Callback::from(move |order| edit_podcast_order.set(order))}
+                                    />
+
+                                    <div class="pm-form-grid">
+                                        <div class="pm-field">
+                                            <label class="pm-label">{&i18n.t("playlist_detail.edit_min_progress")}</label>
                                             <input
                                                 type="number"
-                                                class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                                                class="input"
                                                 value={(*edit_play_progress_min).clone()}
                                                 oninput={let edit_play_progress_min = edit_play_progress_min.clone(); Callback::from(move |e: InputEvent| {
                                                     let input: HtmlInputElement = e.target_unchecked_into();
@@ -715,11 +715,11 @@ pub fn playlist_detail(props: &Props) -> Html {
                                                 })}
                                             />
                                         </div>
-                                        <div>
-                                            <label class="block mb-2 text-sm font-medium">{&i18n.t("playlist_detail.edit_max_progress")}</label>
+                                        <div class="pm-field">
+                                            <label class="pm-label">{&i18n.t("playlist_detail.edit_max_progress")}</label>
                                             <input
                                                 type="number"
-                                                class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                                                class="input"
                                                 value={(*edit_play_progress_max).clone()}
                                                 oninput={let edit_play_progress_max = edit_play_progress_max.clone(); Callback::from(move |e: InputEvent| {
                                                     let input: HtmlInputElement = e.target_unchecked_into();
@@ -729,12 +729,12 @@ pub fn playlist_detail(props: &Props) -> Html {
                                         </div>
                                     </div>
 
-                                    <div class="grid grid-cols-2 gap-4">
-                                        <div>
-                                            <label class="block mb-2 text-sm font-medium">{&i18n.t("playlist_detail.edit_time_filter_hours")}</label>
+                                    <div class="pm-form-grid">
+                                        <div class="pm-field">
+                                            <label class="pm-label">{&i18n.t("playlist_detail.edit_time_filter_hours")}</label>
                                             <input
                                                 type="number"
-                                                class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                                                class="input"
                                                 value={(*edit_time_filter_hours).clone()}
                                                 oninput={let edit_time_filter_hours = edit_time_filter_hours.clone(); Callback::from(move |e: InputEvent| {
                                                     let input: HtmlInputElement = e.target_unchecked_into();
@@ -742,11 +742,11 @@ pub fn playlist_detail(props: &Props) -> Html {
                                                 })}
                                             />
                                         </div>
-                                        <div>
-                                            <label class="block mb-2 text-sm font-medium">{&i18n.t("playlist_detail.edit_max_episodes")}</label>
+                                        <div class="pm-field">
+                                            <label class="pm-label">{&i18n.t("playlist_detail.edit_max_episodes")}</label>
                                             <input
                                                 type="number"
-                                                class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                                                class="input"
                                                 value={(*edit_max_episodes).clone()}
                                                 oninput={let edit_max_episodes = edit_max_episodes.clone(); Callback::from(move |e: InputEvent| {
                                                     let input: HtmlInputElement = e.target_unchecked_into();
@@ -756,33 +756,8 @@ pub fn playlist_detail(props: &Props) -> Html {
                                         </div>
                                     </div>
 
-                                    <label class="flex items-center gap-2 cursor-pointer">
-                                        <input type="checkbox"
-                                            checked={*edit_group_by_podcast}
-                                            onchange={let edit_group_by_podcast = edit_group_by_podcast.clone(); Callback::from(move |_| {
-                                                edit_group_by_podcast.set(!*edit_group_by_podcast);
-                                            })}
-                                        />
-                                        <span class="text-sm">{&i18n.t("playlist_detail.edit_group_by_podcast")}</span>
-                                    </label>
-
-                                    <button
-                                        type="submit"
-                                        onclick={on_edit_submit}
-                                        disabled={*edit_saving}
-                                        class="w-full btn-primary text-white focus:ring-4 focus:outline-none font-medium rounded-lg text-sm px-5 py-2.5 text-center"
-                                    >
-                                        if *edit_saving {
-                                            {"Saving..."}
-                                        } else {
-                                            {&i18n.t("playlist_detail.edit_save")}
-                                        }
-                                    </button>
-                                </form>
-                            </div>
-                        </div>
-                    </div>
-                </div>
+                    </form>
+                </Modal>
             }
         </>
     }

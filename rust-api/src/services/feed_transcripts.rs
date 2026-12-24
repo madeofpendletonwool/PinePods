@@ -93,11 +93,19 @@ pub fn pick(transcripts: &[Transcript]) -> Option<&Transcript> {
             4
         }
     };
-    transcripts.iter().filter(|t| t.url.starts_with("http")).min_by_key(|t| rank(t))
+    let document = |t: &Transcript| {
+        let m = t.mime_type.as_deref().unwrap_or("").to_ascii_lowercase();
+        m.contains("pdf") || m.contains("msword") || m.contains("officedocument")
+    };
+    transcripts.iter().filter(|t| t.url.starts_with("http") && !document(t)).min_by_key(|t| rank(t))
 }
 
 /// Read a transcript file (SRT, WebVTT, Podcasting 2.0 JSON, HTML or plain text).
 pub fn parse(mime: Option<&str>, body: &str) -> Option<Parsed> {
+    // A PDF or another binary file, whatever the feed calls it.
+    if body.starts_with("%PDF") || body.contains('\0') {
+        return None;
+    }
     let parsed = match format_of(mime, body) {
         Format::Cues => parse_cues(body),
         Format::Json => parse_json(body).unwrap_or_else(|| Parsed { text: clean_text(body), segments: vec![] }),
@@ -123,7 +131,7 @@ fn decode_entities(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
-fn clean_text(s: &str) -> String {
+pub(crate) fn clean_text(s: &str) -> String {
     s.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
@@ -152,11 +160,12 @@ fn timestamp(s: &str) -> Option<f64> {
         [m, s] => (0.0, m.parse::<f64>().ok()?, s.parse::<f64>().ok()?),
         _ => return None,
     };
-    Some(h * 3600.0 + m * 60.0 + sec)
+    let seconds = h * 3600.0 + m * 60.0 + sec;
+    (seconds.is_finite() && seconds >= 0.0).then_some(seconds)
 }
 
 /// SRT and WebVTT: blocks separated by blank lines, each with a `start --> end` line.
-fn parse_cues(body: &str) -> Parsed {
+pub(crate) fn parse_cues(body: &str) -> Parsed {
     let body = body.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
     let mut segments = Vec::new();
     for block in body.split("\n\n") {
@@ -169,7 +178,8 @@ fn parse_cues(body: &str) -> Parsed {
             .next()
             .and_then(|s| s.split_whitespace().next())
             .and_then(timestamp)
-            .unwrap_or(start);
+            .unwrap_or(start)
+            .max(start);
         let cue = lines.collect::<Vec<_>>().join("\n");
         let speaker = cue_speaker(&cue);
         let text = cue.lines().map(|l| decode_entities(&TAG.replace_all(l, "")).trim().to_string()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
@@ -384,6 +394,18 @@ pub async fn run_due(db: &DatabasePool) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skips_files_that_are_not_text() {
+        assert_eq!(parse(Some("application/pdf"), "%PDF-1.7\n1 0 obj"), None);
+        assert_eq!(parse(Some("text/plain"), "PK\u{3}\u{4}\0\0word/document.xml"), None);
+        let link = |url: &str, mime: &str| -> Transcript {
+            serde_json::from_value(serde_json::json!({ "url": url, "mime_type": mime, "type": mime })).unwrap()
+        };
+        let links = [link("https://e.com/a.pdf", "application/pdf"), link("https://e.com/a.txt", "text/plain")];
+        assert_eq!(pick(&links).map(|t| t.url.as_str()), Some("https://e.com/a.txt"));
+        assert!(pick(&links[..1]).is_none());
+    }
 
     #[test]
     fn reads_srt() {

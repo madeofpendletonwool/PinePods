@@ -14,6 +14,9 @@ enum PendingActionType {
   removeSaved,
   queue,
   addHistory,
+
+  /// Adds a listening note; the payload holds it. See OfflineActionQueue.addNote.
+  addNote,
 }
 
 /// A user interaction (progress, completion, save, queue, history) that could
@@ -142,6 +145,8 @@ class PendingAction {
         return L.current.action_add_to_queue;
       case PendingActionType.addHistory:
         return L.current.action_add_to_history;
+      case PendingActionType.addNote:
+        return L.current.action_add_note;
     }
   }
 }

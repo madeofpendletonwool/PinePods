@@ -176,6 +176,12 @@ services:
       # Basic server info
       SEARCH_API_URL: 'https://search.pinepods.online/api/search'
       PEOPLE_API_URL: 'https://people.pinepods.online'
+      # Set to false to never contact the search service (add podcasts by feed URL)
+      # or PodPeopleDB (people added by hand stay on this server).
+      # SEARCH_ENABLED: 'false'
+      # PEOPLE_ENABLED: 'false'
+      # SponsorBlock is only contacted once a user turns it on; false rules it out.
+      # SPONSORBLOCK_ENABLED: 'false'
       HOSTNAME: 'http://localhost:8040'
       # Database
       DB_TYPE: postgresql
@@ -307,5 +313,8 @@ Hills.
 > at the top; see `LICENSE.ben_hills` in the `mobile/` directory. Huge thanks to Ben
 > Hills for open-sourcing Anytime — it accelerated PinePods' mobile development
 > enormously.
+
+The web player bundles [hls.js](https://github.com/video-dev/hls.js) (Apache License 2.0, see
+`web/static/hls/LICENSE`) to play HLS streams.
 
 ARM container images are made possible by [Runs-On](https://runs-on.com).

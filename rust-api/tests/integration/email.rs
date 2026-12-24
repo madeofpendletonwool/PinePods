@@ -253,12 +253,24 @@ async fn a_reset_request_for_an_unknown_account_sends_nothing_and_looks_the_same
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_reset_email_leaves_no_usable_code() {
     let app = TestApp::new().await;
-    let port = {
-        let smtp = MockSmtp::start().await;
-        smtp.port
-    };
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    save_settings(&app, port).await;
+    // A live server that refuses the login: a closed port could be reused by another test's server.
+    let smtp = MockSmtp::rejecting_logins().await;
+    let admin = app.admin().await.clone();
+    app.post("/api/data/save_email_settings")
+        .key(&admin)
+        .json(&json!({ "email_settings": {
+            "server_name": "127.0.0.1",
+            "server_port": smtp.port.to_string(),
+            "from_email": "pinepods@example.test",
+            "send_mode": "SMTP",
+            "encryption": "none",
+            "auth_required": true,
+            "email_username": "mailer",
+            "email_password": "wrong",
+        }}))
+        .send()
+        .await
+        .assert_ok();
     let user = app.user("unlucky").await;
 
     app.post("/api/data/reset_password_create_code")
@@ -269,4 +281,5 @@ async fn a_failed_reset_email_leaves_no_usable_code() {
 
     let codes = format!(r#"SELECT COUNT(*) FROM "Users" WHERE UserID = {} AND Reset_Code IS NOT NULL"#, user.id);
     assert_eq!(int(&app, &codes).await, Some(0));
+    assert!(smtp.sent().is_empty());
 }

@@ -1,7 +1,7 @@
 package com.gooseberrydevelopment.pinepods.audio
 
 import android.content.Context
-import android.net.Uri
+import com.gooseberrydevelopment.pinepods.network.ArtworkProvider
 import android.os.Bundle
 import android.support.v4.media.MediaBrowserCompat
 import android.support.v4.media.MediaDescriptionCompat
@@ -616,7 +616,7 @@ class MediaBrowserHelper(
             .setSubtitle(subtitle)
             .apply {
                 if (iconUri != null) {
-                    setIconUri(Uri.parse(iconUri))
+                    setIconUri(ArtworkProvider.iconUri(context, iconUri))
                 }
             }
             .build()
@@ -694,7 +694,7 @@ class MediaBrowserHelper(
             .setSubtitle(subtitle)
             .apply {
                 if (imageUrl != null) {
-                    setIconUri(Uri.parse(imageUrl))
+                    setIconUri(ArtworkProvider.iconUri(context, imageUrl))
                 }
             }
             .build()
@@ -736,6 +736,27 @@ class MediaBrowserHelper(
             AudioPlayerPlugin.logToFlutter("INFO", TAG, "Telling Flutter to play episode with guid: $guid")
             methodChannel.invokeMethod("playFromMediaId", mapOf("guid" to guid))
         }
+    }
+
+    /**
+     * Asks the app to start the episode to resume (the last one in progress,
+     * else the next in the queue). True once it has started one.
+     */
+    suspend fun resumePlayback(): Boolean = suspendCancellableCoroutine { continuation ->
+        methodChannel.invokeMethod("resumePlayback", null, object : MethodChannel.Result {
+            override fun success(result: Any?) {
+                if (continuation.isActive) continuation.resume(result == true)
+            }
+
+            override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+                AudioPlayerPlugin.logToFlutter("ERROR", TAG, "resumePlayback failed: $errorMessage")
+                if (continuation.isActive) continuation.resume(false)
+            }
+
+            override fun notImplemented() {
+                if (continuation.isActive) continuation.resume(false)
+            }
+        })
     }
 
     /**

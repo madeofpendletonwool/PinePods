@@ -41,6 +41,7 @@ pub fn kind_key(kind: &str) -> &'static str {
         "unreachable" => "feed_problems.kind_unreachable",
         "server" => "feed_problems.kind_server",
         "throttled" => "feed_problems.kind_throttled",
+        "blocked" => "feed_problems.kind_blocked",
         _ => "feed_problems.kind_other",
     }
 }

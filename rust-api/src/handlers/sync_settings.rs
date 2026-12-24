@@ -69,6 +69,9 @@ pub struct SyncServerInfo {
     /// A notice for the settings page, e.g. `reenter_external`: the external sync server has to
     /// be entered again.
     pub notice: Option<String>,
+    /// Apps get every podcast under its Pinepods feed (transcripts, server copies), not only the
+    /// ones they can't fetch themselves.
+    pub pinepods_feeds: bool,
 }
 
 async fn server_info(state: &AppState, headers: &HeaderMap, user_id: i32) -> AppResult<SyncServerInfo> {
@@ -80,6 +83,7 @@ async fn server_info(state: &AppState, headers: &HeaderMap, user_id: i32) -> App
         server_url,
         server_url_configured,
         notice: db.sync_notice(user_id).await?,
+        pinepods_feeds: db.sync_pinepods_feeds_setting(user_id).await?,
     })
 }
 
@@ -130,6 +134,36 @@ pub async fn put_server(
         db.set_gpodder_internal_sync(user_id).await?;
     } else if !request.enabled && enabled {
         db.disable_gpodder_internal_sync(user_id).await?;
+    }
+    Ok(Json(server_info(&state, &headers, user_id).await?))
+}
+
+/// Share every podcast with gpodder apps under its Pinepods feed, or only the ones they can't fetch
+/// themselves. Apps are told to swap each podcast's address right away.
+#[utoipa::path(
+    put,
+    path = "/server/pinepods-feeds",
+    tag = "sync",
+    summary = "Share every podcast with gpodder apps under its Pinepods feed",
+    request_body = SetServerRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = SyncServerInfo),
+        (status = 401, description = "Invalid or missing API key"),
+    ),
+)]
+pub async fn put_pinepods_feeds(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<SetServerRequest>,
+) -> Result<Json<SyncServerInfo>, AppError> {
+    let user_id = caller(&state, &headers).await?;
+    let db = &state.db_pool;
+    if db.sync_pinepods_feeds_setting(user_id).await? != request.enabled {
+        db.sync_set_pinepods_feeds_setting(user_id, request.enabled).await?;
+        if db.sync_server_enabled(user_id).await? {
+            db.gpodder_publish_episode_state(user_id).await?;
+        }
     }
     Ok(Json(server_info(&state, &headers, user_id).await?))
 }

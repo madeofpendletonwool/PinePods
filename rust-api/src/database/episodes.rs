@@ -105,7 +105,8 @@ impl DatabasePool {
                             AND "DownloadedEpisodes".userid = $1
                         WHERE "Episodes".episodepubdate >= NOW() - INTERVAL '30 days'
                         AND "Episodes".episodepubdate > $6
-                        AND "Podcasts".userid = $1 AND "Podcasts".subscribed = TRUE
+                        AND "Podcasts".userid = $1 AND "Podcasts".subscribed = TRUE AND "Podcasts".feedenabled = TRUE
+                        AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" hs WHERE hs.episodeid = "Episodes".episodeid AND hs.userid = "Podcasts".userid AND hs.hidden = TRUE)
 
                         UNION ALL
 
@@ -145,7 +146,7 @@ impl DatabasePool {
                             AND "DownloadedVideos".userid = $4
                         WHERE "YouTubeVideos".publishedat >= NOW() - INTERVAL '30 days'
                         AND "YouTubeVideos".publishedat > $7
-                        AND "Podcasts".userid = $5
+                        AND "Podcasts".userid = $5 AND "Podcasts".feedenabled = TRUE AND "YouTubeVideos".hidden = FALSE
                     ) combined
                     ORDER BY episodepubdate DESC
                     LIMIT $8 OFFSET $9"#
@@ -238,7 +239,8 @@ impl DatabasePool {
                             AND DownloadedEpisodes.UserID = ?
                         WHERE Episodes.EpisodePubDate >= DATE_SUB(NOW(), INTERVAL 30 DAY)
                         AND Episodes.EpisodePubDate > ?
-                        AND Podcasts.UserID = ? AND Podcasts.Subscribed = 1
+                        AND Podcasts.UserID = ? AND Podcasts.Subscribed = 1 AND Podcasts.FeedEnabled = 1
+                        AND NOT EXISTS (SELECT 1 FROM UserEpisodeState hs WHERE hs.EpisodeID = Episodes.EpisodeID AND hs.UserID = Podcasts.UserID AND hs.Hidden = 1)
 
                         UNION ALL
 
@@ -278,7 +280,7 @@ impl DatabasePool {
                             AND DownloadedVideos.UserID = ?
                         WHERE YouTubeVideos.PublishedAt >= DATE_SUB(NOW(), INTERVAL 30 DAY)
                         AND YouTubeVideos.PublishedAt > ?
-                        AND Podcasts.UserID = ?
+                        AND Podcasts.UserID = ? AND Podcasts.FeedEnabled = 1 AND YouTubeVideos.Hidden = 0
                     ) combined
                     ORDER BY episodepubdate DESC
                     LIMIT ? OFFSET ?"
@@ -594,7 +596,13 @@ impl DatabasePool {
 
     // Mark episode as uncompleted - matches Python mark_episode_uncompleted function
     pub async fn mark_episode_uncompleted(&self, episode_id: i32, user_id: i32, is_youtube: bool, origin: crate::services::sync::SyncOrigin) -> AppResult<()> {
-        let log = !is_youtube && crate::services::sync::events::should_log(self, user_id, origin).await;
+        self.uncomplete_episode(episode_id, user_id, is_youtube, origin, false).await
+    }
+
+    /// With `keep_date` the episode counts as last played when it was, not now: statistics and
+    /// playlists go by that date.
+    pub async fn uncomplete_episode(&self, episode_id: i32, user_id: i32, is_youtube: bool, origin: crate::services::sync::SyncOrigin, keep_date: bool) -> AppResult<()> {
+        let log = crate::services::sync::events::should_log(self, user_id, origin).await;
         dialect_match!(self, {
             pg(pool) => {
                 let mut transaction = q::begin(pool).await?;
@@ -606,23 +614,29 @@ impl DatabasePool {
                         .execute(&mut *transaction)
                         .await?;
                     
-                    q::query(r#"UPDATE "UserVideoHistory" SET listenduration = 0, listendate = NOW() WHERE userid = $1 AND videoid = $2"#)
+                    q::query(r#"UPDATE "UserVideoHistory" SET listenduration = 0, listendate = CASE WHEN $3 THEN listendate ELSE NOW() END WHERE userid = $1 AND videoid = $2"#)
                         .bind(user_id)
                         .bind(episode_id)
+                        .bind(keep_date)
                         .execute(&mut *transaction)
                         .await?;
                 } else {
                     // Handle regular episode
                     q::pick(set_completed_pg, set_completed_lite)(&mut transaction, user_id, &[episode_id], false).await?;
                     
-                    q::query(r#"UPDATE "UserEpisodeHistory" SET listenduration = 0, listendate = NOW() WHERE userid = $1 AND episodeid = $2"#)
+                    q::query(r#"UPDATE "UserEpisodeHistory" SET listenduration = 0, listendate = CASE WHEN $3 THEN listendate ELSE NOW() END WHERE userid = $1 AND episodeid = $2"#)
                         .bind(user_id)
                         .bind(episode_id)
+                        .bind(keep_date)
                         .execute(&mut *transaction)
                         .await?;
                 }
                 if log {
-                    q::pick(crate::services::sync::events::episode_pg, crate::services::sync::events::episode_lite)(self, &mut transaction, user_id, episode_id, crate::services::sync::events::EpisodeEvent::New).await;
+                    use crate::services::sync::events;
+                    q::pick(events::episode_pg, events::episode_lite)(
+                        self, &mut transaction, user_id, episode_id, is_youtube, events::EpisodeEvent::New,
+                    )
+                    .await;
                 }
                 
                 transaction.commit().await?;
@@ -638,7 +652,8 @@ impl DatabasePool {
                         .execute(&mut *transaction)
                         .await?;
                     
-                    sqlx::query("UPDATE UserVideoHistory SET ListenDuration = 0, ListenDate = NOW() WHERE UserID = ? AND VideoID = ?")
+                    sqlx::query("UPDATE UserVideoHistory SET ListenDuration = 0, ListenDate = IF(?, ListenDate, NOW()) WHERE UserID = ? AND VideoID = ?")
+                        .bind(keep_date)
                         .bind(user_id)
                         .bind(episode_id)
                         .execute(&mut *transaction)
@@ -647,14 +662,17 @@ impl DatabasePool {
                     // Handle regular episode
                     set_completed_mysql(&mut transaction, user_id, &[episode_id], false).await?;
                     
-                    sqlx::query("UPDATE UserEpisodeHistory SET ListenDuration = 0, ListenDate = NOW() WHERE UserID = ? AND EpisodeID = ?")
+                    sqlx::query("UPDATE UserEpisodeHistory SET ListenDuration = 0, ListenDate = IF(?, ListenDate, NOW()) WHERE UserID = ? AND EpisodeID = ?")
+                        .bind(keep_date)
                         .bind(user_id)
                         .bind(episode_id)
                         .execute(&mut *transaction)
                         .await?;
                 }
                 if log {
-                    crate::services::sync::events::episode_mysql(self, &mut transaction, user_id, episode_id, crate::services::sync::events::EpisodeEvent::New).await;
+                    use crate::services::sync::events;
+                    let event = events::EpisodeEvent::New;
+                    events::episode_mysql(self, &mut transaction, user_id, episode_id, is_youtube, event).await;
                 }
                 
                 transaction.commit().await?;
@@ -920,7 +938,7 @@ impl DatabasePool {
                                 "YouTubeVideos".duration as episodeduration,
                                 "YouTubeVideos".videoid as episodeid,
                                 "YouTubeVideos".listenposition as listenduration,
-                                "YouTubeVideos".completed,
+                                "YouTubeVideos".completed, "YouTubeVideos".hidden AS hidden,
                                 CASE WHEN q.episodeid IS NOT NULL THEN true ELSE false END as is_queued,
                                 CASE WHEN s.videoid IS NOT NULL THEN true ELSE false END as is_saved,
                                 CASE WHEN d.videoid IS NOT NULL THEN true ELSE false END as is_downloaded,
@@ -956,6 +974,7 @@ impl DatabasePool {
                             "episodeid": row.try_get::<i32, _>("episodeid")?,
                             "listenduration": row.try_get::<Option<i32>, _>("listenduration")?,
                             "completed": row.try_get::<bool, _>("completed")?,
+                            "hidden": row.try_get::<bool, _>("hidden")?,
                             "is_queued": row.try_get::<bool, _>("is_queued")?,
                             "is_saved": row.try_get::<bool, _>("is_saved")?,
                             "is_downloaded": row.try_get::<bool, _>("is_downloaded")?,
@@ -977,6 +996,7 @@ impl DatabasePool {
                             "Episodes".episodeid,
                             "UserEpisodeHistory".listenduration,
                             COALESCE((SELECT ues.completed FROM "UserEpisodeState" ues WHERE ues.episodeid = "Episodes".episodeid AND ues.userid = "Podcasts".userid), FALSE) AS completed,
+                            EXISTS (SELECT 1 FROM "UserEpisodeState" hs WHERE hs.episodeid = "Episodes".episodeid AND hs.userid = "Podcasts".userid AND hs.hidden = TRUE) AS hidden,
                             CASE WHEN q.episodeid IS NOT NULL THEN true ELSE false END as is_queued,
                             CASE WHEN s.episodeid IS NOT NULL THEN true ELSE false END as is_saved,
                             CASE WHEN d.episodeid IS NOT NULL THEN true ELSE false END as is_downloaded,
@@ -1013,6 +1033,7 @@ impl DatabasePool {
                         "episodeid": row.try_get::<i32, _>("episodeid")?,
                         "listenduration": row.try_get::<Option<i32>, _>("listenduration")?,
                         "completed": row.try_get::<bool, _>("completed")?,
+                        "hidden": row.try_get::<bool, _>("hidden")?,
                         "is_queued": row.try_get::<bool, _>("is_queued")?,
                         "is_saved": row.try_get::<bool, _>("is_saved")?,
                         "is_downloaded": row.try_get::<bool, _>("is_downloaded")?,
@@ -1041,7 +1062,7 @@ impl DatabasePool {
                                 YouTubeVideos.Duration as EpisodeDuration,
                                 YouTubeVideos.VideoID as EpisodeID,
                                 YouTubeVideos.ListenPosition as ListenDuration,
-                                YouTubeVideos.Completed,
+                                YouTubeVideos.Completed, CAST(YouTubeVideos.Hidden AS SIGNED) AS hidden,
                                 CASE WHEN q.EpisodeID IS NOT NULL THEN 1 ELSE 0 END as is_queued,
                                 CASE WHEN s.VideoID IS NOT NULL THEN 1 ELSE 0 END as is_saved,
                                 CASE WHEN d.VideoID IS NOT NULL THEN 1 ELSE 0 END as is_downloaded,
@@ -1079,6 +1100,7 @@ impl DatabasePool {
                             "episodeid": row.try_get::<i32, _>("EpisodeID")?,
                             "listenduration": row.try_get::<Option<i32>, _>("ListenDuration")?,
                             "completed": row.try_get::<i8, _>("Completed")? != 0,
+                            "hidden": row.try_get::<i64, _>("hidden")? != 0,
                             "is_queued": row.try_get::<i32, _>("is_queued")? != 0,
                             "is_saved": row.try_get::<i32, _>("is_saved")? != 0,
                             "is_downloaded": row.try_get::<i32, _>("is_downloaded")? != 0,
@@ -1103,6 +1125,7 @@ impl DatabasePool {
                         Episodes.EpisodeID,
                         UserEpisodeHistory.ListenDuration,
                         COALESCE((SELECT ues.Completed FROM UserEpisodeState ues WHERE ues.EpisodeID = Episodes.EpisodeID AND ues.UserID = Podcasts.UserID), 0) AS Completed,
+                        CAST(EXISTS (SELECT 1 FROM UserEpisodeState hs WHERE hs.EpisodeID = Episodes.EpisodeID AND hs.UserID = Podcasts.UserID AND hs.Hidden = 1) AS SIGNED) AS hidden,
                         CASE WHEN q.EpisodeID IS NOT NULL THEN 1 ELSE 0 END as is_queued,
                         CASE WHEN s.EpisodeID IS NOT NULL THEN 1 ELSE 0 END as is_saved,
                         CASE WHEN d.EpisodeID IS NOT NULL THEN 1 ELSE 0 END as is_downloaded,
@@ -1142,6 +1165,7 @@ impl DatabasePool {
                         "episodeid": row.try_get::<i32, _>("EpisodeID")?,
                         "listenduration": row.try_get::<Option<i32>, _>("ListenDuration")?,
                         "completed": row.try_get::<i8, _>("Completed")? != 0,
+                        "hidden": row.try_get::<i64, _>("hidden")? != 0,
                         "is_queued": row.try_get::<i32, _>("is_queued")? != 0,
                         "is_saved": row.try_get::<i32, _>("is_saved")? != 0,
                         "is_downloaded": row.try_get::<i32, _>("is_downloaded")? != 0,
@@ -1156,25 +1180,28 @@ impl DatabasePool {
 
     // Fetch podcasting 2.0 data for episode
     /// Podcasting 2.0 data for an episode, all stored at refresh time: people (the episode's own
-    /// credits plus the show's regulars), transcripts, and chapters (fetched from the stored
-    /// chapters URL, the one thing not kept in the database).
+    /// credits plus the show's regulars), transcripts, and chapters. Chapters come from the stored
+    /// chapters URL, the one thing not kept in the database, or else from the feed itself.
     pub async fn fetch_podcasting_2_data(&self, episode_id: i32, user_id: i32) -> AppResult<serde_json::Value> {
         use crate::services::people::store;
         let people = store::episode_credits(self, episode_id, user_id).await?;
-        let (chapters_url, transcripts) = store::episode_extras(self, episode_id).await?;
+        let extras = store::episode_extras(self, episode_id).await?;
 
         let mut chapters = serde_json::Value::Array(vec![]);
-        if let Some(url) = chapters_url {
+        if let Some(url) = extras.chapters_url {
             let (feed_url, username, password) = self.episode_feed_credentials(episode_id).await?;
             match self.fetch_chapters_data(&url, &feed_url, username.as_deref(), password.as_deref()).await {
                 Ok(c) => chapters = c,
                 Err(e) => debug!("Couldn't load chapters for episode {}: {}", episode_id, e),
             }
         }
+        if chapters.as_array().is_none_or(|c| c.is_empty()) {
+            chapters = serde_json::Value::Array(extras.inline_chapters);
+        }
 
         Ok(serde_json::json!({
             "chapters": chapters,
-            "transcripts": transcripts,
+            "transcripts": extras.transcripts,
             "people": people,
         }))
     }
@@ -1213,9 +1240,8 @@ impl DatabasePool {
             warn!("Refusing to fetch chapters from unsafe URL {}: {}", chapters_url, reason);
             return Err(AppError::bad_request(format!("Refused to fetch chapters URL: {}", reason)));
         }
-        let client = reqwest::Client::builder()
+        let client = crate::services::url_guard::guarded_client()
             .timeout(std::time::Duration::from_secs(5))
-            .redirect(crate::services::url_guard::guarded_redirect_policy())
             .build()?;
         
         let mut request = client.get(chapters_url)
@@ -1224,11 +1250,8 @@ impl DatabasePool {
             .header("Accept-Language", "en-US,en;q=0.9")
             .header("Referer", feed_url);
         
-        // Use same auth for chapters if it's from the same domain
-        if chapters_url.starts_with(feed_url) {
-            if let Some((user, pass)) = crate::services::http::feed_credentials(username, password) {
-                request = request.basic_auth(user, Some(pass));
-            }
+        if let Some((user, pass)) = crate::services::http::feed_credentials_for(chapters_url, feed_url, username, password) {
+            request = request.basic_auth(user, Some(pass));
         }
         
         let response = request.send().await?;
@@ -1289,7 +1312,7 @@ impl DatabasePool {
                     WHERE e.feedid = (SELECT feedid FROM "Episodes" WHERE episodeid = $1)
                       AND e.episodepubdate > (SELECT episodepubdate FROM "Episodes" WHERE episodeid = $1)
                       AND p.userid = $2
-                      AND COALESCE((SELECT ues.completed FROM "UserEpisodeState" ues WHERE ues.episodeid = e.episodeid AND ues.userid = p.userid), FALSE) = FALSE
+                      AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" ues WHERE ues.episodeid = e.episodeid AND ues.userid = p.userid AND (ues.completed = TRUE OR ues.hidden = TRUE))
                     ORDER BY e.episodepubdate ASC
                     LIMIT 1"#
                 )
@@ -1359,7 +1382,7 @@ impl DatabasePool {
                     WHERE e.FeedID = (SELECT FeedID FROM Episodes WHERE EpisodeID = ?)
                       AND e.EpisodePubDate > (SELECT EpisodePubDate FROM Episodes WHERE EpisodeID = ?)
                       AND p.UserID = ?
-                      AND COALESCE((SELECT ues.Completed FROM UserEpisodeState ues WHERE ues.EpisodeID = e.EpisodeID AND ues.UserID = p.UserID), 0) = 0
+                      AND NOT EXISTS (SELECT 1 FROM UserEpisodeState ues WHERE ues.EpisodeID = e.EpisodeID AND ues.UserID = p.UserID AND (ues.Completed = 1 OR ues.Hidden = 1))
                     ORDER BY e.EpisodePubDate ASC
                     LIMIT 1"
                 )
@@ -1405,7 +1428,7 @@ impl DatabasePool {
     }
 
     // Resolve account defaults and podcast overrides in one database round trip.
-    pub async fn get_play_episode_details(&self, user_id: i32, podcast_id: i32, _is_youtube: bool) -> AppResult<(f64, i32, i32, bool)> {
+    pub async fn get_play_episode_details(&self, user_id: i32, podcast_id: i32, _is_youtube: bool) -> AppResult<(f64, i32, i32, bool, bool)> {
         dialect_match!(self, {
             pg(pool) => {
                 let row = q::query(r#"
@@ -1415,7 +1438,8 @@ impl DatabasePool {
                     ) AS playback_speed,
                     COALESCE(p.startskip, 0) AS start_skip,
                     COALESCE(p.endskip, 0) AS end_skip,
-                    COALESCE(p.playbackspeedcustomized, FALSE) AS customized
+                    COALESCE(p.playbackspeedcustomized, FALSE) AS customized,
+                    COALESCE(p.audioonly, FALSE) AS audio_only
                     FROM "Users" u
                     LEFT JOIN "Podcasts" p ON p.userid = u.userid AND p.podcastid = $2
                     WHERE u.userid = $1
@@ -1430,8 +1454,9 @@ impl DatabasePool {
                         row.try_get("start_skip")?,
                         row.try_get("end_skip")?,
                         row.try_get("customized")?,
+                        row.try_get("audio_only")?,
                     )),
-                    None => Ok((1.0, 0, 0, false)),
+                    None => Ok((1.0, 0, 0, false, false)),
                 }
             },
             mysql(pool) => {
@@ -1442,7 +1467,8 @@ impl DatabasePool {
                     ) AS playback_speed,
                     COALESCE(p.StartSkip, 0) AS start_skip,
                     COALESCE(p.EndSkip, 0) AS end_skip,
-                    COALESCE(p.PlaybackSpeedCustomized, FALSE) AS customized
+                    COALESCE(p.PlaybackSpeedCustomized, FALSE) AS customized,
+                    COALESCE(p.AudioOnly, FALSE) AS audio_only
                     FROM Users u
                     LEFT JOIN Podcasts p ON p.UserID = u.UserID AND p.PodcastID = ?
                     WHERE u.UserID = ?
@@ -1457,8 +1483,9 @@ impl DatabasePool {
                         row.try_get("start_skip")?,
                         row.try_get("end_skip")?,
                         row.try_get("customized")?,
+                        row.try_get("audio_only")?,
                     )),
-                    None => Ok((1.0, 0, 0, false)),
+                    None => Ok((1.0, 0, 0, false, false)),
                 }
             },
         })
@@ -1506,8 +1533,13 @@ impl DatabasePool {
         // as the outer query. The completed/in-progress filter runs on the combined rows, and a
         // search reorders them by title match, so either needs every row.
         let filter_is_all = !has_search && !matches!(filter, "completed" | "in_progress" | "incomplete");
+        // Hidden episodes only show with the `hidden` filter, which shows nothing else.
+        let only_hidden = filter == "hidden";
         dialect_match!(self, {
             pg(pool) => {
+                let hidden_state = r#"EXISTS (SELECT 1 FROM "UserEpisodeState" hs WHERE hs.episodeid = "Episodes".episodeid AND hs.userid = "Podcasts".userid AND hs.hidden = TRUE)"#;
+                let ep_hidden_clause = format!(" AND {}{hidden_state}", if only_hidden { "" } else { "NOT " });
+                let yt_hidden_clause = format!(r#" AND "YouTubeVideos".hidden = {}"#, if only_hidden { "TRUE" } else { "FALSE" });
                 let lim: i64 = limit.unwrap_or(i64::MAX);
                 let off: i64 = offset.unwrap_or(0);
                 // Per-branch cap: each branch must keep at least (offset + limit) rows so the
@@ -1600,7 +1632,7 @@ impl DatabasePool {
                         LEFT JOIN "DownloadedEpisodes" ON
                             "Episodes".episodeid = "DownloadedEpisodes".episodeid
                             AND "DownloadedEpisodes".userid = $1
-                        WHERE "Podcasts".userid = $1 AND "Podcasts".podcastid = ANY($2){ep_search_clause}
+                        WHERE "Podcasts".userid = $1 AND "Podcasts".podcastid = ANY($2){ep_hidden_clause}{ep_search_clause}
                         ORDER BY {pg_order_col} {order_dir} NULLS LAST, "Episodeid"
                         LIMIT {pb_lim_pos})
 
@@ -1639,7 +1671,7 @@ impl DatabasePool {
                         LEFT JOIN "DownloadedVideos" ON
                             "YouTubeVideos".videoid = "DownloadedVideos".videoid
                             AND "DownloadedVideos".userid = $1
-                        WHERE "Podcasts".userid = $1 AND "Podcasts".podcastid = ANY($2){yt_search_clause}
+                        WHERE "Podcasts".userid = $1 AND "Podcasts".podcastid = ANY($2){yt_hidden_clause}{yt_search_clause}
                         ORDER BY {pg_order_col} {order_dir} NULLS LAST, "Episodeid"
                         LIMIT {pb_lim_pos})
                     ) combined{filter_clause}
@@ -1688,7 +1720,7 @@ impl DatabasePool {
                         LEFT JOIN "UserEpisodeHistory" ON
                             "Episodes".episodeid = "UserEpisodeHistory".episodeid
                             AND "UserEpisodeHistory".userid = $1
-                        WHERE "Podcasts".userid = $1 AND "Podcasts".podcastid = ANY($2){ep_search_clause})
+                        WHERE "Podcasts".userid = $1 AND "Podcasts".podcastid = ANY($2){ep_hidden_clause}{ep_search_clause})
 
                         UNION ALL
 
@@ -1697,7 +1729,7 @@ impl DatabasePool {
                             "YouTubeVideos".completed as "Completed"
                         FROM "YouTubeVideos"
                         INNER JOIN "Podcasts" ON "YouTubeVideos".podcastid = "Podcasts".podcastid
-                        WHERE "Podcasts".userid = $1 AND "Podcasts".podcastid = ANY($2){yt_search_clause})
+                        WHERE "Podcasts".userid = $1 AND "Podcasts".podcastid = ANY($2){yt_hidden_clause}{yt_search_clause})
                     ) combined{filter_clause}"#,
                     ep_search_clause = ep_search_clause,
                     yt_search_clause = yt_search_clause,
@@ -1732,6 +1764,7 @@ impl DatabasePool {
                         downloaded: row.try_get("downloaded")?,
                         is_youtube: row.try_get("is_youtube")?,
                         is_video: row.try_get("is_video")?,
+                        hidden: only_hidden,
                         match_rank: None,
                     });
                 }
@@ -1739,6 +1772,9 @@ impl DatabasePool {
                 Ok((episodes, total))
             },
             mysql(pool) => {
+                let hidden_state = "EXISTS (SELECT 1 FROM UserEpisodeState hs WHERE hs.EpisodeID = Episodes.EpisodeID AND hs.UserID = Podcasts.UserID AND hs.Hidden = 1)";
+                let ep_hidden_clause = format!(" AND {}{hidden_state}", if only_hidden { "" } else { "NOT " });
+                let yt_hidden_clause = format!(" AND YouTubeVideos.Hidden = {}", u8::from(only_hidden));
                 let lim: i64 = limit.unwrap_or(i64::MAX);
                 let off: i64 = offset.unwrap_or(0);
                 let per_branch_limit: i64 = if filter_is_all { lim.saturating_add(off) } else { i64::MAX };
@@ -1832,7 +1868,7 @@ impl DatabasePool {
                         LEFT JOIN DownloadedEpisodes ON
                             Episodes.EpisodeID = DownloadedEpisodes.EpisodeID
                             AND DownloadedEpisodes.UserID = ?
-                        WHERE Podcasts.UserID = ? AND Podcasts.PodcastID IN ({ph}){ep_search_clause}
+                        WHERE Podcasts.UserID = ? AND Podcasts.PodcastID IN ({ph}){ep_hidden_clause}{ep_search_clause}
                         ORDER BY {my_order_col} {order_dir}, Episodeid
                         LIMIT ?)
 
@@ -1871,7 +1907,7 @@ impl DatabasePool {
                         LEFT JOIN DownloadedVideos ON
                             YouTubeVideos.VideoID = DownloadedVideos.VideoID
                             AND DownloadedVideos.UserID = ?
-                        WHERE Podcasts.UserID = ? AND Podcasts.PodcastID IN ({ph}){yt_search_clause}
+                        WHERE Podcasts.UserID = ? AND Podcasts.PodcastID IN ({ph}){yt_hidden_clause}{yt_search_clause}
                         ORDER BY {my_order_col} {order_dir}, Episodeid
                         LIMIT ?)
                     ) combined{mysql_filter}
@@ -1929,7 +1965,7 @@ impl DatabasePool {
                         LEFT JOIN UserEpisodeHistory ON
                             Episodes.EpisodeID = UserEpisodeHistory.EpisodeID
                             AND UserEpisodeHistory.UserID = ?
-                        WHERE Podcasts.UserID = ? AND Podcasts.PodcastID IN ({ph}){ep_search_clause})
+                        WHERE Podcasts.UserID = ? AND Podcasts.PodcastID IN ({ph}){ep_hidden_clause}{ep_search_clause})
 
                         UNION ALL
 
@@ -1938,7 +1974,7 @@ impl DatabasePool {
                             YouTubeVideos.Completed as Completed
                         FROM YouTubeVideos
                         INNER JOIN Podcasts ON YouTubeVideos.PodcastID = Podcasts.PodcastID
-                        WHERE Podcasts.UserID = ? AND Podcasts.PodcastID IN ({ph}){yt_search_clause})
+                        WHERE Podcasts.UserID = ? AND Podcasts.PodcastID IN ({ph}){yt_hidden_clause}{yt_search_clause})
                     ) combined{mysql_filter}",
                     ph = id_placeholders,
                     ep_search_clause = ep_search_clause,
@@ -1981,6 +2017,7 @@ impl DatabasePool {
                         downloaded: row.try_get::<i8, _>("downloaded")? != 0,
                         is_youtube: row.try_get::<i8, _>("is_youtube")? != 0,
                         is_video: row.try_get::<i8, _>("is_video")? != 0,
+                        hidden: only_hidden,
                         match_rank: None,
                     });
                 }
@@ -2234,50 +2271,11 @@ impl DatabasePool {
         })
     }
 
-    // Bulk episode operations for efficient batch processing
+    /// Mark episodes as completed in bulk, without adding listening time or history. Returns how many
+    /// were the user's, and how many not.
     pub async fn bulk_mark_episodes_completed(&self, episode_ids: Vec<i32>, user_id: i32, is_youtube: bool) -> AppResult<(i32, i32)> {
-        if episode_ids.is_empty() {
-            return Ok((0, 0));
-        }
-
-        let mut processed = 0;
-        let mut failed = 0;
-
-        dialect_match!(self, {
-            pg(pool) => {
-                let mut tx = q::begin(pool).await?;
-                
-                if is_youtube {
-                    for episode_id in episode_ids {
-                        match self.mark_episode_completed(episode_id, user_id, is_youtube, crate::services::sync::SyncOrigin::Pinepods).await {
-                            Ok(_) => processed += 1,
-                            Err(_) => failed += 1,
-                        }
-                    }
-                } else {
-                    processed = q::pick(set_completed_pg, set_completed_lite)(&mut tx, user_id, &episode_ids, true).await? as i32;
-                }
-                
-                tx.commit().await?;
-            },
-            mysql(pool) => {
-                let mut tx = pool.begin().await?;
-                
-                if is_youtube {
-                    for episode_id in episode_ids {
-                        match self.mark_episode_completed(episode_id, user_id, is_youtube, crate::services::sync::SyncOrigin::Pinepods).await {
-                            Ok(_) => processed += 1,
-                            Err(_) => failed += 1,
-                        }
-                    }
-                } else {
-                    processed = set_completed_mysql(&mut tx, user_id, &episode_ids, true).await? as i32;
-                }
-                
-                tx.commit().await?;
-            },
-        });
-
-        Ok((processed, failed))
+        let owned = self.owned_episodes(user_id, &episode_ids, is_youtube).await?;
+        self.complete_items(user_id, &owned, is_youtube).await?;
+        Ok((owned.len() as i32, episode_ids.len().saturating_sub(owned.len()) as i32))
     }
 }

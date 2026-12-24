@@ -265,19 +265,30 @@ impl DatabasePool {
         
         let rows_affected = dialect_match!(self, {
             pg(pool) => {
+                let mut tx = pool.begin().await?;
+                // Linked accounts keep working through email on a re-added provider.
+                q::query(r#"UPDATE "Users" SET oidc_provider_id = NULL, oidc_subject = NULL WHERE oidc_provider_id = $1"#)
+                    .bind(provider_id)
+                    .execute(&mut *tx)
+                    .await?;
                 let result = q::query(r#"DELETE FROM "OIDCProviders" WHERE ProviderID = $1"#)
                     .bind(provider_id)
-                    .execute(pool)
+                    .execute(&mut *tx)
                     .await?;
-                
+                tx.commit().await?;
                 result.rows_affected()
             },
             mysql(pool) => {
+                let mut tx = pool.begin().await?;
+                sqlx::query("UPDATE Users SET oidc_provider_id = NULL, oidc_subject = NULL WHERE oidc_provider_id = ?")
+                    .bind(provider_id)
+                    .execute(&mut *tx)
+                    .await?;
                 let result = sqlx::query("DELETE FROM OIDCProviders WHERE ProviderID = ?")
                     .bind(provider_id)
-                    .execute(pool)
+                    .execute(&mut *tx)
                     .await?;
-                
+                tx.commit().await?;
                 result.rows_affected()
             },
         });
@@ -676,6 +687,116 @@ impl DatabasePool {
                 }
             },
         })
+    }
+
+    /// Whether the account was created by an OIDC login (it has no usable password).
+    pub async fn is_oidc_account(&self, user_id: i32) -> AppResult<bool> {
+        let hash: Option<String> = dialect_match!(self, {
+            pg(pool) => {
+                q::query_scalar(r#"SELECT hashed_pw FROM "Users" WHERE userid = $1"#)
+                    .bind(user_id)
+                    .fetch_optional(pool)
+                    .await?
+            },
+            mysql(pool) => {
+                sqlx::query_scalar("SELECT Hashed_PW FROM Users WHERE UserID = ?")
+                    .bind(user_id)
+                    .fetch_optional(pool)
+                    .await?
+            },
+        });
+        Ok(hash.is_some_and(|h| h.ends_with("_OIDC_ACCOUNT_NO_PASSWORD")))
+    }
+
+    /// The account a provider's subject (`sub`) is linked to, shaped like get_user_by_email.
+    pub async fn get_user_by_oidc_subject(&self, provider_id: i32, subject: &str) -> AppResult<Option<(i32, String, Option<String>, Option<String>, bool)>> {
+        dialect_match!(self, {
+            pg(pool) => {
+                let row = q::query(r#"
+                    SELECT userid, email, username, fullname, isadmin
+                    FROM "Users"
+                    WHERE oidc_provider_id = $1 AND oidc_subject = $2
+                "#)
+                    .bind(provider_id)
+                    .bind(subject)
+                    .fetch_optional(pool)
+                    .await?;
+                match row {
+                    Some(row) => Ok(Some((
+                        row.try_get("userid")?,
+                        row.try_get("email")?,
+                        row.try_get("username")?,
+                        row.try_get("fullname")?,
+                        row.try_get("isadmin")?,
+                    ))),
+                    None => Ok(None),
+                }
+            },
+            mysql(pool) => {
+                let row = sqlx::query(
+                    "SELECT UserID, Email, Username, Fullname, IsAdmin FROM Users WHERE oidc_provider_id = ? AND oidc_subject = ?",
+                )
+                    .bind(provider_id)
+                    .bind(subject)
+                    .fetch_optional(pool)
+                    .await?;
+                match row {
+                    Some(row) => {
+                        let is_admin: i32 = row.try_get("IsAdmin")?;
+                        Ok(Some((
+                            row.try_get("UserID")?,
+                            row.try_get("Email")?,
+                            row.try_get("Username")?,
+                            row.try_get("Fullname")?,
+                            is_admin != 0,
+                        )))
+                    }
+                    None => Ok(None),
+                }
+            },
+        })
+    }
+
+    /// Whether an OIDC identity is already linked to this account.
+    pub async fn has_oidc_link(&self, user_id: i32) -> AppResult<bool> {
+        let subject: Option<Option<String>> = dialect_match!(self, {
+            pg(pool) => {
+                q::query_scalar(r#"SELECT oidc_subject FROM "Users" WHERE userid = $1"#)
+                    .bind(user_id)
+                    .fetch_optional(pool)
+                    .await?
+            },
+            mysql(pool) => {
+                sqlx::query_scalar("SELECT oidc_subject FROM Users WHERE UserID = ?")
+                    .bind(user_id)
+                    .fetch_optional(pool)
+                    .await?
+            },
+        });
+        Ok(subject.flatten().is_some_and(|s| !s.is_empty()))
+    }
+
+    /// Link a provider's subject to an account, so later logins find it by subject, not email.
+    pub async fn link_oidc_subject(&self, user_id: i32, provider_id: i32, subject: &str) -> AppResult<()> {
+        dialect_match!(self, {
+            pg(pool) => {
+                q::query(r#"UPDATE "Users" SET oidc_provider_id = $1, oidc_subject = $2 WHERE userid = $3"#)
+                    .bind(provider_id)
+                    .bind(subject)
+                    .bind(user_id)
+                    .execute(pool)
+                    .await?;
+            },
+            mysql(pool) => {
+                sqlx::query("UPDATE Users SET oidc_provider_id = ?, oidc_subject = ? WHERE UserID = ?")
+                    .bind(provider_id)
+                    .bind(subject)
+                    .bind(user_id)
+                    .execute(pool)
+                    .await?;
+            },
+        });
+        Ok(())
     }
 
     // Create OIDC user - matches Python create_oidc_user function EXACTLY

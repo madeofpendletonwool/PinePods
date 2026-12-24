@@ -127,7 +127,11 @@ class _TranscriptHitCardState extends State<TranscriptHitCard> {
                           Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall!.copyWith(color: muted)),
                           const SizedBox(height: 2),
                           Text(
-                            hit.source == 'generated' ? L.of(context)!.ai_transcript : L.of(context)!.podcasts_transcript,
+                            switch (hit.source) {
+                              'generated' => L.of(context)!.ai_transcript,
+                              'upload' => L.of(context)!.uploaded_transcript,
+                              _ => L.of(context)!.podcasts_transcript,
+                            },
                             style: theme.textTheme.labelSmall!.copyWith(color: hit.source == 'generated' ? accent : muted),
                           ),
                         ],

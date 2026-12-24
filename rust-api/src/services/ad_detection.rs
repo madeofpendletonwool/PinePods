@@ -1,6 +1,7 @@
-//! Ad/sponsor detection pipeline (#790): feeds an episode's stored transcript segments to the
-//! optional `pinepods-ai` sidecar's LLM, which labels ad spans, and stores those as
-//! `EpisodeSkipSegments` rows with `Kind='ad'`/`Source='auto-ad'`.
+//! Ad/sponsor detection pipeline (#790): feeds an episode's stored transcript segments to an LLM —
+//! a remote one called directly (`ad_detection_llm`), or the optional `pinepods-ai` sidecar's local
+//! one — which labels ad spans, and stores those as `EpisodeSkipSegments` rows with
+//! `Kind='ad'`/`Source='auto-ad'`.
 //!
 //! Ad segments are content-level (one detection per episode, shared across subscribers). Because
 //! this is a multi-user app, the *review/skip* decision is per-user: `EpisodeAdSkipReview` holds
@@ -8,7 +9,8 @@
 
 use crate::database::DatabasePool;
 use crate::services::ai_client::AiSegment;
-use crate::services::{ai_client, ai_settings, audio_processing, transcription};
+use crate::services::auto_processing::{self, When};
+use crate::services::{ad_detection_llm, ai_client, ai_settings, audio_processing, transcription};
 use serde::Serialize;
 use sqlx::Row;
 use std::collections::HashSet;
@@ -71,6 +73,9 @@ pub struct SkipSegmentView {
     /// For `kind='ad'`: `"active"`/`"confirmed"` (skip), `"pending"`/`"rejected"` (don't skip).
     /// `None` for non-ad kinds (e.g. silence).
     pub status: Option<String>,
+    /// SponsorBlock's category, for segments from there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
 }
 
 /// Whether ad detection has already run for this episode (its own guard column).
@@ -267,8 +272,8 @@ pub async fn detect_episode_ads(
     user_id: Option<i32>,
     on_progress: impl FnMut(f64),
 ) -> Result<usize, String> {
-    if !ai_client::ai_active(db_pool).await {
-        return Err("AI features are off or not configured".to_string());
+    if !ai_client::ad_detection_active(db_pool).await {
+        return Err("AI features are off or ad detection is not configured".to_string());
     }
     if !force && already_detected(db_pool, episode_id).await {
         debug!("Episode {} already ad-scanned; skipping", episode_id);
@@ -289,7 +294,11 @@ pub async fn detect_episode_ads(
     let segments = ensure_transcript_segments(db_pool, episode_id, user_id).await?;
     let length = segments.last().map(|s| s.end).unwrap_or(0.0);
     let llm = ai_settings::resolve_llm_spec(db_pool).await?;
-    let result = ai_client::detect_ads(&segments, None, &llm, on_progress).await?;
+    let result = if ai_settings::is_remote_llm(&llm.backend) {
+        ad_detection_llm::detect_ads(&segments, &llm, on_progress).await?
+    } else {
+        ai_client::detect_ads(&segments, None, &llm, on_progress).await?
+    };
     let spans: Vec<(f64, f64)> = result
         .segments
         .iter()
@@ -307,48 +316,17 @@ pub async fn detect_episode_ads(
     Ok(n)
 }
 
-/// Chain hook run at the tail of a successful transcription: if any subscriber to the episode's
-/// feed opted into auto ad-detection (or `redetect`, the episode had ads found on an earlier
+/// Chain hook run at the tail of a successful transcription: if a podcast's or the server-wide
+/// setting asks for ads in this episode, or `redetect` (the episode had ads found on an earlier
 /// transcript), detect ads once (content-level). Detached; never blocks.
 pub fn maybe_detect_ads_after_transcript(db_pool: DatabasePool, episode_id: i32, redetect: bool) {
-    if ai_client::ai_base_url().is_none() {
-        return;
-    }
     tokio::spawn(async move {
-        if !ai_client::ai_active(&db_pool).await {
+        if !ai_client::ad_detection_active(&db_pool).await {
             return;
         }
-        let any_opted_in = dialect_match!(db_pool, {
-            pg(ref pool) => q::query(r#"
-                SELECT EXISTS(
-                    SELECT 1 FROM "Episodes" e JOIN "Podcasts" p ON e.feedid = p.feedid
-                    WHERE e.episodeid = $1 AND COALESCE(p.autoaddetect, FALSE) = TRUE
-                ) AS any_on
-            "#)
-            .bind(episode_id)
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|r| r.try_get::<bool, _>("any_on").ok())
-            .unwrap_or(false),
-            mysql(ref pool) => sqlx::query("
-                SELECT EXISTS(
-                    SELECT 1 FROM Episodes e JOIN Podcasts p ON e.FeedID = p.FeedID
-                    WHERE e.EpisodeID = ? AND COALESCE(p.AutoAdDetect, 0) = 1
-                ) AS any_on
-            ")
-            .bind(episode_id)
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|r| r.try_get::<i64, _>("any_on").ok())
-            .map(|v| v != 0)
-            .unwrap_or(false),
-        });
-
-        if any_opted_in || redetect {
+        let wanted = redetect
+            || auto_processing::wanted(&db_pool, episode_id, When::Now).await.map(|w| w.detect_ads).unwrap_or(false);
+        if wanted {
             let job = || detect_episode_ads(&db_pool, episode_id, false, None, |_| {});
             if let Err(e) = ai_client::retry_if_interrupted(job).await {
                 warn!("Auto ad-detection failed for episode {}: {}", episode_id, e);
@@ -540,7 +518,7 @@ pub async fn get_episode_skip_segments_for_user(
             } else {
                 None
             };
-            SkipSegmentView { segment_id, kind, start_time, end_time, source, status }
+            SkipSegmentView { segment_id, kind, start_time, end_time, source, status, category: None }
         })
         .collect())
 }

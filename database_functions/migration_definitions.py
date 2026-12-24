@@ -534,13 +534,12 @@ def migration_004_default_users(conn, db_type: str):
                 """, ('Background Tasks', 'background_tasks', 'inactive', hashed_password, False))
         
         # Create admin user from environment variables if provided
-        admin_fullname = os.environ.get("FULLNAME")
-        admin_username = os.environ.get("USERNAME")
-        admin_email = os.environ.get("EMAIL")
-        admin_pw = os.environ.get("PASSWORD")
-        
+        from database_functions.sqlite_baseline import env_admin
+        admin = env_admin()
+
         admin_created = False
-        if all([admin_fullname, admin_username, admin_email, admin_pw]):
+        if admin:
+            admin_fullname, admin_username, admin_email, admin_pw = admin
             hashed_pw = hash_password(admin_pw)
             if hashed_pw:
                 if db_type == 'postgresql':
@@ -8944,6 +8943,780 @@ def migration_119_user_auto_queue_new_podcasts(conn, db_type: str) -> None:
                 "sqlite": ('"UserSettings"', "autoqueuenewpodcasts", "0"),
             }.get(db_type, ("UserSettings", "AutoQueueNewPodcasts", "FALSE"))
             cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} BOOLEAN NOT NULL DEFAULT {default}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "120",
+    "ai_transcription_backend",
+    "AISettings: transcription through an OpenAI-compatible /audio/transcriptions endpoint instead of the sidecar",
+    requires=["056"],
+    sqlite=True,
+)
+def migration_120_ai_transcription_backend(conn, db_type: str) -> None:
+    """TranscriptionBackend is 'sidecar' (NULL reads the same) or 'openai'. The 'openai' backend posts
+    audio to TranscriptionUrl + /audio/transcriptions in TranscriptionChunkSeconds pieces, so it works
+    without the pinepods-ai container. TranscriptionApiKey is stored encrypted like LlmApiKey."""
+    columns = [
+        ("TranscriptionBackend", "VARCHAR(20)"),
+        ("TranscriptionUrl", "TEXT"),
+        ("TranscriptionApiKey", "TEXT"),
+        ("TranscriptionRemoteModel", "VARCHAR(255)"),
+        ("TranscriptionLanguage", "VARCHAR(32)"),
+        ("TranscriptionChunkSeconds", "INT"),
+    ]
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("AISettings")')
+            existing = {row[1].lower() for row in cursor.fetchall()}
+        for column, sql_type in columns:
+            if db_type == "sqlite":
+                if column.lower() in existing:
+                    continue
+                # SQLite reports a column by its declared name, and its schema is all lowercase.
+                lite_type = "INTEGER" if sql_type == "INT" else "TEXT"
+                cursor.execute(f'ALTER TABLE "AISettings" ADD COLUMN {column.lower()} {lite_type}')
+            elif not _column_exists(cursor, db_type, "AISettings", column):
+                table = '"AISettings"' if db_type == "postgresql" else "AISettings"
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type} NULL")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "121",
+    "ai_auto_defaults",
+    "AISettings: auto-transcribe and auto-detect ads on every podcast, on top of the per-podcast opt-ins",
+    requires=["056"],
+    sqlite=True,
+)
+def migration_121_ai_auto_defaults(conn, db_type: str) -> None:
+    """AutoTranscribeAll and AutoAdDetectAll are admin switches OR'd with Podcasts.AutoTranscribe and
+    Podcasts.AutoAdDetect. Ad detection still waits for a transcript. Off by default."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("AISettings")')
+            existing = {row[1].lower() for row in cursor.fetchall()}
+        for column in ("AutoTranscribeAll", "AutoAdDetectAll"):
+            if db_type == "sqlite":
+                if column.lower() in existing:
+                    continue
+                # SQLite reports a column by its declared name, and its schema is all lowercase.
+                cursor.execute(f'ALTER TABLE "AISettings" ADD COLUMN {column.lower()} BOOLEAN NOT NULL DEFAULT 0')
+            elif not _column_exists(cursor, db_type, "AISettings", column):
+                table = '"AISettings"' if db_type == "postgresql" else "AISettings"
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} BOOLEAN NOT NULL DEFAULT FALSE")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "122",
+    "gpodder_pinepods_feeds",
+    "Users.GpodderPinepodsFeeds: share every podcast with gpodder apps under its Pinepods feed",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_122_gpodder_pinepods_feeds(conn, db_type: str) -> None:
+    """When on, the PinePods gpodder server shares every podcast of the user under its Pinepods
+    feed (transcripts, server copies), not only those apps can't fetch themselves. Off by default."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Users")')
+            exists = any(row[1].lower() == "gpodderpinepodsfeeds" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "Users", "GpodderPinepodsFeeds")
+        if not exists:
+            # SQLite reports a column by its declared name, and its schema is all lowercase.
+            table, column, default = {
+                "postgresql": ('"Users"', "GpodderPinepodsFeeds", "FALSE"),
+                "sqlite": ('"Users"', "gpodderpinepodsfeeds", "0"),
+            }.get(db_type, ("Users", "GpodderPinepodsFeeds", "FALSE"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} BOOLEAN NOT NULL DEFAULT {default}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "123",
+    "trusted_networks",
+    "TrustedNetworks: private networks and host names an admin lets the server fetch feeds, audio and images from",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_123_trusted_networks(conn, db_type: str) -> None:
+    """Server-side fetches refuse private, loopback and other non-public addresses. Each row is
+    a network (CIDR) or a host name (exact, or *.suffix) the admin trusts anyway. Empty means
+    nothing private is reachable."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "TrustedNetworks" (
+                    EntryID SERIAL PRIMARY KEY,
+                    Pattern VARCHAR(255) NOT NULL UNIQUE,
+                    Label VARCHAR(255),
+                    CreatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "TrustedNetworks" (
+                    entryid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    pattern TEXT NOT NULL UNIQUE,
+                    label TEXT,
+                    createdat TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS TrustedNetworks (
+                    EntryID INT AUTO_INCREMENT PRIMARY KEY,
+                    Pattern VARCHAR(255) NOT NULL UNIQUE,
+                    Label VARCHAR(255),
+                    CreatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "124",
+    "users_oidc_subject",
+    "Users.oidc_provider_id/oidc_subject: OIDC logins find the account by the provider's subject, not by email",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_124_users_oidc_subject(conn, db_type: str) -> None:
+    """The columns are in 001's CREATE TABLE, which older installs ran before they were added.
+    One account per provider subject."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Users")')
+            columns = {row[1].lower() for row in cursor.fetchall()}
+            if "oidc_provider_id" not in columns:
+                cursor.execute('ALTER TABLE "Users" ADD COLUMN oidc_provider_id INTEGER')
+            if "oidc_subject" not in columns:
+                cursor.execute('ALTER TABLE "Users" ADD COLUMN oidc_subject TEXT')
+            cursor.execute(
+                'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_oidc_subject ON "Users"(oidc_provider_id, oidc_subject)'
+            )
+        else:
+            table = '"Users"' if db_type == "postgresql" else "Users"
+            if not _column_exists(cursor, db_type, "Users", "oidc_provider_id"):
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN oidc_provider_id INT")
+            if not _column_exists(cursor, db_type, "Users", "oidc_subject"):
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN oidc_subject VARCHAR(255)")
+            if not check_index_exists(cursor, db_type, "idx_users_oidc_subject"):
+                cursor.execute(
+                    f"CREATE UNIQUE INDEX idx_users_oidc_subject ON {table}(oidc_provider_id, oidc_subject)"
+                )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+# A switch column that is off for everyone until they turn it on.
+_OFF_BY_DEFAULT = {
+    "postgresql": "BOOLEAN NOT NULL DEFAULT FALSE",
+    "sqlite": "BOOLEAN NOT NULL DEFAULT 0",
+    "mysql": "BOOLEAN NOT NULL DEFAULT FALSE",
+}
+
+
+def _add_missing_columns(conn, db_type: str, columns) -> None:
+    """Add each (table, column, {db_type: declaration}) that isn't there yet."""
+    cursor = conn.cursor()
+    try:
+        for table, column, ddl in columns:
+            if db_type == "sqlite":
+                cursor.execute(f'PRAGMA table_info("{table}")')
+                exists = any(row[1].lower() == column.lower() for row in cursor.fetchall())
+            else:
+                exists = _column_exists(cursor, db_type, table, column)
+            if exists:
+                continue
+            # SQLite reports a column by its declared name, and its schema is all lowercase.
+            name = column.lower() if db_type == "sqlite" else column
+            quoted = table if db_type == "mysql" else f'"{table}"'
+            cursor.execute(f"ALTER TABLE {quoted} ADD COLUMN {name} {ddl[db_type]}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "130",
+    "user_auto_play_queue",
+    "UserSettings.AutoPlayQueue: start the next queued episode when one ends",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_130_user_auto_play_queue(conn, db_type: str) -> None:
+    """When off, playback stops at the end of an episode instead of moving on to the queue.
+    Playlists and a podcast's own AutoPlayNext still carry on. On by default."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("UserSettings")')
+            exists = any(row[1].lower() == "autoplayqueue" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "UserSettings", "AutoPlayQueue")
+        if not exists:
+            # SQLite reports a column by its declared name, and its schema is all lowercase.
+            table, column, default = {
+                "postgresql": ('"UserSettings"', "AutoPlayQueue", "TRUE"),
+                "sqlite": ('"UserSettings"', "autoplayqueue", "1"),
+            }.get(db_type, ("UserSettings", "AutoPlayQueue", "TRUE"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} BOOLEAN NOT NULL DEFAULT {default}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "132",
+    "keep_latest_downloads",
+    "Keep only the newest N automatic server downloads of a podcast: a user default and per-podcast override",
+    requires=["001", "007"],
+    sqlite=True,
+)
+def migration_132_keep_latest_downloads(conn, db_type: str) -> None:
+    """Users.KeepLatestDownloads is the default (0 = keep all); Podcasts.KeepLatestDownloads
+    overrides it per podcast (NULL = use the default). DownloadedEpisodes.AutoDownloaded marks
+    downloads auto-download made, the only ones the limit counts and removes. Existing downloads
+    stay unmarked: nothing recorded how they were started."""
+    _add_missing_columns(conn, db_type, [
+        ("Users", "KeepLatestDownloads", {
+            "postgresql": "INT NOT NULL DEFAULT 0", "sqlite": "INTEGER NOT NULL DEFAULT 0", "mysql": "INT NOT NULL DEFAULT 0",
+        }),
+        ("Podcasts", "KeepLatestDownloads", {"postgresql": "INT", "sqlite": "INTEGER", "mysql": "INT NULL"}),
+        ("DownloadedEpisodes", "AutoDownloaded", _OFF_BY_DEFAULT),
+    ])
+
+
+@register_migration(
+    "133",
+    "new_podcast_defaults",
+    "UserSettings: options a podcast starts with when the user subscribes",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_133_new_podcast_defaults(conn, db_type: str) -> None:
+    """Next to AutoQueueNewPodcasts: auto-download, new-episode notifications, auto-play next and
+    silence trimming for new subscriptions. All off by default."""
+    _add_missing_columns(conn, db_type, [
+        ("UserSettings", column, _OFF_BY_DEFAULT)
+        for column in (
+            "AutoDownloadNewPodcasts",
+            "NotifyNewPodcasts",
+            "AutoPlayNextNewPodcasts",
+            "TrimSilenceNewPodcasts",
+        )
+    ])
+
+
+@register_migration(
+    "135",
+    "sponsorblock",
+    "SponsorBlock for YouTube videos: per-user opt-in and categories, and when each video was last checked",
+    requires=["001", "050"],
+    sqlite=True,
+)
+def migration_135_sponsorblock(conn, db_type: str) -> None:
+    """Segments go in EpisodeSkipSegments (VideoID, Source 'sponsorblock', Kind = the category).
+    UserSettings.SponsorBlockCategories is a comma-separated list; NULL means the defaults.
+    A video with a check but no next check won't be asked about again. Off by default."""
+    timestamp = {"postgresql": "TIMESTAMP", "sqlite": "TIMESTAMP", "mysql": "DATETIME NULL"}
+    _add_missing_columns(conn, db_type, [
+        ("UserSettings", "SponsorBlockEnabled", _OFF_BY_DEFAULT),
+        ("UserSettings", "SponsorBlockCategories", {
+            "postgresql": "VARCHAR(255)", "sqlite": "TEXT", "mysql": "VARCHAR(255) NULL",
+        }),
+        ("YouTubeVideos", "SponsorBlockCheckedAt", timestamp),
+        ("YouTubeVideos", "SponsorBlockNextCheck", timestamp),
+    ])
+
+
+@register_migration(
+    "136",
+    "youtube_exclude_shorts",
+    "Podcasts.VideoExcludeShorts leaves Shorts out of a YouTube channel; YouTubeVideos.IsShort marks them",
+    requires=["001", "076"],
+    sqlite=True,
+)
+def migration_136_youtube_exclude_shorts(conn, db_type: str) -> None:
+    """Videos stored before this are marked when their channel's feed still lists them. Off by default."""
+    _add_missing_columns(conn, db_type, [
+        ("Podcasts", "VideoExcludeShorts", _OFF_BY_DEFAULT),
+        ("YouTubeVideos", "IsShort", _OFF_BY_DEFAULT),
+    ])
+
+
+@register_migration(
+    "137",
+    "hidden_episodes",
+    "UserEpisodeState.Hidden and YouTubeVideos.Hidden: episodes the user won't listen to",
+    requires=["005", "081"],
+    sqlite=True,
+)
+def migration_137_hidden_episodes(conn, db_type: str) -> None:
+    """A hidden episode stays out of the feed, the inbox, smart playlists and unplayed counts
+    without being completed."""
+    _add_missing_columns(conn, db_type, [
+        ("UserEpisodeState", "Hidden", _OFF_BY_DEFAULT),
+        ("YouTubeVideos", "Hidden", _OFF_BY_DEFAULT),
+    ])
+
+
+@register_migration(
+    "138",
+    "podcast_feed_enabled",
+    "Podcasts.FeedEnabled: whether a podcast's episodes show in the main feed",
+    requires=["005"],
+    sqlite=True,
+)
+def migration_138_podcast_feed_enabled(conn, db_type: str) -> None:
+    """Off keeps a podcast out of the feed, the home page's recent episodes, smart playlists that
+    cover every podcast and the all-podcasts RSS feed. It is still refreshed. On by default."""
+    _add_missing_columns(conn, db_type, [
+        ("Podcasts", "FeedEnabled", {
+            "postgresql": "BOOLEAN NOT NULL DEFAULT TRUE",
+            "sqlite": "BOOLEAN NOT NULL DEFAULT 1",
+            "mysql": "BOOLEAN NOT NULL DEFAULT TRUE",
+        }),
+    ])
+
+
+@register_migration(
+    "140",
+    "user_theme_match_system",
+    "UserSettings: follow the system's light/dark mode, with a theme for each",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_140_user_theme_match_system(conn, db_type: str) -> None:
+    """Theme stays the one fixed theme, which is all older apps know. While ThemeMatchSystem is on,
+    clients show LightTheme or DarkTheme instead; NULL means never chosen."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("UserSettings")')
+            existing = {row[1].lower() for row in cursor.fetchall()}
+        columns = [
+            ("ThemeMatchSystem", "BOOLEAN NOT NULL DEFAULT FALSE", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("LightTheme", "VARCHAR(255) NULL", "TEXT"),
+            ("DarkTheme", "VARCHAR(255) NULL", "TEXT"),
+        ]
+        for column, sql_type, lite_type in columns:
+            if db_type == "sqlite":
+                # SQLite reports a column by its declared name, and its schema is all lowercase.
+                if column.lower() not in existing:
+                    cursor.execute(f'ALTER TABLE "UserSettings" ADD COLUMN {column.lower()} {lite_type}')
+            elif not _column_exists(cursor, db_type, "UserSettings", column):
+                table = '"UserSettings"' if db_type == "postgresql" else "UserSettings"
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "141",
+    "podcast_priority",
+    "Podcasts.PodcastPriority: where the podcast's auto-queued episodes go, from -2 (lowest) to 2 (highest)",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_141_podcast_priority(conn, db_type: str) -> None:
+    """New episodes of a podcast with auto-queue on go above queued episodes of podcasts with a
+    lower priority. Every podcast starts at 0 (normal), which appends them as before."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Podcasts")')
+            exists = any(row[1].lower() == "podcastpriority" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "Podcasts", "PodcastPriority")
+        if not exists:
+            # SQLite reports a column by its declared name, and its schema is all lowercase.
+            table, column = {
+                "postgresql": ('"Podcasts"', "PodcastPriority"),
+                "sqlite": ('"Podcasts"', "podcastpriority"),
+            }.get(db_type, ("Podcasts", "PodcastPriority"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "142",
+    "playlist_podcast_order",
+    "Playlists.PodcastOrder: take turns between podcasts, or put high priority podcasts first",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_142_playlist_podcast_order(conn, db_type: str) -> None:
+    """'alternate', 'priority' or NULL (only SortOrder and GroupByPodcast apply). SortOrder then
+    orders the episodes within a podcast or a priority."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Playlists")')
+            exists = any(row[1].lower() == "podcastorder" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "Playlists", "PodcastOrder")
+        if not exists:
+            # SQLite reports a column by its declared name, and its schema is all lowercase.
+            table, column, kind = {
+                "postgresql": ('"Playlists"', "PodcastOrder", "VARCHAR(20)"),
+                "sqlite": ('"Playlists"', "podcastorder", "TEXT"),
+            }.get(db_type, ("Playlists", "PodcastOrder", "VARCHAR(20)"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind} NULL")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "143",
+    "episode_inline_chapters",
+    "Episodes.InlineChapters: chapters written in the feed itself (Podlove Simple Chapters)",
+    requires=["001", "082"],
+    sqlite=True,
+)
+def migration_143_episode_inline_chapters(conn, db_type: str) -> None:
+    """JSON list of {startTime, title, url, img}, stored at refresh time. Refreshes skip feeds that
+    haven't changed, so what is remembered of each feed's last response is cleared: the next
+    refresh reads it in full once and fills in the episodes that are already here."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Episodes")')
+            exists = any(row[1].lower() == "inlinechapters" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "Episodes", "InlineChapters")
+        if not exists:
+            # SQLite reports a column by its declared name, and its schema is all lowercase.
+            table, column = {
+                "postgresql": ('"Episodes"', "InlineChapters TEXT"),
+                "sqlite": ('"Episodes"', "inlinechapters TEXT"),
+            }.get(db_type, ("Episodes", "InlineChapters LONGTEXT"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+        for name in ("Feeds", "Podcasts"):
+            table = name if db_type not in ("postgresql", "sqlite") else f'"{name}"'
+            cursor.execute(
+                f"UPDATE {table} SET FeedETag = NULL, FeedLastModified = NULL, FeedContentHash = NULL "
+                "WHERE COALESCE(IsYouTubeChannel, FALSE) = FALSE"
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "144",
+    "uploaded_transcripts_and_queued_only",
+    "EpisodeTranscripts.UserID for transcripts a user uploaded; AutoQueuedOnly: transcribe and detect ads only for queued episodes",
+    requires=["051", "056", "121"],
+    sqlite=True,
+)
+def migration_144_uploaded_transcripts_and_queued_only(conn, db_type: str) -> None:
+    """EpisodeTranscripts.UserID is NULL for feed and generated transcripts, which every subscriber
+    shares, and the uploader for Source 'upload', which only they see. One upload per user and
+    episode.
+
+    AutoQueuedOnly narrows the automatic transcription and ad detection of a podcast (or, on
+    AISettings, of every podcast) to episodes in the queue. Off by default: new episodes."""
+    cursor = conn.cursor()
+    try:
+        def has_column(table, column):
+            if db_type == "sqlite":
+                cursor.execute(f'PRAGMA table_info("{table}")')
+                return any(row[1].lower() == column.lower() for row in cursor.fetchall())
+            return _column_exists(cursor, db_type, table, column)
+
+        quoted = db_type in ("postgresql", "sqlite")
+        name = (lambda c: c.lower()) if db_type == "sqlite" else (lambda c: c)
+        transcripts = '"EpisodeTranscripts"' if quoted else "EpisodeTranscripts"
+        if not has_column("EpisodeTranscripts", "UserID"):
+            users = '"Users"(userid)' if quoted else "Users(UserID)"
+            if quoted:
+                cursor.execute(
+                    f"ALTER TABLE {transcripts} ADD COLUMN {name('UserID')} INTEGER REFERENCES {users} ON DELETE CASCADE"
+                )
+            else:
+                cursor.execute(
+                    f"ALTER TABLE {transcripts} ADD COLUMN UserID INT NULL, "
+                    f"ADD CONSTRAINT fk_episode_transcripts_user FOREIGN KEY (UserID) REFERENCES {users} ON DELETE CASCADE"
+                )
+        # Rows without a user don't count: NULLs are distinct in a unique index.
+        index = "idx_episode_transcripts_upload"
+        if db_type == "sqlite":
+            cursor.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS {index} ON {transcripts}(episodeid, userid)")
+        elif not check_index_exists(cursor, db_type, index):
+            cursor.execute(f"CREATE UNIQUE INDEX {index} ON {transcripts}(EpisodeID, UserID)")
+
+        for table in ("Podcasts", "AISettings"):
+            if not has_column(table, "AutoQueuedOnly"):
+                target = f'"{table}"' if quoted else table
+                default = "0" if db_type == "sqlite" else "FALSE"
+                cursor.execute(
+                    f"ALTER TABLE {target} ADD COLUMN {name('AutoQueuedOnly')} BOOLEAN NOT NULL DEFAULT {default}"
+                )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "145",
+    "listening_notes",
+    "ListeningNotes: a user's private marks, highlights and notes on episodes, videos and podcasts",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_145_listening_notes(conn, db_type: str) -> None:
+    """One row per note. ItemKind 0 is an episode, 1 a YouTube video, 2 a podcast. StartTime alone
+    marks a moment, StartTime with EndTime a stretch, neither the item as a whole (seconds).
+    ItemID has no foreign key, and the names, artwork, feed and GUID are copied, so notes outlive
+    the episode or podcast. ClientID is chosen by the app, so sending a note twice adds it once.
+    CreatedAt and UpdatedAt are UTC."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "ListeningNotes" (
+                    NoteID SERIAL PRIMARY KEY,
+                    UserID INT NOT NULL REFERENCES "Users"(UserID) ON DELETE CASCADE,
+                    ClientID VARCHAR(64) NOT NULL,
+                    ItemKind SMALLINT NOT NULL,
+                    ItemID INT NOT NULL,
+                    StartTime DOUBLE PRECISION,
+                    EndTime DOUBLE PRECISION,
+                    NoteText TEXT,
+                    PodcastID INT,
+                    PodcastName TEXT,
+                    FeedURL TEXT,
+                    ItemTitle TEXT,
+                    ItemGuid TEXT,
+                    Artwork TEXT,
+                    PubDate TIMESTAMP,
+                    CreatedAt TIMESTAMP NOT NULL,
+                    UpdatedAt TIMESTAMP NOT NULL,
+                    UNIQUE (UserID, ClientID)
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_listeningnotes_user_item ON "ListeningNotes"(UserID, ItemKind, ItemID)')
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "ListeningNotes" (
+                    noteid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    userid INTEGER NOT NULL REFERENCES "Users"(userid) ON DELETE CASCADE,
+                    clientid TEXT NOT NULL,
+                    itemkind INTEGER NOT NULL,
+                    itemid INTEGER NOT NULL,
+                    starttime REAL,
+                    endtime REAL,
+                    notetext TEXT,
+                    podcastid INTEGER,
+                    podcastname TEXT,
+                    feedurl TEXT,
+                    itemtitle TEXT,
+                    itemguid TEXT,
+                    artwork TEXT,
+                    pubdate TIMESTAMP,
+                    createdat TIMESTAMP NOT NULL,
+                    updatedat TIMESTAMP NOT NULL,
+                    UNIQUE (userid, clientid)
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_listeningnotes_user_item ON "ListeningNotes"(userid, itemkind, itemid)')
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS ListeningNotes (
+                    NoteID INT AUTO_INCREMENT PRIMARY KEY,
+                    UserID INT NOT NULL,
+                    ClientID VARCHAR(64) NOT NULL,
+                    ItemKind SMALLINT NOT NULL,
+                    ItemID INT NOT NULL,
+                    StartTime DOUBLE,
+                    EndTime DOUBLE,
+                    NoteText TEXT,
+                    PodcastID INT,
+                    PodcastName TEXT,
+                    FeedURL TEXT,
+                    ItemTitle TEXT,
+                    ItemGuid TEXT,
+                    Artwork TEXT,
+                    PubDate DATETIME,
+                    CreatedAt DATETIME NOT NULL,
+                    UpdatedAt DATETIME NOT NULL,
+                    UNIQUE KEY uq_listeningnotes_client (UserID, ClientID),
+                    INDEX idx_listeningnotes_user_item (UserID, ItemKind, ItemID),
+                    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE
+                )
+            """)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "148",
+    "episode_edited_metadata",
+    "Episodes.EditedMetadata: details of a local episode the user edited",
+    requires=["005"],
+    sqlite=True,
+)
+def migration_148_episode_edited_metadata(conn, db_type: str) -> None:
+    """Lists (comma-separated, by lowercase column name) the details the user changed by hand,
+    like Podcasts.EditedMetadata, so they can be reset to what the file's tags say."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Episodes")')
+            exists = any(row[1].lower() == "editedmetadata" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "Episodes", "EditedMetadata")
+        if not exists:
+            # SQLite reports a column by its declared name, and its schema is all lowercase.
+            table, column, kind = {
+                "postgresql": ('"Episodes"', "EditedMetadata", "VARCHAR(255)"),
+                "sqlite": ('"Episodes"', "editedmetadata", "TEXT"),
+            }.get(db_type, ("Episodes", "EditedMetadata", "VARCHAR(255)"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "149",
+    "podcast_audio_only",
+    "Podcasts.AudioOnly: play this podcast's video episodes without their picture",
+    requires=["005"],
+    sqlite=True,
+)
+def migration_149_podcast_audio_only(conn, db_type: str) -> None:
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Podcasts")')
+            exists = any(row[1].lower() == "audioonly" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "Podcasts", "AudioOnly")
+        if not exists:
+            table, column, default = {
+                "postgresql": ('"Podcasts"', "AudioOnly", "FALSE"),
+                "sqlite": ('"Podcasts"', "audioonly", "0"),
+            }.get(db_type, ("Podcasts", "AudioOnly", "FALSE"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} BOOLEAN NOT NULL DEFAULT {default}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "151",
+    "youtube_waiting_videos",
+    "YouTubeWaitingVideos: live streams and premieres to add once their recording is up",
+    requires=["080"],
+    sqlite=True,
+)
+def migration_151_youtube_waiting_videos(conn, db_type: str) -> None:
+    """One row per channel (feed) and video. LastLiveAt is when it was last seen live or upcoming,
+    in Unix seconds."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "YouTubeWaitingVideos" (
+                    FeedID INT NOT NULL REFERENCES "Feeds"(FeedID) ON DELETE CASCADE,
+                    YouTubeVideoID VARCHAR(64) NOT NULL,
+                    LastLiveAt BIGINT NOT NULL,
+                    PRIMARY KEY (FeedID, YouTubeVideoID)
+                )
+            """)
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "YouTubeWaitingVideos" (
+                    feedid INTEGER NOT NULL REFERENCES "Feeds"(feedid) ON DELETE CASCADE,
+                    youtubevideoid TEXT NOT NULL,
+                    lastliveat BIGINT NOT NULL,
+                    PRIMARY KEY (feedid, youtubevideoid)
+                )
+            """)
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS YouTubeWaitingVideos (
+                    FeedID INT NOT NULL,
+                    YouTubeVideoID VARCHAR(64) NOT NULL,
+                    LastLiveAt BIGINT NOT NULL,
+                    PRIMARY KEY (FeedID, YouTubeVideoID),
+                    FOREIGN KEY (FeedID) REFERENCES Feeds(FeedID) ON DELETE CASCADE
+                )
+            """)
         conn.commit()
     except Exception:
         conn.rollback()

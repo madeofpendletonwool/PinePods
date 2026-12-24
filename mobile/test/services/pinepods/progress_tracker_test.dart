@@ -195,6 +195,19 @@ void main() {
     expect(tracker.skipRanges, isEmpty);
   });
 
+  test('a sponsor skipped in the background, with looks ten seconds apart, counts as skipped', () {
+    tracker.skipRanges = const [(start: 27, end: 57, ad: true)];
+    tracker.begin(at(0), t0);
+    final reports = [
+      for (final (second, position) in const [(10, 10.0), (20, 20.0), (27, 57.0), (37, 67.0)])
+        ...tracker.observe(at(position), t0.add(Duration(seconds: second))),
+      tracker.leave(t0.add(const Duration(seconds: 37)))!,
+    ];
+    expect(reports.fold(0.0, (sum, u) => sum + u.adsSkipped), 30);
+    expect(reports.fold(0.0, (sum, u) => sum + u.listened), 37);
+    expect(reports.last.position, 67);
+  });
+
   test('reports say whether a downloaded file was playing', () {
     final local = PlaybackSample(episodeId: 7, userId: 42, isYoutube: false, position: 0, duration: 1800, playing: true, downloaded: true);
     tracker.begin(local, t0);

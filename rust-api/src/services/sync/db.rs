@@ -42,7 +42,8 @@ pub struct EpisodeForEvent {
     pub episode_url: String,
     pub guid: Option<String>,
     pub duration: Option<i32>,
-    pub shareable: bool,
+    /// Other devices may hear about it: a shareable feed, or one shared as a Pinepods feed.
+    pub shared: bool,
 }
 
 /// An episode-level log event.
@@ -239,9 +240,21 @@ pub async fn mysql_log_subscription(conn: &mut MySqlConnection, user_id: i32, fe
 dialect_fn!([pg_episode_for_event, lite_episode_for_event]
     pub async fn(conn: &mut q::Conn, user_id: i32, episode_id: i32) -> AppResult<Option<EpisodeForEvent>> {
     let row = q::query(
-        r#"SELECT p.feedurl, p.username, p.password, COALESCE(p.isyoutubechannel, FALSE) AS yt,
-                  e.episodeurl, e.episodeguid, e.episodeduration
+        r#"SELECT p.podcastid, p.feedurl, p.username, p.password, COALESCE(p.isyoutubechannel, FALSE) AS yt,
+                  e.episodeurl, e.episodeguid, e.episodeduration,
+                  COALESCE(u.enablerssfeeds, FALSE) AS rss,
+                  COALESCE(u.gpodderpinepodsfeeds, FALSE) AS allfeeds,
+                  COALESCE(u.gpodderserverenabled, FALSE) AS server,
+                  EXISTS (SELECT 1 FROM "DownloadedEpisodes" de WHERE de.episodeid = e.episodeid) AS downloaded,
+                  (SELECT k.rsskey FROM "RssKeys" k
+                   WHERE k.userid = p.userid
+                     AND EXISTS (SELECT 1 FROM "RssKeyMap" m
+                                 WHERE m.rsskeyid = k.rsskeyid AND m.podcastid = p.podcastid)
+                     AND NOT EXISTS (SELECT 1 FROM "RssKeyMap" m
+                                     WHERE m.rsskeyid = k.rsskeyid AND m.podcastid <> p.podcastid)
+                   ORDER BY k.rsskeyid LIMIT 1) AS rsskey
            FROM "Episodes" e JOIN "Podcasts" p ON p.feedid = e.feedid
+           LEFT JOIN "Users" u ON u.userid = p.userid
            WHERE e.episodeid = $1 AND p.userid = $2"#,
     )
     .bind(episode_id)
@@ -252,21 +265,44 @@ dialect_fn!([pg_episode_for_event, lite_episode_for_event]
     let feed_url: String = row.try_get::<Option<String>, _>("feedurl")?.unwrap_or_default();
     let username: Option<String> = row.try_get("username")?;
     let password: Option<String> = row.try_get("password")?;
-    let yt: bool = row.try_get("yt")?;
-    Ok(Some(EpisodeForEvent {
-        shareable: super::super::shareable_feed(&feed_url, username.as_deref(), password.as_deref(), yt),
+    let sharing = super::super::FeedSharing::new(row.try_get("allfeeds")?, row.try_get("server")?, row.try_get("rss")?);
+    Ok(Some(episode_for_event(
+        user_id,
+        episode_id,
+        row.try_get("podcastid")?,
+        sharing,
+        (username.as_deref(), password.as_deref()),
+        row.try_get::<bool, _>("yt")?,
         feed_url,
-        episode_url: row.try_get::<Option<String>, _>("episodeurl")?.unwrap_or_default(),
-        guid: row.try_get::<Option<String>, _>("episodeguid")?.filter(|g| !g.is_empty()),
-        duration: row.try_get("episodeduration")?,
-    }))
+        row.try_get::<Option<String>, _>("episodeurl")?.unwrap_or_default(),
+        row.try_get::<Option<String>, _>("episodeguid")?,
+        row.try_get("episodeduration")?,
+        (row.try_get("rss")?, row.try_get("downloaded")?, row.try_get::<Option<String>, _>("rsskey")?),
+    )))
 });
 
-pub async fn mysql_episode_for_event(conn: &mut MySqlConnection, user_id: i32, episode_id: i32) -> AppResult<Option<EpisodeForEvent>> {
+pub async fn mysql_episode_for_event(
+    conn: &mut MySqlConnection,
+    user_id: i32,
+    episode_id: i32,
+) -> AppResult<Option<EpisodeForEvent>> {
     let row = sqlx::query(
-        "SELECT p.FeedURL, p.Username, p.Password, p.IsYouTubeChannel AS yt,
-                e.EpisodeURL, e.EpisodeGUID, e.EpisodeDuration
+        "SELECT p.PodcastID, p.FeedURL, p.Username, p.Password, p.IsYouTubeChannel AS yt,
+                e.EpisodeURL, e.EpisodeGUID, e.EpisodeDuration,
+                CAST(COALESCE(u.EnableRSSFeeds, 0) AS SIGNED) AS rss,
+                CAST(COALESCE(u.GpodderPinepodsFeeds, 0) AS SIGNED) AS allfeeds,
+                CAST(COALESCE(u.GpodderServerEnabled, 0) AS SIGNED) AS server,
+                CAST(EXISTS (SELECT 1 FROM DownloadedEpisodes de WHERE de.EpisodeID = e.EpisodeID) AS SIGNED)
+                    AS downloaded,
+                (SELECT k.RssKey FROM RssKeys k
+                 WHERE k.UserID = p.UserID
+                   AND EXISTS (SELECT 1 FROM RssKeyMap m
+                               WHERE m.RssKeyID = k.RssKeyID AND m.PodcastID = p.PodcastID)
+                   AND NOT EXISTS (SELECT 1 FROM RssKeyMap m
+                                   WHERE m.RssKeyID = k.RssKeyID AND m.PodcastID <> p.PodcastID)
+                 ORDER BY k.RssKeyID LIMIT 1) AS rsskey
          FROM Episodes e JOIN Podcasts p ON p.FeedID = e.FeedID
+         LEFT JOIN Users u ON u.UserID = p.UserID
          WHERE e.EpisodeID = ? AND p.UserID = ?",
     )
     .bind(episode_id)
@@ -278,13 +314,65 @@ pub async fn mysql_episode_for_event(conn: &mut MySqlConnection, user_id: i32, e
     let username: Option<String> = row.try_get("Username")?;
     let password: Option<String> = row.try_get("Password")?;
     let yt: bool = row.try_get::<Option<bool>, _>("yt")?.unwrap_or(false);
-    Ok(Some(EpisodeForEvent {
-        shareable: super::shareable_feed(&feed_url, username.as_deref(), password.as_deref(), yt),
+    let flag = |c: &str| -> AppResult<bool> { Ok(row.try_get::<i64, _>(c)? != 0) };
+    let sharing = super::FeedSharing::new(flag("allfeeds")?, flag("server")?, flag("rss")?);
+    Ok(Some(episode_for_event(
+        user_id,
+        episode_id,
+        row.try_get("PodcastID")?,
+        sharing,
+        (username.as_deref(), password.as_deref()),
+        yt,
         feed_url,
-        episode_url: row.try_get::<Option<String>, _>("EpisodeURL")?.unwrap_or_default(),
-        guid: row.try_get::<Option<String>, _>("EpisodeGUID")?.filter(|g| !g.is_empty()),
-        duration: row.try_get("EpisodeDuration")?,
-    }))
+        row.try_get::<Option<String>, _>("EpisodeURL")?.unwrap_or_default(),
+        row.try_get::<Option<String>, _>("EpisodeGUID")?,
+        row.try_get("EpisodeDuration")?,
+        (
+            row.try_get::<i64, _>("rss")? != 0,
+            row.try_get::<i64, _>("downloaded")? != 0,
+            row.try_get::<Option<String>, _>("rsskey")?,
+        ),
+    )))
+}
+
+/// An episode of a podcast shared as it is is logged as it is; one of a podcast shared under its
+/// Pinepods feed (YouTube aside) by the enclosure URL that feed gives it, which the feed also uses
+/// as GUID. `pinepods` is (RSS feeds on, downloaded, podcast RSS key).
+#[allow(clippy::too_many_arguments)]
+fn episode_for_event(
+    user_id: i32,
+    episode_id: i32,
+    podcast_id: i32,
+    sharing: super::FeedSharing,
+    (username, password): (Option<&str>, Option<&str>),
+    yt: bool,
+    feed_url: String,
+    episode_url: String,
+    guid: Option<String>,
+    duration: Option<i32>,
+    (rss, downloaded, key): (bool, bool, Option<String>),
+) -> EpisodeForEvent {
+    let guid = guid.filter(|g| !g.is_empty());
+    if feed_url == crate::services::episode_link::SINGLE_EPISODES_FEED {
+        return EpisodeForEvent { feed_url, episode_url, guid, duration, shared: false };
+    }
+    let shareable = super::shareable_feed(&feed_url, username, password, yt);
+    if sharing.by_feed(&feed_url, username, password, yt) && !yt {
+        let urls = super::pinepods_feed::event_urls(
+            user_id,
+            podcast_id,
+            episode_id,
+            key.as_deref(),
+            rss,
+            downloaded,
+            &episode_url,
+        );
+        if let Some((feed, episode)) = urls {
+            let guid = Some(episode.clone());
+            return EpisodeForEvent { feed_url: feed, guid, episode_url: episode, duration, shared: true };
+        }
+    }
+    EpisodeForEvent { feed_url, episode_url, guid, duration, shared: shareable }
 }
 
 /// `(position, total)` for a play event, or None when there's nothing worth sending.
@@ -312,7 +400,8 @@ fn event_age(event: EpisodeEvent) -> i64 {
 // cursor readers see it again; otherwise a new row is inserted. "Unpushed" means above every
 // target's ActionsPushCursor, so an external target never misses a position.
 dialect_fn!([pg_log_episode, lite_log_episode]
-    pub async fn(conn: &mut q::Conn, user_id: i32, episode_id: i32, ep: &EpisodeForEvent, event: EpisodeEvent) -> AppResult<bool> {
+    pub async fn(conn: &mut q::Conn, user_id: i32, episode_id: Option<i32>, ep: &EpisodeForEvent, event: EpisodeEvent)
+        -> AppResult<bool> {
     let targets = q::pick(pg_lock_targets_shared, lite_lock_targets_shared)(conn, user_id).await?;
     let pushed = targets.max_push_cursor;
     let device_id = q::pick(pg_pinepods_device, lite_pinepods_device)(conn, user_id).await?;
@@ -336,12 +425,14 @@ dialect_fn!([pg_log_episode, lite_log_episode]
     let age = event_age(event);
     let latest = q::query(
         r#"SELECT a.actionid, a.action FROM "GpodderSyncEpisodeActions" a
-           WHERE a.episodeid = $1 AND a.userid = $2 AND a.origin = 'pinepods' AND a.actionid > $3
+           WHERE (a.episodeid = $1 OR ($1 IS NULL AND a.episodeid IS NULL AND a.episodeurl = $4))
+             AND a.userid = $2 AND a.origin = 'pinepods' AND a.actionid > $3
            ORDER BY a.actionid DESC LIMIT 1"#,
     )
     .bind(episode_id)
     .bind(user_id)
     .bind(pushed)
+    .bind(&ep.episode_url)
     .fetch_optional(&mut *conn)
     .await?;
     if let Some(row) = latest {
@@ -386,7 +477,13 @@ dialect_fn!([pg_log_episode, lite_log_episode]
     Ok(targets.any_enabled)
 });
 
-pub async fn mysql_log_episode(conn: &mut MySqlConnection, user_id: i32, episode_id: i32, ep: &EpisodeForEvent, event: EpisodeEvent) -> AppResult<bool> {
+pub async fn mysql_log_episode(
+    conn: &mut MySqlConnection,
+    user_id: i32,
+    episode_id: Option<i32>,
+    ep: &EpisodeForEvent,
+    event: EpisodeEvent,
+) -> AppResult<bool> {
     let targets = mysql_lock_targets_shared(conn, user_id).await?;
     let pushed = targets.max_push_cursor;
     let device_id = mysql_pinepods_device(conn, user_id).await?;
@@ -410,10 +507,13 @@ pub async fn mysql_log_episode(conn: &mut MySqlConnection, user_id: i32, episode
     let age = event_age(event);
     let latest = sqlx::query(
         "SELECT a.ActionID, a.Action FROM GpodderSyncEpisodeActions a
-         WHERE a.EpisodeID = ? AND a.UserID = ? AND a.Origin = 'pinepods' AND a.ActionID > ?
+         WHERE (a.EpisodeID = ? OR (? IS NULL AND a.EpisodeID IS NULL AND a.EpisodeURL = ?))
+           AND a.UserID = ? AND a.Origin = 'pinepods' AND a.ActionID > ?
          ORDER BY a.ActionID DESC LIMIT 1",
     )
     .bind(episode_id)
+    .bind(episode_id)
+    .bind(&ep.episode_url)
     .bind(user_id)
     .bind(pushed)
     .fetch_optional(&mut *conn)
@@ -487,6 +587,31 @@ impl DatabasePool {
             .map(|v| v != 0),
         });
         Ok(enabled.unwrap_or(false))
+    }
+
+    /// See `sync::FeedSharing::of`.
+    pub async fn sync_feed_sharing_uncached(&self, user_id: i32) -> AppResult<super::FeedSharing> {
+        let row: Option<(bool, bool, bool)> = dialect_match!(self, {
+            pg(pool) => q::query_as(
+                r#"SELECT COALESCE(gpodderpinepodsfeeds, FALSE), COALESCE(gpodderserverenabled, FALSE),
+                          COALESCE(enablerssfeeds, FALSE)
+                   FROM "Users" WHERE userid = $1"#,
+            )
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?,
+            mysql(pool) => sqlx::query_as::<_, (i64, i64, i64)>(
+                "SELECT CAST(COALESCE(GpodderPinepodsFeeds, 0) AS SIGNED),
+                        CAST(COALESCE(GpodderServerEnabled, 0) AS SIGNED),
+                        CAST(COALESCE(EnableRSSFeeds, 0) AS SIGNED)
+                 FROM Users WHERE UserID = ?",
+            )
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?
+            .map(|(a, s, r)| (a != 0, s != 0, r != 0)),
+        });
+        Ok(row.map(|(all, server, rss)| super::FeedSharing::new(all, server, rss)).unwrap_or_default())
     }
 
     /// One resolver query per chunk of keys; see `sync::resolver` for the match order.
@@ -822,6 +947,51 @@ impl DatabasePool {
             .collect::<AppResult<Vec<_>>>()?,
         });
         Ok(rows.into_iter().flatten().collect())
+    }
+
+    /// The plays other apps have reported for these episode URLs, oldest first.
+    pub async fn sync_logged_plays(&self, user_id: i32, episode_urls: &[&str]) -> AppResult<Vec<EpisodeAction>> {
+        let mut out = Vec::new();
+        for chunk in episode_urls.chunks(500) {
+            let rows = dialect_match!(self, {
+                pg(pool) => q::query(
+                    r#"SELECT actionid AS id, podcasturl AS purl, episodeurl AS eurl, guid, action, timestamp AS ts,
+                              started, position, total
+                       FROM "GpodderSyncEpisodeActions"
+                       WHERE userid = $1 AND origin <> 'pinepods' AND action = 'play' AND episodeurl = ANY($2)
+                       ORDER BY timestamp, actionid"#,
+                )
+                .bind(user_id)
+                .bind(chunk.iter().map(|u| u.to_string()).collect::<Vec<String>>())
+                .fetch_all(pool)
+                .await?
+                .into_iter()
+                .map(|r| logged_action(q::raw(&r)))
+                .collect::<AppResult<Vec<_>>>()?,
+                mysql(pool) => {
+                    let marks = vec!["?"; chunk.len()].join(",");
+                    let sql = format!(
+                        "SELECT ActionID AS id, PodcastURL AS purl, EpisodeURL AS eurl, Guid AS guid, Action AS action,
+                                Timestamp AS ts, Started AS started, Position AS position, Total AS total
+                         FROM GpodderSyncEpisodeActions
+                         WHERE UserID = ? AND Origin <> 'pinepods' AND Action = 'play' AND EpisodeURL IN ({marks})
+                         ORDER BY Timestamp, ActionID"
+                    );
+                    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(user_id);
+                    for url in chunk {
+                        query = query.bind(*url);
+                    }
+                    query
+                        .fetch_all(pool)
+                        .await?
+                        .into_iter()
+                        .map(|r| logged_action(&r))
+                        .collect::<AppResult<Vec<_>>>()?
+                },
+            });
+            out.extend(rows.into_iter().flatten().map(|l| l.action));
+        }
+        Ok(out)
     }
 
     /// Record the resolver's answer on log rows (`(ActionID, EpisodeID)`).

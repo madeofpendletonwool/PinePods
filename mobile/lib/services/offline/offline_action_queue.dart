@@ -4,8 +4,10 @@ import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:logging/logging.dart';
+import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/entities/pending_action.dart';
 import 'package:pinepods_mobile/repository/repository.dart';
+import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/services/pinepods/progress_tracker.dart';
 import 'package:pinepods_mobile/services/settings/settings_service.dart';
@@ -66,11 +68,19 @@ class OfflineActionQueue {
       }
     });
 
+    ServerConnection.instance.addListener(_onServerAddressChanged);
+
     // Drain anything left over from a previous session.
     flush();
   }
 
+  void _onServerAddressChanged() {
+    final connection = ServerConnection.instance;
+    if (connection.hasAlternate && connection.activeAddress != null) flush();
+  }
+
   void dispose() {
+    ServerConnection.instance.removeListener(_onServerAddressChanged);
     _connectivitySub?.cancel();
     _connectivitySub = null;
   }
@@ -92,6 +102,183 @@ class OfflineActionQueue {
     final result = _progressLock.then((_) => body());
     _progressLock = result.then<void>((_) {}, onError: (_) {});
     return result;
+  }
+
+  /// Notes the server has taken since the app started, by client id: an editor opened while its
+  /// note was still waiting finds the stored one here.
+  final Map<String, ListeningNote> sentNotes = {};
+
+  /// Each note as the server takes it.
+  Stream<ListeningNote> get noteSent => _noteSent.stream;
+  final _noteSent = StreamController<ListeningNote>.broadcast();
+
+  Future<void> _noteLock = Future.value();
+
+  /// Serialises reading a pending note and changing it. Never held during a request.
+  Future<T> _withNoteLock<T>(Future<T> Function() body) {
+    final result = _noteLock.then((_) => body());
+    _noteLock = result.then<void>((_) {}, onError: (_) {});
+    return result;
+  }
+
+  Future<PendingAction?> _noteEntry(String clientId) async {
+    for (final a in await repository.getPendingActions()) {
+      if (a.type == PendingActionType.addNote && a.payload['client_id'] == clientId) return a;
+    }
+    return null;
+  }
+
+  Future<void> _saveNoteEntry(PendingAction a, Map<String, dynamic> changes) =>
+      repository.savePendingAction(PendingAction(
+        id: a.id,
+        type: a.type,
+        episodeId: a.episodeId,
+        userId: a.userId,
+        isYoutube: a.isYoutube,
+        createdAt: a.createdAt,
+        retryCount: a.retryCount,
+        payload: {...a.payload, ...changes},
+      ));
+
+  bool _isThisAccount(PendingAction a) =>
+      a.userId == settingsService.pinepodsUserId && a.payload['server'] == settingsService.pinepodsServer;
+
+  /// Keep a new note until the server has it. Throws when it can't be stored.
+  Future<void> addNote(ListeningNote note) async {
+    final target = note.target;
+    final userId = settingsService.pinepodsUserId;
+    if (target == null || userId == null) throw StateError('Not signed in');
+    await repository.savePendingAction(PendingAction(
+      type: PendingActionType.addNote,
+      episodeId: target.isPodcast ? 0 : target.id,
+      userId: userId,
+      isYoutube: target.isYoutube,
+      payload: {
+        'client_id': note.clientId,
+        // Notes are private: only this account may send it.
+        'server': settingsService.pinepodsServer,
+        'item': note.item.name,
+        'podcast_id': note.podcastId,
+        'start': note.start,
+        'end': note.end,
+        'text': note.text,
+        'episode_title': note.episodeTitle,
+        'podcast_name': note.podcastName,
+        'artwork': note.artwork,
+      },
+    ));
+    unawaited(flush());
+  }
+
+  /// This account's notes that haven't reached the server, oldest first.
+  Future<List<ListeningNote>> pendingNotes() async => [
+        for (final a in await repository.getPendingActions())
+          if (a.type == PendingActionType.addNote && a.payload['deleted'] != true && _isThisAccount(a))
+            ListeningNote.fromJson({...a.payload, if (a.episodeId > 0) 'episode_id': a.episodeId}),
+      ];
+
+  /// Change a note that is still waiting. False when it isn't any more.
+  Future<bool> editPendingNote(String clientId, {double? start, double? end, required String text}) async {
+    final edited = await _withNoteLock(() async {
+      final entry = await _noteEntry(clientId);
+      if (entry == null) return false;
+      await _saveNoteEntry(entry, {'start': start, 'end': end, 'text': text});
+      return true;
+    });
+    if (edited) unawaited(flush());
+    return edited;
+  }
+
+  /// Drop a note that is still waiting. False when it isn't any more.
+  Future<bool> deletePendingNote(String clientId) => _withNoteLock(() async {
+        final entry = await _noteEntry(clientId);
+        if (entry == null) return false;
+        if (entry.payload['tried'] == true) {
+          // The server may have it although its answer never arrived: delete it there too.
+          await _saveNoteEntry(entry, {'deleted': true});
+        } else {
+          await repository.deletePendingAction(entry.id!);
+        }
+        return true;
+      });
+
+  /// Send one note, then whatever was changed about it meanwhile.
+  Future<void> _sendNote(String clientId) async {
+    final entry = await _withNoteLock(() async {
+      final entry = await _noteEntry(clientId);
+      if (entry != null && entry.payload['tried'] != true) await _saveNoteEntry(entry, {'tried': true});
+      return entry;
+    });
+    if (entry == null) return;
+
+    final p = entry.payload;
+    var stored = await pinepodsService.addNote({
+      'client_id': clientId,
+      if (entry.episodeId > 0) 'episode_id': entry.episodeId else 'podcast_id': p['podcast_id'],
+      'is_youtube': entry.isYoutube,
+      'start': p['start'],
+      'end': p['end'],
+      'text': p['text'],
+      'created_at': entry.createdAt.millisecondsSinceEpoch ~/ 1000,
+    });
+    // What the server has now; an earlier try may have stored an older version.
+    var known = (stored.start, stored.end, stored.text.trim());
+    while (true) {
+      final next = await _withNoteLock(() async {
+        final now = await _noteEntry(clientId);
+        if (now == null || now.payload['deleted'] == true) return now;
+        if (_contentOf(now) == known) {
+          await repository.deletePendingAction(now.id!);
+          sentNotes[clientId] = stored;
+          return null;
+        }
+        return now;
+      });
+      if (next == null) break;
+      if (next.payload['deleted'] == true) {
+        await pinepodsService.deleteNote(stored.id!);
+        await repository.deletePendingAction(next.id!);
+        return;
+      }
+      final content = _contentOf(next);
+      stored = await pinepodsService.updateNote(stored.id!, start: content.$1, end: content.$2, text: content.$3);
+      known = content;
+    }
+    _noteSent.add(stored);
+  }
+
+  (double?, double?, String) _contentOf(PendingAction a) => (
+        (a.payload['start'] as num?)?.toDouble(),
+        (a.payload['end'] as num?)?.toDouble(),
+        (a.payload['text'] as String? ?? '').trim(),
+      );
+
+  /// Send the notes. Unlike other actions they are never given up on because of a bad connection:
+  /// they exist nowhere else. False when the server can't be reached.
+  Future<bool> _flushNotes() async {
+    for (final a in (await repository.getPendingActions()).where((a) => a.type == PendingActionType.addNote)) {
+      if (!_isThisAccount(a)) continue;
+      try {
+        await _sendNote(a.payload['client_id'] as String);
+      } on NotesException catch (e) {
+        log.warning('A note was not taken (${e.statusCode})');
+        if (!e.refused) continue;
+        await _withNoteLock(() async {
+          final entry = await _noteEntry(a.payload['client_id'] as String);
+          if (entry == null) return;
+          entry.retryCount++;
+          if (entry.retryCount < _maxRetries && entry.payload['deleted'] != true) {
+            await repository.savePendingAction(entry);
+          } else {
+            await repository.deletePendingAction(entry.id!);
+          }
+        });
+      } catch (e) {
+        log.fine('Note not sent (will retry): $e');
+        return false;
+      }
+    }
+    return true;
   }
 
   Future<PendingAction?> _progressEntry(int episodeId, bool isYoutube) async {
@@ -197,6 +384,7 @@ class OfflineActionQueue {
         pinepodsService.setCredentials(server, apiKey);
         if (!await _flushProgress()) return;
         if (!await _flushActions()) return;
+        if (!await _flushNotes()) return;
       } while (_flushAgain);
     } finally {
       _flushing = false;
@@ -294,7 +482,8 @@ class OfflineActionQueue {
 
   /// Send the other actions in the order they happened. False when one failed.
   Future<bool> _flushActions() async {
-    final actions = (await repository.getPendingActions()).where((a) => a.type != PendingActionType.recordPosition);
+    final actions = (await repository.getPendingActions())
+        .where((a) => a.type != PendingActionType.recordPosition && a.type != PendingActionType.addNote);
     for (final action in actions) {
       try {
         await _dispatch(action);
@@ -329,6 +518,9 @@ class OfflineActionQueue {
     switch (a.type) {
       case PendingActionType.recordPosition:
         // Sent together by _flushProgress.
+        break;
+      case PendingActionType.addNote:
+        // Sent by _flushNotes.
         break;
       case PendingActionType.addHistory:
         _require(await pinepodsService.addHistory(a.episodeId, a.position ?? 0, a.userId, a.isYoutube));

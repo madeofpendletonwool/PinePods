@@ -1,5 +1,6 @@
 mod media_stream;
 pub mod auth;
+pub mod demo;
 pub mod health;
 pub mod podcasts;
 pub mod progress;
@@ -12,6 +13,7 @@ pub mod notifications;
 pub mod refresh;
 pub mod feed_problems;
 pub mod podcast_refresh;
+pub mod trusted_networks;
 pub mod update_services;
 pub mod proxy;
 pub mod settings;
@@ -20,11 +22,18 @@ pub mod sync_settings;
 pub mod youtube;
 pub mod tasks;
 pub mod feed;
+pub mod episode_link;
 pub mod local_podcast;
+pub mod episode_details;
+pub mod audio_only;
+pub mod podcast_bulk;
 pub mod nowplaying;
 pub mod people;
 pub mod transcript_search;
+pub mod transcript_upload;
 pub mod inbox;
+pub mod triage;
+pub mod listening_notes;
 
 // Common handler utilities
 use axum::http::HeaderMap;

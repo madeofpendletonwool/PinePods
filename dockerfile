@@ -5,7 +5,7 @@ RUN apk update && apk upgrade && \
     apk add --no-cache musl-dev libffi-dev zlib-dev jpeg-dev curl
 # Install trunk from GitHub releases (musl binary, arch-aware) and wasm target
 RUN ARCH=$(uname -m) && \
-    curl -sSL "https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-${ARCH}-unknown-linux-musl.tar.gz" \
+    curl -sSL "https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-${ARCH}-unknown-linux-musl.tar.gz" \
     | tar -xz -C /usr/local/bin && \
     rustup target add wasm32-unknown-unknown
 # Copy Cargo.lock early so we can read the wasm-bindgen version before the full build
@@ -34,7 +34,7 @@ RUN find dist -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.css' -o -nam
     -size +1k -exec gzip -9 -k {} \;
 
 # uv, mounted into the Python builder stage
-FROM ghcr.io/astral-sh/uv:0.13.6 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.17 AS uv
 
 # Python builder stage for database setup
 FROM alpine AS python-builder
@@ -99,7 +99,7 @@ FROM alpine
 LABEL maintainer="Collin Pendleton <collinp@collinpendleton.com>"
 # Install runtime dependencies
 # su-exec: drop privileges to PUID:PGID at startup. shadow: usermod/groupmod to remap the runtime user's IDs.
-RUN apk add --no-cache tzdata nginx openssl bash mariadb-client postgresql-client curl ffmpeg wget jq mariadb-connector-c-dev su-exec shadow
+RUN apk add --no-cache tzdata nginx openssl bash mariadb-client postgresql-client curl ffmpeg wget jq mariadb-connector-c-dev su-exec shadow quickjs
 
 # Create a fixed runtime user/group (default 911); startup.sh remaps these to PUID/PGID at runtime
 RUN addgroup -g 911 pinepods && \
@@ -116,6 +116,9 @@ RUN ARCH=$(uname -m) && \
     esac && \
     wget -O /usr/local/bin/yt-dlp "https://github.com/yt-dlp/yt-dlp/releases/latest/download/${YTDLP}" && \
     chmod +x /usr/local/bin/yt-dlp
+
+# YouTube needs a JavaScript runtime to solve its download challenges. QuickJS is 1 MB.
+RUN printf -- '--js-runtimes quickjs\n' > /etc/yt-dlp.conf
 
 # Download and install Horust (x86_64)
 RUN wget -O /tmp/horust.tar.gz "https://github.com/FedericoPonzi/Horust/releases/download/v0.1.14/horust-x86_64-unknown-linux-musl.tar.gz" && \
@@ -162,6 +165,7 @@ LABEL org.opencontainers.image.title="PinePods" \
       org.opencontainers.image.licenses="GPL-3.0-or-later"
 # Configure Nginx
 COPY startup/nginx.conf /etc/nginx/nginx.conf
+RUN sh /pinepods/startup/csp-header.sh /var/www/html/index.html > /etc/nginx/csp.conf && cat /etc/nginx/csp.conf
 
 RUN cp /usr/share/zoneinfo/UTC /etc/localtime && \
     echo "UTC" > /etc/timezone

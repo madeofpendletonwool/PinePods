@@ -5,7 +5,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, info, warn};
 
 use crate::{
     error::AppError,
@@ -72,6 +72,9 @@ pub struct PodcastDownloadSummary {
     pub podcastname: String,
     pub artworkurl: Option<String>,
     pub episode_count: i64,
+    /// Bytes on disk for this podcast's matching downloads (0 when sizes weren't recorded).
+    #[serde(default)]
+    pub total_size: i64,
 }
 
 #[derive(Serialize, Deserialize, Debug, utoipa::ToSchema)]
@@ -113,6 +116,9 @@ pub struct PodcastEpisode {
     pub downloaded: bool,
     pub is_youtube: bool,
     pub is_video: bool,
+    /// The user hid the episode; only returned with the `hidden` filter.
+    #[serde(default)]
+    pub hidden: bool,
     /// With a search: 0 when every term is in the title, 1 when some are, 2 when it matched on
     /// the description alone. Results come in this order. Absent without a search.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -142,9 +148,9 @@ pub struct FeedQueryParams {
 pub struct ListQueryParams {
     pub limit: Option<i64>,
     pub offset: Option<i64>,
-    pub sort_by: Option<String>,    // "date" | "duration" | "title"
+    pub sort_by: Option<String>,    // "date" | "duration" | "title" (downloads also: "downloaded")
     pub sort_order: Option<String>, // "asc" | "desc"
-    pub filter: Option<String>,     // "all" | "completed" | "in_progress"
+    pub filter: Option<String>,     // "all" | "completed" | "in_progress" (downloads also: "unplayed")
     pub search: Option<String>,     // free-text term, matched against title and podcast name
 }
 
@@ -693,6 +699,12 @@ pub async fn resolve_feed_episode(
 
     let db = &state.db_pool;
     let existing = db.podcast_row_for_feed(user_id, feed_url).await?;
+    if feed_url == crate::services::episode_link::SINGLE_EPISODES_FEED {
+        let podcast_id = existing.ok_or_else(|| AppError::not_found("Episode not found"))?;
+        let episode_id = db.find_podcast_episode(podcast_id, &request.episode_url, &request.episode_title).await?;
+        let episode_id = episode_id.ok_or_else(|| AppError::not_found("Episode not found"))?;
+        return Ok(Json(ResolveFeedEpisodeResponse { episode_id, podcast_id, subscribed: false }));
+    }
     let podcast_id = match existing {
         Some(id) => {
             db.mark_subscription_use(id, user_id, false, crate::services::sync::SyncOrigin::Pinepods).await?;
@@ -797,7 +809,10 @@ pub async fn queue_episode(
     ).await?;
 
     // Queue the episode
-    state.db_pool.queue_episode(request.episode_id, request.user_id, request.is_youtube, placement).await?;
+    let added = state.db_pool.queue_episode(request.episode_id, request.user_id, request.is_youtube, placement).await?;
+    if added && !request.is_youtube {
+        crate::services::auto_processing::episodes_queued(&state.task_spawner, vec![request.episode_id], request.user_id, Vec::new());
+    }
 
     let message = if request.is_youtube {
         "Video queued successfully"
@@ -842,9 +857,12 @@ pub async fn queue_episode_to_top(
     }
     require_episode_owner(&state, request.user_id, request.episode_id, request.is_youtube).await?;
 
-    state.db_pool
+    let added = state.db_pool
         .move_queue_episode_to_top(request.episode_id, request.user_id, request.is_youtube)
         .await?;
+    if added && !request.is_youtube {
+        crate::services::auto_processing::episodes_queued(&state.task_spawner, vec![request.episode_id], request.user_id, Vec::new());
+    }
 
     Ok(Json(crate::models::QueueResponse {
         data: "Episode moved to top of queue".to_string(),
@@ -1011,6 +1029,54 @@ pub async fn reorder_queue(
     Ok(Json(crate::models::ReorderQueueResponse {
         message: "Queue reordered successfully".to_string(),
     }))
+}
+
+/// Shuffle, sort or group the queue. The playing episode keeps its place.
+#[utoipa::path(
+    post,
+    path = "/sort_queue",
+    tag = "podcasts",
+    summary = "Shuffle or sort the queue",
+    request_body = crate::models::SortQueueRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "The queue in its new order", body = crate::models::QueuedEpisodesResponse),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Another user's queue"),
+    ),
+)]
+pub async fn sort_queue(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(request): Json<crate::models::SortQueueRequest>,
+) -> Result<Json<crate::models::QueuedEpisodesResponse>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    if !state.db_pool.verify_api_key(&api_key).await? {
+        return Err(AppError::unauthorized("Invalid API key"));
+    }
+    if !check_user_access(&state, &api_key, request.user_id).await? {
+        return Err(AppError::forbidden("You can only sort your own queue!"));
+    }
+
+    let playing = match request.playing_episode_id {
+        Some(id) => Some((id, request.playing_is_youtube.unwrap_or(false))),
+        None => state.redis_client.active_session_anchor(request.user_id).await.ok().flatten(),
+    };
+    let queue = state.db_pool.get_queued_episodes(request.user_id).await?;
+    let priorities = match request.order {
+        crate::models::QueueOrder::Priority => state.db_pool.podcast_priorities(request.user_id).await?,
+        _ => Default::default(),
+    };
+    let mut data =
+        crate::services::queue_order::arrange(queue, request.order, request.group_by_podcast, playing, &priorities);
+    if !request.preview {
+        let items = data.iter().map(|e| (e.episodeid, Some(e.is_youtube))).collect();
+        state.db_pool.reorder_queue(request.user_id, items).await?;
+    }
+    for (index, episode) in data.iter_mut().enumerate() {
+        episode.queueposition = Some(index as i32 + 1);
+    }
+    Ok(Json(crate::models::QueuedEpisodesResponse { data }))
 }
 
 // Save episode - matches call_save_episode from frontend
@@ -1306,13 +1372,14 @@ pub async fn get_podcast_download_summary(
     Ok(Json(PodcastDownloadSummaryResponse { podcasts }))
 }
 
-// Get paginated downloaded episodes for a specific podcast
+// Get paginated downloaded episodes for one podcast, or every podcast when podcast_id is 0
 #[utoipa::path(
     get,
     path = "/podcast_downloads_paged/{user_id}/{podcast_id}",
     tag = "podcasts",
     summary = "Get podcast downloads paged",
-    params(ListQueryParams, ("user_id" = i32, Path), ("podcast_id" = i32, Path)),
+    description = "One page of the user's downloaded episodes and videos. Pass podcast_id 0 for every podcast. `search` is split on whitespace and every word must match the title or podcast name. `filter` is all, unplayed, in_progress or completed; `sort_by` is date, downloaded, duration or title.",
+    params(ListQueryParams, ("user_id" = i32, Path), ("podcast_id" = i32, Path, description = "Podcast to list, or 0 for all")),
     security(("api_key" = [])),
     responses(
         (status = 200, description = "Success", body = DownloadedEpisodesPage),
@@ -1337,7 +1404,12 @@ pub async fn get_podcast_downloads_paged(
     let offset = params.offset.unwrap_or(0).max(0);
     let search = params.search.as_deref().unwrap_or("");
     let filter = params.filter.as_deref().unwrap_or("all");
-    let (episodes, total) = state.db_pool.get_podcast_downloads_paged(user_id, podcast_id, limit, offset, search, filter).await?;
+    let sort_by = params.sort_by.as_deref().unwrap_or("date");
+    let sort_order = params.sort_order.as_deref().unwrap_or("desc");
+    let (episodes, total) = state
+        .db_pool
+        .get_podcast_downloads_paged(user_id, podcast_id, limit, offset, search, filter, sort_by, sort_order)
+        .await?;
     Ok(Json(DownloadedEpisodesPage { episodes, total }))
 }
 
@@ -1396,7 +1468,7 @@ pub async fn download_podcast(
     require_episode_owner(&state, request.user_id, request.episode_id, request.is_youtube.unwrap_or(false)).await?;
 
     // Check if server downloads are enabled
-    let downloads_enabled = state.db_pool.download_status().await?;
+    let downloads_enabled = state.downloads_enabled().await?;
     if !downloads_enabled {
         return Err(AppError::forbidden("Server downloads are disabled by the administrator."));
     }
@@ -1406,6 +1478,9 @@ pub async fn download_podcast(
     // Check if already downloaded
     let is_downloaded = state.db_pool.check_downloaded(request.user_id, request.episode_id, is_youtube).await?;
     if is_downloaded {
+        if !is_youtube {
+            state.db_pool.mark_download_manual(request.user_id, request.episode_id).await?;
+        }
         return Ok(Json(serde_json::json!({ "detail": "Content already downloaded." })));
     }
 
@@ -1466,8 +1541,8 @@ pub async fn delete_episode(
     })))
 }
 
-// Remove a user's download of an episode or video: the row, then the file. Returns whether a
-// download was removed. Local podcast files are managed on disk, so those are refused.
+// Remove a user's download of an episode (the row, then the file) or video (the row). Returns
+// whether a download was removed. Local podcast files are managed on disk, so those are refused.
 pub(crate) async fn delete_download(state: &AppState, user_id: i32, episode_id: i32, is_youtube: bool) -> Result<bool, AppError> {
     if !is_youtube {
         if let Ok(Some(feed_url)) = state.db_pool.get_feed_url_for_episode(episode_id).await {
@@ -1479,22 +1554,17 @@ pub(crate) async fn delete_download(state: &AppState, user_id: i32, episode_id: 
         }
     }
 
-    // Capture the file path before removing the DB record
+    // Capture the file path before removing the DB record. A video's audio is the shared copy
+    // every subscriber streams from, so only its row goes.
     let file_path = if is_youtube {
-        state.db_pool.get_video_download_location(user_id, episode_id).await.ok().flatten()
+        None
     } else {
         state.db_pool.get_download_location(episode_id, user_id).await.ok().flatten()
     };
 
     let deleted = state.db_pool.delete_episode(user_id, episode_id, is_youtube).await?;
 
-    if let Some(path) = file_path {
-        if tokio::fs::metadata(&path).await.is_ok() {
-            if let Err(e) = tokio::fs::remove_file(&path).await {
-                error!("Warning: could not delete episode file {}: {}", path, e);
-            }
-        }
-    }
+    state.db_pool.remove_download_file(file_path.as_deref()).await;
 
     Ok(deleted)
 }
@@ -1529,6 +1599,7 @@ pub async fn download_all_podcast(
     if !check_user_access(&state, &api_key, request.user_id).await? {
         return Err(AppError::forbidden("You can only download content for yourself!"));
     }
+    crate::handlers::require_podcast_owner(&state, request.user_id, request.podcast_id).await?;
 
     let is_youtube = request.is_youtube.unwrap_or(false);
     
@@ -1592,12 +1663,14 @@ pub struct PodcastEpisodesQuery {
     pub podcast_id: i32,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
-    pub sort_by: Option<String>,    // "date" | "duration" | "title"
+    pub sort_by: Option<String>,    // "date" | "duration" | "title" (downloads also: "downloaded")
     pub sort_order: Option<String>, // "asc" | "desc"
     /// Words (or "quoted phrases") that must each appear in the title or the description's text.
     /// Episodes with them in the title come first.
     pub search: Option<String>,
-    pub filter: Option<String>,     // "all" | "completed" | "in_progress"
+    /// `all` (default), `completed`, `incomplete`, `in_progress`, or `hidden` for only the episodes
+    /// the user hid, which the others leave out.
+    pub filter: Option<String>,
 }
 
 // Get episodes for a specific podcast - matches Python podcast_episodes endpoint
@@ -1921,6 +1994,8 @@ pub struct AutoQueueStatusRequest {
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct AutoQueueStatusResponse {
     pub auto_queue: bool,
+    /// Where new episodes go in the queue, from -2 (lowest) to 2 (highest). 0 is normal.
+    pub priority: i32,
 }
 
 // Get auto-queue status for a podcast (#648)
@@ -1959,8 +2034,11 @@ pub async fn get_auto_queue_status(
         return Err(AppError::not_found("Podcast not found"));
     }
 
+    let priority = state.db_pool.get_podcast_priority(request.podcast_id, request.user_id).await?.unwrap_or(0);
+
     Ok(Json(AutoQueueStatusResponse {
-        auto_queue: status.unwrap()
+        auto_queue: status.unwrap(),
+        priority,
     }))
 }
 
@@ -2274,6 +2352,8 @@ pub struct PlayEpisodeDetailsResponse {
     pub start_skip: i32,
     pub end_skip: i32,
     pub playback_speed_customized: bool,
+    /// Play this podcast's video episodes without their picture.
+    pub audio_only: bool,
 }
 
 // Get play episode details - matches Python get_play_episode_details endpoint exactly
@@ -2307,7 +2387,7 @@ pub async fn get_play_episode_details(
 
     if key_id == request.user_id || is_web_key {
         // Get all details in one function call
-        let (playback_speed, start_skip, end_skip, playback_speed_customized) = state.db_pool.get_play_episode_details(
+        let (playback_speed, start_skip, end_skip, playback_speed_customized, audio_only) = state.db_pool.get_play_episode_details(
             request.user_id,
             request.podcast_id,
             request.is_youtube.unwrap_or(false)
@@ -2317,7 +2397,8 @@ pub async fn get_play_episode_details(
             playback_speed,
             start_skip,
             end_skip,
-            playback_speed_customized
+            playback_speed_customized,
+            audio_only,
         }))
     } else {
         Err(AppError::forbidden("You can only get metadata for yourself!"))
@@ -2701,6 +2782,49 @@ pub async fn get_listening_report(
     Ok(Json(state.db_pool.listening_report(query.user_id, range).await?))
 }
 
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct RewindQuery {
+    pub user_id: i32,
+    /// `YYYY` for a year, `YYYY-MM` for a month (the user's timezone).
+    pub period: String,
+}
+
+/// A month's or a year's listening for the Rewind story: the period's listening report, the
+/// period before's total, the first play and the podcasts first played in it.
+#[utoipa::path(
+    get,
+    path = "/rewind",
+    tag = "podcasts",
+    summary = "Get a Rewind",
+    params(RewindQuery),
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "The Rewind", body = crate::database::Rewind),
+        (status = 400, description = "A malformed period"),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Another user's Rewind"),
+    ),
+)]
+pub async fn get_rewind(
+    Query(query): Query<RewindQuery>,
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Result<Json<crate::database::Rewind>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    if !state.db_pool.verify_api_key(&api_key).await? {
+        return Err(AppError::unauthorized("Your API key is either invalid or does not have correct permission"));
+    }
+    let is_web_key = state.db_pool.is_web_key(&api_key).await?;
+    let key_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    if key_id != query.user_id && !is_web_key {
+        return Err(AppError::forbidden("You can only get stats for your own account."));
+    }
+    match state.db_pool.rewind(query.user_id, &query.period).await? {
+        Some(rewind) => Ok(Json(rewind)),
+        None => Err(AppError::bad_request("The period is YYYY or YYYY-MM")),
+    }
+}
+
 // Get PinePods version - matches Python get_pinepods_version endpoint exactly
 #[utoipa::path(
     get,
@@ -2833,6 +2957,15 @@ pub async fn fetch_transcript(
     // Internal AI transcript (#726): resolve from the DB and return as SRT so it renders through
     // the same transcript UI as feed transcripts. URL form: pinepods-internal://transcript/<id>
     if let Some(rest) = request.url.strip_prefix("pinepods-internal://transcript/") {
+        // A transcript the user uploaded: SRT, or plain text without times.
+        if let Some(episode_id) = rest.strip_prefix("upload/").and_then(|id| id.parse::<i32>().ok()) {
+            let user_id = _state.db_pool.get_user_id_from_api_key(&api_key).await?;
+            require_episode_owner(&_state, user_id, episode_id, false).await?;
+            return Ok(Json(match crate::services::uploaded_transcripts::content(&_state.db_pool, episode_id, user_id).await? {
+                Some(content) => serde_json::json!({ "success": true, "content": content }),
+                None => serde_json::json!({ "success": false, "error": "No transcript available" }),
+            }));
+        }
         if let Ok(episode_id) = rest.parse::<i32>() {
             let user_id = _state.db_pool.get_user_id_from_api_key(&api_key).await?;
             require_episode_owner(&_state, user_id, episode_id, false).await?;
@@ -3447,6 +3580,9 @@ pub struct StreamQuery {
     pub user_id: i32,
     #[serde(rename = "type", alias = "amp;type")]
     pub source_type: Option<String>,
+    /// For a downloaded video episode: send its sound as an audio file instead of the video. The first
+    /// request for an episode waits while the server takes the sound out.
+    pub audio_only: Option<bool>,
 }
 
 // Stream episode - matches Python stream_episode function exactly
@@ -3469,8 +3605,52 @@ pub async fn stream_episode(
     headers: HeaderMap,
     method: axum::http::Method,
 ) -> Result<axum::response::Response, AppError> {
-    let api_key = &query.api_key;
     tracing::debug!("Stream request for episode {} (user_id {})", episode_id, query.user_id);
+    authorize_stream_key(&state, &query, episode_id).await?;
+
+    // Choose which lookup to use based on source_type
+    let is_youtube = query.source_type.as_deref() == Some("youtube");
+    let mut file_path = if is_youtube {
+        info!("Looking up YouTube video file path");
+        state.db_pool.get_youtube_video_location(episode_id, query.user_id).await?
+    } else {
+        info!("Looking up regular episode file path");
+        state.db_pool.get_download_location(episode_id, query.user_id).await?
+    };
+
+    // Fall back to local-media episodes, which are not recorded in DownloadedEpisodes.
+    // Their episode URL is a local:// pseudo-URL pointing under /opt/pinepods/local-media.
+    if file_path.is_none() && !is_youtube {
+        if let Some(url) = state.db_pool.get_episode_url_for_stream(episode_id, query.user_id).await? {
+            if let Some(raw) = url.strip_prefix("local://") {
+                // validate_local_media_path canonicalizes and blocks path traversal outside the root
+                let resolved = crate::handlers::local_podcast::validate_local_media_path(raw)?;
+                info!("Resolved local-media episode to: {}", resolved.display());
+                file_path = Some(resolved.to_string_lossy().to_string());
+            }
+        }
+    }
+
+    if let Some(mut path) = file_path {
+        debug!("Found file at: {}", path);
+        if query.audio_only.unwrap_or(false) && !is_youtube && state.db_pool.episode_is_video(episode_id).await? {
+            // Never fall back to the video here: a player could mix parts of the two files.
+            path = crate::services::audio_only::sound_of(std::path::Path::new(&path))
+                .await?
+                .to_string_lossy()
+                .to_string();
+        }
+        
+        super::media_stream::serve_episode_file(&path, method, &headers).await
+    } else {
+        Err(AppError::not_found("Episode not found or not downloaded"))
+    }
+}
+
+/// Checks a stream-style `api_key` + `user_id` query: an RSS key (scoped keys only for their podcasts) or a regular
+/// API key for that user (or the web key).
+async fn authorize_stream_key(state: &crate::AppState, query: &StreamQuery, episode_id: i32) -> Result<(), AppError> {
+    let api_key = &query.api_key;
 
     // Try RSS key validation FIRST (RSS keys are used in RSS feeds for streaming)
     let mut is_valid = false;
@@ -3506,7 +3686,7 @@ pub async fn stream_episode(
 
     // If not a valid RSS key, try regular API key validation
     if !is_valid {
-        match validate_api_key(&state, api_key).await {
+        match validate_api_key(state, api_key).await {
             Ok(false) => debug!("Not a valid API key either"),
             Ok(true) => {
                 // Try to get user_id, but don't fail if it errors (might be cached RSS key)
@@ -3539,35 +3719,43 @@ pub async fn stream_episode(
         }
     }
 
-    // Choose which lookup to use based on source_type
-    let mut file_path = if query.source_type.as_deref() == Some("youtube") {
-        info!("Looking up YouTube video file path");
-        state.db_pool.get_youtube_video_location(episode_id, query.user_id).await?
-    } else {
-        info!("Looking up regular episode file path");
-        state.db_pool.get_download_location(episode_id, query.user_id).await?
-    };
+    Ok(())
+}
 
-    // Fall back to local-media episodes, which are not recorded in DownloadedEpisodes.
-    // Their episode URL is a local:// pseudo-URL pointing under /opt/pinepods/local-media.
-    if file_path.is_none() {
-        if let Some(url) = state.db_pool.get_episode_url_for_stream(episode_id, query.user_id).await? {
-            if let Some(raw) = url.strip_prefix("local://") {
-                // validate_local_media_path canonicalizes and blocks path traversal outside the root
-                let resolved = crate::handlers::local_podcast::validate_local_media_path(raw)?;
-                info!("Resolved local-media episode to: {}", resolved.display());
-                file_path = Some(resolved.to_string_lossy().to_string());
-            }
-        }
+/// The episode's finished generated transcript as SRT, authorised like `/stream/{episode_id}` so podcast apps
+/// reading a Pinepods RSS feed can fetch it.
+#[utoipa::path(
+    get,
+    path = "/stream_transcript/{episode_id}",
+    tag = "podcasts",
+    summary = "Generated transcript as SRT, authorised by an RSS or API key",
+    params(StreamQuery, ("episode_id" = i32, Path)),
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "The transcript", content_type = "application/x-subrip"),
+        (status = 401, description = "Invalid or missing key"),
+        (status = 404, description = "No finished transcript for this episode"),
+    ),
+)]
+pub async fn stream_transcript(
+    State(state): State<crate::AppState>,
+    Path(episode_id): Path<i32>,
+    Query(query): Query<StreamQuery>,
+) -> Result<axum::response::Response, AppError> {
+    use crate::services::transcription::{export_episode_transcript, TranscriptFormat};
+    authorize_stream_key(&state, &query, episode_id).await?;
+    if query.source_type.as_deref() == Some("youtube") {
+        return Err(AppError::not_found("This episode has no finished transcript."));
     }
-
-    if let Some(path) = file_path {
-        debug!("Found file at: {}", path);
-        
-        super::media_stream::serve_episode_file(&path, method, &headers).await
-    } else {
-        Err(AppError::not_found("Episode not found or not downloaded"))
-    }
+    crate::handlers::require_episode_owner(&state, query.user_id, episode_id, false).await?;
+    let body = export_episode_transcript(&state.db_pool, episode_id, TranscriptFormat::Srt)
+        .await
+        .map_err(|e| AppError::internal(&e))?
+        .ok_or_else(|| AppError::not_found("This episode has no finished transcript."))?;
+    axum::response::Response::builder()
+        .header(axum::http::header::CONTENT_TYPE, TranscriptFormat::Srt.content_type())
+        .body(axum::body::Body::from(body))
+        .map_err(|e| AppError::internal(&format!("Failed to build response: {}", e)))
 }
 
 // Get RSS key endpoint - get or create RSS key for user
@@ -3789,8 +3977,10 @@ pub async fn get_podpeople_discover(
         _ => return Err(AppError::bad_request("Invalid discover kind")),
     };
 
-    let people_url = std::env::var("PEOPLE_API_URL")
-        .unwrap_or_else(|_| "https://people.pinepods.online".to_string());
+    if !state.config.api.people_enabled {
+        return Ok(Json(if path == "stats" { serde_json::json!({}) } else { serde_json::json!([]) }));
+    }
+    let people_url = crate::config::people_api_url();
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
@@ -4229,13 +4419,13 @@ pub async fn proxy_search(
     if !is_valid {
         return Err(AppError::unauthorized("Invalid API key"));
     }
+    require_search(&state)?;
 
     if params.query.trim().is_empty() {
         return Err(AppError::bad_request("Enter something to search for"));
     }
 
-    let search_api_url = std::env::var("SEARCH_API_URL")
-        .unwrap_or_else(|_| "https://search.pinepods.online/api/search".to_string());
+    let search_api_url = crate::config::search_api_url();
 
     // Forward params via reqwest's query builder so encoding is handled for us.
     let mut query_params: Vec<(&str, String)> = vec![
@@ -4265,6 +4455,15 @@ pub async fn proxy_search(
     Ok(Json(body))
 }
 
+/// `SEARCH_ENABLED=false`: refuse before calling anything.
+fn require_search(state: &AppState) -> Result<(), AppError> {
+    if state.config.api.search_enabled {
+        Ok(())
+    } else {
+        Err(AppError::service_unavailable("Search is turned off on this server".to_string()))
+    }
+}
+
 /// The search service didn't answer: a 503 naming it, so clients can say so.
 fn search_unreachable(url: &str, e: reqwest::Error) -> AppError {
     tracing::warn!("Search service {} unreachable: {}", url, e);
@@ -4288,9 +4487,7 @@ fn service_host(url: &str) -> String {
 // convention ends in "/api/search" (e.g. https://search.pinepods.online/api/search).
 // Lets discovery calls (trending/categories) reuse the same internal host config.
 pub fn search_service_url(endpoint: &str) -> String {
-    let base = std::env::var("SEARCH_API_URL")
-        .unwrap_or_else(|_| "https://search.pinepods.online/api/search".to_string());
-    base.replace("/api/search", endpoint)
+    crate::config::search_api_url().replace("/api/search", endpoint)
 }
 
 #[derive(Deserialize, Debug, utoipa::IntoParams)]
@@ -4332,6 +4529,7 @@ pub async fn proxy_trending(
     if !is_valid {
         return Err(AppError::unauthorized("Invalid API key"));
     }
+    require_search(&state)?;
 
     let url = search_service_url("/api/trending");
 
@@ -4406,6 +4604,7 @@ pub async fn proxy_episodes(
     if !state.db_pool.verify_api_key(&api_key).await? {
         return Err(AppError::unauthorized("Invalid API key"));
     }
+    require_search(&state)?;
 
     let feeds: Vec<&str> = params
         .feeds
@@ -4465,6 +4664,7 @@ pub async fn proxy_categories(
     if !is_valid {
         return Err(AppError::unauthorized("Invalid API key"));
     }
+    require_search(&state)?;
 
     let url = search_service_url("/api/categories");
 

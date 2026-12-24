@@ -343,9 +343,12 @@ async fn push_subscription_log(db: &DatabasePool, remote: &dyn SyncTarget, t: &S
     }
     let mut last: HashMap<&str, bool> = HashMap::new();
     let mut order: Vec<&str> = Vec::new();
-    for r in &rows {
-        if last.insert(&r.url, r.add).is_none() {
-            order.push(&r.url);
+    // Pinepods feeds only work against this server; their rows still count as sent.
+    let changes = rows.iter().map(|r| (r.url.clone(), r.add)).collect();
+    let changes = super::pinepods_feed::for_targets(db, t.user_id, changes).await?;
+    for (url, add) in &changes {
+        if last.insert(url, *add).is_none() {
+            order.push(url);
         }
     }
     let add: Vec<String> = order.iter().filter(|u| last[*u]).map(|u| u.to_string()).collect();

@@ -18,6 +18,33 @@ pub struct HealthResponse {
     pub timestamp: DateTime<Utc>,
 }
 
+/// How a smart playlist arranges its podcasts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaylistPodcastOrder {
+    /// One episode of each podcast in turn.
+    Alternate,
+    /// Podcasts with a higher priority first.
+    Priority,
+}
+
+impl PlaylistPodcastOrder {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Alternate => "alternate",
+            Self::Priority => "priority",
+        }
+    }
+
+    pub fn parse(value: Option<&str>) -> Option<Self> {
+        match value {
+            Some("alternate") => Some(Self::Alternate),
+            Some("priority") => Some(Self::Priority),
+            _ => None,
+        }
+    }
+}
+
 // Request models
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreatePlaylistRequest {
@@ -44,6 +71,10 @@ pub struct CreatePlaylistRequest {
     /// Only episodes with any of these labels (see `/api/data/labels`).
     #[serde(default)]
     pub label_ids: Option<Vec<i32>>,
+    /// Take turns between podcasts, or put high priority podcasts first. `sort_order` then
+    /// orders the episodes within, and `group_by_podcast` is ignored.
+    #[serde(default)]
+    pub podcast_order: Option<PlaylistPodcastOrder>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -89,6 +120,10 @@ pub struct UpdatePlaylistRequest {
     /// Only episodes with any of these labels (see `/api/data/labels`).
     #[serde(default)]
     pub label_ids: Option<Vec<i32>>,
+    /// Take turns between podcasts, or put high priority podcasts first. `sort_order` then
+    /// orders the episodes within, and `group_by_podcast` is ignored.
+    #[serde(default)]
+    pub podcast_order: Option<PlaylistPodcastOrder>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -314,6 +349,65 @@ pub struct AutoQueueNewPodcastsSetting {
     pub enabled: bool,
 }
 
+/// Whether the next episode in the queue starts when one ends (#754).
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct AutoPlayQueueSetting {
+    pub user_id: i32,
+    pub enabled: bool,
+}
+
+/// The options a podcast starts with when the user subscribes to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct NewPodcastDefaults {
+    pub auto_download: bool,
+    pub auto_queue: bool,
+    pub notifications: bool,
+    pub auto_play_next: bool,
+    pub trim_silence: bool,
+}
+
+/// A per-podcast switch that has a default for new subscriptions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PodcastOption {
+    AutoDownload,
+    AutoQueue,
+    Notifications,
+    AutoPlayNext,
+    TrimSilence,
+}
+
+impl PodcastOption {
+    /// Its column in Podcasts.
+    pub fn podcast_column(self) -> &'static str {
+        match self {
+            Self::AutoDownload => "AutoDownload",
+            Self::AutoQueue => "AutoQueue",
+            Self::Notifications => "NotificationsEnabled",
+            Self::AutoPlayNext => "AutoPlayNext",
+            Self::TrimSilence => "TrimSilence",
+        }
+    }
+
+    /// The column of its default in UserSettings.
+    pub fn default_column(self) -> &'static str {
+        match self {
+            Self::AutoDownload => "AutoDownloadNewPodcasts",
+            Self::AutoQueue => "AutoQueueNewPodcasts",
+            Self::Notifications => "NotifyNewPodcasts",
+            Self::AutoPlayNext => "AutoPlayNextNewPodcasts",
+            Self::TrimSilence => "TrimSilenceNewPodcasts",
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct SetPodcastOptionRequest {
+    pub user_id: i32,
+    pub option: PodcastOption,
+    pub enabled: bool,
+}
+
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct ClearQueueRequest {
     pub user_id: i32,
@@ -495,6 +589,8 @@ pub struct PlaylistInfo {
     /// Only episodes with any of these labels.
     #[serde(default)]
     pub label_ids: Vec<i32>,
+    #[serde(default)]
+    pub podcast_order: Option<PlaylistPodcastOrder>,
 }
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
@@ -613,6 +709,45 @@ pub struct ReorderQueueResponse {
     pub message: String,
 }
 
+/// An order for the whole queue.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueOrder {
+    /// Leave the order alone, to only group by podcast.
+    #[default]
+    Current,
+    /// Random, once.
+    Shuffle,
+    /// Spread each podcast's episodes evenly over the queue, oldest first.
+    SmartShuffle,
+    DateAsc,
+    DateDesc,
+    DurationAsc,
+    DurationDesc,
+    /// Podcasts with a higher priority first, otherwise in their current order.
+    Priority,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct SortQueueRequest {
+    pub user_id: i32,
+    #[serde(default)]
+    pub order: QueueOrder,
+    /// Put each podcast's episodes next to each other, keeping `order` within a podcast.
+    /// Ignored for `smart_shuffle`.
+    #[serde(default)]
+    pub group_by_podcast: bool,
+    /// Return the new order without saving it.
+    #[serde(default)]
+    pub preview: bool,
+    /// The episode playing on the caller's device, which keeps its place. Without it the
+    /// server uses the user's active session.
+    #[serde(default)]
+    pub playing_episode_id: Option<i32>,
+    #[serde(default)]
+    pub playing_is_youtube: Option<bool>,
+}
+
 // Bulk episode action models - flexible episode ID lists
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct BulkEpisodeActionRequest {
@@ -629,6 +764,28 @@ pub struct BulkEpisodeActionResponse {
     pub message: String,
     pub processed_count: i32,
     pub failed_count: Option<i32>,
+}
+
+/// How a user's theme is chosen. `theme` is the fixed one; with `match_system` on, clients show
+/// `light_theme` or `dark_theme` to match the device. Those two are null until first chosen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ThemeSettings {
+    pub theme: String,
+    pub match_system: bool,
+    pub light_theme: Option<String>,
+    pub dark_theme: Option<String>,
+}
+
+/// Changes to the match-system settings; fields left out stay as they are.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+pub struct UpdateThemeSettingsRequest {
+    pub user_id: i32,
+    #[serde(default)]
+    pub match_system: Option<bool>,
+    #[serde(default)]
+    pub light_theme: Option<String>,
+    #[serde(default)]
+    pub dark_theme: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, utoipa::ToSchema)]

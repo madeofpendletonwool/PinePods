@@ -1,6 +1,7 @@
 // lib/services/pinepods/pinepods_audio_service.dart
 
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:pinepods_mobile/entities/downloadable.dart';
 import 'package:pinepods_mobile/entities/episode.dart';
@@ -29,7 +30,7 @@ class PinepodsAudioService {
   /// routed through it so it syncs even when the device was offline.
   OfflineActionQueue? _actionQueue;
 
-  /// Now-playing heartbeat (and the look-ahead for the next episode).
+  /// Now-playing heartbeat.
   Timer? _heartbeatTimer;
 
   /// Follows the playing episode and says when there is progress to report.
@@ -43,6 +44,9 @@ class PinepodsAudioService {
   /// got there. Positions seen before that (the last episode's, or zero while
   /// the new one loads) aren't the user's and must not be reported.
   double? _awaitedStart;
+
+  /// When the last position event came.
+  DateTime? _positionAt;
   DateTime? _audibleSince;
   int? _currentEpisodeId;
   int? _currentUserId;
@@ -116,7 +120,10 @@ class PinepodsAudioService {
       _observe();
       if (_heartbeatTimer != null) _startHeartbeat();
     });
-    _positionSub = _audioPlayerService.playPosition?.listen((_) => _observe());
+    _positionSub = _audioPlayerService.playPosition?.listen((_) {
+      _positionAt = DateTime.now();
+      _observe();
+    });
   }
 
   /// Wire up the offline outbox (called once during app start-up).
@@ -126,7 +133,22 @@ class PinepodsAudioService {
 
   /// Wire up the now-playing reporter (called once during app start-up).
   void setNowPlayingService(NowPlayingService service) {
+    _nowPlayingService?.devices.removeListener(_onDevicesChanged);
     _nowPlayingService = service;
+    service.devices.addListener(_onDevicesChanged);
+    _watched = service.devices.value.isNotEmpty;
+  }
+
+  /// Another device of the user's is there to see what this one plays.
+  bool _watched = false;
+
+  void _onDevicesChanged() {
+    final watched = _nowPlayingService?.devices.value.isNotEmpty ?? false;
+    if (watched == _watched) return;
+    _watched = watched;
+    if (_heartbeatTimer == null) return;
+    if (watched) _reportNowPlaying();
+    _startHeartbeat();
   }
 
   void setPlaylistContext(int? playlistId) {
@@ -192,7 +214,9 @@ class PinepodsAudioService {
   /// Play [episode] from [seconds] (a transcript search hit): a seek when it's
   /// the episode loaded now, otherwise a start at that point.
   Future<void> playFrom(PinepodsEpisode episode, double seconds) async {
-    if (_currentEpisodeId == episode.episodeId && _audioPlayerService.nowPlaying != null) {
+    if (_currentEpisodeId == episode.episodeId &&
+        _isYoutube == episode.isYoutube &&
+        _audioPlayerService.nowPlaying != null) {
       await _audioPlayerService.seek(position: seconds.floor());
       await _audioPlayerService.play();
       return;
@@ -410,6 +434,8 @@ class PinepodsAudioService {
     _startHeartbeat();
     _isPlaying = true;
     _reportNowPlaying();
+    // Until it's known exactly, near the end.
+    _audioPlayerService.expectNextEpisode(_currentPlaylistId != null || _settingsBloc.currentSettings.autoPlayQueue);
 
     unawaited(_applyServerExtras(
       pinepodsEpisode: pinepodsEpisode,
@@ -482,6 +508,7 @@ class PinepodsAudioService {
         } catch (e) {
           log.fine('Could not check auto-play-next status: $e');
         }
+        if (autoPlayNext && stillPlaying()) _audioPlayerService.expectNextEpisode(true);
         // Playing an episode makes it the queue anchor: move it to the top of
         // the queue (inserting it if not already queued). Skipped for
         // playlist/serial auto-play-next contexts, which stay out of the queue.
@@ -495,8 +522,8 @@ class PinepodsAudioService {
 
       Future<void> loadTranscript() async {
         try {
-          final transcript = await _pinepodsService.getEpisodeTranscript(episodeId, userId);
-          if (transcript != null && stillPlaying()) transcriptCues.value = transcript.cues;
+          final cues = (await _pinepodsService.getEpisodeTranscripts(episodeId, userId)).cues;
+          if (cues.isNotEmpty && stillPlaying()) transcriptCues.value = cues;
         } catch (e) {
           log.fine('Could not load transcript (continuing): $e');
         }
@@ -515,7 +542,7 @@ class PinepodsAudioService {
         // Silence (#727) + ad-skip (#790): fetch and apply the server-detected
         // skip ranges for this episode. Decoupled from the silence toggle so
         // ads skip even when silence-trim is off.
-        refreshSkipSegments(episodeId, userId, podcastId),
+        refreshSkipSegments(episodeId, userId, podcastId, isYoutube: pinepodsEpisode.isYoutube),
         episodeDetails(),
         anchorInQueue(),
         loadTranscript(),
@@ -553,6 +580,7 @@ class PinepodsAudioService {
     // Drop skip ranges left over from the previous episode.
     await _audioPlayerService.applyEpisodeSkipSegments(
         silenceEnabled: false, silenceRanges: const [], adRanges: const []);
+    _audioPlayerService.expectNextEpisode(false);
     _isPlaying = true;
   }
 
@@ -568,8 +596,13 @@ class PinepodsAudioService {
     // .value throws until the first position event — and the play-start report
     // below runs before that, inside a try that would rethrow and break playback.
     final positionState = _audioPlayerService.playPosition?.valueOrNull;
-    final positionSec =
+    var positionSec =
         positionState?.position.inSeconds.toDouble() ?? _tracker.position ?? 0;
+    // Position events are up to ten seconds apart in the background.
+    final since = DateTime.now().difference(_positionAt ?? DateTime.now());
+    if (_audible && since > Duration.zero && since < const Duration(seconds: 15)) {
+      positionSec += (since.inMilliseconds / 1000.0 * (_audioPlayerService.playbackSpeed?.valueOrNull ?? 1.0)).floor();
+    }
     final durationSec = (positionState != null && positionState.length.inSeconds > 0)
         ? positionState.length.inSeconds.toDouble()
         : (_currentEpisodeDuration ?? 0).toDouble();
@@ -587,7 +620,8 @@ class PinepodsAudioService {
   }
 
   /// Fetch the server-detected skip segments for an episode and push the active
-  /// ranges to the native player. Silence (#727) honors the per-podcast toggle
+  /// ranges to the native player. For a YouTube video they come from SponsorBlock,
+  /// as active ads. Silence (#727) honors the per-podcast toggle
   /// (Android ORs it with the user's global preference on the DSP path); ad
   /// ranges (#790) are gated on the server-resolved per-user status
   /// (active/confirmed => skip) and are independent of the silence toggle.
@@ -599,10 +633,12 @@ class PinepodsAudioService {
   /// inserted ads differ between fetches), so ads are held back unless the
   /// playing copy is the user's matching server download or has the same length
   /// as the analyzed one.
-  Future<void> refreshSkipSegments(int episodeId, int userId, int podcastId) async {
+  Future<void> refreshSkipSegments(int episodeId, int userId, int podcastId,
+      {bool isYoutube = false}) async {
+    bool stillPlaying() => _currentEpisodeId == episodeId && _isYoutube == isYoutube;
     try {
       final trimSettings = await _pinepodsService.getSilenceTrim(userId, podcastId);
-      final info = await _pinepodsService.getEpisodeSkipInfo(episodeId, userId);
+      final info = await _pinepodsService.getEpisodeSkipInfo(episodeId, userId, isYoutube: isYoutube);
       final fetched = info.segments;
 
       final silenceRanges = trimSettings.enabled
@@ -634,14 +670,14 @@ class PinepodsAudioService {
         );
       }
 
-      if (_currentEpisodeId != episodeId) return;
+      if (!stillPlaying()) return;
       await apply(adsFitNow ? adRanges : []);
 
       // The length decides whether the ads fit; it arrives once the player has
       // loaded the episode, so add the ads then without holding up playback.
       if (!adsFitNow && adRanges.isNotEmpty) {
         unawaited(_playbackLength(url).then((length) async {
-          if (_currentEpisodeId != episodeId) return;
+          if (!stillPlaying()) return;
           if (length != null &&
               adAudio.fits(length, playingServerCopy: playingServerCopy)) {
             await apply(adRanges);
@@ -674,18 +710,18 @@ class PinepodsAudioService {
     }
   }
 
-  /// Keep this device listed for the user's other devices, and look ahead for
-  /// the next episode. Slower while paused: the listing only has to outlive
-  /// its 45s expiry on the server.
+  /// Keep this device listed for the user's other devices: the listing expires
+  /// after 45s on the server. Only another device there to see it is worth
+  /// keeping the position fresh for. Otherwise the report goes along with the
+  /// progress one (see [_observe]) so the radio is woken once for both, and
+  /// this is for when there is none.
   void _startHeartbeat() {
     _stopHeartbeat();
-    _heartbeatTimer = Timer.periodic(
-      Duration(seconds: _isPlaying ? 15 : 30),
-      (_) {
-        _reportNowPlaying();
-        if (_isPlaying) prefetchNextIfNearEnd();
-      },
-    );
+    final seconds = !_isPlaying ? 30 : (_watched ? 15 : 40);
+    _heartbeatTimer = Timer(Duration(seconds: seconds), () {
+      _reportNowPlaying();
+      _startHeartbeat();
+    });
   }
 
   /// What the player is doing right now, or null before it has a position.
@@ -699,7 +735,11 @@ class PinepodsAudioService {
       userId: userId,
       isYoutube: _isYoutube,
       position: state.position.inMilliseconds / 1000.0,
-      duration: state.length.inSeconds > 0 ? state.length.inMilliseconds / 1000.0 : (_currentEpisodeDuration ?? 0).toDouble(),
+      duration: state.live
+          ? 0
+          : state.length.inSeconds > 0
+              ? state.length.inMilliseconds / 1000.0
+              : (_currentEpisodeDuration ?? 0).toDouble(),
       playing: _audible,
       rate: _audioPlayerService.playbackSpeed?.valueOrNull ?? 1.0,
       downloaded: _audioPlayerService.nowPlaying?.downloadState == DownloadState.downloaded,
@@ -727,9 +767,23 @@ class PinepodsAudioService {
       return;
     }
     if (!_tracker.isTracking) return;
-    for (final update in _tracker.observe(sample, now)) {
+    if (_audible) prefetchNextIfNearEnd();
+    final updates = _tracker.observe(sample, now);
+    if (updates.isEmpty) return;
+    for (final update in updates) {
       unawaited(_queueProgress(update));
     }
+    if (_heartbeatTimer != null) {
+      _reportNowPlaying();
+      _startHeartbeat();
+    }
+  }
+
+  /// The user moved the playhead, to [to] or by [by] seconds. Before the player has reached
+  /// the starting position, that is now where it is headed.
+  void playerMoved({double? to, double by = 0}) {
+    final awaited = _awaitedStart;
+    if (awaited != null) _awaitedStart = to ?? math.max(0, awaited + by);
   }
 
   /// Report where the tracked episode was left and stop following it.
@@ -805,11 +859,15 @@ class PinepodsAudioService {
       settings.pinepodsApiKey!,
     );
 
+    // A live stream that stops wasn't finished.
+    if (_audioPlayerService.playPosition?.valueOrNull?.live ?? false) return false;
+
     _completedEpisodes.add((episodeId: episodeId, isYoutube: _isYoutube));
     // Through the outbox with the positions, so it arrives in order and
     // survives being offline.
     final now = DateTime.now();
     _awaitedStart = null;
+    _audible = false;
     final update = _tracker.finish(now) ??
         ProgressUpdate(
           episodeId: episodeId,
@@ -848,6 +906,8 @@ class PinepodsAudioService {
     _prefetch = null;
     final fresh = prefetch != null &&
         prefetch.episodeId == episodeId &&
+        (_resolvedAutoPlayQueue ?? _settingsBloc.currentSettings.autoPlayQueue) ==
+            _settingsBloc.currentSettings.autoPlayQueue &&
         DateTime.now().difference(prefetch.at) < const Duration(minutes: 5);
     final next = await (fresh ? prefetch.next : _resolveNext(episodeId, userId));
 
@@ -865,7 +925,8 @@ class PinepodsAudioService {
       log.info('Auto-advancing to ${next.episode.episodeTitle}');
       await playPinepodsEpisode(
         pinepodsEpisode: next.episode,
-        resume: false,
+        // One already started carries on where it was left, as on the web.
+        resume: (next.episode.listenDuration ?? 0) > 0,
         playlistId: next.playlistId,
         // Auto-play-next episodes shouldn't be added to the queue.
         skipQueue: next.skipQueue,
@@ -876,6 +937,9 @@ class PinepodsAudioService {
       return false;
     }
   }
+
+  /// The queue setting the last [_resolveNext] went by, if it got as far as the queue.
+  bool? _resolvedAutoPlayQueue;
 
   /// The next episode decided ahead of the end of [episodeId], with when.
   ({int episodeId, DateTime at, Future<_NextEpisode?> next})? _prefetch;
@@ -889,6 +953,7 @@ class PinepodsAudioService {
   void autoPlayNextChanged(int podcastId) {
     if (_currentPodcastId != podcastId) return;
     _prefetch = null;
+    _audioPlayerService.expectNextEpisode(true);
   }
 
   @visibleForTesting
@@ -901,11 +966,16 @@ class PinepodsAudioService {
     if (position.length - position.position > prefetchLead) return;
 
     log.fine('Resolving the episode after $episodeId ahead of its end');
-    _prefetch = (episodeId: episodeId, at: DateTime.now(), next: _resolveNext(episodeId, userId));
+    final next = _resolveNext(episodeId, userId);
+    _prefetch = (episodeId: episodeId, at: DateTime.now(), next: next);
+    unawaited(next.then((episode) {
+      if (identical(_prefetch?.next, next)) _audioPlayerService.expectNextEpisode(episode != null);
+    }));
   }
 
   /// What plays after [episodeId]: playlist, then auto-play-next, then queue.
   Future<_NextEpisode?> _resolveNext(int episodeId, int userId) async {
+    _resolvedAutoPlayQueue = null;
     // PRIORITY 1: Playlist continuation.
     final playlistId = _currentPlaylistId;
     if (playlistId != null) {
@@ -937,8 +1007,11 @@ class PinepodsAudioService {
     // PRIORITY 3: Server-side queue. The backend returns it ORDER BY
     // queueposition ASC, so the first entry that isn't the finishing episode
     // (and isn't already completed) is next. Skipped when the user turned off
-    // playing the queue automatically.
-    if (!_settingsBloc.currentSettings.autoPlayQueue) return null;
+    // playing the queue automatically, here or in another app.
+    await _settingsBloc.syncAutoPlayQueue();
+    final autoPlayQueue = _settingsBloc.currentSettings.autoPlayQueue;
+    _resolvedAutoPlayQueue = autoPlayQueue;
+    if (!autoPlayQueue) return null;
     try {
       final queued = await _pinepodsService.getQueuedEpisodes(userId);
       for (final ep in queued) {
@@ -1164,6 +1237,7 @@ class PinepodsAudioService {
       position: pinepodsEpisode.completed ? 0 : ((pinepodsEpisode.listenDuration ?? 0) * 1000).round(), // Convert to milliseconds, reset to 0 for completed episodes
       imageUrl: pinepodsEpisode.episodeArtwork,
       played: pinepodsEpisode.completed,
+      isVideo: pinepodsEpisode.isVideo,
       chapters: chapters,
       chaptersUrl: chaptersUrl,
       persons: persons,
@@ -1194,6 +1268,7 @@ class PinepodsAudioService {
     _playingStateSub = null;
     _positionSub?.cancel();
     _positionSub = null;
+    _nowPlayingService?.devices.removeListener(_onDevicesChanged);
     _tracker.reset();
     _awaitedStart = null;
     _currentEpisodeId = null;

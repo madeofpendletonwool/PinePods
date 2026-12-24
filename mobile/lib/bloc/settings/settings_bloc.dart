@@ -9,6 +9,7 @@ import 'package:pinepods_mobile/entities/search_providers.dart';
 import 'package:pinepods_mobile/services/settings/settings_service.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/ui/themes.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:logging/logging.dart';
 import 'package:rxdart/rxdart.dart';
 
@@ -46,12 +47,17 @@ class SettingsBloc extends Bloc {
   final BehaviorSubject<int> _deleteDownloadsAfterDays = BehaviorSubject<int>();
   final BehaviorSubject<String> _playButtonStyle = BehaviorSubject<String>();
   final BehaviorSubject<bool> _artworkAccentColors = BehaviorSubject<bool>();
-  final BehaviorSubject<bool> _autoPlayQueue = BehaviorSubject<bool>();
   final BehaviorSubject<bool> _pauseForInterruptions = BehaviorSubject<bool>();
+  final BehaviorSubject<bool> _keepSleepTimer = BehaviorSubject<bool>();
+  final BehaviorSubject<String> _sleepTimerWindow = BehaviorSubject<String>();
   final BehaviorSubject<String> _language = BehaviorSubject<String>();
   var _currentSettings = AppSettings.sensibleDefaults();
 
-  SettingsBloc(this._settingsService) {
+  final PinepodsService Function() _createService;
+
+  /// [createService] is replaced in tests.
+  SettingsBloc(this._settingsService, {PinepodsService Function() createService = PinepodsService.new})
+      : _createService = createService {
     _init();
     // Check if we need to fetch user details for existing login
     _fetchUserDetailsIfNeeded();
@@ -66,7 +72,7 @@ class SettingsBloc extends Bloc {
     }
 
     try {
-      final pinepodsService = PinepodsService();
+      final pinepodsService = _createService();
       pinepodsService.setCredentials(_currentSettings.pinepodsServer!, _currentSettings.pinepodsApiKey!);
 
       final userDetails = await pinepodsService.getUserDetails(userId);
@@ -125,7 +131,12 @@ class SettingsBloc extends Bloc {
       artworkAccentColors: _settingsService.artworkAccentColors,
       autoPlayQueue: _settingsService.autoPlayQueue,
       pauseForInterruptions: _settingsService.pauseForInterruptions,
+      keepSleepTimer: _settingsService.keepSleepTimer,
+      sleepTimerWindow: _settingsService.sleepTimerWindow,
       language: _settingsService.language,
+      matchSystemTheme: _settingsService.matchSystemTheme,
+      lightTheme: _settingsService.lightTheme,
+      darkTheme: _settingsService.darkTheme,
     );
 
     _settings.add(_currentSettings);
@@ -321,16 +332,22 @@ class SettingsBloc extends Bloc {
       _settingsService.artworkAccentColors = value;
     });
 
-    _autoPlayQueue.listen((value) {
-      _currentSettings = _currentSettings.copyWith(autoPlayQueue: value);
-      _settings.add(_currentSettings);
-      _settingsService.autoPlayQueue = value;
-    });
-
     _pauseForInterruptions.listen((value) {
       _currentSettings = _currentSettings.copyWith(pauseForInterruptions: value);
       _settings.add(_currentSettings);
       _settingsService.pauseForInterruptions = value;
+    });
+
+    _keepSleepTimer.listen((value) {
+      _currentSettings = _currentSettings.copyWith(keepSleepTimer: value);
+      _settings.add(_currentSettings);
+      _settingsService.keepSleepTimer = value;
+    });
+
+    _sleepTimerWindow.listen((value) {
+      _currentSettings = _currentSettings.copyWith(sleepTimerWindow: value);
+      _settings.add(_currentSettings);
+      _settingsService.sleepTimerWindow = value;
     });
 
     _language.listen((value) {
@@ -400,9 +417,11 @@ class SettingsBloc extends Bloc {
 
   void Function(bool) get setArtworkAccentColors => _artworkAccentColors.add;
 
-  void Function(bool) get setAutoPlayQueue => _autoPlayQueue.add;
-
   void Function(bool) get setPauseForInterruptions => _pauseForInterruptions.add;
+
+  void Function(bool) get setKeepSleepTimer => _keepSleepTimer.add;
+
+  void Function(String) get setSleepTimerWindow => _sleepTimerWindow.add;
 
   void Function(String) get setLanguage => _language.add;
 
@@ -410,21 +429,50 @@ class SettingsBloc extends Bloc {
 
   AppSettings get currentSettings => _settings.value;
 
-  Future<void> _syncThemeToServer(String theme) async {
+  /// Follow the device's light/dark mode, or go back to the one fixed theme.
+  void setMatchSystemTheme(bool value) {
+    // Settle both themes when turning it on, so every device shows the same two.
+    final light = value && _currentSettings.lightTheme == null ? ThemeRegistry.lightKey(_currentSettings) : null;
+    final dark = value && _currentSettings.darkTheme == null ? ThemeRegistry.darkKey(_currentSettings) : null;
+    _updateThemeSettings(matchSystem: value, lightTheme: light, darkTheme: dark);
+  }
+
+  void setLightTheme(String theme) => _updateThemeSettings(lightTheme: theme);
+
+  void setDarkTheme(String theme) => _updateThemeSettings(darkTheme: theme);
+
+  void _updateThemeSettings({bool? matchSystem, String? lightTheme, String? darkTheme}) {
+    _currentSettings = _currentSettings.copyWith(
+      matchSystemTheme: matchSystem,
+      lightTheme: lightTheme,
+      darkTheme: darkTheme,
+    );
+    _settings.add(_currentSettings);
+    if (matchSystem != null) _settingsService.matchSystemTheme = matchSystem;
+    if (lightTheme != null) _settingsService.lightTheme = lightTheme;
+    if (darkTheme != null) _settingsService.darkTheme = darkTheme;
+
+    _sendTheme((service, userId) => service.updateThemeSettings(
+          userId,
+          matchSystem: matchSystem,
+          lightTheme: lightTheme,
+          darkTheme: darkTheme,
+        ));
+  }
+
+  Future<void> _syncThemeToServer(String theme) =>
+      _sendTheme((service, userId) => service.setUserTheme(userId, theme));
+
+  Future<void> _sendTheme(Future<bool> Function(PinepodsService service, int userId) send) async {
     try {
       // Only sync if we have PinePods credentials
-      if (_currentSettings.pinepodsServer != null &&
-          _currentSettings.pinepodsApiKey != null &&
-          _currentSettings.pinepodsUserId != null) {
-        
-        final pinepodsService = PinepodsService();
-        pinepodsService.setCredentials(
-          _currentSettings.pinepodsServer!,
-          _currentSettings.pinepodsApiKey!,
-        );
-        
-        await pinepodsService.setUserTheme(_currentSettings.pinepodsUserId!, theme);
-        log.info('Theme synced to server: $theme');
+      final account = _account();
+      if (account == null) return;
+
+      if (await send(account.api, account.userId)) {
+        log.info('Theme synced to server');
+      } else {
+        log.warning('The server did not store the theme');
       }
     } catch (e) {
       log.warning('Failed to sync theme to server: $e');
@@ -439,26 +487,105 @@ class SettingsBloc extends Bloc {
           _currentSettings.pinepodsApiKey != null &&
           _currentSettings.pinepodsUserId != null) {
         
-        final pinepodsService = PinepodsService();
+        final pinepodsService = _createService();
         pinepodsService.setCredentials(
           _currentSettings.pinepodsServer!,
           _currentSettings.pinepodsApiKey!,
         );
         
-        final serverTheme = await pinepodsService.getUserTheme(_currentSettings.pinepodsUserId!);
-        if (serverTheme != null && serverTheme.isNotEmpty) {
-          final theme = ThemeRegistry.normalizeKey(serverTheme);
-          // Update local theme without syncing back to server
-          _settingsService.theme = theme;
-          _currentSettings = _currentSettings.copyWith(theme: theme);
-          _settings.add(_currentSettings);
-          log.info('Theme fetched from server: $serverTheme');
-        }
+        final found = await pinepodsService.getThemeSettings(_currentSettings.pinepodsUserId!);
+        if (found != null) applyServerTheme(found);
       }
     } catch (e) {
       log.warning('Failed to fetch theme from server: $e');
       // Don't throw - continue with local theme
     }
+  }
+
+  void _applyAutoPlayQueue(bool value) {
+    if (value == _currentSettings.autoPlayQueue) return;
+    _currentSettings = _currentSettings.copyWith(autoPlayQueue: value);
+    _settings.add(_currentSettings);
+    _settingsService.autoPlayQueue = value;
+  }
+
+  /// A service for the signed-in account, or null when signed out.
+  ({PinepodsService api, int userId})? _account() {
+    final server = _currentSettings.pinepodsServer;
+    final apiKey = _currentSettings.pinepodsApiKey;
+    final userId = _currentSettings.pinepodsUserId;
+    if (server == null || apiKey == null || userId == null) return null;
+    return (api: _createService()..setCredentials(server, apiKey), userId: userId);
+  }
+
+  // A read that started before the user's latest change must not undo it.
+  int _autoPlayQueueChanges = 0;
+
+  /// Take over the account's "play the queue automatically" setting, which may have been
+  /// changed in another app. Keeps the device's value when the server can't be asked.
+  Future<void> syncAutoPlayQueue() async {
+    final account = _account();
+    if (account == null) return;
+    final changes = _autoPlayQueueChanges;
+    try {
+      final enabled = await account.api.getAutoPlayQueue(account.userId).timeout(const Duration(seconds: 5));
+      if (enabled == null || changes != _autoPlayQueueChanges) return;
+      // Turned off on this device before the server kept the setting: tell the server.
+      if (!_settingsService.autoPlayQueueSynced && enabled && !_currentSettings.autoPlayQueue) {
+        await account.api.setAutoPlayQueue(account.userId, false);
+      } else {
+        _applyAutoPlayQueue(enabled);
+      }
+      _settingsService.autoPlayQueueSynced = true;
+    } catch (e) {
+      log.fine('Could not read queue auto-play from the server: $e');
+    }
+  }
+
+  /// Change "play the queue automatically" for the account. Returns false, with nothing
+  /// changed, when the server couldn't save it.
+  Future<bool> setAutoPlayQueue(bool enabled) async {
+    _autoPlayQueueChanges++;
+    final previous = _currentSettings.autoPlayQueue;
+    _applyAutoPlayQueue(enabled);
+    final account = _account();
+    if (account == null) return true;
+    try {
+      // An older server doesn't have the setting; it then applies to this device.
+      if (await account.api.setAutoPlayQueue(account.userId, enabled)) {
+        _settingsService.autoPlayQueueSynced = true;
+      }
+      return true;
+    } catch (e) {
+      log.warning('Could not save queue auto-play: $e');
+      _applyAutoPlayQueue(previous);
+      return false;
+    }
+  }
+
+  /// Take over the account's theme choice without sending it back.
+  @visibleForTesting
+  void applyServerTheme(ServerThemeSettings found) {
+    final serverTheme = found.theme;
+    if (serverTheme != null && serverTheme.isNotEmpty) {
+      final theme = ThemeRegistry.normalizeKey(serverTheme);
+      _settingsService.theme = theme;
+      _currentSettings = _currentSettings.copyWith(theme: theme);
+    }
+    // Servers that only know one theme leave this device's own choice in place.
+    final matchSystem = found.matchSystem;
+    if (matchSystem != null) {
+      _settingsService.matchSystemTheme = matchSystem;
+      if (found.lightTheme != null) _settingsService.lightTheme = found.lightTheme;
+      if (found.darkTheme != null) _settingsService.darkTheme = found.darkTheme;
+      _currentSettings = _currentSettings.copyWith(
+        matchSystemTheme: matchSystem,
+        lightTheme: found.lightTheme,
+        darkTheme: found.darkTheme,
+      );
+    }
+    _settings.add(_currentSettings);
+    log.info('Theme fetched from server: $serverTheme');
   }
 
   @override
@@ -493,8 +620,9 @@ class SettingsBloc extends Bloc {
     _deleteDownloadsAfterDays.close();
     _playButtonStyle.close();
     _artworkAccentColors.close();
-    _autoPlayQueue.close();
     _pauseForInterruptions.close();
+    _keepSleepTimer.close();
+    _sleepTimerWindow.close();
     _language.close();
     _settings.close();
   }

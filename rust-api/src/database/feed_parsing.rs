@@ -731,7 +731,11 @@ impl DatabasePool {
     pub async fn parse_feed_episodes(&self, feed_url: &str, user_id: i32) -> AppResult<Vec<serde_json::Value>> {
         use feed_rs::parser;
         use reqwest::header::AUTHORIZATION;
-        
+
+        if feed_url == crate::services::episode_link::SINGLE_EPISODES_FEED {
+            return self.single_episodes_as_feed(user_id).await;
+        }
+
         // Get stored authentication credentials for this feed
         let (username, password) = self.get_feed_auth_credentials(feed_url, user_id).await?;
 
@@ -742,10 +746,9 @@ impl DatabasePool {
         }
 
         // Build HTTP client with proper configuration
-        let client = reqwest::Client::builder()
+        let client = crate::services::url_guard::guarded_client()
             .user_agent("PinePods/1.0")
             .timeout(std::time::Duration::from_secs(30))
-            .redirect(crate::services::url_guard::guarded_redirect_policy())
             .build()
             .map_err(|e| AppError::external_error(&format!("Failed to build HTTP client: {}", e)))?;
         

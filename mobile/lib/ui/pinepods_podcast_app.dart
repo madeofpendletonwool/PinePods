@@ -4,6 +4,8 @@
 
 import 'dart:async';
 
+import 'package:pinepods_mobile/services/network/server_connection.dart';
+import 'package:pinepods_mobile/ui/settings/server_addresses_section.dart';
 import 'package:pinepods_mobile/ui/podcast/remote_devices_button.dart';
 import 'package:pinepods_mobile/api/podcast/mobile_podcast_api.dart';
 import 'package:pinepods_mobile/api/podcast/podcast_api.dart';
@@ -41,6 +43,7 @@ import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_audio_service.dart';
 import 'package:pinepods_mobile/services/pinepods/oidc_service.dart';
 import 'package:pinepods_mobile/services/pinepods/login_service.dart';
+import 'package:pinepods_mobile/services/pinepods/server_features.dart';
 import 'package:pinepods_mobile/services/auth_notifier.dart';
 import 'package:pinepods_mobile/services/carplay/carplay_service.dart';
 import 'package:pinepods_mobile/services/settings/mobile_settings_service.dart';
@@ -61,6 +64,7 @@ import 'package:pinepods_mobile/ui/widgets/search_slide_route.dart';
 import 'package:pinepods_mobile/ui/pinepods/home.dart';
 import 'package:pinepods_mobile/ui/pinepods/feed.dart';
 import 'package:pinepods_mobile/ui/pinepods/inbox.dart';
+import 'package:pinepods_mobile/ui/pinepods/listening_notes.dart';
 import 'package:pinepods_mobile/ui/pinepods/saved.dart';
 import 'package:pinepods_mobile/ui/pinepods/queue.dart';
 import 'package:pinepods_mobile/ui/pinepods/history.dart';
@@ -188,7 +192,7 @@ class PinepodsPodcastApp extends StatefulWidget {
 }
 
 class PinepodsPodcastAppState extends State<PinepodsPodcastApp> {
-  ThemeData? theme;
+  late AppSettings _themeSettings;
 
   /// Explicit UI language code, or empty to follow the device.
   String _language = '';
@@ -203,15 +207,11 @@ class PinepodsPodcastAppState extends State<PinepodsPodcastApp> {
     /// Listen to theme change events from settings.
     widget.settingsBloc!.settings.listen((event) {
       setState(() {
-        var newTheme = ThemeRegistry.getThemeData(event.theme);
-
-        /// Only update the theme if it has changed.
-        if (newTheme != theme) {
-          theme = newTheme;
-        }
+        _themeSettings = event;
         _language = event.language;
       });
       _syncAccountLanguage(event);
+      _syncServerFeatures(event);
 
       // Keep the now-playing socket in step with auth state. connect() is
       // idempotent (a no-op when already connected to the same session), so
@@ -220,17 +220,27 @@ class PinepodsPodcastAppState extends State<PinepodsPodcastApp> {
       _syncNowPlayingConnection(event);
     });
 
-    // Initialize theme from current settings
-    theme = ThemeRegistry.getThemeData(widget.mobileSettingsService.theme);
+    _themeSettings = widget.settingsBloc!.currentSettings;
     _language = widget.settingsBloc!.currentSettings.language;
     // Services built before the first frame (CarPlay) read L.current.
     L.current = lookupAppLocalizations(
         resolveAppLocale(_language, WidgetsBinding.instance.platformDispatcher.locales));
     _syncAccountLanguage(widget.settingsBloc!.currentSettings);
+    _syncServerFeatures(widget.settingsBloc!.currentSettings);
 
     // Cover the already-authenticated cold-start case (the settings stream may
     // not re-emit before the user starts playing).
     _syncNowPlayingConnection(widget.settingsBloc!.currentSettings);
+  }
+
+  String? _featuresSyncedFor;
+
+  /// Learn what the server has turned on (search, PodPeopleDB) once per sign-in.
+  void _syncServerFeatures(AppSettings settings) {
+    final account = '${settings.pinepodsServer}|${settings.pinepodsApiKey}';
+    if (_featuresSyncedFor == account) return;
+    _featuresSyncedFor = account;
+    ServerFeatures.refresh(settings.pinepodsServer, settings.pinepodsApiKey);
   }
 
   /// Adopt the account's language, as the web app does, when the user chose
@@ -247,6 +257,7 @@ class PinepodsPodcastAppState extends State<PinepodsPodcastApp> {
     final account = '$server|$userId';
     if (_languageSyncedFor == account) return;
     _languageSyncedFor = account;
+    unawaited(widget.settingsBloc!.syncAutoPlayQueue());
     final explicit = await AccountLanguage.fetchExplicit(server: server, apiKey: apiKey, userId: userId);
     if (explicit != null && explicit != widget.settingsBloc!.currentSettings.language) {
       widget.settingsBloc!.setLanguage(explicit);
@@ -339,7 +350,13 @@ class PinepodsPodcastAppState extends State<PinepodsPodcastApp> {
         supportedLocales: AppLocalizations.supportedLocales,
         locale: _language.isEmpty ? null : localeForLanguageCode(_language),
         localeListResolutionCallback: (locales, supported) => resolveAppLocale(null, locales),
-        theme: theme,
+        // With both themes given, Flutter follows the device's light/dark mode live.
+        theme: ThemeRegistry.getThemeData(
+            _themeSettings.matchSystemTheme ? ThemeRegistry.lightKey(_themeSettings) : _themeSettings.theme),
+        darkTheme: _themeSettings.matchSystemTheme
+            ? ThemeRegistry.getThemeData(ThemeRegistry.darkKey(_themeSettings))
+            : null,
+        themeMode: _themeSettings.matchSystemTheme ? ThemeMode.system : ThemeMode.light,
         builder: (context, child) {
           _applyLocale(context);
           // Wrap with AccessibilityTools(child: ...) to enable the accessibility checker.
@@ -391,6 +408,29 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
     /// browsable/playable instead of stranding the user on the (server-backed)
     /// Home tab (#935).
     _initConnectivityAndOfflineLanding();
+    ServerConnection.instance.addListener(_onServerConnectionChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onServerConnectionChanged());
+  }
+
+  bool _askedToConfirmServer = false;
+
+  /// Neither server address could be confirmed as the user's own, so nothing loads
+  /// until they decide. Say so once rather than looking merely offline.
+  void _onServerConnectionChanged() {
+    final connection = ServerConnection.instance;
+    if (connection.activeAddress != null) _askedToConfirmServer = false;
+    if (!mounted || _askedToConfirmServer || !connection.needsConfirmation) return;
+    _askedToConfirmServer = true;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(L.of(context)!.server_needs_confirmation),
+      duration: const Duration(seconds: 10),
+      action: SnackBarAction(
+        label: L.of(context)!.review,
+        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => const ServerAddressesPage(),
+        )),
+      ),
+    ));
   }
 
   void _initConnectivityAndOfflineLanding() {
@@ -640,6 +680,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
     _pageSub?.cancel();
     _tabDepth.atRoot.dispose();
 
+    ServerConnection.instance.removeListener(_onServerConnectionChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -653,12 +694,16 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
       case AppLifecycleState.resumed:
         print('Deep Link: App resumed - checking for pending deep links...');
         audioBloc.transitionLifecycleState(LifecycleState.resume);
+        GlobalServices.nowPlayingService?.setVisible(true);
 
         // A suspended app can miss the connectivity event that normally drains
         // the outbox, so retry whenever we come back to the foreground.
         GlobalServices.offlineActionQueue?.flush();
+        // The same goes for whether the server can be reached (#935).
+        unawaited(ConnectivityService.instance.refresh());
 
         final settings = Provider.of<SettingsBloc>(context, listen: false).currentSettings;
+        ServerFeatures.refresh(settings.pinepodsServer, settings.pinepodsApiKey);
         DownloadCleanupService.run(
           context: context,
           pinepodsService: GlobalServices.pinepodsService,
@@ -680,6 +725,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
       case AppLifecycleState.paused:
         print('Deep Link: App paused');
         audioBloc.transitionLifecycleState(LifecycleState.pause);
+        GlobalServices.nowPlayingService?.setVisible(false);
         break;
       default:
         break;
@@ -746,24 +792,29 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
                               );
                             },
                           ),
-                          IconButton(
-                            tooltip: L.of(context)!.search_for_podcasts_hint,
-                            icon: const Icon(PhosphorIconsRegular.magnifyingGlass),
-                            onPressed: () async {
-                              await Navigator.push(
-                                context,
-                                defaultTargetPlatform == TargetPlatform.iOS
-                                    ? MaterialPageRoute<void>(
-                                        fullscreenDialog: false,
-                                        settings: const RouteSettings(name: 'pinepods_search'),
-                                        builder: (context) => const PinepodsSearch(),
-                                      )
-                                    : SlideRightRoute(
-                                        widget: const PinepodsSearch(),
-                                        settings: const RouteSettings(name: 'pinepods_search'),
-                                      ),
-                              );
-                            },
+                          ValueListenableBuilder<ServerFeatures>(
+                            valueListenable: ServerFeatures.current,
+                            builder: (context, features, _) => !features.search
+                                ? const SizedBox.shrink()
+                                : IconButton(
+                                tooltip: L.of(context)!.search_for_podcasts_hint,
+                                icon: const Icon(PhosphorIconsRegular.magnifyingGlass),
+                                onPressed: () async {
+                                  await Navigator.push(
+                                    context,
+                                    defaultTargetPlatform == TargetPlatform.iOS
+                                        ? MaterialPageRoute<void>(
+                                            fullscreenDialog: false,
+                                            settings: const RouteSettings(name: 'pinepods_search'),
+                                            builder: (context) => const PinepodsSearch(),
+                                          )
+                                        : SlideRightRoute(
+                                            widget: const PinepodsSearch(),
+                                            settings: const RouteSettings(name: 'pinepods_search'),
+                                          ),
+                                  );
+                                },
+                              ),
                           ),
                           PopupMenuButton<String>(
                             onSelected: _menuSelect,
@@ -796,6 +847,19 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
                                         child: Icon(PhosphorIconsRegular.rss, size: 18.0),
                                       ),
                                       Text(L.of(context)!.add_rss_feed_option),
+                                    ],
+                                  ),
+                                ),
+                                PopupMenuItem<String>(
+                                  textStyle: Theme.of(context).textTheme.titleMedium,
+                                  value: 'notes',
+                                  child: Row(
+                                    children: [
+                                      const Padding(
+                                        padding: EdgeInsets.only(right: 8.0),
+                                        child: Icon(PhosphorIconsRegular.notePencil, size: 18.0),
+                                      ),
+                                      Text(L.of(context)!.listening_notes_title),
                                     ],
                                   ),
                                 ),
@@ -919,6 +983,15 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
     var url = '';
 
     switch (choice) {
+      case 'notes':
+        await Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            settings: const RouteSettings(name: 'notes'),
+            builder: (context) => const ListeningNotesPage(),
+          ),
+        );
+        break;
       case 'settings':
         await Navigator.push(
           context,

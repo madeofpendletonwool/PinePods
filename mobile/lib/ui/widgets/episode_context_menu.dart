@@ -8,6 +8,7 @@ import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
 import 'package:pinepods_mobile/ui/pinepods/collection_sheets.dart';
 import 'package:pinepods_mobile/ui/pinepods/labels.dart';
+import 'package:pinepods_mobile/ui/pinepods/hidden_episodes.dart';
 
 class EpisodeContextMenu extends StatefulWidget {
   final PinepodsEpisode episode;
@@ -247,6 +248,8 @@ class _EpisodeContextMenuState extends State<EpisodeContextMenu> {
                       onTap: onMarkComplete,
                     ),
 
+                    if (episode.episodeId > 0) _buildHideOption(context),
+
                     _buildPlayOnOption(context),
                   ],
                   ),
@@ -257,6 +260,20 @@ class _EpisodeContextMenuState extends State<EpisodeContextMenu> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildHideOption(BuildContext context) {
+    final hidden = HiddenEpisodes.instance.isHidden(episode);
+    return _buildMenuOption(
+      context,
+      icon: hidden ? PhosphorIconsRegular.eye : PhosphorIconsRegular.eyeSlash,
+      text: hidden ? L.of(context)!.unhide_episode : L.of(context)!.hide_episode,
+      onTap: () {
+        final rootContext = Navigator.of(context, rootNavigator: true).context;
+        widget.onDismiss?.call();
+        setEpisodesHidden(rootContext, [(episode.episodeId, episode.isYoutube)], !hidden);
+      },
     );
   }
 

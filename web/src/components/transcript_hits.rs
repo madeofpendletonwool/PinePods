@@ -57,7 +57,7 @@ pub fn highlight_terms(text: &str, terms: &[String]) -> Html {
 /// Play `episode` from `seconds`: seek when it's already loaded, otherwise start it there.
 pub fn play_from(episode: Episode, seconds: f64, e: MouseEvent) {
     let ui = Dispatch::<UIState>::global();
-    let loaded = ui.get().currently_playing.as_ref().is_some_and(|c| c.episode_id == episode.episodeid);
+    let loaded = ui.get().currently_playing.as_ref().is_some_and(|c| c.episode_id == episode.episodeid && c.is_youtube == episode.is_youtube);
     if loaded {
         ui.reduce_mut(|state| {
             if let Some(media) = state.media_element.as_ref() {
@@ -270,10 +270,10 @@ fn render_hit(
             expanded.set(set);
         })
     };
-    let source_label = if hit.source == "generated" {
-        i18n.t("search.transcripts_source_ai")
-    } else {
-        i18n.t("search.transcripts_source_feed")
+    let source_label = match hit.source.as_str() {
+        "generated" => i18n.t("search.transcripts_source_ai"),
+        "upload" => i18n.t("search.transcripts_source_upload"),
+        _ => i18n.t("search.transcripts_source_feed"),
     };
     let mentions = if hit.mentions == 1 {
         i18n.t("search.transcripts_one_mention")
@@ -303,7 +303,7 @@ fn render_hit(
                             let onclick = Callback::from(move |e: MouseEvent| play_from(ep.clone(), t, e));
                             html! {
                                 <button class="ts-moment-time" {onclick} title={i18n.t("search.transcripts_play_from")}>
-                                    <i class="ph-fill ph-play"></i>{ format_time_rm_hour(t as i32) }
+                                    <i class="ph ph-play"></i>{ format_time_rm_hour(t as i32) }
                                 </button>
                             }
                         });

@@ -35,7 +35,7 @@
             android:networkSecurityConfig="@xml/network_security_config">
         <activity
                 android:name=".MainActivity"
-                android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|layoutDirection|fontScale|screenLayout|density"
+                android:configChanges="uiMode|orientation|keyboardHidden|keyboard|screenSize|locale|layoutDirection|fontScale|screenLayout|density"
                 android:hardwareAccelerated="true"
                 android:launchMode="singleTop"
                 android:theme="@style/LaunchTheme"
@@ -137,9 +137,27 @@
                 android:name="flutter_deeplinking_enabled"
                 android:value="false" />
 
+        <!-- Server artwork for Android Auto, which can't send the user's custom headers -->
+        <provider
+                android:name="com.gooseberrydevelopment.pinepods.network.ArtworkProvider"
+                android:authorities="${applicationId}.artwork"
+                android:exported="true"
+                tools:ignore="ExportedContentProvider" />
+
         <!-- Android Auto support -->
         <meta-data
                 android:name="com.google.android.gms.car.application"
                 android:resource="@xml/automotive_app_desc" />
+        <receiver
+            android:name="com.gooseberrydevelopment.pinepods.widget.PlayerWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/pinepods_player_widget_info" />
+        </receiver>
     </application>
 </manifest>

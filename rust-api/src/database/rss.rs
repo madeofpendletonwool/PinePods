@@ -11,6 +11,9 @@ pub(super) struct RssEpisode {
     duration: Option<i32>,
     author: Option<String>,
     artwork_url: Option<String>,
+    /// None for YouTube videos, whose ids are not episode ids.
+    episode_id: Option<i32>,
+    transcript_url: Option<String>,
 }
 
 impl DatabasePool {
@@ -403,6 +406,7 @@ impl DatabasePool {
         } else {
             ("All Podcasts".to_string(), format!("{}/static/assets/favicon.png", domain), "RSS feed for all podcasts from Pinepods".to_string())
         };
+        let feed_image = Self::absolute_url(domain, feed_image);
 
         // Stream URLs carry the user's RSS key, except for a scoped key: handing out the
         // user's universal key there would undo the scope.
@@ -413,10 +417,23 @@ impl DatabasePool {
         };
 
         // Get episodes
-        let episodes = self.get_rss_episodes(user_id, limit, source_type, &effective_podcast_ids, podcast_filter, domain, &user_rss_key).await?;
+        let mut episodes = self
+            .get_rss_episodes(
+                user_id,
+                limit,
+                source_type,
+                &effective_podcast_ids,
+                podcast_filter,
+                domain,
+                &user_rss_key,
+            )
+            .await?;
+        self.add_transcript_urls(&mut episodes, domain, &user_rss_key, user_id).await?;
 
+        // A podcast's own feed keeps its name, so apps it is shared with (gpodder) list it as itself.
+        let title = if podcast_filter { podcast_name } else { format!("Pinepods - {}", podcast_name) };
         Self::write_rss_document(
-            &format!("Pinepods - {}", podcast_name),
+            &title,
             &feed_description,
             &username,
             &feed_image,
@@ -437,6 +454,9 @@ impl DatabasePool {
         use quick_xml::Writer;
         use std::io::Cursor;
 
+        let title = &*xml_text(title);
+        let description = &*xml_text(description);
+        let author = &*xml_text(author);
         let mut writer = Writer::new(Cursor::new(Vec::new()));
 
         // XML declaration
@@ -446,6 +466,7 @@ impl DatabasePool {
         let mut rss_elem = BytesStart::new("rss");
         rss_elem.push_attribute(("version", "2.0"));
         rss_elem.push_attribute(("xmlns:itunes", "http://www.itunes.com/dtds/podcast-1.0.dtd"));
+        rss_elem.push_attribute(("xmlns:podcast", "https://podcastindex.org/namespace/1.0"));
         writer.write_event(Event::Start(rss_elem))?;
 
         // Channel
@@ -505,7 +526,7 @@ impl DatabasePool {
 
             // Title (using CDATA for safety)
             writer.write_event(Event::Start(BytesStart::new("title")))?;
-            writer.write_event(Event::CData(BytesCData::new(&episode.title)))?;
+            writer.write_event(Event::CData(BytesCData::new(xml_text(&episode.title))))?;
             writer.write_event(Event::End(BytesEnd::new("title")))?;
 
             // Link (URL will be properly escaped)
@@ -515,7 +536,7 @@ impl DatabasePool {
 
             // Description (using CDATA for safety)
             writer.write_event(Event::Start(BytesStart::new("description")))?;
-            writer.write_event(Event::CData(BytesCData::new(&episode.description)))?;
+            writer.write_event(Event::CData(BytesCData::new(xml_text(&episode.description))))?;
             writer.write_event(Event::End(BytesEnd::new("description")))?;
 
             // GUID
@@ -531,7 +552,7 @@ impl DatabasePool {
             // Author (if present)
             if let Some(ref author) = episode.author {
                 writer.write_event(Event::Start(BytesStart::new("itunes:author")))?;
-                writer.write_event(Event::Text(BytesText::new(author)))?;
+                writer.write_event(Event::Text(BytesText::new(&xml_text(author))))?;
                 writer.write_event(Event::End(BytesEnd::new("itunes:author")))?;
             }
 
@@ -566,6 +587,13 @@ impl DatabasePool {
             enclosure.push_attribute(("type", "audio/mpeg"));
             writer.write_event(Event::Empty(enclosure))?;
 
+            if let Some(ref transcript_url) = episode.transcript_url {
+                let mut transcript = BytesStart::new("podcast:transcript");
+                transcript.push_attribute(("url", transcript_url.as_str()));
+                transcript.push_attribute(("type", "application/srt"));
+                writer.write_event(Event::Empty(transcript))?;
+            }
+
             writer.write_event(Event::End(BytesEnd::new("item")))?;
         }
 
@@ -579,6 +607,16 @@ impl DatabasePool {
             .map_err(|e| AppError::internal(&format!("Failed to convert RSS to UTF-8: {}", e)))?;
 
         Ok(rss_content)
+    }
+
+    /// Server-relative paths (local podcasts' `/api/local-media/...` artwork) prefixed with the feed's domain:
+    /// feed readers fetch images on their own and can't resolve a path.
+    pub(super) fn absolute_url(domain: &str, url: String) -> String {
+        if url.starts_with('/') && !url.starts_with("//") {
+            format!("{}{}", domain.trim_end_matches('/'), url)
+        } else {
+            url
+        }
     }
 
     /// Format a stored ISO timestamp (`%Y-%m-%dT%H:%M:%S`) as an RFC-822 pubDate.
@@ -627,8 +665,57 @@ impl DatabasePool {
             pub_date: Self::rss_pub_date(episodepubdate),
             duration: Some(episodeduration),
             author,
-            artwork_url: episodeartwork.filter(|s| !s.is_empty()),
+            artwork_url: episodeartwork.filter(|s| !s.is_empty()).map(|a| Self::absolute_url(domain, a)),
+            episode_id: (!is_youtube && episodeid > 0).then_some(episodeid),
+            transcript_url: None,
         }
+    }
+
+    /// Point each episode with a finished generated transcript at its SRT, authorised by the feed's key.
+    pub(super) async fn add_transcript_urls(
+        &self,
+        episodes: &mut [RssEpisode],
+        domain: &str,
+        rss_key: &str,
+        user_id: i32,
+    ) -> AppResult<()> {
+        let ids: Vec<i32> = episodes.iter().filter_map(|e| e.episode_id).collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let source = crate::services::transcription::SOURCE_GENERATED;
+        let transcribed: std::collections::HashSet<i32> = dialect_match!(self, {
+            pg(pool) => q::query_scalar::<i32>(r#"
+                SELECT DISTINCT episodeid FROM "EpisodeTranscripts"
+                WHERE source = $1 AND status = 'complete' AND episodeid = ANY($2)
+            "#)
+                .bind(source)
+                .bind(&ids)
+                .fetch_all(pool)
+                .await?
+                .into_iter()
+                .collect(),
+            mysql(pool) => {
+                let sql = format!(
+                    "SELECT DISTINCT EpisodeID FROM EpisodeTranscripts \
+                     WHERE Source = ? AND Status = 'complete' AND EpisodeID IN ({})",
+                    vec!["?"; ids.len()].join(","),
+                );
+                let mut query = sqlx::query_scalar::<_, i32>(sqlx::AssertSqlSafe(sql.as_str())).bind(source);
+                for &id in &ids {
+                    query = query.bind(id);
+                }
+                query.fetch_all(pool).await?.into_iter().collect()
+            },
+        });
+        for episode in episodes.iter_mut() {
+            if let Some(id) = episode.episode_id.filter(|id| transcribed.contains(id)) {
+                episode.transcript_url = Some(format!(
+                    "{}/api/data/stream_transcript/{}?api_key={}&user_id={}", domain, id, rss_key, user_id
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Map a JSON collection-episode row (playlist / history shape) into an RssEpisode.
@@ -705,7 +792,7 @@ impl DatabasePool {
         let default_image = format!("{}/static/assets/favicon.png", domain);
 
         // Resolve the feed title/description and the episode list per source.
-        let (feed_name, feed_description, episodes): (String, String, Vec<RssEpisode>) = match source {
+        let (feed_name, feed_description, mut episodes): (String, String, Vec<RssEpisode>) = match source {
             FeedSource::Subscriptions => {
                 // Handled by generate_podcast_rss; guard just in case.
                 return Err(AppError::internal("Subscriptions feed must use generate_podcast_rss"));
@@ -745,7 +832,7 @@ impl DatabasePool {
                 ("History".to_string(), "Your recently played episodes from Pinepods".to_string(), items)
             }
             FeedSource::Playlist(playlist_id) => {
-                let value = self.get_playlist_episodes(user_id, playlist_id).await?;
+                let value = serde_json::to_value(self.get_playlist_episodes_dynamic(playlist_id, user_id, lim, 0).await?)?;
                 let name = value
                     .get("playlist_info")
                     .and_then(|p| p.get("name"))
@@ -788,6 +875,7 @@ impl DatabasePool {
                 (name, desc, items)
             }
         };
+        self.add_transcript_urls(&mut episodes, domain, &user_rss_key, user_id).await?;
 
         Self::write_rss_document(
             &format!("Pinepods - {}", feed_name),
@@ -916,12 +1004,19 @@ impl DatabasePool {
                         pp.podcastname,
                         pp.author,
                         pp.artworkurl,
-                        pp.description as podcastdescription
+                        pp.description as podcastdescription,
+                        0 AS isyoutube
                     FROM "Episodes" e
                     JOIN "Podcasts" pp ON e.feedid = pp.feedid
                     LEFT JOIN "DownloadedEpisodes" de ON e.episodeid = de.episodeid
                     WHERE pp.userid = $3 AND pp.subscribed = TRUE
+                    AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" hs WHERE hs.episodeid = e.episodeid AND hs.userid = pp.userid AND hs.hidden = TRUE)
                 "#.to_string();
+                // The feed of every podcast follows the main feed.
+                let in_feed = !(podcast_filter && !podcast_ids.is_empty());
+                if in_feed {
+                    base_query.push_str(" AND pp.feedenabled = TRUE");
+                }
 
                 let mut param_count = 3;
                 if podcast_filter && !podcast_ids.is_empty() {
@@ -946,11 +1041,15 @@ impl DatabasePool {
                             pv.podcastname,
                             pv.author,
                             pv.artworkurl,
-                            pv.description as podcastdescription
+                            pv.description as podcastdescription,
+                            1 AS isyoutube
                         FROM "YouTubeVideos" y
                         JOIN "Podcasts" pv on y.podcastid = pv.podcastid
-                        WHERE pv.userid = $3
+                        WHERE pv.userid = $3 AND y.hidden = FALSE
                     "#);
+                    if in_feed {
+                        base_query.push_str(" AND pv.feedenabled = TRUE");
+                    }
 
                     if podcast_filter && !podcast_ids.is_empty() {
                         base_query.push_str(&format!(" AND pv.podcastid = ANY(${})", param_count));
@@ -984,7 +1083,10 @@ impl DatabasePool {
                     // Use episode-specific artwork if available, otherwise fall back to podcast artwork
                     let episode_artwork: Option<String> = row.try_get("episodeartwork").ok();
                     let podcast_artwork: Option<String> = row.try_get("artworkurl").ok();
-                    let artwork_url = episode_artwork.filter(|url| !url.is_empty()).or(podcast_artwork);
+                    let artwork_url = episode_artwork
+                        .filter(|url| !url.is_empty())
+                        .or(podcast_artwork)
+                        .map(|a| Self::absolute_url(domain, a));
                     
                     let pub_date = match row.try_get::<chrono::NaiveDateTime, _>("episodepubdate") {
                         Ok(naive) => DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc)
@@ -1001,6 +1103,9 @@ impl DatabasePool {
                         duration,
                         author,
                         artwork_url,
+                        episode_id: (row.try_get::<i32, _>("isyoutube")? == 0)
+                            .then(|| row.try_get("episodeid")).transpose()?,
+                        transcript_url: None,
                     });
                 }
                 
@@ -1023,12 +1128,18 @@ impl DatabasePool {
                         pp.PodcastName COLLATE utf8mb4_unicode_ci as PodcastName,
                         pp.Author COLLATE utf8mb4_unicode_ci as Author,
                         pp.ArtworkURL COLLATE utf8mb4_unicode_ci as ArtworkURL,
-                        pp.Description COLLATE utf8mb4_unicode_ci as PodcastDescription
+                        pp.Description COLLATE utf8mb4_unicode_ci as PodcastDescription,
+                        0 AS IsYouTube
                     FROM Episodes e
                     JOIN Podcasts pp ON e.FeedID = pp.FeedID
                     LEFT JOIN DownloadedEpisodes de ON e.EpisodeID = de.EpisodeID
                     WHERE pp.UserID = ? AND pp.Subscribed = 1
+                    AND NOT EXISTS (SELECT 1 FROM UserEpisodeState hs WHERE hs.EpisodeID = e.EpisodeID AND hs.UserID = pp.UserID AND hs.Hidden = 1)
                 "#.to_string();
+                let in_feed = !(podcast_filter && !podcast_ids.is_empty());
+                if in_feed {
+                    base_query.push_str(" AND pp.FeedEnabled = 1");
+                }
 
                 if podcast_filter && !podcast_ids.is_empty() {
                     let placeholders = vec!["?"; podcast_ids.len()].join(",");
@@ -1052,11 +1163,15 @@ impl DatabasePool {
                             pv.PodcastName COLLATE utf8mb4_unicode_ci as PodcastName,
                             pv.Author COLLATE utf8mb4_unicode_ci as Author,
                             pv.ArtworkURL COLLATE utf8mb4_unicode_ci as ArtworkURL,
-                            pv.Description COLLATE utf8mb4_unicode_ci as PodcastDescription
+                            pv.Description COLLATE utf8mb4_unicode_ci as PodcastDescription,
+                            1 AS IsYouTube
                         FROM YouTubeVideos y
                         JOIN Podcasts pv on y.PodcastID = pv.PodcastID
-                        WHERE pv.UserID = ?
+                        WHERE pv.UserID = ? AND y.Hidden = 0
                     "#);
+                    if in_feed {
+                        base_query.push_str(" AND pv.FeedEnabled = 1");
+                    }
 
                     if podcast_filter && !podcast_ids.is_empty() {
                         let placeholders = vec!["?"; podcast_ids.len()].join(",");
@@ -1102,7 +1217,10 @@ impl DatabasePool {
                     // Use episode-specific artwork if available, otherwise fall back to podcast artwork
                     let episode_artwork: Option<String> = row.try_get("EpisodeArtwork").ok();
                     let podcast_artwork: Option<String> = row.try_get("ArtworkURL").ok();
-                    let artwork_url = episode_artwork.filter(|url| !url.is_empty()).or(podcast_artwork);
+                    let artwork_url = episode_artwork
+                        .filter(|url| !url.is_empty())
+                        .or(podcast_artwork)
+                        .map(|a| Self::absolute_url(domain, a));
                     
                     let pub_date = match row.try_get::<chrono::NaiveDateTime, _>("EpisodePubDate") {
                         Ok(naive) => DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc)
@@ -1119,11 +1237,64 @@ impl DatabasePool {
                         duration,
                         author,
                         artwork_url,
+                        episode_id: (row.try_get::<i64, _>("IsYouTube")? == 0)
+                            .then(|| row.try_get("EpisodeID")).transpose()?,
+                        transcript_url: None,
                     });
                 }
                 
                 Ok(episodes)
             },
         })
+    }
+}
+
+/// Drop the characters XML 1.0 forbids: controls other than tab, newline and carriage return, and
+/// U+FFFE/U+FFFF. Escaping can't express them, and one is enough to make a whole feed unparseable.
+/// Tags read from local files carry them: iTunes' `iTunNORM` comment ends in a NUL.
+fn xml_text(s: &str) -> std::borrow::Cow<'_, str> {
+    let allowed = |c: char| matches!(c, '\t' | '\n' | '\r') || (c >= ' ' && c != '\u{FFFE}' && c != '\u{FFFF}');
+    if s.chars().all(allowed) {
+        std::borrow::Cow::Borrowed(s)
+    } else {
+        std::borrow::Cow::Owned(s.chars().filter(|&c| allowed(c)).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn feed_drops_characters_xml_forbids() {
+        let episode = RssEpisode {
+            title: "Diocletian\u{1}".to_string(),
+            description: " 000004BC 00000000\u{0}".to_string(),
+            url: "https://example.com/e.mp3".to_string(),
+            pub_date: "Mon, 01 Jan 2024 00:00:00 +0000".to_string(),
+            duration: None,
+            author: Some("Lars\u{FFFF} Brownworth".to_string()),
+            artwork_url: None,
+            episode_id: None,
+            transcript_url: None,
+        };
+        let image = "https://example.com/i.png";
+        let xml = DatabasePool::write_rss_document("Feed\u{0}", "line\none\ttab", "nick", image, &[episode]).unwrap();
+        assert!(!xml.chars().any(|c| matches!(c, '\u{0}' | '\u{1}' | '\u{FFFF}')), "{xml}");
+        assert!(xml.contains("<![CDATA[Diocletian]]>"));
+        assert!(xml.contains("<![CDATA[ 000004BC 00000000]]>"));
+        assert!(xml.contains("Lars Brownworth"));
+        assert!(xml.contains("line\none\ttab"));
+    }
+
+    #[test]
+    fn absolute_url() {
+        let d = "https://pods.example.com";
+        assert_eq!(DatabasePool::absolute_url(d, "/api/local-media/_artwork/a.jpg".into()),
+            "https://pods.example.com/api/local-media/_artwork/a.jpg");
+        assert_eq!(DatabasePool::absolute_url("https://pods.example.com/", "/x.png".into()), format!("{d}/x.png"));
+        let cdn = "https://cdn.example.com/a.jpg";
+        assert_eq!(DatabasePool::absolute_url(d, cdn.into()), cdn);
+        assert_eq!(DatabasePool::absolute_url(d, "//cdn.example.com/a.jpg".into()), "//cdn.example.com/a.jpg");
     }
 }

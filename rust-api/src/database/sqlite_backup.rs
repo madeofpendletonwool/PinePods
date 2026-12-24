@@ -31,7 +31,44 @@ fn ident(name: &str) -> String {
 }
 
 fn text_literal(s: &str) -> String {
+    // SQLite stops reading a statement at a NUL, so text holding one goes in as bytes.
+    if s.contains('\0') {
+        return format!("CAST(X'{}' AS TEXT)", hex::encode(s));
+    }
     format!("'{}'", s.replace('\'', "''"))
+}
+
+/// Rewrites string literals holding NULs, which backups from before `text_literal` handled them
+/// have as they are.
+fn escape_nuls(statement: String) -> String {
+    if !statement.contains('\0') {
+        return statement;
+    }
+    let mut out = String::with_capacity(statement.len());
+    let mut rest = statement.as_str();
+    while let Some(i) = rest.find(['\'', '"']) {
+        let quote = &rest[i..i + 1];
+        out.push_str(&rest[..i]);
+        // The closing quote is the first one that isn't doubled.
+        let body = &rest[i + 1..];
+        let mut end = 0;
+        while let Some(j) = body[end..].find(quote) {
+            end += j;
+            if !body[end + 1..].starts_with(quote) {
+                break;
+            }
+            end += 2;
+        }
+        let text = &body[..end];
+        if quote == "'" {
+            out.push_str(&text_literal(&text.replace("''", "'")));
+        } else {
+            out.push_str(&format!("\"{text}\""));
+        }
+        rest = &body[(end + 1).min(body.len())..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Whether the file at `path` is a SQLite backup (and so not a pg_dump / mysqldump one).
@@ -229,7 +266,7 @@ async fn load_scratch(path: &Path, scratch: &Path) -> AppResult<()> {
             if ["BEGIN", "COMMIT", "END", "ROLLBACK", "PRAGMA"].iter().any(|k| upper.starts_with(k)) {
                 return;
             }
-            batch.push_str(&statement);
+            batch.push_str(&escape_nuls(statement));
             batch.push_str(";\n");
         });
         if batch.len() > 1 << 20 {
@@ -360,7 +397,7 @@ async fn copy_tables(conn: &mut SqliteConnection) -> AppResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::Splitter;
+    use super::{escape_nuls, text_literal, Splitter};
 
     fn split(text: &str) -> Vec<String> {
         let mut s = Splitter::default();
@@ -384,5 +421,19 @@ mod tests {
                 "CREATE TRIGGER tr AFTER INSERT ON t BEGIN UPDATE t SET x = 1; END".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn text_with_nuls_is_written_as_bytes() {
+        assert_eq!(text_literal("it's"), "'it''s'");
+        assert_eq!(text_literal("a\0b"), "CAST(X'610062' AS TEXT)");
+    }
+
+    #[test]
+    fn nuls_in_older_backups_are_escaped() {
+        let fixed = escape_nuls("INSERT INTO \"t'\" VALUES(1,'it''s','a\0''b','')".into());
+        assert_eq!(fixed, "INSERT INTO \"t'\" VALUES(1,'it''s',CAST(X'61002762' AS TEXT),'')");
+        let plain = "INSERT INTO t VALUES('it''s')";
+        assert_eq!(escape_nuls(plain.into()), plain);
     }
 }
