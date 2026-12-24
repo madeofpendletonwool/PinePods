@@ -167,3 +167,16 @@ async fn the_migrations_run_again_without_changing_anything() {
     assert_eq!(defaults(&app, &user).await["notifications"], true);
     assert_eq!(app.db().get_keep_latest_downloads(user.id, None).await.unwrap(), (4, false));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn podcasts_added_at_the_same_time_all_arrive() {
+    let app = TestApp::new().await;
+    let user = app.user("busy").await;
+    set_default(&app, &user, "auto_queue", true).await;
+    let urls: Vec<String> = (0..12).map(|i| app.feed(&format!("same{i}.xml"), &Feed::with_episodes(&format!("Same {i}"), 1))).collect();
+    let pods = futures::future::join_all(urls.iter().map(|url| app.subscribe(&user, url, 1))).await;
+    for pod in pods {
+        assert!(has(&app, pod, "AutoQueue").await);
+    }
+    assert_eq!(int(&app, &format!(r#"SELECT PodcastsAdded FROM "UserStats" WHERE UserID = {}"#, user.id)).await, Some(12));
+}

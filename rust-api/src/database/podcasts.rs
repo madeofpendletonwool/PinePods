@@ -146,32 +146,21 @@ dialect_fn!([apply_new_podcast_defaults_pg, apply_new_podcast_defaults_lite]
     Ok(())
 });
 
+// One statement, because a plain SELECT would start the transaction's snapshot and MariaDB then
+// refuses to touch rows changed since (error 1020), such as UserStats when two feeds are added at once.
 async fn apply_new_podcast_defaults_mysql(conn: &mut sqlx::MySqlConnection, podcast_id: i32, user_id: i32) -> AppResult<()> {
-    let defaults: Option<(bool, bool, bool, bool, bool)> = sqlx::query_as(
-        "SELECT AutoDownloadNewPodcasts, AutoQueueNewPodcasts, NotifyNewPodcasts, AutoPlayNextNewPodcasts, TrimSilenceNewPodcasts
-         FROM UserSettings WHERE UserID = ?",
+    sqlx::query(
+        "UPDATE Podcasts p JOIN UserSettings s ON s.UserID = ? SET
+             p.AutoDownload = (COALESCE(p.AutoDownload, 0) OR s.AutoDownloadNewPodcasts),
+             p.AutoQueue = (COALESCE(p.AutoQueue, 0) OR s.AutoQueueNewPodcasts),
+             p.NotificationsEnabled = (COALESCE(p.NotificationsEnabled, 0) OR s.NotifyNewPodcasts),
+             p.AutoPlayNext = (COALESCE(p.AutoPlayNext, 0) OR s.AutoPlayNextNewPodcasts),
+             p.TrimSilence = (COALESCE(p.TrimSilence, 0) OR s.TrimSilenceNewPodcasts)
+         WHERE p.PodcastID = ?
+           AND (s.AutoDownloadNewPodcasts OR s.AutoQueueNewPodcasts OR s.NotifyNewPodcasts
+                OR s.AutoPlayNextNewPodcasts OR s.TrimSilenceNewPodcasts)",
     )
     .bind(user_id)
-    .fetch_optional(&mut *conn)
-    .await?;
-    let Some((download, queue, notify, play_next, trim)) = defaults else { return Ok(()) };
-    if !(download || queue || notify || play_next || trim) {
-        return Ok(());
-    }
-    sqlx::query(
-        "UPDATE Podcasts SET
-             AutoDownload = (COALESCE(AutoDownload, 0) OR ?),
-             AutoQueue = (COALESCE(AutoQueue, 0) OR ?),
-             NotificationsEnabled = (COALESCE(NotificationsEnabled, 0) OR ?),
-             AutoPlayNext = (COALESCE(AutoPlayNext, 0) OR ?),
-             TrimSilence = (COALESCE(TrimSilence, 0) OR ?)
-         WHERE PodcastID = ?",
-    )
-    .bind(download)
-    .bind(queue)
-    .bind(notify)
-    .bind(play_next)
-    .bind(trim)
     .bind(podcast_id)
     .execute(&mut *conn)
     .await?;
