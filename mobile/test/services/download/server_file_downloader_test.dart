@@ -114,12 +114,19 @@ void main() {
 
   test('it moves to the other address mid-file, with the headers', () async {
     final second = await RecordingServer.start((r) => r.uri.path.startsWith('/api/data/stream') ? _serve()(r) : pinepods()(r));
-    var gone = false;
-    final broken = _serve(breaks: 1);
+    final partial = File('${dir.path}/ep.mp3.part');
     server.handler = (r) async {
       if (!r.uri.path.startsWith('/api/data/stream')) return pinepods()(r);
-      gone = true;
-      broken(r);
+      r.response.contentLength = _file.length;
+      final socket = await r.response.detachSocket();
+      socket.add(_file.sublist(0, 50000));
+      await socket.flush();
+      // The address goes away only once the first half is saved.
+      while (!partial.existsSync() || partial.lengthSync() < 50000) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      await server.stop();
+      socket.destroy();
     };
     final connection =
         await testConnection(server: server.address, alternate: second.address, proof: proofFor('link'), prefs: {'pinepods_api_key': 'k3y'});
@@ -128,15 +135,12 @@ void main() {
 
     await withConnection(connection, () async {
       final id = await downloader().enqueue(url(server.address), dir.path, 'ep.mp3');
-      while (!gone) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-      await server.stop();
       await finished(id);
     });
     expect(progress.last.status, DownloadState.downloaded);
     expect(await file().readAsBytes(), _file);
     final resumed = second.requests.where((r) => r.headers.containsKey('range')).single;
+    expect(resumed.headers['range'], 'bytes=50000-');
     expect(resumed.headers['x-auth'], 'v');
     connection.dispose();
     await second.stop();
