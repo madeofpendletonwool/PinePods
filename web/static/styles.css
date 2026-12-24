@@ -5417,7 +5417,6 @@ input:checked + .notification-toggle-slider:before {
     /* Remove the background-color property */
     color: var(--text-color);
 }
-.dropdown-option.flex { display: flex; }
 
 .dropdown-option:hover {
     background-color: var(--hover-color);
@@ -5759,6 +5758,7 @@ input:checked + .notification-toggle-slider:before {
     border-radius: 0;
     font-weight: normal;
 }
+.ep-context-menu-list .dropdown-option.flex { display: flex; }
 .ep-context-menu-list .dropdown-option:hover { background: rgba(255,255,255,.06); }
 .ep-context-menu-list .ep-context-has-flyout {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
