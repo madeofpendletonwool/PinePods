@@ -162,21 +162,6 @@ fn length(text: &str) -> usize {
     text.chars().map(units).sum()
 }
 
-fn shorten(text: &str, max: usize) -> String {
-    if length(text) <= max {
-        return text.to_string();
-    }
-    let mut used = 1;
-    let kept: String = text
-        .chars()
-        .take_while(|c| {
-            used += units(*c);
-            used <= max
-        })
-        .collect();
-    format!("{}…", kept.trim_end())
-}
-
 /// Pieces of at most `max` units, at spaces where there are any.
 fn pieces(text: &str, max: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -217,9 +202,22 @@ fn escaped(text: &str) -> String {
     out
 }
 
-/// Lines broken where the renderer wouldn't: it only breaks at spaces.
-fn wrapped(text: &str, max: usize) -> String {
-    pieces(text, max).iter().map(|p| escaped(p)).collect::<Vec<_>>().join("\\N")
+/// Lines broken where the renderer wouldn't: it only breaks at spaces. Text beyond `rows` is cut.
+fn wrapped(text: &str, max: usize, rows: usize) -> String {
+    let mut kept = pieces(text, max);
+    if kept.len() > rows {
+        kept.truncate(rows);
+        if let Some(last) = kept.last_mut() {
+            if length(last) >= max {
+                match last.rfind(' ') {
+                    Some(space) => last.truncate(space),
+                    None => _ = last.pop(),
+                }
+            }
+            last.push('…');
+        }
+    }
+    kept.iter().map(|p| escaped(p)).collect::<Vec<_>>().join("\\N")
 }
 
 fn timestamp(seconds: f64) -> String {
@@ -245,7 +243,7 @@ fn captions(lines: &[Line], seconds: f64) -> Vec<(f64, f64, String)> {
                 if let Some(last) = out.last_mut().filter(|l| l.1 > shown.0) {
                     last.1 = shown.0;
                 }
-                out.push((shown.0, shown.1, wrapped(&part, ROW)));
+                out.push((shown.0, shown.1, wrapped(&part, ROW, usize::MAX)));
             }
             from = to;
         }
@@ -293,9 +291,9 @@ fn subtitles(video: &Video) -> String {
     // About two units per letter height fit on a row.
     let row = ((WIDTH - left - right) as f64 / f64::from(layout.title_size) * 1.9) as usize;
     let rows = if align == 4 { 4 } else { 3 };
-    let title = wrapped(&shorten(&video.title, row * rows), row);
+    let title = wrapped(&video.title, row, rows);
     let small = layout.title_size * 3 / 4;
-    let podcast = wrapped(&shorten(&video.podcast, row * 5 / 2), row * 5 / 4);
+    let podcast = wrapped(&video.podcast, row * 5 / 4, 2);
     out.push_str(&format!(
         "Dialogue: 0,0:00:00.00,{end},Text,,{left},{right},0,,{{\\an{align}\\pos({x},{y})}}{title}\\N{{\\fs{gap}}} \\N{{\\b0\\fs{small}\\alpha&H40&}}{podcast}\n",
         gap = small / 2,
@@ -419,8 +417,10 @@ mod tests {
 
     #[test]
     fn titles_are_shortened_and_times_formatted() {
-        assert_eq!(shorten("short", 10), "short");
-        assert_eq!(shorten("a longer title", 9), "a longer…");
+        assert_eq!(wrapped("short", 10, 2), "short");
+        assert_eq!(wrapped("a much longer title than fits", 8, 2), "a much\\Nlonger…");
+        assert_eq!(wrapped("exactly1 exactly2 more", 8, 2), "exactly1\\Nexactly…");
+        assert_eq!(wrapped("just enough", 6, 2), "just\\Nenough");
         assert_eq!(timestamp(3725.129), "1:02:05.13");
     }
 
