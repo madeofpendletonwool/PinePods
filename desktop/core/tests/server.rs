@@ -31,6 +31,11 @@ async fn api() -> HttpApi {
 #[ignore = "needs a throwaway server"]
 async fn playlists() {
     let api = api().await;
+    for left in api.get_playlists().await.unwrap() {
+        if left.name.starts_with("Contract test") {
+            api.delete_playlist(left.playlist_id).await.unwrap();
+        }
+    }
     let podcast = api.get_podcasts().await.unwrap()[0].podcastid;
     let mut rules = PlaylistRules {
         name: "Contract test".into(),

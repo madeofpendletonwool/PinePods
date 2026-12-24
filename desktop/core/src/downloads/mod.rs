@@ -5,6 +5,7 @@
 //! are only unique on one server. A few downloads run at a time; an interrupted one
 //! continues from where it stopped, and unfinished ones carry on at the next start.
 
+pub mod auto;
 pub mod fetch;
 pub mod index;
 

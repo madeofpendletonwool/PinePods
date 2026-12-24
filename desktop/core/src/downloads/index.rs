@@ -1,6 +1,7 @@
 //! The list of episodes saved on this computer, kept as `index.json` next to the files
 //! so the list (titles, covers, positions) works without the server.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -42,6 +43,12 @@ pub struct Index {
     pub done: Vec<DownloadEntry>,
     /// Asked for but not finished; picked up again at the next start.
     pub pending: Vec<Episode>,
+    /// How many of a podcast's newest episodes to keep here, by podcast.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub keep: BTreeMap<i64, u32>,
+    /// Downloads (finished or not) made because of `keep`, which may delete them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub automatic: Vec<EpisodeKey>,
 }
 
 impl Index {
@@ -90,6 +97,7 @@ impl Index {
     }
 
     pub fn remove(&mut self, key: EpisodeKey) -> Option<DownloadEntry> {
+        self.automatic.retain(|k| *k != key);
         let at = self.done.iter().position(|e| e.key() == key)?;
         Some(self.done.remove(at))
     }
@@ -102,6 +110,7 @@ impl Index {
     }
 
     pub fn remove_pending(&mut self, key: EpisodeKey) -> bool {
+        self.automatic.retain(|k| *k != key);
         let before = self.pending.len();
         self.pending.retain(|e| e.key() != key);
         self.pending.len() != before
