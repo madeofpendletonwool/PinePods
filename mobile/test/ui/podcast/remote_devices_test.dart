@@ -18,6 +18,8 @@ class _FakeApi extends Fake implements PinepodsService {}
 class _FakeService extends Fake implements NowPlayingService {
   @override
   final devices = ValueNotifier<List<NowPlayingDevice>>(const []);
+  @override
+  final lastCommandError = ValueNotifier<String?>(null);
   final sent = <(String, String, Map<String, dynamic>)>[];
   String? outcome;
 
