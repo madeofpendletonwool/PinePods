@@ -544,6 +544,7 @@ fn client_name(name: &str, t: &dyn Fn(&str) -> String) -> String {
         "desktop" => t("client_desktop"),
         "android" => "Android".into(),
         "ios" => "iOS".into(),
+        "speaker" => t("client_speaker"),
         "sync" => t("client_sync"),
         _ => t("client_other"),
     }

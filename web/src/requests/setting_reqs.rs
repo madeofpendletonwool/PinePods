@@ -4028,6 +4028,81 @@ pub async fn call_remove_trusted_network(server_name: &str, api_key: &str, id: i
     sync_send(Request::delete(&url).header("Api-Key", api_key).build()).await
 }
 
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct CastDevice {
+    pub id: i32,
+    /// "cast" or "upnp".
+    pub kind: String,
+    pub name: String,
+    pub own_name: String,
+    pub model: Option<String>,
+    pub address: String,
+    pub video: bool,
+    pub enabled: bool,
+    pub online: bool,
+}
+
+/// A device on a network that isn't trusted.
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct BlockedCastDevice {
+    pub name: Option<String>,
+    pub address: String,
+    pub suggestions: Vec<TrustSuggestion>,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct CastUser {
+    pub user_id: i32,
+    pub username: String,
+    pub is_admin: bool,
+    pub allowed: bool,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct CastSettings {
+    pub enabled: bool,
+    pub server_url: Option<String>,
+    pub detected_url: Option<String>,
+    pub searches: bool,
+    pub devices: Vec<CastDevice>,
+    pub blocked: Vec<BlockedCastDevice>,
+    pub users: Vec<CastUser>,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct AddCastDeviceResult {
+    pub id: Option<i32>,
+    /// "invalid", "not_trusted" or "not_found".
+    pub error: Option<String>,
+    pub suggestions: Vec<TrustSuggestion>,
+}
+
+pub async fn call_get_cast(server_name: &str, api_key: &str) -> Result<CastSettings, Error> {
+    let url = format!("{}/api/data/cast", server_name);
+    sync_send(Request::get(&url).header("Api-Key", api_key).build()).await
+}
+
+/// Change something under `/cast` (`""`, `"/devices/1"`, `"/users/2"`); returns the settings now.
+pub async fn call_update_cast(server_name: &str, api_key: &str, path: &str, change: &serde_json::Value) -> Result<CastSettings, Error> {
+    let url = format!("{}/api/data/cast{}", server_name, path);
+    sync_send(Request::put(&url).header("Api-Key", api_key).header("Content-Type", "application/json").json(change)).await
+}
+
+pub async fn call_search_cast(server_name: &str, api_key: &str) -> Result<CastSettings, Error> {
+    let url = format!("{}/api/data/cast/search", server_name);
+    sync_send(Request::post(&url).header("Api-Key", api_key).build()).await
+}
+
+pub async fn call_add_cast_device(server_name: &str, api_key: &str, address: &str) -> Result<AddCastDeviceResult, Error> {
+    let url = format!("{}/api/data/cast/devices", server_name);
+    sync_send(Request::post(&url).header("Api-Key", api_key).header("Content-Type", "application/json").json(&serde_json::json!({ "address": address }))).await
+}
+
+pub async fn call_remove_cast_device(server_name: &str, api_key: &str, id: i32) -> Result<CastSettings, Error> {
+    let url = format!("{}/api/data/cast/devices/{}", server_name, id);
+    sync_send(Request::delete(&url).header("Api-Key", api_key).build()).await
+}
+
 pub async fn call_check_trusted_url(server_name: &str, api_key: &str, target: &str) -> Result<CheckUrlResult, Error> {
     let url = format!("{}/api/data/trusted_networks/check", server_name);
     sync_send(Request::post(&url).header("Api-Key", api_key).header("Content-Type", "application/json").json(&serde_json::json!({ "url": target }))).await
