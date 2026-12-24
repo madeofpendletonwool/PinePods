@@ -12,8 +12,9 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use pinepods_core::api::admin::{AiSwitch, VideoFilter};
 use pinepods_core::api::{
-    ApiError, ApiResult, AutoDelete, AutoQueue, KeepLatest, Podcast, SilenceTrim,
+    ApiError, ApiResult, AutoDelete, AutoQueue, HttpApi, KeepLatest, Podcast, SilenceTrim,
 };
 
 use crate::i18n::{t, tf, tn};
@@ -21,6 +22,7 @@ use crate::icons::Ph;
 use crate::runtime;
 use crate::session::Session;
 use crate::ui::Loadable;
+use crate::ui::form::{self, Field};
 
 const SPEED_STEP: f64 = 0.1;
 const MIN_SPEED: f64 = 0.5;
@@ -86,6 +88,9 @@ struct More {
     covers: Option<bool>,
     keep: Option<KeepLatest>,
     auto_delete: Option<AutoDelete>,
+    transcribe: Option<bool>,
+    find_ads: Option<bool>,
+    skip_ads: Option<bool>,
 }
 
 /// Highest first, as the server numbers them.
@@ -112,6 +117,7 @@ const TRIM_LEVELS: [&str; 3] = [
 /// A setting change to send.
 #[derive(Clone, Copy)]
 enum Save {
+    Ai(AiSwitch, bool),
     Speed(Option<f64>),
     Skips(i64, i64),
     Trim(SilenceTrim),
@@ -167,10 +173,9 @@ impl PodcastSettings {
                     downloads.set_keep_newest(podcast, HERE_CHOICES[i]);
                     let api = cx.global::<crate::session::Session>().api();
                     let downloads = downloads.clone();
-                    let _ =
-                        crate::runtime::spawn(
-                            async move { downloads.sync_newest(api.as_ref()).await },
-                        );
+                    drop(crate::runtime::spawn(async move {
+                        downloads.sync_newest(api.as_ref()).await
+                    }));
                     view.update(cx, |_, cx| cx.notify()).ok();
                 }),
                 cx,
@@ -181,6 +186,7 @@ impl PodcastSettings {
         let api = cx.global::<Session>().api();
         let (id, is_youtube) = (podcast.podcastid, podcast.is_youtube);
         let favorite = podcast.is_favorite;
+        let ai = crate::ui::episode_edit::ai(cx);
         let request = runtime::spawn(async move {
             let details = api.get_play_details(id, is_youtube).await?;
             let trim = api.get_silence_trim(id).await.ok();
@@ -199,6 +205,22 @@ impl PodcastSettings {
                 http.uses_podcast_covers(Some(id)),
                 http.keep_latest(Some(id)),
                 http.auto_delete(Some(id)),
+            );
+            // Asked only when the server has AI for it, so the rows hide themselves.
+            let ask_ai = |which: AiSwitch, ready: bool| {
+                let http = http.clone();
+                async move {
+                    if ready && !is_youtube {
+                        http.ai_switch(id, which).await.ok()
+                    } else {
+                        None
+                    }
+                }
+            };
+            let (transcribe, find_ads, skip_ads) = futures::join!(
+                ask_ai(AiSwitch::Transcribe, ai.transcription_ready),
+                ask_ai(AiSwitch::FindAds, ai.ad_removal_ready),
+                ask_ai(AiSwitch::SkipAds, ai.ad_removal_ready),
             );
             Ok::<_, ApiError>(Values {
                 speed: details.playback_speed,
@@ -219,6 +241,9 @@ impl PodcastSettings {
                     covers: covers.ok(),
                     keep: keep.ok(),
                     auto_delete: auto_delete.ok(),
+                    transcribe,
+                    find_ads,
+                    skip_ads,
                 },
             })
         });
@@ -276,6 +301,11 @@ impl PodcastSettings {
                     queue.priority = Some(priority);
                 }
             }
+            Save::Ai(which, on) => match which {
+                AiSwitch::Transcribe => more.transcribe = Some(on),
+                AiSwitch::FindAds => more.find_ads = Some(on),
+                AiSwitch::SkipAds => more.skip_ads = Some(on),
+            },
             Save::PlayNext(on) => more.play_next = Some(on),
             Save::Covers(on) => more.covers = Some(on),
             Save::Keep(count) => {
@@ -308,6 +338,7 @@ impl PodcastSettings {
                 Save::AutoRefresh(on) => api.http().set_auto_refresh(id, on).await,
                 Save::AutoQueue(on) => api.http().set_auto_queue(id, on).await,
                 Save::Priority(p) => api.http().set_priority(id, p).await,
+                Save::Ai(which, on) => api.http().set_ai_switch(id, which, on).await,
                 Save::PlayNext(on) => api.http().set_auto_play_next(id, on).await,
                 Save::Covers(on) => api.http().use_podcast_covers(Some(id), on).await,
                 Save::Keep(count) => api.http().set_podcast_keep_latest(id, count).await,
@@ -755,6 +786,48 @@ impl Render for PodcastSettings {
                         ))
                     })
             })
+            .when(more.transcribe.is_some(), |col| {
+                col.child(section(t(cx, "podcast_settings.ai"), cx))
+            })
+            .when_some(more.transcribe, |col, on| {
+                col.child(row(
+                    t(cx, "podcast_settings.transcribe"),
+                    Some(t(cx, "podcast_settings.transcribe_body")),
+                    toggle("auto-transcribe", on, |on| {
+                        Save::Ai(AiSwitch::Transcribe, on)
+                    }),
+                    cx,
+                ))
+            })
+            .when_some(more.find_ads, |col, on| {
+                col.child(row(
+                    t(cx, "podcast_settings.find_ads"),
+                    Some(t(cx, "podcast_settings.find_ads_body")),
+                    toggle("auto-find-ads", on, |on| Save::Ai(AiSwitch::FindAds, on)),
+                    cx,
+                ))
+            })
+            .when_some(more.skip_ads, |col, on| {
+                col.child(row(
+                    t(cx, "podcast_settings.skip_ads"),
+                    Some(t(cx, "podcast_settings.skip_ads_body")),
+                    toggle("auto-skip-ads", on, |on| Save::Ai(AiSwitch::SkipAds, on)),
+                    cx,
+                ))
+            })
+            .when(self.podcast.is_youtube, |col| {
+                let podcast = self.podcast.podcastid;
+                col.child(row(
+                    t(cx, "podcast_settings.video_filter"),
+                    Some(t(cx, "podcast_settings.video_filter_body")),
+                    Button::new("video-filter")
+                        .label(t(cx, "podcast_settings.video_filter_open"))
+                        .small()
+                        .outline()
+                        .on_click(move |_, window, cx| video_filter(podcast, window, cx)),
+                    cx,
+                ))
+            })
             .child(section(t(cx, "podcast_settings.library"), cx))
             .child(row(
                 t(cx, "podcast_settings.favorite"),
@@ -788,6 +861,82 @@ impl Render for PodcastSettings {
             })
             .into_any_element()
     }
+}
+
+/// Which of a channel's new videos are added.
+fn video_filter(podcast: i64, window: &mut Window, cx: &mut App) {
+    let http = crate::ui::request::http(cx);
+    let load = http.clone();
+    crate::ui::request::ask(
+        window,
+        cx,
+        async move { load.video_filter(podcast).await },
+        move |filter, window, cx| {
+            let minutes = |value: Option<i64>| value.map(|v| v.to_string()).unwrap_or_default();
+            let fields = vec![
+                Field::new(
+                    t(cx, "podcast_settings.min_minutes"),
+                    minutes(filter.min_minutes),
+                ),
+                Field::new(
+                    t(cx, "podcast_settings.max_minutes"),
+                    minutes(filter.max_minutes),
+                ),
+                Field::new(
+                    t(cx, "podcast_settings.title_contains"),
+                    &filter.title_contains,
+                ),
+            ];
+            let (on, off) = (filter.clone(), http.clone());
+            let shorts = if filter.exclude_shorts {
+                "podcast_settings.allow_shorts"
+            } else {
+                "podcast_settings.no_shorts"
+            };
+            let switch_shorts: form::Extra = (
+                t(cx, shorts),
+                std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                    let filter = VideoFilter {
+                        exclude_shorts: !on.exclude_shorts,
+                        ..on.clone()
+                    };
+                    save_video_filter(off.clone(), podcast, filter, window, cx)
+                }),
+            );
+            form::open(
+                t(cx, "podcast_settings.video_filter"),
+                Some(t(cx, "podcast_settings.video_filter_note")),
+                fields,
+                Some(switch_shorts),
+                window,
+                cx,
+                move |values, window, cx| {
+                    let filter = VideoFilter {
+                        min_minutes: values[0].parse().ok(),
+                        max_minutes: values[1].parse().ok(),
+                        title_contains: values[2].clone(),
+                        exclude_shorts: filter.exclude_shorts,
+                    };
+                    save_video_filter(http.clone(), podcast, filter, window, cx)
+                },
+            );
+        },
+    );
+}
+
+fn save_video_filter(
+    http: HttpApi,
+    podcast: i64,
+    filter: VideoFilter,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    crate::ui::request::ask(
+        window,
+        cx,
+        async move { http.set_video_filter(podcast, &filter).await },
+        |(), window, cx| crate::ui::request::notify_done("settings.saved", window, cx),
+    );
 }
 
 fn section(title: SharedString, cx: &App) -> Div {

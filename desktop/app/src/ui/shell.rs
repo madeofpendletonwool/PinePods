@@ -428,6 +428,7 @@ impl Shell {
         let player = cx.new(Player::new);
         crate::ui::devices::Devices::start(window, cx);
         crate::ui::activity::ActivityPanel::start(cx);
+        crate::ui::episode_edit::refresh_ai(cx);
         let player_bar = cx.new(|cx| PlayerBar::new(player.clone(), window, cx));
         let now_playing = cx.new(|cx| NowPlaying::new(player.clone(), window, cx));
         cx.observe(&now_playing, |_, _, cx| cx.notify()).detach();

@@ -113,7 +113,7 @@ impl Decoder for Software {
         let (width, height) = yuv.dimensions();
         let mut data = vec![0; width * height * 4];
         yuv.write_rgba8(&mut data);
-        for pixel in data.chunks_exact_mut(4) {
+        for pixel in data.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
         }
         Ok(vec![Frame {

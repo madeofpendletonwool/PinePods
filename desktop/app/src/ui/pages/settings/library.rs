@@ -299,6 +299,18 @@ impl Render for LibrarySection {
             .children(downloads)
             .child(lists)
             .child(group(t(cx, "labels.title"), cx).child(self.labels.clone()))
+            .child(
+                group(t(cx, "local_podcast.group"), cx).child(row(
+                    t(cx, "local_podcast.title"),
+                    Some(t(cx, "local_podcast.row_body")),
+                    Button::new("local-podcast")
+                        .label(t(cx, "local_podcast.browse"))
+                        .small()
+                        .outline()
+                        .on_click(|_, window, cx| crate::ui::local_podcast::open(window, cx)),
+                    cx,
+                )),
+            )
             .into_any_element()
     }
 }

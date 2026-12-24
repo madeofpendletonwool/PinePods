@@ -1373,10 +1373,12 @@ fn resume_position(episode: &Episode) -> Duration {
 }
 
 /// Where to fetch an episode's audio, by the mobile app's rule: the server's copy
-/// when it has one (and always for YouTube, whose feed URL is a web page), otherwise
+/// when it has one (always for YouTube, whose feed URL is a web page, and for local
+/// podcasts), otherwise
 /// the original feed URL.
 pub fn playback_url(api: &dyn PinepodsApi, episode: &Episode) -> String {
-    if episode.is_youtube || episode.downloaded {
+    let on_server = episode.downloaded || episode.episode_url.starts_with("local://");
+    if episode.is_youtube || on_server {
         api.stream_url(episode.key())
     } else {
         episode.episode_url.clone()
@@ -1527,6 +1529,13 @@ mod tests {
         assert_eq!(
             playback_url(&api, &ep),
             "https://pods.example.com/api/data/stream/7?api_key=k%26y&user_id=2&type=youtube"
+        );
+
+        ep.is_youtube = false;
+        ep.episode_url = "local:///opt/pinepods/local-media/tales/1.mp3".into();
+        assert_eq!(
+            playback_url(&api, &ep),
+            "https://pods.example.com/api/data/stream/7?api_key=k%26y&user_id=2"
         );
     }
 }

@@ -105,9 +105,10 @@ impl AppearanceSection {
             .map(|t| t.name.to_string())
             .collect();
         names.extend(
-            self.custom_themes.iter().filter_map(|c| {
-                (Tokens::from_custom(c)?.is_dark() == dark).then(|| c.name.clone())
-            }),
+            self.custom_themes
+                .iter()
+                .filter(|c| Tokens::from_custom(c).is_some_and(|t| t.is_dark() == dark))
+                .map(|c| c.name.clone()),
         );
         let settings = ThemeSettings {
             match_system: Some(true),

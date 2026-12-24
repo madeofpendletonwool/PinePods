@@ -223,6 +223,11 @@ impl Inner {
             return Ok(Cover { image, file });
         }
 
+        // Covers of local podcasts are the server's own files.
+        if let Some(own) = own_file(&self.server, url) {
+            let bytes = self.download(&own).await?;
+            return keep(bytes, file).await;
+        }
         let proxied = format!(
             "{}/api/proxy/image?url={}",
             self.server,
@@ -237,19 +242,7 @@ impl Inner {
                 self.download(url).await?
             }
         };
-        tokio::task::spawn_blocking(move || {
-            let image = decode(&bytes)?;
-            let file = file.filter(|path| match write_cached(path, &image) {
-                Ok(()) => true,
-                Err(e) => {
-                    tracing::debug!("couldn't cache a cover at {}: {e}", path.display());
-                    false
-                }
-            });
-            Ok(Cover { image, file })
-        })
-        .await
-        .map_err(|e| e.to_string())?
+        keep(bytes, file).await
     }
 
     async fn download(&self, url: &str) -> Result<Vec<u8>, String> {
@@ -272,6 +265,33 @@ impl Inner {
         }
         Ok(bytes)
     }
+}
+
+/// The address of a cover the server itself serves, given as a path or in full.
+fn own_file(server: &str, url: &str) -> Option<String> {
+    if url.starts_with('/') {
+        return Some(format!("{server}{url}"));
+    }
+    url.strip_prefix(server)?
+        .starts_with("/api/local-media/")
+        .then(|| url.to_string())
+}
+
+/// Decodes a cover and writes it to the cache as `file`.
+async fn keep(bytes: Vec<u8>, file: Option<PathBuf>) -> Result<Cover, String> {
+    tokio::task::spawn_blocking(move || {
+        let image = decode(&bytes)?;
+        let file = file.filter(|path| match write_cached(path, &image) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::debug!("couldn't cache a cover at {}: {e}", path.display());
+                false
+            }
+        });
+        Ok(Cover { image, file })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Decodes `bytes` and shrinks the result to [`MAX_SIDE`].
@@ -365,6 +385,18 @@ mod tests {
         assert_eq!(file_name("https://a/x.jpg"), file_name("https://a/x.jpg"));
         assert_ne!(file_name("https://a/x.jpg"), file_name("https://a/y.jpg"));
         assert_eq!(file_name("").len(), 20);
+    }
+
+    #[test]
+    fn the_servers_own_covers_skip_its_proxy() {
+        let own = |url| own_file("https://pods.example.com", url);
+        let cover = "https://pods.example.com/api/local-media/_artwork/a.jpg";
+        assert_eq!(
+            own("/api/local-media/_artwork/a.jpg").as_deref(),
+            Some(cover)
+        );
+        assert_eq!(own(cover).as_deref(), Some(cover));
+        assert_eq!(own("https://feeds.example.com/a.jpg"), None);
     }
 
     #[test]

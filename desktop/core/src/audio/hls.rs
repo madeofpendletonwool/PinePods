@@ -188,25 +188,26 @@ impl HlsStream {
             let Some(Playlist::Media(fresh)) = playlist::parse(&text, &self.inner.url) else {
                 return Err(io::Error::other("the stream's playlist isn't valid"));
             };
-            let mut current = self.lock();
-            if fresh.first_number == current.first_number
-                && fresh.segments.len() == current.segments.len()
-                && fresh.live
-            {
-                unchanged += wait;
-                if unchanged >= LIVE_STALE {
-                    return Err(io::Error::other("the station stopped sending"));
+            let restarted_at = {
+                let mut current = self.lock();
+                if fresh.first_number == current.first_number
+                    && fresh.segments.len() == current.segments.len()
+                    && fresh.live
+                {
+                    unchanged += wait;
+                    if unchanged >= LIVE_STALE {
+                        return Err(io::Error::other("the station stopped sending"));
+                    }
+                } else {
+                    unchanged = Duration::ZERO;
                 }
-            } else {
-                unchanged = Duration::ZERO;
-            }
-            // A station that started over counts from the top again.
-            let restarted =
-                fresh.first_number + (fresh.segments.len() as u64) < current.first_number;
-            *current = fresh;
-            if restarted {
-                let newest = current.first_number + current.segments.len() as u64;
-                drop(current);
+                // A station that started over counts from the top again.
+                let restarted =
+                    fresh.first_number + (fresh.segments.len() as u64) < current.first_number;
+                *current = fresh;
+                restarted.then(|| current.first_number + current.segments.len() as u64)
+            };
+            if let Some(newest) = restarted_at {
                 return Box::pin(self.segment(newest.saturating_sub(LIVE_EDGE as u64))).await;
             }
         }

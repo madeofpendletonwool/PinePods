@@ -432,6 +432,7 @@ impl RowMenu {
                 .icon(Ph::ArrowSquareOut)
                 .on_click(move |_, _, cx| crate::ui::share::open_in_browser(key, cx)),
         )
+        .map(|menu| crate::ui::episode_edit::menu_items(menu, ep, cx))
     }
 }
 

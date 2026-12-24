@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -14,12 +15,13 @@ use crate::i18n::t;
 use crate::icons::{Fill, Ph};
 use crate::runtime;
 use crate::session::Session;
+use crate::ui::Labelled as _;
 use crate::ui::actions::{self, Change};
 use crate::ui::notes::NotesSection;
 use crate::ui::player::Player;
 use crate::ui::shell;
 use crate::ui::transcript::{TranscriptView, dev_tab_is_transcript};
-use crate::ui::{clock, cover, episode_row, segmented};
+use crate::ui::{clock, cover, episode_edit, episode_row, segmented};
 
 pub struct EpisodePage {
     episode: Episode,
@@ -397,6 +399,18 @@ impl Render for EpisodePage {
                     "episode.mark_played",
                     Change::MarkPlayed,
                     cx,
+                )
+            })
+            .when(episode_edit::has_items(&episode, cx), |row| {
+                let episode = episode.clone();
+                row.child(
+                    Button::new("episode-more")
+                        .icon(Ph::DotsThree)
+                        .outline()
+                        .labelled(t(cx, "episode.more_actions"))
+                        .dropdown_menu(move |menu, _, cx| {
+                            episode_edit::menu_items(menu, &episode, cx)
+                        }),
                 )
             });
 

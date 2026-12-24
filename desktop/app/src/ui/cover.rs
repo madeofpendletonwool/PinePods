@@ -29,7 +29,13 @@ impl Cover {
 const DEFAULT: &str = "images/default-podcast.png";
 
 impl RenderOnce for Cover {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // Local podcasts' covers are paths on the server.
+        if self.url.starts_with('/')
+            && let Some(session) = cx.try_global::<crate::session::Session>()
+        {
+            self.url = format!("{}{}", session.server(), self.url).into();
+        }
         let radius = self.radius;
         // The frame clips square, so the picture rounds its own corners.
         let placeholder = move || {

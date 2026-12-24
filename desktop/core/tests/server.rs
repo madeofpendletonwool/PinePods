@@ -3,6 +3,7 @@
 //!
 //! `PINEPODS_SERVER=… PINEPODS_API_KEY=… cargo test -p pinepods-core --test server -- --ignored`
 
+use pinepods_core::api::admin::{AiFeatures, AiKeys, AiSetup, AiSwitch, EpisodeEdit, OidcSetup};
 use pinepods_core::api::{
     HttpApi, LinkKind, NotesQuery, PinepodsApi, PlaylistRules, PodcastEdit, PodcastOption,
     QueueOrder,
@@ -234,4 +235,100 @@ async fn links() {
     let key = api.keep_linked_episode(&found.episodes[0]).await.unwrap();
     let kept = api.get_episode_metadata(key).await.unwrap();
     assert_eq!(kept.episode_title, found.episodes[0].title);
+}
+
+#[tokio::test]
+#[ignore = "needs a throwaway server"]
+async fn admin_setup() {
+    let api = api().await;
+    let before = api.ai_features().await.unwrap();
+    api.set_ai_enabled(true).await.unwrap();
+    let old = api.ai_setup().await.unwrap();
+    let setup = AiSetup {
+        transcription_backend: "openai".into(),
+        transcription_url: "http://127.0.0.1:9/v1".into(),
+        transcription_remote_model: "tiny".into(),
+        ..old.clone()
+    };
+    api.set_ai_setup(&setup, &AiKeys::default()).await.unwrap();
+    assert_eq!(api.ai_setup().await.unwrap(), setup);
+    api.set_ai_setup(&old, &AiKeys::default()).await.unwrap();
+    let wanted = AiFeatures {
+        auto_transcribe_all: true,
+        auto_queued_only: true,
+        ..before
+    };
+    api.set_ai_defaults(&wanted).await.unwrap();
+    let now = api.ai_features().await.unwrap();
+    assert!(now.enabled && now.auto_transcribe_all && now.auto_queued_only);
+    api.set_ai_defaults(&before).await.unwrap();
+    api.set_ai_enabled(before.enabled).await.unwrap();
+
+    let provider = OidcSetup {
+        provider_name: "Contract test".into(),
+        client_id: "pinepods".into(),
+        client_secret: "secret".into(),
+        authorization_url: "https://id.example.org/authorize".into(),
+        token_url: "https://id.example.org/token".into(),
+        user_info_url: "https://id.example.org/userinfo".into(),
+        button_text: "Sign in".into(),
+        scope: "openid".into(),
+        button_color: "#000000".into(),
+        button_text_color: "#ffffff".into(),
+        ..Default::default()
+    };
+    api.save_oidc(&provider).await.unwrap();
+    let find = |all: Vec<OidcSetup>| all.into_iter().find(|p| p.client_id == "pinepods");
+    let mut saved = find(api.oidc_setups().await.unwrap()).unwrap();
+    assert_eq!(saved.token_url, provider.token_url);
+    saved.button_text = "Enter".into();
+    saved.client_secret.clear();
+    api.save_oidc(&saved).await.unwrap();
+    let changed = find(api.oidc_setups().await.unwrap()).unwrap();
+    assert_eq!(changed.button_text, "Enter");
+    api.remove_oidc(changed.provider_id).await.unwrap();
+    assert!(find(api.oidc_setups().await.unwrap()).is_none());
+
+    api.media_folders("").await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs a throwaway server"]
+async fn episode_details() {
+    let api = api().await;
+    let podcast = api.get_podcasts().await.unwrap()[0].podcastid;
+    for which in [AiSwitch::Transcribe, AiSwitch::FindAds, AiSwitch::SkipAds] {
+        let old = api.ai_switch(podcast, which).await.unwrap();
+        api.set_ai_switch(podcast, which, !old).await.unwrap();
+        assert_eq!(api.ai_switch(podcast, which).await.unwrap(), !old);
+        api.set_ai_switch(podcast, which, old).await.unwrap();
+    }
+
+    // Only episodes of local podcasts can be edited.
+    let recent = api.get_recent_episodes().await.unwrap();
+    let Some(local) = recent
+        .iter()
+        .find(|e| e.episode_url.starts_with("local://"))
+    else {
+        return;
+    };
+    let episode = local.episode_id;
+    let before = api.episode_details(episode).await.unwrap();
+    let edit = EpisodeEdit {
+        title: Some("A better title".into()),
+        ..Default::default()
+    };
+    api.edit_episode(episode, &edit).await.unwrap();
+    let edited = api.episode_details(episode).await.unwrap();
+    assert_eq!(edited.title, "A better title");
+    assert_eq!(edited.description, before.description);
+    assert!(!edited.edited.is_empty());
+    api.reset_episode(episode).await.unwrap();
+    assert!(
+        api.episode_details(episode)
+            .await
+            .unwrap()
+            .edited
+            .is_empty()
+    );
 }

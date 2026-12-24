@@ -3,6 +3,7 @@
 //! Everything above this module talks to [`PinepodsApi`], so tests can substitute a
 //! fake server and the playback core doesn't care how requests are made.
 
+pub mod admin;
 mod de;
 mod discover;
 pub mod error;

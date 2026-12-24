@@ -3,6 +3,7 @@
 //! `settings/`.
 
 mod about;
+mod ai;
 mod appearance;
 mod backups;
 mod clock;
@@ -16,6 +17,7 @@ mod notifications;
 mod playback;
 mod server;
 pub mod sharing;
+mod sign_in;
 mod sponsorblock;
 mod sync;
 pub mod tasks;
@@ -58,6 +60,8 @@ pub enum Section {
     About,
     Users,
     Server,
+    SignIn,
+    Ai,
     Email,
     Tasks,
 }
@@ -80,6 +84,8 @@ const PERSONAL: &[Section] = &[
 const ADMIN: &[Section] = &[
     Section::Users,
     Section::Server,
+    Section::SignIn,
+    Section::Ai,
     Section::Email,
     Section::Tasks,
 ];
@@ -101,6 +107,8 @@ impl Section {
             Section::About => "about",
             Section::Users => "users",
             Section::Server => "server",
+            Section::SignIn => "sign-in",
+            Section::Ai => "ai",
             Section::Email => "email",
             Section::Tasks => "tasks",
         }
@@ -126,6 +134,8 @@ impl Section {
             Section::About => "settings.about",
             Section::Users => "settings.section_users",
             Section::Server => "settings.section_server",
+            Section::SignIn => "settings.section_sign_in",
+            Section::Ai => "ai.title",
             Section::Email => "settings.section_email",
             Section::Tasks => "settings.section_tasks",
         }
@@ -147,6 +157,8 @@ impl Section {
             Section::About => Ph::Info,
             Section::Users => Ph::Users,
             Section::Server => Ph::HardDrive,
+            Section::SignIn => Ph::Key,
+            Section::Ai => Ph::Sparkle,
             Section::Email => Ph::Envelope,
             Section::Tasks => Ph::Database,
         }
@@ -276,6 +288,8 @@ fn build(section: Section, shell: WeakEntity<Shell>, window: &mut Window, cx: &m
         Section::About => cx.new(|_| about::AboutSection).into(),
         Section::Users => cx.new(users::UsersSection::new).into(),
         Section::Server => cx.new(|cx| server::ServerSection::new(window, cx)).into(),
+        Section::SignIn => cx.new(sign_in::SignInSection::new).into(),
+        Section::Ai => cx.new(ai::AiSection::new).into(),
         Section::Email => cx.new(|cx| email::EmailSection::new(window, cx)).into(),
         Section::Tasks => cx.new(|cx| tasks::TasksSection::new(window, cx)).into(),
     }

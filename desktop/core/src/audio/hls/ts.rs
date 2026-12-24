@@ -30,7 +30,7 @@ pub struct TsAudio {
 impl TsAudio {
     /// Appends the sound in `data` to `out`.
     pub fn read(&mut self, data: &[u8], out: &mut Vec<u8>) {
-        for packet in data.chunks_exact(PACKET) {
+        for packet in data.as_chunks::<PACKET>().0 {
             if packet[0] != SYNC {
                 continue;
             }
@@ -67,7 +67,9 @@ fn table(payload: &[u8]) -> Option<&[u8]> {
 fn program_map(table: &[u8]) -> Option<u16> {
     table
         .get(8..)?
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .find(|p| p[0] != 0 || p[1] != 0)
         .map(|p| u16::from(p[2] & 0x1f) << 8 | u16::from(p[3]))
 }

@@ -934,20 +934,6 @@ impl Render for TranscriptView {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::occurrences;
-
-    #[test]
-    fn finds_words_whatever_their_case() {
-        assert_eq!(occurrences("Tea and tea", "tea"), [0..3, 8..11]);
-        assert_eq!(occurrences("ÉTÉ été", "été"), [0..5, 6..11]);
-        assert_eq!(occurrences("aaa", "aa"), [0..2]);
-        assert!(occurrences("tea", "").is_empty());
-        assert!(occurrences("te", "tea").is_empty());
-    }
-}
-
 /// `PINEPODS_DEV_TAB=transcript` opens the episode page and Now Playing on the
 /// transcript, for development and screenshots.
 pub fn dev_tab_is_transcript() -> bool {
@@ -963,5 +949,19 @@ fn seek(episode: Option<&Episode>, playing_this: bool, at: Duration, cx: &mut Ap
         let _ = session.playback().seek(at);
     } else if let Some(episode) = episode {
         let _ = session.playback().play_episode_from(episode.clone(), at);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::occurrences;
+
+    #[test]
+    fn finds_words_whatever_their_case() {
+        assert_eq!(occurrences("Tea and tea", "tea"), [0..3, 8..11]);
+        assert_eq!(occurrences("ÉTÉ été", "été"), [0..5, 6..11]);
+        assert_eq!(occurrences("aaa", "aa"), std::slice::from_ref(&(0..2)));
+        assert!(occurrences("tea", "").is_empty());
+        assert!(occurrences("te", "tea").is_empty());
     }
 }
