@@ -3,6 +3,7 @@
 
 use pinepods_api::services::sponsorblock::run_due;
 
+use crate::ad_detection_llm::{feed, podcast, remote_backends, save, start_llm_mock, transcript, wait_for_transcript};
 use crate::harness::files::data_dir;
 use crate::harness::*;
 
@@ -182,6 +183,88 @@ async fn a_video_whose_last_seconds_are_skipped_finishes_and_leaves_the_queue_wa
     assert_eq!(on["enabled"], false);
 }
 
+/// A show whose new episodes are transcribed, by a remote service.
+async fn transcribed_show(settings: &str) -> (TestApp, TestUser, i32) {
+    let app = TestApp::new().await;
+    let (url, _) = start_llm_mock().await;
+    save(&app, remote_backends(&url)).await;
+    let user = app.user("reader").await;
+    let pod = podcast(&app, &user).await;
+    exec(&app, &format!(r#"UPDATE "Podcasts" SET AutoTranscribe = TRUE, {settings} WHERE PodcastID = {pod}"#)).await;
+    (app, user, pod)
+}
+
+async fn count(app: &TestApp, table: &str) -> i64 {
+    int(app, &format!(r#"SELECT COUNT(*) FROM "{table}""#)).await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_episode_keep_latest_leaves_out_is_transcribed_without_a_download() {
+    for settings in ["AutoQueue = TRUE, AutoQueuedOnly = TRUE", "AutoQueuedOnly = FALSE"] {
+        let (app, user, pod) = transcribed_show(&format!("AutoDownload = TRUE, KeepLatestDownloads = 1, {settings}")).await;
+        // Two at once: only the newer one is downloaded.
+        app.feed("ads.xml", &feed(&app, 3));
+        app.refresh().await;
+        let (older, newer) = (app.episode_id(&user, pod, "Episode 2").await, app.episode_id(&user, pod, "Episode 3").await);
+        wait_for_transcript(&app, &user, older).await;
+        wait_for_transcript(&app, &user, newer).await;
+        eventually("the newer one downloaded", || async { (count(&app, "DownloadedEpisodes").await == 1).then_some(()) }).await;
+        let source = |episode: i32| {
+            let sql = format!(r#"SELECT AudioSource FROM "EpisodeTranscripts" WHERE EpisodeID = {episode}"#);
+            let app = &app;
+            async move { text(app, &sql).await }
+        };
+        assert_ne!(source(older).await.as_deref(), Some("download"), "{settings}");
+        assert_eq!(source(newer).await.as_deref(), Some("download"), "{settings}: from the copy that is played");
+        assert_eq!(count(&app, "EpisodeTranscripts").await, 2, "{settings}");
+        assert_eq!(app.fixtures().hits("audio/ads3.wav").len(), 1, "{settings}: fetched once");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_import_is_not_queued_downloaded_or_transcribed() {
+    let (app, user, _) = transcribed_show("AutoQueuedOnly = FALSE").await;
+    let audio = app.fixtures().serve("audio/old.wav", Fixture::new("audio/wav", files::wav_with_gap(10, 5)));
+    let url = app.feed("cut.xml", &Feed::new("Cut Short").episode(Episode::new(1).enclosure(&audio)));
+    exec(&app, &format!(
+        r#"INSERT INTO "Podcasts" (PodcastName, FeedURL, UserID, AutoDownload, AutoQueue, AutoTranscribe)
+           VALUES ('Cut Short', '{url}', {}, TRUE, TRUE, TRUE)"#,
+        user.id
+    ))
+    .await;
+    let pod = int(&app, r#"SELECT MAX(PodcastID) FROM "Podcasts""#).await.unwrap() as i32;
+    app.db().link_feed(pod).await.unwrap();
+    app.refresh().await;
+    assert_eq!(app.episodes(&user, pod).await.len(), 1);
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    for table in ["EpisodeQueue", "DownloadedEpisodes", "EpisodeTranscripts"] {
+        assert_eq!(count(&app, table).await, 0, "{table}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn queueing_after_hiding_bulk_completion_or_sorting_processes_an_episode_once() {
+    let (app, user, pod) = transcribed_show("AutoQueuedOnly = TRUE").await;
+    let one = app.episode_id(&user, pod, "Episode 1").await;
+    let l = Library { app, user, pod, eps: vec![one] };
+    l.queue(one, false).await;
+    wait_for_transcript(&l.app, &l.user, one).await;
+    let made = || async { int(&l.app, r#"SELECT TranscriptID FROM "EpisodeTranscripts""#).await };
+    let first = made().await;
+
+    l.hide(one).await;
+    assert!(l.queued().await.is_empty());
+    l.queue(one, false).await;
+    l.app.post(&format!("/api/data/podcast/{}/complete", l.pod)).key(&l.user).json(&json!({})).send().await.assert_ok();
+    l.queue(one, false).await;
+    l.app.post("/api/data/reorder_queue").key(&l.user).query("user_id", l.user.id)
+        .json(&json!({ "episodes": [{ "episode_id": one, "is_youtube": false }] })).send().await.assert_ok();
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    assert_eq!(made().await, first);
+    assert_eq!(count(&l.app, "EpisodeTranscripts").await, 1);
+    assert_eq!(transcript(&l.app, &l.user, one).await["status"], "complete");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_december_columns_are_added_to_an_older_database() {
     let l = library(2).await;
@@ -207,11 +290,14 @@ async fn the_december_columns_are_added_to_an_older_database() {
         ("UserSettings", "ThemeMatchSystem"),
         ("UserSettings", "LightTheme"),
         ("UserSettings", "DarkTheme"),
+        ("Episodes", "InlineChapters"),
+        ("Podcasts", "AutoQueuedOnly"),
+        ("AISettings", "AutoQueuedOnly"),
     ];
     for (table, column) in columns {
         exec(&l.app, &format!(r#"ALTER TABLE "{table}" DROP COLUMN {column}"#)).await;
     }
-    let versions = ["130", "132", "133", "135", "136", "137", "138", "140"];
+    let versions = ["130", "132", "133", "135", "136", "137", "138", "140", "143", "144"];
     rerun_migrations(&l.app, &versions).await;
     for (table, column) in columns {
         assert_eq!(int(&l.app, &format!(r#"SELECT COUNT({column}) FROM "{table}" WHERE 1 = 0"#)).await, Some(0), "{table}.{column}");
