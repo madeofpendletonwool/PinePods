@@ -1,11 +1,13 @@
 package com.gooseberrydevelopment.pinepods.audio
 
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
 import android.util.Log
+import android.view.WindowManager
 import com.gooseberrydevelopment.pinepods.network.ServerConnection
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
@@ -15,6 +17,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
+import io.flutter.view.TextureRegistry
 
 class AudioPlayerPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
     private lateinit var methodChannel: MethodChannel
@@ -24,6 +27,10 @@ class AudioPlayerPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
     private var context: Context? = null
     private var mediaService: PinepodsMediaService? = null
     private var serviceBound = false
+    private var textures: TextureRegistry? = null
+    private var picture: TextureRegistry.SurfaceProducer? = null
+    private var activity: Activity? = null
+    private var watching = false
 
     companion object {
         private const val TAG = "AudioPlayerPlugin"
@@ -48,6 +55,11 @@ class AudioPlayerPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
             val binder = service as PinepodsMediaService.LocalBinder
             mediaService = binder.getService()
             mediaService?.setEventStreamHandler(eventStreamHandler)
+            mediaService?.setVideoSurface(picture?.surface)
+            mediaService?.onWatchingChanged = { watching ->
+                this@AudioPlayerPlugin.watching = watching
+                updateKeepScreenOn()
+            }
 
             // Initialize media library session for Android Auto / CarPlay browsing
             mediaService?.initializeMediaLibrarySession(methodChannel)
@@ -65,6 +77,7 @@ class AudioPlayerPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         context = binding.applicationContext
+        textures = binding.textureRegistry
 
         methodChannel = MethodChannel(binding.binaryMessenger, METHOD_CHANNEL)
         methodChannel.setMethodCallHandler(this)
@@ -90,7 +103,10 @@ class AudioPlayerPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        detachVideo()
+        textures = null
         if (serviceBound) {
+            mediaService?.onWatchingChanged = null
             context?.unbindService(serviceConnection)
             serviceBound = false
         }
@@ -101,19 +117,56 @@ class AudioPlayerPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
     }
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
-        // Nothing needed: the service is bound in onAttachedToEngine
+        // The service is bound in onAttachedToEngine
+        activity = binding.activity
+        updateKeepScreenOn()
     }
 
     override fun onDetachedFromActivityForConfigChanges() {
         // Don't unbind during config changes
+        activity = null
     }
 
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
-        // Nothing needed
+        activity = binding.activity
+        updateKeepScreenOn()
     }
 
     override fun onDetachedFromActivity() {
         // Stay bound: the engine (and Android Auto browsing) outlives the activity
+        activity = null
+    }
+
+    /** The screen stays on while a video plays on it. */
+    private fun updateKeepScreenOn() {
+        val window = activity?.window ?: return
+        if (watching) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    /** A texture showing the video of whatever the player is playing. */
+    private fun attachVideo(): Map<String, Any>? {
+        val producer = picture ?: textures?.createSurfaceProducer(TextureRegistry.SurfaceLifecycle.resetInBackground)?.also { created ->
+            picture = created
+            created.setCallback(object : TextureRegistry.SurfaceProducer.Callback {
+                override fun onSurfaceAvailable() {
+                    if (picture === created) mediaService?.setVideoSurface(created.surface)
+                }
+
+                override fun onSurfaceCleanup() {
+                    if (picture === created) mediaService?.setVideoSurface(null)
+                }
+            })
+        } ?: return null
+        mediaService?.setVideoSurface(producer.surface)
+        return mapOf("textureId" to producer.id(), "turnsFrames" to producer.handlesCropAndRotation())
+    }
+
+    private fun detachVideo() {
+        val producer = picture ?: return
+        picture = null
+        mediaService?.setVideoSurface(null)
+        producer.release()
     }
 
     override fun onMethodCall(call: MethodCall, result: Result) {
@@ -257,6 +310,13 @@ class AudioPlayerPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
                     val forwardMs = (call.argument<Int>("forwardMs") ?: 30000).toLong()
                     val backwardMs = (call.argument<Int>("backwardMs") ?: 10000).toLong()
                     mediaService?.setSkipIntervals(forwardMs, backwardMs)
+                    result.success(null)
+                }
+
+                "attachVideo" -> result.success(attachVideo())
+
+                "detachVideo" -> {
+                    detachVideo()
                     result.success(null)
                 }
 

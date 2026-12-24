@@ -715,6 +715,7 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
       queued: queued ?? episode.queued,
       downloaded: downloaded ?? episode.downloaded,
       isYoutube: episode.isYoutube,
+      isVideo: episode.isVideo,
       podcastId: episode.podcastId,
     );
   }

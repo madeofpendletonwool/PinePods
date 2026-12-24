@@ -894,6 +894,7 @@ class _PinepodsSavedState extends State<PinepodsSaved> {
       queued: queued ?? episode.queued,
       downloaded: downloaded ?? episode.downloaded,
       isYoutube: episode.isYoutube,
+      isVideo: episode.isVideo,
       podcastId: episode.podcastId,
       saveDate: episode.saveDate,
     );

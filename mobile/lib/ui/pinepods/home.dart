@@ -835,6 +835,7 @@ class _PinepodsHomeState extends State<PinepodsHome> with HidesEpisodes {
           queued: homeEpisode.queued,
           downloaded: homeEpisode.downloaded,
           isYoutube: homeEpisode.isYoutube,
+          isVideo: homeEpisode.isVideo,
           podcastId: homeEpisode.podcastId,
         );
 

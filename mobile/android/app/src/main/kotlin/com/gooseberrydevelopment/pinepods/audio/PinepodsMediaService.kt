@@ -13,6 +13,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
+import android.view.Surface
 import androidx.core.app.NotificationCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -20,6 +21,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -31,7 +34,6 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.session.CacheBitmapLoader
@@ -86,6 +88,14 @@ class PinepodsMediaService : MediaLibraryService() {
     // screen off (a sleep timer that stops at the end of a chapter).
     private var precisePosition = false
     private var streaming = false
+
+    // Where the app shows the video, while it does. See updatePicture.
+    private var videoSurface: Surface? = null
+    private var showingPicture = false
+    private var watching = false
+
+    /** Told when someone starts or stops watching a playing video. */
+    var onWatchingChanged: ((Boolean) -> Unit)? = null
 
     // Keeps the CPU up just after a pause, while the app sends the position to
     // the server: the player lets go of its own lock as soon as it pauses.
@@ -244,19 +254,17 @@ class PinepodsMediaService : MediaLibraryService() {
         // Keep about ten minutes of a stream buffered so playback rides out a dead zone.
         // Loading stops at the max and only resumes below the min, so the two sit close
         // together to stay near ten minutes ahead. Ten minutes of podcast audio is ~10 MB;
-        // the byte cap only bites on unusually high bitrates.
-        val loadControl = DefaultLoadControl.Builder()
-            .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
-            .setBufferDurationsMs(
-                540_000,   // min buffer: 9 min
-                600_000,   // max buffer: 10 min
-                2_500,     // buffer for playback start: 2.5s (Media3 default)
-                5_000      // buffer for rebuffer: 5s (Media3 default)
-            )
-            .setTargetBufferBytes(48 * 1024 * 1024)
-            .setBackBuffer(60_000, true)  // Keep 60s back buffer for rewind without rebuffering
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
+        // the byte cap only bites on unusually high bitrates, and BufferLimit on video.
+        val loadControl = EpisodeLoadControl(
+            allocator = DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
+            minBufferMs = 540_000,   // 9 min
+            maxBufferMs = 600_000,   // 10 min
+            bufferForPlaybackMs = 2_500,  // Media3 default
+            bufferForPlaybackAfterRebufferMs = 5_000,  // Media3 default
+            targetBufferBytes = 48 * 1024 * 1024,
+            backBufferMs = 60_000,  // Keep 60s back buffer for rewind without rebuffering
+            limit = BufferLimit(maxBytes = 96 * 1024 * 1024, minAheadUs = 30_000_000),
+        )
 
 
         // Podcast enclosures commonly sit behind tracking-redirect chains that
@@ -286,6 +294,8 @@ class PinepodsMediaService : MediaLibraryService() {
             .setSeekForwardIncrementMs(30000)  // 30 seconds forward
             .build()
 
+        updatePicture()
+
         // Listen to player events
         player?.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -305,6 +315,7 @@ class PinepodsMediaService : MediaLibraryService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 logPlayer("Is playing changed: $isPlaying")
+                updateWatching()
                 sendPlaybackStateEvent()
                 refreshWidget()
 
@@ -329,6 +340,20 @@ class PinepodsMediaService : MediaLibraryService() {
 
             override fun onIsLoadingChanged(isLoading: Boolean) {
                 updateWakeMode(isLoading)
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                updateWatching()
+                // Empty while an episode loads: nothing is known about it yet.
+                if (!tracks.isEmpty) sendVideoEvent(PictureSize.of(tracks))
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                val known = player?.currentTracks?.let { PictureSize.of(it) } ?: return
+                if (known.width > 0 || videoSize.width <= 0) return
+                // Some streams only tell once a frame has been decoded.
+                sendVideoEvent(PictureSize.of(
+                    "video/unknown", videoSize.width, videoSize.height, 0, videoSize.pixelWidthHeightRatio))
             }
 
             override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
@@ -974,6 +999,50 @@ class PinepodsMediaService : MediaLibraryService() {
         else -> reason.toString()
     }
 
+    /** Where to show the video, or null when the app isn't showing it. */
+    fun setVideoSurface(surface: Surface?) {
+        if (videoSurface === surface) return
+        videoSurface = surface
+        updatePicture()
+    }
+
+    /**
+     * Video is only decoded while someone can see it. Turning its track off and on leaves
+     * the audio playing.
+     */
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private fun updatePicture() {
+        val p = player ?: return
+        val surface = if (appVisible) videoSurface else null
+        val show = surface != null
+        if (show) p.setVideoSurface(surface)
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !show)
+            .build()
+        if (!show && showingPicture) p.setVideoSurface(null)
+        if (show != showingPicture) logPlayer(if (show) "Showing the video" else "Video off, audio only")
+        showingPicture = show
+        updateWatching()
+    }
+
+    private fun updateWatching() {
+        val p = player ?: return
+        val now = showingPicture && p.isPlaying && p.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)
+        if (now == watching) return
+        watching = now
+        onWatchingChanged?.invoke(now)
+    }
+
+    private fun sendVideoEvent(size: PictureSize?) {
+        sendEvent(mapOf(
+            "type" to "video",
+            "hasVideo" to (size != null),
+            "width" to (size?.width ?: 0),
+            "height" to (size?.height ?: 0),
+            "rotation" to (size?.rotation ?: 0),
+        ))
+    }
+
     // Player output volume (0-1), used to fade out at the end of a sleep timer.
     fun setVolume(volume: Float) {
         player?.volume = volume.coerceIn(0f, 1f)
@@ -1086,6 +1155,7 @@ class PinepodsMediaService : MediaLibraryService() {
                 if (field == value) return
                 field = value
                 running?.refreshPositionUpdates()
+                running?.updatePicture()
             }
 
         private const val PLAYBACK_PREFS = "pinepods_playback"

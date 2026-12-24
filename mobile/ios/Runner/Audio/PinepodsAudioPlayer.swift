@@ -41,8 +41,12 @@ class PinepodsAudioPlayer: NSObject {
 
     // The last playEpisode request, so play() can rebuild a failed item, and
     // whether its asset is still loading (so play() doesn't restart that load).
-    private var lastRequest: (url: String, isLocal: Bool)?
+    private var lastRequest: (url: String, isLocal: Bool, mimeType: String?)?
     private var loadInFlight = false
+
+    /// Where the app shows the player's video, when an episode has any.
+    private let picture: VideoPictureFactory
+    private var videoSizeObservation: NSKeyValueObservation?
 
     // Feeds AVPlayer when the episode streams from the user's server and that needs
     // custom headers or may move between two addresses.
@@ -67,8 +71,9 @@ class PinepodsAudioPlayer: NSObject {
     // play() rebuilds it rather than resuming a dead item.
     private var itemFailedMidStream = false
 
-    init(eventSink: FlutterEventSink?) {
+    init(eventSink: FlutterEventSink?, picture: VideoPictureFactory) {
         self.eventSink = eventSink
+        self.picture = picture
         super.init()
 
         // Initialize synchronously but on the main thread
@@ -206,6 +211,7 @@ class PinepodsAudioPlayer: NSObject {
             self?.positionTicked()
         }
         self.player = player
+        picture.player = player
     }
 
     private func positionTicked() {
@@ -255,6 +261,8 @@ class PinepodsAudioPlayer: NSObject {
         }
         player.pause()
         player.replaceCurrentItem(with: nil)
+        videoSizeObservation = nil
+        picture.player = nil
         self.player = nil
     }
 
@@ -321,6 +329,7 @@ class PinepodsAudioPlayer: NSObject {
                 nowPlayingManager?.updateDuration(seconds)
             }
             sendPlaybackStateEvent()
+            reportVideo(item)
         case .failed:
             var errorMessage = "Unknown error"
             var errorCode = -2
@@ -367,6 +376,45 @@ class PinepodsAudioPlayer: NSObject {
         }
     }
 
+    /// Tells the app whether the episode has a video to show, and its size.
+    private func reportVideo(_ item: AVPlayerItem) {
+        videoSizeObservation = nil
+        let tracks = item.tracks.compactMap { $0.assetTrack }.filter { $0.mediaType == .video }
+        let group = DispatchGroup()
+        for track in tracks {
+            group.enter()
+            track.loadValuesAsynchronously(forKeys: ["formatDescriptions", "enabled"]) { group.leave() }
+        }
+        group.notify(queue: .main) { [weak self] in
+            guard let self = self, item === self.playerItem else { return }
+            // An HLS stream's tracks can't be looked into; it has a picture if it has a size.
+            let isHLS = item.tracks.allSatisfy { $0.assetTrack == nil }
+            if tracks.contains(where: VideoTracks.isMovingPicture) {
+                self.sendVideoEvent(item.presentationSize)
+            } else {
+                self.sendVideoEvent(isHLS && item.presentationSize != .zero ? item.presentationSize : nil)
+                if !isHLS { return }
+            }
+            self.videoSizeObservation = item.observe(\.presentationSize) { [weak self] item, _ in
+                DispatchQueue.main.async {
+                    guard let self = self, item === self.playerItem, item.presentationSize != .zero else { return }
+                    self.sendVideoEvent(item.presentationSize)
+                }
+            }
+        }
+    }
+
+    /// AVPlayer turns the frames itself, so there is no rotation to report.
+    private func sendVideoEvent(_ size: CGSize?) {
+        sendEvent([
+            "type": "video",
+            "hasVideo": size != nil,
+            "width": Int((size?.width ?? 0).rounded()),
+            "height": Int((size?.height ?? 0).rounded()),
+            "rotation": 0,
+        ])
+    }
+
     // MARK: - Notifications
 
     @objc private func playerDidFinishPlaying(notification: Notification) {
@@ -410,7 +458,7 @@ class PinepodsAudioPlayer: NSObject {
                 return
             }
             self.playEpisode(url: request.url, startPosition: self.lastKnownPositionMs,
-                             isLocal: request.isLocal, metadata: self.currentMetadata)
+                             isLocal: request.isLocal, metadata: self.currentMetadata, mimeType: request.mimeType)
             if !wasPlaying { self.pause() }
             self.setSkipSegments(enabled: skip.enabled, segments: skip.segments)
         }
@@ -475,10 +523,11 @@ class PinepodsAudioPlayer: NSObject {
         self.eventSink = sink
     }
 
-    func playEpisode(url: String, startPosition: Int, isLocal: Bool, metadata: [String: Any]?, speed: Float? = nil) {
+    func playEpisode(url: String, startPosition: Int, isLocal: Bool, metadata: [String: Any]?, speed: Float? = nil,
+                     mimeType: String? = nil) {
         let generation = playbackIntent.beginEpisode()
         player?.pause()
-        lastRequest = (url: url, isLocal: isLocal)
+        lastRequest = (url: url, isLocal: isLocal, mimeType: mimeType)
         lastKnownPositionMs = startPosition
         loadInFlight = true
         if let speed = speed { playbackIntent.setRate(speed) }
@@ -528,7 +577,8 @@ class PinepodsAudioPlayer: NSObject {
         streamLoader?.invalidate()
         streamLoader = nil
         if !isLocal && ServerConnection.shared.handles(finalUrl) {
-            let loader = ServerStreamLoader(url: finalUrl, userAgent: "PinePods/1.0 (iOS; Podcast Client)")
+            let loader = ServerStreamLoader(url: finalUrl, userAgent: "PinePods/1.0 (iOS; Podcast Client)",
+                                            mimeType: mimeType)
             streamLoader = loader
             continuePlayback(asset: loader.makeAsset(), startPosition: startPosition, isLocal: isLocal,
                              metadata: metadata, generation: generation)
@@ -547,6 +597,16 @@ class PinepodsAudioPlayer: NSObject {
             ]
         }
 
+        // Without this AVPlayer goes by the server's word, and finds no video in an MP4
+        // that is served as an MP3.
+        if let mimeType = mimeType {
+            if #available(iOS 17.0, *) {
+                assetOptions[AVURLAssetOverrideMIMETypeKey] = mimeType
+            } else {
+                assetOptions["AVURLAssetOutOfBandMIMETypeKey"] = mimeType
+            }
+        }
+
         let asset = AVURLAsset(url: finalUrl, options: assetOptions.isEmpty ? nil : assetOptions)
 
         // Hand the asset straight to the player. Loading "duration" up front can
@@ -562,6 +622,7 @@ class PinepodsAudioPlayer: NSObject {
             oldItem.removeObserver(self, forKeyPath: #keyPath(AVPlayerItem.status), context: &itemContext)
         }
         itemFailedMidStream = false
+        videoSizeObservation = nil
         playerItem = AVPlayerItem(asset: asset)
 
         // Configure buffering for streaming
@@ -631,7 +692,7 @@ class PinepodsAudioPlayer: NSObject {
            (!loadInFlight && currentItemUnusable) || playbackIntent.loadStalled() {
             NSLog("[PinepodsAudioPlayer] play: current item unusable or stalled, reloading")
             playEpisode(url: request.url, startPosition: lastKnownPositionMs,
-                        isLocal: request.isLocal, metadata: currentMetadata)
+                        isLocal: request.isLocal, metadata: currentMetadata, mimeType: request.mimeType)
             return
         }
         playbackIntent.play()
