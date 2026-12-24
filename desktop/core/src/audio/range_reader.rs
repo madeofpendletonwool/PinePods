@@ -168,6 +168,24 @@ pub struct RangeReader {
     pos: u64,
 }
 
+impl RangeReader {
+    /// Makes more readers of the same download, from its start.
+    pub fn again(&self) -> impl Fn() -> io::Result<Self> + Send + Sync + 'static + use<> {
+        let shared = self.shared.clone();
+        let file = self.file.try_clone().map(Arc::new);
+        move || {
+            let file = file
+                .as_ref()
+                .map_err(|e| io::Error::new(e.kind(), e.to_string()))?;
+            Ok(Self {
+                shared: shared.clone(),
+                file: file.try_clone()?,
+                pos: 0,
+            })
+        }
+    }
+}
+
 impl Read for RangeReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if buf.is_empty() {

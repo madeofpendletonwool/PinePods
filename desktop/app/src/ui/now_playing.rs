@@ -2,7 +2,7 @@
 //! transcript. It slides up over the window from the player bar.
 
 use crate::ui::Labelled as _;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::spinner::Spinner;
@@ -26,7 +26,11 @@ use crate::ui::motion::PlayIcon;
 use crate::ui::player::Player;
 use crate::ui::shell::{self, Route};
 use crate::ui::transcript::TranscriptView;
+use crate::ui::video::VideoPane;
 use crate::ui::{clock, segmented};
+
+/// How long a full-screen picture's controls stay after the pointer stops.
+const CONTROLS_FOR: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -42,6 +46,13 @@ pub struct NowPlaying {
     loaded_for: Option<EpisodeKey>,
     chapters: Vec<Chapter>,
     transcript: Entity<TranscriptView>,
+    video: Entity<VideoPane>,
+    /// The picture was turned off for this episode, to listen only.
+    picture_off: bool,
+    /// The picture fills the screen.
+    full: bool,
+    /// When the pointer last moved over a full-screen picture; its controls follow it.
+    pointer_moved: Instant,
     tab: Tab,
     _load: Option<Task<()>>,
     _observe: Subscription,
@@ -56,7 +67,13 @@ impl NowPlaying {
         let transcript = cx.new(|cx| TranscriptView::new(player.clone(), true, cx));
         cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
         let seek = cx.new(|cx| SeekBar::new(player.clone(), window, cx));
+        let video = cx.new(|cx| VideoPane::new(player.clone(), cx));
+        cx.observe(&video, |_, _, cx| cx.notify()).detach();
         let mut view = Self {
+            video,
+            picture_off: false,
+            full: false,
+            pointer_moved: Instant::now(),
             player,
             seek,
             loaded_for: None,
@@ -84,6 +101,7 @@ impl NowPlaying {
             return;
         }
         self.loaded_for = Some(key);
+        self.picture_off = false;
         self.chapters.clear();
         self.transcript
             .update(cx, |view, cx| view.set_episode(episode.clone(), cx));
@@ -101,6 +119,162 @@ impl NowPlaying {
                 .ok();
             }
         }));
+    }
+
+    /// The view came up or went away; the picture only decodes while it's up.
+    pub fn set_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.video.update(cx, |video, cx| {
+            video.set_watched(open && !self.picture_off, cx)
+        });
+        if !open {
+            self.leave_full(window, cx);
+        }
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.full
+    }
+
+    fn enter_full(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.full = true;
+        self.pointer_moved = Instant::now();
+        if !window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+        cx.notify();
+    }
+
+    pub fn leave_full(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.full) {
+            if window.is_fullscreen() {
+                window.toggle_fullscreen();
+            }
+            cx.notify();
+        }
+    }
+
+    fn toggle_picture(&mut self, cx: &mut Context<Self>) {
+        self.picture_off = !self.picture_off;
+        let on = !self.picture_off;
+        self.video.update(cx, |video, cx| video.set_watched(on, cx));
+        cx.notify();
+    }
+
+    /// The picture over the whole window, with controls while the pointer moves.
+    fn full_picture(
+        &self,
+        playing: bool,
+        title: SharedString,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let showing = !playing || self.pointer_moved.elapsed() < CONTROLS_FOR;
+        let state = self.player.read(cx).state();
+        let (sleep, live, speed) = (state.sleep, state.live, state.speed);
+        let settings = cx.global::<Settings>();
+        let (back, forward) = (settings.skip_back_secs, settings.skip_forward_secs);
+        div()
+            .id("full-picture")
+            .size_full()
+            .relative()
+            .bg(black())
+            .text_color(white())
+            .on_mouse_move(cx.listener(|view, _, _, cx| {
+                view.pointer_moved = Instant::now();
+                cx.notify();
+            }))
+            .on_click(cx.listener(|view, event: &ClickEvent, window, cx| {
+                if event.click_count() == 2 {
+                    view.leave_full(window, cx);
+                } else {
+                    actions::toggle_play(cx);
+                }
+            }))
+            .child(self.video.clone())
+            .when(showing, |d| {
+                d.child(
+                    v_flex()
+                        .id("full-controls")
+                        .occlude()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .px_8()
+                        .pt_12()
+                        .pb_6()
+                        .gap_3()
+                        .bg(linear_gradient(
+                            0.,
+                            linear_color_stop(black().opacity(0.85), 0.),
+                            linear_color_stop(black().opacity(0.), 1.),
+                        ))
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .truncate()
+                                .child(title),
+                        )
+                        .child(self.seek.clone())
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    Button::new("full-back")
+                                        .icon(Ph::ArrowCounterClockwise)
+                                        .ghost()
+                                        .disabled(live)
+                                        .labelled(tf(cx, "player.skip_back", &[("seconds", &back)]))
+                                        .on_click(|_, _, cx| actions::skip_back(cx)),
+                                )
+                                .child(
+                                    Button::new("full-play")
+                                        .icon(if playing { Ph::Pause } else { Ph::Play })
+                                        .ghost()
+                                        .labelled(t(
+                                            cx,
+                                            if playing {
+                                                "player.pause"
+                                            } else {
+                                                "player.play"
+                                            },
+                                        ))
+                                        .on_click(|_, _, cx| actions::toggle_play(cx)),
+                                )
+                                .child(
+                                    Button::new("full-forward")
+                                        .icon(Ph::ArrowClockwise)
+                                        .ghost()
+                                        .disabled(live)
+                                        .labelled(tf(
+                                            cx,
+                                            "player.skip_forward",
+                                            &[("seconds", &forward)],
+                                        ))
+                                        .on_click(|_, _, cx| actions::skip_forward(cx)),
+                                )
+                                .child(div().flex_1())
+                                .child(controls::speed_button("full-speed", speed, cx))
+                                .child(controls::sleep_button(
+                                    "full-sleep",
+                                    sleep,
+                                    live,
+                                    Size::Medium,
+                                    cx,
+                                ))
+                                .child(
+                                    Button::new("full-leave")
+                                        .icon(Ph::CornersIn)
+                                        .ghost()
+                                        .labelled(t(cx, "video.leave_full"))
+                                        .on_click(cx.listener(|view, _, window, cx| {
+                                            view.leave_full(window, cx)
+                                        })),
+                                ),
+                        ),
+                )
+            })
+            .into_any_element()
     }
 
     fn chapter_list(&self, position: f64, cx: &App) -> AnyElement {
@@ -196,6 +370,18 @@ impl Render for NowPlaying {
             .filter(|url| !url.is_empty())
             .unwrap_or_else(|| episode.episode_artwork.clone());
 
+        // The picture's size, when there's one to show.
+        let shape = self.video.read(cx).shape().filter(|_| !self.picture_off);
+        if self.full && shape.is_some() {
+            return self.full_picture(playing, episode.episode_title.clone().into(), cx);
+        }
+        let has_picture = shape.is_some() || (self.picture_off && state.video.is_some());
+        let picture_width = if narrow {
+            px(480.)
+        } else {
+            (window.viewport_size().width * 0.5).min(px(760.))
+        };
+
         let play = div()
             .id("np-play")
             .size(px(72.))
@@ -224,11 +410,30 @@ impl Render for NowPlaying {
         let podcast_id = episode.podcast_id;
         let open_episode = episode.clone();
         let left = v_flex()
-            .w(px(380.))
+            .w(if shape.is_some() {
+                picture_width
+            } else {
+                px(380.)
+            })
             .flex_shrink_0()
             .items_center()
             .gap_5()
-            .child(
+            .child(if let Some(shape) = shape {
+                div()
+                    .id("np-video")
+                    .w_full()
+                    .h((picture_width / shape).min(px(520.)))
+                    .rounded(px(8.))
+                    .overflow_hidden()
+                    .shadow_2xl()
+                    .on_click(cx.listener(|view, event: &ClickEvent, window, cx| {
+                        if event.click_count() == 2 {
+                            view.enter_full(window, cx);
+                        }
+                    }))
+                    .child(self.video.clone())
+                    .into_any_element()
+            } else {
                 // The cover sits back a little while paused.
                 div()
                     .size(px(art_size))
@@ -247,8 +452,9 @@ impl Render for NowPlaying {
                                     .to(if playing { 1.0_f32 } else { 0.9 }),
                                 move |art, scale: f32| art.size(px(art_size * scale)),
                             ),
-                    ),
-            )
+                    )
+                    .into_any_element()
+            })
             .child(
                 v_flex()
                     .w_full()
@@ -335,7 +541,38 @@ impl Render for NowPlaying {
                         cx,
                     ))
                     .child(controls::flag_button("np-flag", Size::Medium, cx))
-                    .children(crate::ui::devices::button("np-devices", Size::Medium, cx)),
+                    .children(crate::ui::devices::button("np-devices", Size::Medium, cx))
+                    .when(has_picture, |row| {
+                        row.child(
+                            Button::new("np-picture")
+                                .icon(if self.picture_off {
+                                    Ph::VideoCameraSlash
+                                } else {
+                                    Ph::VideoCamera
+                                })
+                                .ghost()
+                                .labelled(t(
+                                    cx,
+                                    if self.picture_off {
+                                        "video.picture_on"
+                                    } else {
+                                        "video.picture_off"
+                                    },
+                                ))
+                                .on_click(cx.listener(|view, _, _, cx| view.toggle_picture(cx))),
+                        )
+                    })
+                    .when(shape.is_some(), |row| {
+                        row.child(
+                            Button::new("np-full")
+                                .icon(Ph::CornersOut)
+                                .ghost()
+                                .labelled(t(cx, "video.full"))
+                                .on_click(
+                                    cx.listener(|view, _, window, cx| view.enter_full(window, cx)),
+                                ),
+                        )
+                    }),
             );
 
         let notes = episode.episode_description.trim().to_string();

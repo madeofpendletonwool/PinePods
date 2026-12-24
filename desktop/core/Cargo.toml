@@ -23,7 +23,7 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 keyring = "4.2.0"
 minisign-verify = "0.3.0"
 reqwest = { version = "0.13.5", features = ["json", "query", "gzip", "multipart", "stream"] }
-rodio = { version = "0.23.0", default-features = false, features = ["playback", "mp3", "mp4", "flac", "vorbis", "wav"] }
+rodio = { version = "0.23.0", default-features = false, features = ["playback"] }
 roxmltree = "0.21.2"
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7.1"
@@ -32,6 +32,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.10.9"
 signalsmith-stretch = "0.1.3"
+symphonia = { version = "0.5.5", default-features = false, features = ["mp3", "isomp4", "aac", "flac", "ogg", "vorbis", "wav", "pcm"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "signal"] }
@@ -45,14 +46,18 @@ libc = "0.2.174"
 [dev-dependencies]
 tokio = { version = "1.53.3", features = ["test-util"] }
 wiremock = "0.6.5"
+openh264 = "0.9.10"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
 dispatch2 = "0.3.1"
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSImage"] }
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFRunLoop", "CFCGTypes"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFRunLoop", "CFCGTypes", "CFData", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-media = "0.3.2"
+objc2-core-video = "0.3.2"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSString", "NSValue", "NSGeometry"] }
+objc2-video-toolbox = "0.3.2"
 objc2-media-player = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "MPMediaItem", "MPNowPlayingInfoCenter", "MPRemoteCommand", "MPRemoteCommandCenter", "MPRemoteCommandEvent"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -60,3 +65,7 @@ mpris-server = "0.10.0"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = ["Foundation", "Media", "Media_Playback", "Storage", "Storage_Streams", "Win32_System_WinRT"] }
+
+# macOS decodes video itself.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+openh264 = "0.9.10"

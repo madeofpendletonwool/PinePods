@@ -86,7 +86,12 @@ pub fn apply(name: &str, tokens: &Tokens, cx: &mut App) {
         k.background = c(t.background);
         k.foreground = c(t.text);
         k.muted = c(t.container);
-        k.muted_foreground = c(t.text_secondary);
+        // Some themes give both texts one colour; details still have to step back.
+        k.muted_foreground = if contrast(t.text, t.text_secondary) < 1.2 {
+            wash(t.background, 0.68)
+        } else {
+            c(t.text_secondary)
+        };
         k.border = mix(t.background, t.border, 0.22);
         k.input = mix(t.background, t.border, 0.3);
         k.ring = c(t.link);

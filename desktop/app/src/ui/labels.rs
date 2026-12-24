@@ -78,7 +78,10 @@ pub fn load(cx: &mut App) {
 
 /// `#rrggbb` as a colour, with a quiet grey for anything else.
 pub fn color(label: &Label) -> Hsla {
-    crate::ui::login::hex_color(&label.color).unwrap_or(hsla(0., 0., 0.5, 1.))
+    COLORS
+        .iter()
+        .find(|(name, _)| *name == label.color)
+        .map_or(hsla(0., 0., 0.5, 1.), |(_, hex)| rgb(*hex).into())
 }
 
 /// The coloured chips of an episode's labels.
@@ -275,9 +278,17 @@ impl Render for Picker {
     }
 }
 
-const COLORS: &[&str] = &[
-    "#ef4444", "#f97316", "#eab308", "#22c55e", "#14b8a6", "#3b82f6", "#8b5cf6", "#ec4899",
-    "#64748b",
+/// The colours the server knows, by name.
+const COLORS: &[(&str, u32)] = &[
+    ("blue", 0x3b82f6),
+    ("green", 0x22c55e),
+    ("yellow", 0xeab308),
+    ("orange", 0xf97316),
+    ("red", 0xef4444),
+    ("purple", 0x8b5cf6),
+    ("pink", 0xec4899),
+    ("teal", 0x14b8a6),
+    ("gray", 0x64748b),
 ];
 
 /// The labels in Settings: rename, recolour, delete.
@@ -323,25 +334,25 @@ impl ManageLabels {
             .map(|(_, input)| input.clone());
         let theme = cx.theme().clone();
         let swatches = editing.is_some().then(|| {
-            h_flex().gap_2().children(COLORS.iter().map(|hex| {
+            h_flex().gap_2().children(COLORS.iter().map(|&(name, hex)| {
                 let mut next = label.clone();
-                next.color = hex.to_string();
-                let ring = if label.color.eq_ignore_ascii_case(hex) {
+                next.color = name.to_string();
+                let ring = if label.color == name {
                     theme.foreground
                 } else {
                     transparent_black()
                 };
                 div()
-                    .id(SharedString::from(format!("swatch-{id}-{hex}")))
+                    .id(SharedString::from(format!("swatch-{id}-{name}")))
                     .size(px(20.))
                     .rounded_full()
                     .border_2()
                     .border_color(ring)
-                    .bg(crate::ui::login::hex_color(hex).unwrap_or(theme.muted))
+                    .bg(rgb(hex))
                     .cursor_pointer()
                     .tab_index(0)
                     .role(Role::Button)
-                    .aria_label(*hex)
+                    .aria_label(name)
                     .on_click(
                         cx.listener(move |view, _, window, cx| view.save(next.clone(), window, cx)),
                     )

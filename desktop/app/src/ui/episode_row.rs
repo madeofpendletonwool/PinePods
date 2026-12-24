@@ -221,13 +221,7 @@ impl RenderOnce for EpisodeRow {
                             .children(crate::ui::labels::chips(episode.key(), cx)),
                     )
                     .when(!preview.is_empty() && !narrow, |col| {
-                        col.child(
-                            div()
-                                .text_sm()
-                                .text_color(muted)
-                                .line_clamp(1)
-                                .child(preview),
-                        )
+                        col.child(div().text_sm().text_color(muted).truncate().child(preview))
                     })
                     .when_some(progress, |col, fraction| {
                         col.child(
@@ -259,6 +253,8 @@ impl RenderOnce for EpisodeRow {
                     .into_any_element(),
                 _ => Button::new(("play", id as u64))
                     .child(play_icon)
+                    .size(px(40.))
+                    .flex_shrink_0()
                     .rounded_full()
                     .primary()
                     .accessibility_label(format!("{} · {title}", t(cx, "player.play")))

@@ -25,6 +25,7 @@ pub mod shell;
 pub mod sidebar;
 pub mod skeleton;
 pub mod transcript;
+pub mod video;
 
 use gpui_kit::component::h_flex;
 use gpui_kit::component::v_flex;

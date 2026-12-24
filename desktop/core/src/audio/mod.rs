@@ -1,3 +1,4 @@
+mod decode;
 pub mod engine;
 mod hls;
 pub mod media;

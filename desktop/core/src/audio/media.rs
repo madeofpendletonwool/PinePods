@@ -14,6 +14,7 @@ use reqwest::Url;
 
 use super::hls::{self, HlsStream};
 use super::range_reader::{self, OpenFailure};
+use crate::video::VideoFile;
 
 trait ReadSeek: Read + Seek + Send + Sync {}
 impl<T: Read + Seek + Send + Sync> ReadSeek for T {}
@@ -34,6 +35,8 @@ pub struct Media {
     pub extension: Option<String>,
     /// Set for an HLS stream, which is sought by opening it again elsewhere.
     pub(super) stream: Option<HlsStream>,
+    /// The same file again, for its picture.
+    pub video: Option<VideoFile>,
     cancel: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
@@ -64,7 +67,9 @@ impl Media {
             handle.cancel();
             return Self::open_stream(client, parsed).await;
         }
+        let again = opened.reader.again();
         Ok(Self {
+            video: Some(VideoFile::new(move || Ok(Box::new(again()?)))),
             reader: MediaReader::new(opened.reader),
             byte_len: opened.len,
             mime_type: opened.mime_type,
@@ -84,6 +89,7 @@ impl Media {
             mime_type: None,
             extension: None,
             stream: Some(stream),
+            video: None,
             cancel: Some(Box::new(move || cancel.cancel())),
         })
     }
@@ -96,6 +102,7 @@ impl Media {
             mime_type: None,
             extension: None,
             stream: Some(stream),
+            video: None,
             cancel: None,
         }
     }
@@ -106,12 +113,14 @@ impl Media {
             message: format!("couldn't open the downloaded episode: {e}"),
             retryable: false,
         })?;
+        let again = path.to_path_buf();
         let byte_len = file.metadata().ok().map(|m| m.len());
         let extension = path
             .extension()
             .and_then(|e| e.to_str())
             .map(str::to_ascii_lowercase);
         Ok(Self {
+            video: Some(VideoFile::new(move || Ok(Box::new(File::open(&again)?)))),
             reader: MediaReader::new(BufReader::new(file)),
             byte_len,
             mime_type: None,
@@ -129,6 +138,7 @@ impl Media {
             mime_type: None,
             extension: extension.map(str::to_string),
             stream: None,
+            video: None,
             cancel: None,
         }
     }

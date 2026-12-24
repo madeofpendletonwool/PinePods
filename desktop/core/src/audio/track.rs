@@ -15,8 +15,9 @@ use std::thread;
 use std::time::Duration;
 
 use rodio::source::{SeekError, UniformSourceIterator};
-use rodio::{ChannelCount, Decoder, SampleRate, Source};
+use rodio::{ChannelCount, SampleRate, Source};
 
+use super::decode::AudioDecoder;
 use super::hls::HlsStream;
 use super::media::{Media, MediaReader};
 use super::skip::{SkipPlan, SkipRange};
@@ -303,24 +304,9 @@ fn decode(
     state.run(control, &on_event);
 }
 
-fn open_decoder(media: Media) -> Result<Decoder<MediaReader>, String> {
-    let mut builder = Decoder::builder()
-        .with_data(media.reader)
-        .with_seekable(media.stream.is_none());
-    if let Some(len) = media.byte_len {
-        builder = builder
-            .with_byte_len(len)
-            .with_coarse_seek(!has_seek_index(&media.extension, &media.mime_type));
-    }
-    if let Some(ext) = &media.extension {
-        builder = builder.with_hint(ext);
-    }
-    if let Some(mime) = &media.mime_type {
-        builder = builder.with_mime_type(mime);
-    }
-    builder
-        .build()
-        .map_err(|err| format!("couldn't decode the episode audio: {err}"))
+fn open_decoder(media: Media) -> Result<AudioDecoder, String> {
+    let exact = has_seek_index(&media.extension, &media.mime_type);
+    AudioDecoder::open(media, exact)
 }
 
 /// Whether the container can seek exactly without reading from the start.
@@ -350,7 +336,7 @@ fn has_seek_index(extension: &Option<String>, mime_type: &Option<String>) -> boo
 }
 
 struct DecodeState {
-    decoder: UniformSourceIterator<Decoder<MediaReader>>,
+    decoder: UniformSourceIterator<AudioDecoder>,
     stream: Option<HlsStream>,
     read_error: Arc<Mutex<Option<String>>>,
     shared: Arc<Shared>,

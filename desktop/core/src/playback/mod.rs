@@ -24,6 +24,7 @@ use crate::audio::media::{Media, OpenError};
 use crate::audio::skip::{SkipKind, SkipPlan};
 use crate::audio::speed;
 use crate::outbox::{self, Change, Outbox};
+use crate::video::VideoFile;
 use sync::{ProgressTracker, Save};
 
 /// How often the controller samples the engine and advances the sync clock.
@@ -81,6 +82,8 @@ pub struct PlayerState {
     pub playlist: Option<i64>,
     /// A live stream: no length, nowhere to seek, never finished.
     pub live: bool,
+    /// The file playing, when it may have a picture to show.
+    pub video: Option<VideoFile>,
     /// When the sleep timer goes off, if it's set.
     pub sleep: Option<Sleep>,
 }
@@ -187,6 +190,7 @@ impl Playback {
             skips: SkipInfo::default(),
             playlist: None,
             live: false,
+            video: None,
             sleep: None,
         });
         let (commands, command_rx) = mpsc::unbounded_channel();
@@ -484,6 +488,7 @@ impl Controller {
             s.skips = SkipInfo::default();
             s.playlist = playlist;
             s.live = false;
+            s.video = None;
         });
         self.tracker.reset_episode();
         self.open(track, &episode, true);
@@ -703,9 +708,11 @@ impl Controller {
             }
         }
         match result {
-            Ok(media) => {
+            Ok(mut media) => {
                 let speed = self.state.borrow().speed;
                 let (start_at, paused) = (current.start_at, current.paused);
+                let video = media.video.take().filter(|_| !current.details.audio_only);
+                self.state.send_modify(|s| s.video = video);
                 let plan = self.skip_plan();
                 self.engine
                     .load(track, media, start_at, paused, speed, plan);
@@ -1472,6 +1479,30 @@ mod tests {
         video.episode.is_youtube = true;
         let next = next_in_queue(vec![video], key(1)).unwrap();
         assert!(next.is_youtube);
+    }
+
+    #[test]
+    fn a_podcast_carries_on_with_its_next_newer_episode() {
+        let episode = |id, date: &str, completed, hidden| Episode {
+            episode_id: id,
+            episode_pub_date: date.into(),
+            completed,
+            hidden,
+            ..Default::default()
+        };
+        // As the server sends them: newest first.
+        let list = || {
+            vec![
+                episode(5, "2026-05-05", false, false),
+                episode(4, "2026-04-04", false, true),
+                episode(3, "2026-03-03", true, false),
+                episode(2, "2026-02-02", true, false),
+                episode(1, "2026-01-01", false, false),
+            ]
+        };
+        assert_eq!(next_newer(list(), key(2)).unwrap().episode_id, 5);
+        assert!(next_newer(list(), key(5)).is_none());
+        assert!(next_newer(list(), key(99)).is_none());
     }
 
     #[test]

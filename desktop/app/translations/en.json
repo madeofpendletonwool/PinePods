@@ -777,5 +777,11 @@
     "later": "Later",
     "notes": "What's new",
     "up_to_date": "PinePods is up to date."
+  },
+  "video": {
+    "full": "Full screen",
+    "leave_full": "Leave full screen",
+    "picture_off": "Turn the picture off",
+    "picture_on": "Show the picture"
   }
 }

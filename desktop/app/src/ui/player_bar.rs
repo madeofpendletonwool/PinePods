@@ -288,6 +288,7 @@ impl Render for PlayerBar {
             );
 
         let play_button = Button::new("play-pause")
+            .size(px(44.))
             .rounded_full()
             .primary()
             .large()
@@ -406,7 +407,7 @@ impl Render for PlayerBar {
             ))
             .children(crate::ui::devices::button("bar-devices", Size::Small, cx))
             .child(controls::speed_button("speed", speed, cx))
-            .child(Icon::new(volume_icon).small().text_color(muted))
+            .child(Icon::new(volume_icon).small().mr_2().text_color(muted))
             .child(
                 div()
                     .w(px(if narrow { 64. } else { 88. }))

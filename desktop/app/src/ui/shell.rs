@@ -413,6 +413,7 @@ impl Shell {
         crate::ui::devices::Devices::start(window, cx);
         let player_bar = cx.new(|cx| PlayerBar::new(player.clone(), window, cx));
         let now_playing = cx.new(|cx| NowPlaying::new(player.clone(), window, cx));
+        cx.observe(&now_playing, |_, _, cx| cx.notify()).detach();
         // Nothing to show once playback stops.
         cx.observe(&player, |shell: &mut Shell, player, cx| {
             if player.read(cx).state().current_episode.is_none() && shell.overlay != Overlay::Hidden
@@ -469,15 +470,30 @@ impl Shell {
                     _ => 0,
                 };
                 self.overlay = Overlay::Open(n);
+                self.now_playing
+                    .update(cx, |view, cx| view.set_open(true, window, cx));
                 cx.notify();
             }
         }
     }
 
-    fn close_now_playing(&mut self, _: &CloseNowPlaying, _: &mut Window, cx: &mut Context<Self>) {
+    fn close_now_playing(
+        &mut self,
+        _: &CloseNowPlaying,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Overlay::Open(n) = self.overlay else {
             return;
         };
+        // Escape leaves a full-screen picture first.
+        if self.now_playing.read(cx).is_full() {
+            self.now_playing
+                .update(cx, |view, cx| view.leave_full(window, cx));
+            return;
+        }
+        self.now_playing
+            .update(cx, |view, cx| view.set_open(false, window, cx));
         self.overlay = Overlay::Closing(n + 1);
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -707,7 +723,8 @@ impl Render for Shell {
         let collapsed = self.collapsed(window, cx);
         let narrow = window.viewport_size().width < NARROW_WINDOW;
         let can_go_back = !self.back.is_empty();
-        v_flex()
+        let full = self.overlay != Overlay::Hidden && self.now_playing.read(cx).is_full();
+        let content = v_flex()
             .size_full()
             .track_focus(&self.focus)
             .key_context("Shell")
@@ -719,7 +736,11 @@ impl Render for Shell {
             .on_action(|_: &SkipBack, _, cx| actions::skip_back(cx))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .font_family(crate::theme::FONT_FAMILY)
+            .font_family(crate::theme::FONT_FAMILY);
+        if full {
+            return content.child(self.now_playing.clone());
+        }
+        content
             .child(
                 TitleBar::new().child(
                     h_flex()

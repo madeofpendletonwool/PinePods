@@ -30,9 +30,12 @@ const DEFAULT: &str = "images/default-podcast.png";
 
 impl RenderOnce for Cover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let placeholder = || {
+        let radius = self.radius;
+        // The frame clips square, so the picture rounds its own corners.
+        let placeholder = move || {
             img(DEFAULT)
                 .size_full()
+                .rounded(radius)
                 .object_fit(ObjectFit::Cover)
                 .into_any_element()
         };
@@ -68,6 +71,7 @@ impl RenderOnce for Cover {
         let image = img(self.url.clone())
             .id(self.id.clone())
             .size_full()
+            .rounded(radius)
             .object_fit(ObjectFit::Cover)
             // The frame's muted fill while it loads; the default cover if it can't.
             .with_loading(|| div().into_any_element())

@@ -213,6 +213,7 @@ mod tests {
             skips: Default::default(),
             playlist: None,
             live: false,
+            video: None,
             sleep: None,
         };
         let report = report_of(&state);
@@ -238,6 +239,7 @@ mod tests {
             skips: Default::default(),
             playlist: None,
             live: false,
+            video: None,
             sleep: None,
         };
         let report = report_of(&state);
