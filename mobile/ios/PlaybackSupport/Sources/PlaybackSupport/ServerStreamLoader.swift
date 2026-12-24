@@ -25,6 +25,7 @@ final class ServerStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
 
     private let url: URL
     private let userAgent: String
+    private let mimeType: String?
     private let connection: ServerConnection
     private let retryDelay: (Int) -> TimeInterval
     private let queue = DispatchQueue(label: "com.pinepods.server-stream")
@@ -41,10 +42,12 @@ final class ServerStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
         return URLSession(configuration: configuration, delegate: SessionDelegate(self), delegateQueue: callbacks)
     }()
 
-    init(url: URL, userAgent: String, connection: ServerConnection = .shared,
+    /// `mimeType` is what the file is known to be, for a server that calls it something else.
+    init(url: URL, userAgent: String, mimeType: String? = nil, connection: ServerConnection = .shared,
          retryDelay: @escaping (Int) -> TimeInterval = { min(Double($0) - 1, 5) }) {
         self.url = url
         self.userAgent = userAgent
+        self.mimeType = mimeType
         self.connection = connection
         self.retryDelay = retryDelay
         super.init()
@@ -163,15 +166,15 @@ final class ServerStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
                 : (http.expectedContentLength >= 0 ? http.expectedContentLength : nil)
             info.contentLength = total ?? 0
             info.isByteRangeAccessSupported = partial || http.value(forHTTPHeaderField: "Accept-Ranges") == "bytes"
-            info.contentType = ServerStreamLoader.contentType(http.mimeType)
+            info.contentType = ServerStreamLoader.contentType(http.mimeType, known: mimeType)
         }
         // A server that ignores Range sends the file from the start.
         if !partial { load.skip = load.request.dataRequest?.currentOffset ?? 0 }
         return true
     }
 
-    static func contentType(_ mimeType: String?) -> String {
-        if let mimeType = mimeType, let type = UTType(mimeType: mimeType), type.conforms(to: .audiovisualContent) {
+    static func contentType(_ served: String?, known: String? = nil) -> String {
+        if let mimeType = known ?? served, let type = UTType(mimeType: mimeType), type.conforms(to: .audiovisualContent) {
             return type.identifier
         }
         return UTType.mp3.identifier
