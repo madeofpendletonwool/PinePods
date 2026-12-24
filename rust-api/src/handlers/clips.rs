@@ -147,6 +147,9 @@ pub async fn unshare_clip(
     own_clip(&state, user_id, note_id).await.map(Json)
 }
 
+/// How long the editor's lines wait for a transcript that hasn't been fetched yet.
+const LINES_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The longest stretch of transcript given for an editor.
 const MAX_LINES_SECONDS: f64 = 3600.0;
 
@@ -198,6 +201,9 @@ pub async fn clip_lines(
     crate::handlers::require_episode_owner(&state, user_id, query.episode_id, query.is_youtube).await?;
     if !(query.from.is_finite() && query.to.is_finite() && query.from <= query.to && query.to - query.from <= MAX_LINES_SECONDS) {
         return Err(AppError::bad_request("Bad times"));
+    }
+    if !query.is_youtube {
+        clips::have_transcript(&state.db_pool, query.episode_id, LINES_WAIT).await;
     }
     let segments = state.db_pool.transcript_segments(Some(user_id), query.episode_id, query.is_youtube).await?;
     let lines = segments.map(|s| note_text::within(&note_text::lines(&s), query.from, query.to)).unwrap_or_default();

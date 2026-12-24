@@ -413,3 +413,17 @@ async fn a_demo_makes_no_files() {
     app.put(&format!("{NOTES}/share/1")).key(&user).json(&json!({})).send().await.assert_status(403);
     app.post(&format!("{NOTES}/video/1")).key(&user).json(&json!({})).send().await.assert_status(403);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_clip_fetches_the_feeds_transcript() {
+    let app = TestApp::new().await;
+    let user = app.user("early").await;
+    let vtt = app.fixtures().serve("early.vtt", Fixture::new("text/vtt", "WEBVTT\n\n00:04.000 --> 00:09.000\nThe point is this.\n"));
+    let episode = Episode::new(1).extra(&format!("<podcast:transcript url=\"{vtt}\" type=\"text/vtt\"/>"));
+    let url = app.feed("early.xml", &Feed::new("Early").episode(episode));
+    let pod = app.subscribe(&user, &url, 1).await;
+    let ep = app.episode_id(&user, pod, "Episode 1").await;
+    let s = Setup { app, user, pod, ep };
+    let made = clip(&s, json!({ "snap": true })).await;
+    assert_eq!((made["start"].as_f64(), made["end"].as_f64()), (Some(4.0), Some(9.0)), "{made:#}");
+}

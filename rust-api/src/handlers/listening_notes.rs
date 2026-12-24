@@ -148,6 +148,9 @@ fn checked_clip(start: Option<f64>, end: Option<f64>) -> AppResult<()> {
     }
 }
 
+/// How long a new clip waits for a transcript that hasn't been fetched yet.
+const SNAP_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// One line without control characters. Empty means the episode's title.
 fn checked_title(title: Option<&str>) -> AppResult<String> {
     let title: String = title.unwrap_or_default().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
@@ -232,6 +235,9 @@ pub async fn create_note(
     let clip_title = if request.clip {
         checked_clip(start, end)?;
         if let (true, Some(s), Some(e)) = (request.snap, start, end) {
+            if item == NoteItem::Episode {
+                clips::have_transcript(&state.db_pool, item_id, SNAP_WAIT).await;
+            }
             let segments = state.db_pool.transcript_segments(Some(user_id), item_id, item == NoteItem::Video).await?;
             let (s, e) = segments.map(|json| note_text::snap(&note_text::lines(&json), s, e)).unwrap_or((s, e));
             if e - s <= clips::MAX_SECONDS {

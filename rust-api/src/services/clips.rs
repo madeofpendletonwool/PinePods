@@ -298,6 +298,16 @@ pub enum Captions {
     None,
 }
 
+/// Fetch the feed's transcript of an episode if that hasn't happened yet, waiting no longer than
+/// `patience`. A clip does without when it can't be had.
+pub async fn have_transcript(db: &DatabasePool, episode_id: i32, patience: Duration) {
+    match tokio::time::timeout(patience, crate::services::feed_transcripts::store_now(db, episode_id)).await {
+        Ok(Err(e)) => tracing::warn!("Could not store the transcript of episode {}: {}", episode_id, e),
+        Err(_) => tracing::debug!("The transcript of episode {} is taking too long", episode_id),
+        Ok(Ok(())) => {}
+    }
+}
+
 /// The transcript's lines during a clip, for captions.
 pub async fn caption_lines(db: &DatabasePool, user_id: i32, clip: &ListeningNote, captions: Captions) -> AppResult<Vec<note_text::Line>> {
     let (Some(id), Some(start), Some(end), true) = (clip.episode_id, clip.start, clip.end, clip.available) else { return Ok(Vec::new()) };
