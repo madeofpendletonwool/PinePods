@@ -14,7 +14,7 @@ use crate::database::dialect::dialect_match;
 
 /// Bump to make every podcast re-apply its stored tags on the next refresh (when the way tags
 /// are written changes).
-const TAGS_VERSION: &str = "2";
+const TAGS_VERSION: &str = "3";
 const CHUNK: usize = 400;
 
 /// Serializes person creation and credit replacement, so two refreshes never create the same
@@ -242,6 +242,7 @@ pub(crate) struct StoredTags {
     transcripts: Option<String>,
     /// JSON list of the chapters written in the feed itself.
     inline_chapters: Option<String>,
+    link: Option<String>,
 }
 
 impl EpisodeKeys {
@@ -255,13 +256,14 @@ pub(crate) async fn episode_keys(db: &DatabasePool, podcast_id: i32) -> AppResul
     let rows = fetch_all!(
         db,
         r#"SELECT episodeid AS episodeid, episodeguid AS guid, episodeurl AS url, chaptersurl AS chapters, transcriptsjson AS transcripts,
-                  inlinechapters AS inlinechapters
+                  inlinechapters AS inlinechapters, episodelink AS episodelink
            FROM "Episodes" WHERE feedid = (SELECT feedid FROM "Podcasts" WHERE podcastid = $1)"#,
         [podcast_id],
         |r| (r.int("episodeid")? as i32, r.opt_str("guid")?, r.opt_str("url")?, StoredTags {
             chapters_url: r.opt_str("chapters")?,
             transcripts: r.opt_str("transcripts")?,
             inline_chapters: r.opt_str("inlinechapters")?,
+            link: r.opt_str("episodelink")?,
         })
     );
     let mut keys = EpisodeKeys { by_guid: HashMap::new(), by_url: HashMap::new(), stored: HashMap::new() };
@@ -328,7 +330,7 @@ pub async fn apply_feed_tags(db: &DatabasePool, podcast_id: i32, tags: &FeedTags
         let inline_chapters = (!item.inline_chapters.is_empty()).then(|| {
             serde_json::Value::Array(item.inline_chapters.iter().map(|c| c.to_json()).collect()).to_string()
         });
-        wanted.entry(episode_id).or_insert(StoredTags { chapters_url: item.chapters_url.clone(), transcripts, inline_chapters });
+        wanted.entry(episode_id).or_insert(StoredTags { chapters_url: item.chapters_url.clone(), transcripts, inline_chapters, link: item.link.clone() });
     }
     execute!(
         db,
@@ -342,8 +344,8 @@ pub async fn apply_feed_tags(db: &DatabasePool, podcast_id: i32, tags: &FeedTags
         if &want != stored {
             execute!(
                 db,
-                r#"UPDATE "Episodes" SET chaptersurl = $1, transcriptsjson = $2, inlinechapters = $3 WHERE episodeid = $4"#,
-                [want.chapters_url, want.transcripts, want.inline_chapters, *episode_id]
+                r#"UPDATE "Episodes" SET chaptersurl = $1, transcriptsjson = $2, inlinechapters = $3, episodelink = $4 WHERE episodeid = $5"#,
+                [want.chapters_url, want.transcripts, want.inline_chapters, want.link, *episode_id]
             );
         }
     }

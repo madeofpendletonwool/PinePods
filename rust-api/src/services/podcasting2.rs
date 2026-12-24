@@ -54,6 +54,8 @@ pub struct ItemTags {
     pub chapters_url: Option<String>,
     pub inline_chapters: Vec<InlineChapter>,
     pub transcripts: Vec<Transcript>,
+    /// The episode's own web page.
+    pub link: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -194,6 +196,7 @@ pub fn parse(feed: &str) -> FeedTags {
     let mut open_person: Option<BytesStart<'static>> = None;
     let mut open_funding: Option<String> = None;
     let mut in_guid = false;
+    let mut in_link = false;
     let mut in_podroll = false;
     let mut in_chapters = false;
     let mut open_value: Option<ValueBlock> = None;
@@ -219,6 +222,10 @@ pub fn parse(feed: &str) -> FeedTags {
                     in_chapters = item.as_ref().is_some_and(|it| it.inline_chapters.is_empty());
                 } else if name.as_ref() == "guid" && item.is_some() {
                     in_guid = true;
+                    capturing = true;
+                    text.clear();
+                } else if name.as_ref() == "link" && item.as_ref().is_some_and(|it| it.link.is_none()) {
+                    in_link = true;
                     capturing = true;
                     text.clear();
                 } else if is_p20(&e, "person") {
@@ -276,6 +283,7 @@ pub fn parse(feed: &str) -> FeedTags {
                             || it.chapters_url.is_some()
                             || !it.inline_chapters.is_empty()
                             || !it.transcripts.is_empty()
+                            || it.link.is_some()
                         {
                             tags.items.push(it);
                         }
@@ -288,6 +296,13 @@ pub fn parse(feed: &str) -> FeedTags {
                     let v = take(&mut text);
                     if let Some(it) = item.as_mut() {
                         it.guid = (!v.is_empty()).then_some(v);
+                    }
+                } else if in_link && name.as_ref() == "link" {
+                    in_link = false;
+                    capturing = false;
+                    let v = take(&mut text);
+                    if let Some(it) = item.as_mut() {
+                        it.link = http_url(Some(v)).filter(|u| u.len() <= MAX_CHAPTER_LINK && !u.contains(char::is_control));
                     }
                 } else if name.local_name().as_ref() == "person" && open_person.is_some() {
                     capturing = false;
@@ -444,7 +459,7 @@ mod tests {
   <podcast:valueRecipient name="Alice" type="node" address="03ab" split="90"/>
   <podcast:valueRecipient name="App" type="node" address="02cd" split="10"/>
 </podcast:value>
-<item><title>E2</title><guid isPermaLink="false">e-2</guid><enclosure url="https://cdn/e2.mp3?a=1&amp;b=2"/>
+<item><title>E2</title><link>https://show.example/e2?a=1&amp;b=2</link><guid isPermaLink="false">e-2</guid><enclosure url="https://cdn/e2.mp3?a=1&amp;b=2"/>
   <podcast:person role="guest">Carol</podcast:person>
   <podcast:chapters url="https://cdn/e2.json" type="application/json+chapters"/>
   <podcast:transcript url="https://cdn/e2.srt" type="application/srt" language="en"/>
@@ -466,6 +481,7 @@ mod tests {
         assert_eq!(t.extras.value[0].recipients.len(), 2);
         assert_eq!(t.items.len(), 1, "items without tags aren't kept");
         let it = &t.items[0];
+        assert_eq!(it.link.as_deref(), Some("https://show.example/e2?a=1&b=2"));
         assert_eq!(it.guid.as_deref(), Some("e-2"));
         assert_eq!(it.enclosure_url.as_deref(), Some("https://cdn/e2.mp3?a=1&b=2"));
         assert_eq!(it.people[0].name, "Carol");
