@@ -268,7 +268,7 @@ pub fn app_drawer() -> Html {
                 <div class="sb-backdrop" onclick={toggle_drawer.clone()}></div>
             }
             // Sidebar drawer
-            <div class={classes!("fixed", "drawer-background", "top-0", "left-0", "z-20", "h-full", "transition-all", "duration-300", "transform", "shadow-lg", "md:w-64", "w-less-full", (*is_drawer_open).then(|| "translate-x-0").unwrap_or("-translate-x-full"))}>
+            <div class={classes!("fixed", "drawer-background", "top-0", "left-0", "z-20", "h-full", "transition-all", "duration-300", "transform", "md:w-64", "w-less-full", if *is_drawer_open { "translate-x-0 shadow-lg" } else { "-translate-x-full" })}>
                 // Account header: avatar, name, app name + version
                 <div onclick={toggle_drawer.clone()} class="sb-account" style="margin-top: 60px;">
                     <Link<Route> to={Route::UserStats} classes={classes!("sb-account-link", (current_route == Some(Route::UserStats)).then_some("is-active"))}>

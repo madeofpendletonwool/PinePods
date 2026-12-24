@@ -532,3 +532,37 @@ async fn a_timecode_in_a_description_can_be_clicked_without_eval() {
     root.remove();
     sign_out();
 }
+
+/// What `script` returns about `body`, laid out with the app's stylesheet in a frame `width`
+/// pixels wide.
+fn measured(width: u32, body: &str, script: &str) -> Value {
+    let page = format!("<style>{}</style>{body}", include_str!("../../static/styles.css"));
+    let page = serde_json::to_string(&page).unwrap();
+    let found = js_sys::eval(&format!(
+        r#"(() => {{
+             const frame = document.createElement('iframe');
+             frame.style.cssText = 'width:{width}px;height:800px;border:0';
+             document.body.append(frame);
+             const doc = frame.contentDocument;
+             doc.body.innerHTML = {page};
+             const el = (id) => doc.getElementById(id);
+             const found = (() => {{ {script} }})();
+             frame.remove();
+             return JSON.stringify(found);
+           }})()"#
+    ));
+    serde_json::from_str(&found.unwrap().as_string().unwrap()).unwrap()
+}
+
+#[wasm_bindgen_test]
+fn only_open_side_panels_cast_a_shadow() {
+    for panel in ["queue-panel", "nc-panel nc-form-drawer"] {
+        let shadows = measured(
+            1200,
+            &format!(r#"<aside class="{panel}" id="closed"></aside><aside class="{panel} is-open" id="open"></aside>"#),
+            "return ['closed', 'open'].map((id) => getComputedStyle(el(id)).boxShadow);",
+        );
+        assert_eq!(shadows[0], "none", "{panel}");
+        assert_ne!(shadows[1], "none", "{panel}");
+    }
+}
