@@ -297,6 +297,52 @@ async fn discover_spotlights_trending_shows_and_their_fresh_episodes() {
     }
 }
 
+fn button(label: &str) -> web_sys::HtmlElement {
+    let all = web_sys::window().unwrap().document().unwrap().query_selector_all("button").unwrap();
+    (0..all.length())
+        .filter_map(|i| all.item(i)?.dyn_into::<web_sys::HtmlElement>().ok())
+        .find(|b| b.inner_text().trim() == label)
+        .unwrap_or_else(|| panic!("no button {label:?}"))
+}
+
+#[wasm_bindgen_test]
+async fn an_episode_can_be_added_from_a_link() {
+    answer_api_with(json!({
+        "/api/data/find_linked_episode": { "kind": "episode", "problem": null, "episodes": [{
+            "title": "One <img src=x onerror=alert(1)>", "podcast_title": "The Show", "description": "About <b>one</b>",
+            "audio_url": "https://audio.example/1.mp3", "duration": 1500, "pub_date": "2026-03-01T00:00:00+00:00", "is_video": false
+        }] },
+        "/api/data/add_single_episode": { "episode_id": 7, "podcast_id": 3 },
+        "/api/data/save_episode": { "detail": "Episode saved" }
+    }));
+    sign_in();
+    let (root, app) = render(Page::Discover).await;
+    let body: web_sys::Element = web_sys::window().unwrap().document().unwrap().body().unwrap().into();
+
+    button("Add from a link").click();
+    TimeoutFuture::new(50).await;
+    let input = body.query_selector("#link-episode-url").unwrap().unwrap().dyn_into::<web_sys::HtmlInputElement>().unwrap();
+    input.set_value("https://show.example/one");
+    let options = web_sys::InputEventInit::new();
+    options.set_bubbles(true);
+    input.dispatch_event(&web_sys::InputEvent::new_with_event_init_dict("input", &options).unwrap()).unwrap();
+    TimeoutFuture::new(50).await;
+    button("Find").click();
+    let expected = ["One <img src=x onerror=alert(1)>", "The Show", "About <b>one</b>", "2026-03-01", "Single episodes"];
+    let shown = text_once_shown(&body, &expected).await;
+    for expected in expected {
+        assert_shows(&shown, expected);
+    }
+    button("Save").click();
+    let shown = text_once_shown(&body, &["Saved"]).await;
+    assert_shows(&shown, "Saved");
+    let calls = js_sys::eval("window.__apiCalls.join(' ')").unwrap().as_string().unwrap();
+    assert!(calls.contains("/api/data/add_single_episode") && calls.contains("/api/data/save_episode"), "{calls}");
+
+    close(root, app);
+    sign_out();
+}
+
 #[wasm_bindgen_test]
 async fn the_settings_page_tells_you_when_the_server_cannot_be_reached() {
     shows_when_signed_in(Page::Settings, json!({}), &["Is the server reachable?"]).await;

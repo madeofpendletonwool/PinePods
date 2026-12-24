@@ -13786,6 +13786,26 @@ button.pm-btn--danger:hover { background: color-mix(in oklab, var(--error-color)
 button.pm-btn--ghost { background: transparent; }
 button.pm-btn--ghost:hover { background: var(--pm-soft); }
 button.pm-btn--block { width: 100%; }
+
+/* Add an episode from a link */
+.dsc-head-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.link-ep-found { display: flex; gap: 14px; }
+.link-ep-art { width: 84px; height: 84px; flex-shrink: 0; border-radius: 10px; object-fit: cover; }
+.link-ep-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.link-ep-title { font-size: 14px; font-weight: 600; color: var(--text-color); overflow-wrap: anywhere; }
+.link-ep-desc {
+    display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical;
+    overflow: hidden; overflow-wrap: anywhere;
+}
+.link-ep-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+button.link-ep-row {
+    width: 100%; padding: 10px 12px; border: none; border-radius: 10px;
+    display: flex; flex-direction: column; gap: 2px;
+    text-align: left; background: var(--pm-soft); cursor: pointer;
+}
+button.link-ep-row:hover { background: color-mix(in srgb, var(--text-color) 14%, transparent); }
+button.link-ep-back { align-self: flex-start; }
+button.link-ep-search { margin-top: 10px; }
 button.pm-icon-btn {
     width: 34px;
     height: 34px;
