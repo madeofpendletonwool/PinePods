@@ -12,6 +12,8 @@ use yew_router::prelude::*;
 use yewdux::prelude::*;
 
 use crate::components::context::AppState;
+use crate::components::app_drawer::App_drawer;
+use crate::components::ask::{AskSearchEntry, AskState, AskWatcher, EpisodeSummary, PodcastAsk};
 use crate::components::listening_notes::{open_new, NoteEditorOverlay};
 use crate::requests::notes_req::NoteTarget;
 use crate::components::setting_components::sponsorblock_settings::SponsorBlockSettings;
@@ -19,6 +21,7 @@ use crate::components::triage::{set_hidden, CompleteEpisodesModal, HiddenState};
 use crate::components::setting_components::shared_links::SharedLinks;
 use crate::components::setting_components::start_page_options::StartPageOptions;
 use crate::components::setting_components::theme_options::ThemeOptions;
+use crate::pages::ask::Ask;
 use crate::pages::discover::Discover;
 use crate::pages::downloads::Downloads;
 use crate::pages::feed::Feed;
@@ -42,6 +45,8 @@ const SERVER: &str = "http://pinepods.test";
 
 #[derive(Clone, PartialEq)]
 enum Page {
+    Ask,
+    AskEntries,
     Discover,
     Downloads,
     Feed,
@@ -72,6 +77,16 @@ struct HarnessProps {
 #[function_component(Harness)]
 fn harness(props: &HarnessProps) -> Html {
     let page = match props.page {
+        Page::Ask => html! { <><AskWatcher /><Ask /></> },
+        Page::AskEntries => html! {
+            <>
+                <AskWatcher />
+                <App_drawer />
+                <AskSearchEntry query="who bakes?" />
+                <EpisodeSummary episode_id={11} on_seek={Callback::noop()} />
+                <PodcastAsk podcast_id={3} />
+            </>
+        },
         Page::Discover => html! { <Discover /> },
         Page::Downloads => html! { <Downloads /> },
         Page::Feed => html! { <Feed /> },
@@ -1122,4 +1137,155 @@ async fn a_note_on_a_whole_podcast_needs_words() {
     close(root, app);
     sign_out();
     assert_shows(&shown, "Write something first");
+}
+
+// Asking about transcripts: there only while AI is on with a language model that answers.
+
+/// What the server says in each state the feature must be invisible in.
+fn ask_off_states() -> Vec<(&'static str, Value)> {
+    vec![
+        ("an older server", json!({ "available": true, "transcription_ready": true })),
+        ("AI turned off", json!({ "available": false, "enabled": false, "connected": true, "ask_ready": false })),
+        ("no AI container", json!({ "available": false, "enabled": true, "connected": false, "ask_ready": false })),
+        ("only transcription", json!({ "available": true, "enabled": true, "connected": true, "transcription_ready": true, "ask_ready": false })),
+    ]
+}
+
+fn ask_calls() -> Vec<String> {
+    let calls = js_sys::eval("window.__apiCalls.filter(u => u.includes('/api/data/ask')).join(' ')").unwrap().as_string().unwrap();
+    calls.split_whitespace().map(str::to_string).collect()
+}
+
+fn ask_ready(more: Value) -> Value {
+    let mut routes = json!({
+        "/api/data/ai_status": { "available": true, "enabled": true, "connected": true, "ask_ready": true, "ask_remote": true },
+        "/api/data/ask/threads": { "threads": [] },
+        "/api/data/ask/summary": { "episode_id": 11, "status": "none" },
+    });
+    routes.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    routes
+}
+
+const ASK_WORDS: [&str; 5] = ["Ask your library", "Ask about this", "Catch me up", "Summar", "external AI service"];
+
+#[wasm_bindgen_test]
+async fn without_a_language_model_nothing_hints_at_asking() {
+    for (state, status) in ask_off_states() {
+        answer_api_with(json!({ "/api/data/ai_status": status }));
+        sign_in();
+        let (root, app) = render(Page::AskEntries).await;
+        let known = Dispatch::<AskState>::global().get().known_for.is_some();
+        let shown = root.inner_html();
+        close(root, app);
+        sign_out();
+        assert!(known, "{state}: the status was read");
+        for word in ASK_WORDS {
+            assert!(!shown.contains(word), "{state}: {word:?} in {shown}");
+        }
+        assert_eq!(ask_calls(), Vec::<String>::new(), "{state}");
+    }
+}
+
+#[wasm_bindgen_test]
+async fn without_a_language_model_the_ask_address_is_unknown() {
+    for (state, status) in ask_off_states() {
+        answer_api_with(json!({ "/api/data/ai_status": status }));
+        sign_in();
+        let (root, app) = render(Page::Ask).await;
+        let shown = text_once_shown(&root, &["404"]).await;
+        close(root, app);
+        sign_out();
+        assert!(shown.contains("404"), "{state}: {shown}");
+        assert!(!shown.contains("Ask"), "{state}: {shown}");
+        assert_eq!(ask_calls(), Vec::<String>::new(), "{state}");
+    }
+}
+
+#[wasm_bindgen_test]
+async fn with_a_language_model_every_entry_shows() {
+    let shown = shows_when_signed_in(
+        Page::AskEntries,
+        ask_ready(json!({})),
+        &["Ask your library", "“who bakes?”", "Ask about this episode", "Summarise", "Ask about this podcast", "Catch me up", "external AI service"],
+    )
+    .await;
+    assert_eq!(shown.matches("Ask your library").count(), 2, "search entry and drawer: {shown}");
+}
+
+#[wasm_bindgen_test]
+async fn episodes_without_a_transcript_offer_no_summary() {
+    let routes = ask_ready(json!({ "/api/data/ask/summary": { "episode_id": 11, "status": "no_transcript" } }));
+    let shown = shows_when_signed_in(Page::AskEntries, routes, &["Ask your library"]).await;
+    assert!(!shown.contains("Summar") && !shown.contains("Ask about this episode"), "{shown}");
+}
+
+#[wasm_bindgen_test]
+async fn turning_ai_off_closes_the_open_page() {
+    answer_api_with(ask_ready(json!({})));
+    sign_in();
+    let (root, app) = render(Page::Ask).await;
+    assert_shows(&text_once_shown(&root, &["Ask your library"]).await, "Ask your library");
+    js_sys::eval("window.__api['/api/data/ai_status'] = { enabled: false, ask_ready: false }").unwrap();
+    crate::components::ask::refresh();
+    let shown = text_once_shown(&root, &["404"]).await;
+    close(root, app);
+    sign_out();
+    assert_shows(&shown, "404");
+    assert!(!shown.contains("Ask your library"), "{shown}");
+}
+
+#[wasm_bindgen_test]
+async fn a_refused_request_hides_everything_at_once() {
+    answer_api_with(ask_ready(json!({})));
+    sign_in();
+    let (root, app) = render(Page::Ask).await;
+    assert_shows(&text_once_shown(&root, &["Ask your library"]).await, "Ask your library");
+    // The status hasn't been looked up again, but the server already refuses.
+    js_sys::eval(
+        "const known = window.fetch;
+         window.fetch = async (input, init) => (typeof input === 'string' ? input : input.url).includes('/api/data/ask')
+             ? new Response('{}', { status: 503 }) : known(input, init);",
+    )
+    .unwrap();
+    let _ = crate::requests::ask_req::call_get_threads().await;
+    let shown = text_once_shown(&root, &["404"]).await;
+    close(root, app);
+    sign_out();
+    assert_shows(&shown, "404");
+}
+
+#[wasm_bindgen_test]
+async fn an_answer_is_plain_text_with_the_moments_it_rests_on() {
+    let thread = json!({ "thread_id": 5, "questions": [{
+        "ask_id": 5, "thread_id": 5, "question": "Who bakes?", "status": "done",
+        "answer": {
+            "claims": [{ "text": "Ann does <img src=x onerror=alert(1)>.", "sources": [1, 2] }],
+            "sources": [
+                { "episode_id": 11, "start": 754.0, "text": "I bake <b>bread</b>" },
+                { "episode_id": 12, "start": 5.0, "text": "" }
+            ],
+            "episodes": [{ "episode_id": 11, "podcast_id": 3, "title": "Loaves", "podcast": "Bread Show", "artwork": "", "audio_url": "https://a.test/1.mp3" }],
+            "nothing": null, "searched": 4
+        }
+    }, { "ask_id": 6, "thread_id": 5, "question": "And cakes?", "status": "done",
+        "answer": { "claims": [], "sources": [], "episodes": [], "nothing": "no_answer", "searched": 4 } }] });
+    let history = web_sys::window().unwrap().history().unwrap();
+    let before = web_sys::window().unwrap().location().href().unwrap();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/ask?thread=5")).unwrap();
+    answer_api_with(ask_ready(json!({ "/api/data/ask/threads/5": thread })));
+    sign_in();
+    let (root, app) = render(Page::Ask).await;
+    let expected = [
+        "Who bakes?", "Ann does <img src=x onerror=alert(1)>.", "12:34", "Loaves", "I bake <b>bread</b>",
+        "This episode isn't in your library anymore.", "And cakes?", "Nothing found on that", "4 transcripts",
+    ];
+    let shown = text_once_shown(&root, &expected).await;
+    let injected = root.query_selector("img[src='x']").unwrap().is_some();
+    close(root, app);
+    sign_out();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&before)).unwrap();
+    for e in expected {
+        assert_shows(&shown, e);
+    }
+    assert!(!injected);
 }

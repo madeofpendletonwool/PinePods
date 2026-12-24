@@ -4148,6 +4148,12 @@ pub struct AiStatus {
     /// Admin switch: every podcast auto-detects ads once transcribed.
     #[serde(default)]
     pub auto_detect_ads_all: bool,
+    /// Questions about transcripts, and summaries, can be asked for. Off on older servers.
+    #[serde(default)]
+    pub ask_ready: bool,
+    /// The model answering them runs on a server the admin set up.
+    #[serde(default)]
+    pub ask_remote: bool,
     /// The two switches above only cover episodes in a queue. None on older servers.
     #[serde(default)]
     pub auto_queued_only: Option<bool>,

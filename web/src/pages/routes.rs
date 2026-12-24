@@ -12,6 +12,8 @@ pub enum Route {
     Inbox,
     #[at("/notes")]
     Notes,
+    #[at("/ask")]
+    Ask,
     #[not_found]
     #[at("/404")]
     NotFound,

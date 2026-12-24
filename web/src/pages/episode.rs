@@ -9,6 +9,7 @@ use crate::components::gen_funcs::format_error_message;
 use crate::components::gen_funcs::{
     format_datetime, format_time, match_date_format, parse_date, save_bytes, sanitize_html_with_blank_target,
 };
+use crate::components::ask::EpisodeSummary;
 use crate::components::listening_notes::{open_new, use_item_notes, NotesSection};
 use crate::components::loading::Loading;
 use crate::components::people::{AddPeopleSheet, PeopleLayout, PeopleStrip};
@@ -2991,6 +2992,15 @@ pub fn epsiode() -> Html {
                                         } else { html! {} }
                                     } }
 
+                                    // ── Summary ──
+                                    { if *ep_in_db && !episode.is_youtube {
+                                        let play = episode.clone();
+                                        html! {
+                                            <EpisodeSummary episode_id={episode.episodeid}
+                                                on_seek={Callback::from(move |(t, e): (f64, MouseEvent)| play_from(play.clone(), t, e))} />
+                                        }
+                                    } else { html! {} }}
+
                                     // ── Description ──
                                     <div class="ep-mobile-desc episode-single-desc episode-description">
                                         <div class="item_container-text episode-description-container">
@@ -3126,6 +3136,15 @@ pub fn epsiode() -> Html {
                                             </div>
                                         </div>
                                     </div>
+
+                                    // ===== SUMMARY =====
+                                    { if *ep_in_db && !episode.is_youtube {
+                                        let play = episode.clone();
+                                        html! {
+                                            <EpisodeSummary episode_id={episode.episodeid}
+                                                on_seek={Callback::from(move |(t, e): (f64, MouseEvent)| play_from(play.clone(), t, e))} />
+                                        }
+                                    } else { html! {} }}
 
                                     // ===== TABBED BODY (notes / chapters / transcript / people) =====
                                     {{
