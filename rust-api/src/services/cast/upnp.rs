@@ -220,8 +220,10 @@ pub async fn cast_name(host: &str) -> Option<(String, Option<String>)> {
 pub async fn identify(location: &str) -> DriverResult<Found> {
     let url = Url::parse(location).map_err(|_| DriverError::Refused("not an address".into()))?;
     let d = describe(&url, &get(&url).await?).map_err(DriverError::Refused)?;
+    // gmediarender claims video, but mostly sits behind plain speakers.
+    let audio_only = d.model.eq_ignore_ascii_case("gmediarender");
     let mut video = false;
-    if let Some(cm) = &d.connection_manager {
+    if let Some(cm) = d.connection_manager.as_ref().filter(|_| !audio_only) {
         if let Ok(reply) = soap(cm, "GetProtocolInfo", &[]).await {
             video = reply.text_of("Sink").contains(":video/");
         }
