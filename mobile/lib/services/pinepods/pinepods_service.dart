@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:pinepods_mobile/entities/auto_queue_filter.dart';
 import 'package:pinepods_mobile/entities/episode.dart';
 import 'package:pinepods_mobile/entities/episode_label.dart';
 import 'package:pinepods_mobile/entities/queue_order.dart';
@@ -3778,6 +3779,41 @@ class PinepodsService {
       _devLog('Error setting podcast priority: $e');
       return false;
     }
+  }
+
+  /// Which new episodes auto-queue leaves out. Null when the request fails or the server is too
+  /// old to have the filter.
+  Future<AutoQueueFilter?> getAutoQueueFilter(int podcastId, int userId) async {
+    if (_server == null || _apiKey == null) {
+      throw Exception('Not authenticated');
+    }
+    try {
+      final response = await _post(
+        Uri.parse('$_server/api/data/get_auto_queue_status'),
+        headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
+        body: jsonEncode({'podcast_id': podcastId, 'user_id': userId}),
+      );
+      if (response.statusCode != 200) return null;
+      final filter = jsonDecode(response.body)['filter'];
+      return filter is Map<String, dynamic> ? AutoQueueFilter.fromJson(filter) : null;
+    } catch (e) {
+      _devLog('Error getting auto-queue filter: $e');
+      return null;
+    }
+  }
+
+  /// Saves the filter and returns it as the server stored it.
+  Future<AutoQueueFilter> setAutoQueueFilter(int podcastId, int userId, AutoQueueFilter filter) async {
+    if (_server == null || _apiKey == null) {
+      throw Exception('Not authenticated');
+    }
+    final response = await _post(
+      Uri.parse('$_server/api/data/set_auto_queue_filter'),
+      headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
+      body: jsonEncode({'podcast_id': podcastId, 'user_id': userId, ...filter.toJson()}),
+    );
+    if (response.statusCode != 200) throw Exception(_errorMessage(response));
+    return AutoQueueFilter.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
   }
 
   /// Turns adding new episodes to the queue on or off for a podcast (#648). True when the server
