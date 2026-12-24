@@ -307,6 +307,25 @@ void main() {
       expect((await service.getNotes(target: target)).notes, isEmpty);
     });
 
+    test('a highlight becomes a clip with a link that can be taken back', () async {
+      final note = await service.addNote({'client_id': 'contract-clip', 'episode_id': episodes.first, 'start': 5, 'end': 25});
+      expect(note.isClip, isFalse);
+      final clip = await service.updateClip(note, start: 6, end: 24.5, title: 'Contract clip');
+      expect([clip.title, clip.start, clip.end, clip.share], ['Contract clip', 6, 24.5, null]);
+      final page = await service.getNotes(clips: true);
+      expect(page.clips, isTrue);
+      expect(page.notes.map((n) => n.title), ['Contract clip']);
+
+      final shared = await service.shareClip(clip.id!, days: 7, allowPrivate: true);
+      expect(shared.share!.path, matches(RegExp(r'^/clip/[0-9a-f]{32}$')));
+      expect(shared.share!.expiresAt!.difference(DateTime.now()).inHours, closeTo(7 * 24, 2));
+      expect((await service.unshareClip(clip.id!)).share, isNull);
+
+      expect(await service.clipLines(NoteTarget.episode(episodes.first), 0, 30), isA<List<ClipLine>>());
+      expect((await service.clipCaptions(clip.id!)).uploaded, isFalse);
+      await service.deleteNote(clip.id!);
+    });
+
     test('a refusal is told apart from a server without notes', () async {
       await expectLater(
         service.addNote({'client_id': 'contract-2', 'episode_id': 987654321, 'start': 1}),

@@ -560,6 +560,50 @@ fn auto_transcribe_without_a_mode_means_new_episodes() {
     assert!(old.enabled && !old.queued_only);
 }
 
+mod clips {
+    use super::*;
+    use crate::components::clips::{to_line_start, with_line};
+    use crate::requests::notes_req::{ClipShare, NotesPage, TranscriptLine};
+
+    fn line(start: f64, end: f64) -> TranscriptLine {
+        TranscriptLine { start, end, text: String::new() }
+    }
+
+    #[wasm_bindgen_test]
+    fn pressing_a_line_moves_the_nearer_end_of_the_clip() {
+        let clip = (10.0, 40.0);
+        assert_eq!(with_line(clip, &line(4.0, 9.0)), (4.0, 40.0), "grows back");
+        assert_eq!(with_line(clip, &line(42.0, 47.5)), (10.0, 47.5), "grows on");
+        assert_eq!(with_line(clip, &line(14.0, 18.0)), (14.0, 40.0), "starts later");
+        assert_eq!(with_line(clip, &line(33.0, 36.0)), (10.0, 36.0), "ends sooner");
+    }
+
+    #[wasm_bindgen_test]
+    fn a_clip_starts_with_a_whole_line() {
+        let lines = [line(0.0, 5.0), line(5.0, 9.5)];
+        assert_eq!(to_line_start(7.2, &lines), 5.0);
+        assert_eq!(to_line_start(5.0, &lines), 5.0);
+        assert_eq!(to_line_start(9.7, &lines), 9.7, "between lines it stays");
+    }
+
+    #[wasm_bindgen_test]
+    fn a_clip_link_has_an_address_and_an_end() {
+        let mut share = ClipShare { path: "/clip/abc".into(), url: None, expires_at: Some(100) };
+        assert_eq!(share.address("https://pods.test/"), "https://pods.test/clip/abc");
+        assert!(share.is_live(99) && !share.is_live(100));
+        share.url = Some("https://public.test/clip/abc".into());
+        share.expires_at = None;
+        assert_eq!(share.address("https://pods.test"), "https://public.test/clip/abc");
+        assert!(share.is_live(i64::MAX));
+    }
+
+    #[wasm_bindgen_test]
+    fn a_server_that_says_nothing_has_no_clips() {
+        let page: NotesPage = serde_json::from_str(r#"{"notes": [], "total": 0}"#).unwrap();
+        assert!(!page.clips);
+    }
+}
+
 mod listening_notes {
     use super::*;
     use crate::components::listening_notes::{new_client_id, parse_time, span_text, spans, time_text};

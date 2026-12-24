@@ -12,6 +12,7 @@ use yew_router::prelude::*;
 use yewdux::prelude::*;
 
 use crate::components::context::AppState;
+use crate::components::clips::ClipOverlays;
 use crate::components::listening_notes::{open_new, NoteEditorOverlay};
 use crate::requests::notes_req::NoteTarget;
 use crate::components::setting_components::sponsorblock_settings::SponsorBlockSettings;
@@ -79,7 +80,7 @@ fn harness(props: &HarnessProps) -> Html {
         Page::Home => html! { <Home /> },
         Page::KeepLatest => html! { <KeepLatestDownloads podcast_id={Some(3)} /> },
         Page::Login => html! { <Login /> },
-        Page::Notes => html! { <><Notes /><NoteEditorOverlay /></> },
+        Page::Notes => html! { <><Notes /><NoteEditorOverlay /><ClipOverlays /></> },
         Page::NewPodcasts => html! { <NewPodcastSettings /> },
         Page::NotFound => html! { <NotFound /> },
         Page::Playlists => html! { <Playlists /> },
@@ -1107,6 +1108,58 @@ async fn notes_are_listed_under_their_episode_with_the_words_said() {
     )
     .await;
     assert_eq!(shown.matches("An Episode With Notes").count(), 1, "one heading for the episode: {shown}");
+}
+
+fn clip_answer(private: bool) -> serde_json::Value {
+    json!({ "/api/data/notes": { "clips": true, "total": 1, "notes": [{
+        "note_id": 1, "client_id": "c1", "item": "episode", "episode_id": 11, "podcast_id": 3,
+        "start": 65.0, "end": 95.0, "text": "", "episode_title": "A Clipped Episode", "podcast_name": "Clipped Show",
+        "artwork": null, "pub_date": null, "created_at": 1, "updated_at": 1, "available": true, "transcript": null,
+        "title": "The best bit", "share": null, "private_feed": private
+    }] } })
+}
+
+#[wasm_bindgen_test]
+async fn clips_have_a_tab_of_their_own() {
+    answer_api_with(clip_answer(false));
+    sign_in();
+    let (root, app) = render(Page::Notes).await;
+    text_once_shown(&root, &["All notes", "Clips"]).await;
+    let tab = root.query_selector(".cl-tabs .cl-chip:nth-child(2)").unwrap().expect("a clips tab");
+    tab.dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    let shown = text_once_shown(&root, &["The best bit", "A Clipped Episode · Clipped Show"]).await;
+    close(root, app);
+    sign_out();
+    assert_shows(&shown, "The best bit");
+    assert_shows(&shown, "1:05 – 1:35");
+}
+
+#[wasm_bindgen_test]
+async fn a_server_without_clips_shows_no_tab() {
+    let shown = shows_when_signed_in(
+        Page::Notes,
+        json!({ "/api/data/notes": { "notes": [], "total": 0 } }),
+        &["No notes yet"],
+    )
+    .await;
+    assert!(!shown.contains("Clips"), "{shown}");
+}
+
+#[wasm_bindgen_test]
+async fn sharing_a_clip_of_a_private_feed_has_to_be_confirmed() {
+    answer_api_with(clip_answer(true));
+    sign_in();
+    let (root, app) = render(Page::Notes).await;
+    text_once_shown(&root, &["The best bit"]).await;
+    let note: crate::requests::notes_req::Note =
+        serde_json::from_value(clip_answer(true)["/api/data/notes"]["notes"][0].clone()).unwrap();
+    crate::components::clips::share(note);
+    let shown = text_once_shown(&root, &["Create link"]).await;
+    let confirm = root.query_selector(".cl-warning input").unwrap().is_some();
+    close(root, app);
+    sign_out();
+    assert_shows(&shown, "Create link");
+    assert!(confirm, "nothing to confirm: {shown}");
 }
 
 #[wasm_bindgen_test]
