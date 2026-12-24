@@ -367,22 +367,24 @@ impl Render for EpisodePage {
             })
             .child(crate::downloads::episode_button(&episode, cx))
             .child(self.collections_button(cx))
-            .child(if episode.downloaded {
-                self.action_button(
-                    "download",
-                    Ph::Trash,
-                    "episode.delete_from_server",
-                    Change::DeleteDownload,
-                    cx,
-                )
-            } else {
-                self.action_button(
-                    "download",
-                    Ph::CloudArrowDown,
-                    "episode.download_to_server",
-                    Change::Download,
-                    cx,
-                )
+            .when(!episode_edit::is_local(&episode), |row| {
+                row.child(if episode.downloaded {
+                    self.action_button(
+                        "download",
+                        Ph::Trash,
+                        "episode.delete_from_server",
+                        Change::DeleteDownload,
+                        cx,
+                    )
+                } else {
+                    self.action_button(
+                        "download",
+                        Ph::CloudArrowDown,
+                        "episode.download_to_server",
+                        Change::Download,
+                        cx,
+                    )
+                })
             })
             .child(if episode.completed {
                 self.action_button(

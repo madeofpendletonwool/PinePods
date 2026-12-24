@@ -374,20 +374,23 @@ impl RowMenu {
                 .icon(Ph::Tag)
                 .on_click(move |_, window, cx| crate::ui::labels::pick(vec![key], window, cx)),
         )
-        .item(if ep.downloaded {
-            self.item(
-                "episode.delete_from_server",
-                Ph::Trash,
-                Change::DeleteDownload,
-                cx,
-            )
-        } else {
-            self.item(
-                "episode.download_to_server",
-                Ph::CloudArrowDown,
-                Change::Download,
-                cx,
-            )
+        // A local podcast's files are already there, and not ours to delete.
+        .when(!crate::ui::episode_edit::is_local(ep), |menu| {
+            menu.item(if ep.downloaded {
+                self.item(
+                    "episode.delete_from_server",
+                    Ph::Trash,
+                    Change::DeleteDownload,
+                    cx,
+                )
+            } else {
+                self.item(
+                    "episode.download_to_server",
+                    Ph::CloudArrowDown,
+                    Change::Download,
+                    cx,
+                )
+            })
         })
         .separator()
         .item(if ep.completed {

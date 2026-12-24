@@ -41,7 +41,7 @@ pub fn ai(cx: &App) -> AiFeatures {
 }
 
 /// Read from a folder on the server; only these can be edited.
-fn is_local(episode: &Episode) -> bool {
+pub fn is_local(episode: &Episode) -> bool {
     episode.episode_url.starts_with("local://")
 }
 

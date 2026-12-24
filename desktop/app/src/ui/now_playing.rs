@@ -344,7 +344,9 @@ impl Render for NowPlaying {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A narrow window stacks the cover above the notes.
         let narrow = window.viewport_size().width < crate::ui::shell::NARROW_WINDOW;
-        let art_size = if narrow { 280. } else { 360. };
+        // A short window gives up cover so the controls stay in view.
+        let height = f32::from(window.viewport_size().height);
+        let art_size = (height - 480.).clamp(160., if narrow { 280. } else { 360. });
         let player = self.player.read(cx);
         let state = player.state().clone();
         let playing = player.is_playing();
@@ -381,6 +383,8 @@ impl Render for NowPlaying {
         } else {
             (window.viewport_size().width * 0.5).min(px(760.))
         };
+
+        let tallest = px((height - 480.).clamp(200., 520.));
 
         let play = div()
             .id("np-play")
@@ -421,8 +425,8 @@ impl Render for NowPlaying {
             .child(if let Some(shape) = shape {
                 div()
                     .id("np-video")
-                    .w_full()
-                    .h((picture_width / shape).min(px(520.)))
+                    .w(picture_width.min(tallest * shape))
+                    .h((picture_width / shape).min(tallest))
                     .rounded(px(8.))
                     .overflow_hidden()
                     .shadow_2xl()

@@ -553,6 +553,9 @@ impl Render for StatsPage {
             },
             cx,
         );
+        // With nothing played there's no story to tell.
+        let played = !(self.period == Period::AllTime
+            && matches!(&self.report, Loadable::Ready(r) if r.seconds == 0 && r.episodes == 0));
         let body = match &self.report {
             Loadable::Loading => crate::ui::skeleton::episode_rows(6, cx),
             Loadable::Failed(e) => crate::ui::failed(e, cx),
@@ -584,7 +587,7 @@ impl Render for StatsPage {
             .child(
                 div()
                     .max_w(px(1100.))
-                    .child(crate::ui::rewind::banner(cx))
+                    .when(played, |col| col.child(crate::ui::rewind::banner(cx)))
                     .child(body),
             )
     }
