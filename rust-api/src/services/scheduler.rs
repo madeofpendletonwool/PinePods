@@ -141,13 +141,18 @@ impl BackgroundScheduler {
             })
         })?;
 
-        // Delete server downloads of finished episodes (for users who turned that on) hourly,
-        // so they don't sit around until the 6-hourly cleanup.
+        // Delete server downloads of finished episodes, and automatic downloads beyond the newest
+        // to keep (for users who turned those on), hourly, so they don't sit around until the
+        // 6-hourly cleanup.
         let finished_state = app_state.clone();
         let finished_job = Job::new_async("0 15 * * * *", move |_uuid, _l| {
             let state = finished_state.clone();
             Box::pin(async move {
-                guarded(JobKind::Cleanup, async move { state.db_pool.auto_delete_finished_downloads().await }).await;
+                guarded(JobKind::Cleanup, async move {
+                    state.db_pool.auto_delete_finished_downloads().await?;
+                    state.db_pool.prune_auto_downloads(None).await.map(|_| ())
+                })
+                .await;
             })
         })?;
 

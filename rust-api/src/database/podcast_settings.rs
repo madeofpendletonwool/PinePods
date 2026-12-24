@@ -762,6 +762,29 @@ impl DatabasePool {
         Ok(())
     }
 
+    // Per-podcast number of automatic downloads to keep (0 = all); None goes back to the default.
+    pub async fn set_podcast_keep_latest_downloads(&self, user_id: i32, podcast_id: i32, count: Option<i32>) -> AppResult<()> {
+        dialect_match!(self, {
+            pg(pool) => {
+                q::query(r#"UPDATE "Podcasts" SET keeplatestdownloads = $1 WHERE podcastid = $2 AND userid = $3"#)
+                    .bind(count)
+                    .bind(podcast_id)
+                    .bind(user_id)
+                    .execute(pool)
+                    .await?;
+            },
+            mysql(pool) => {
+                sqlx::query("UPDATE Podcasts SET KeepLatestDownloads = ? WHERE PodcastID = ? AND UserID = ?")
+                    .bind(count)
+                    .bind(podcast_id)
+                    .bind(user_id)
+                    .execute(pool)
+                    .await?;
+            },
+        });
+        Ok(())
+    }
+
     // Set podcast cover preference - per-podcast setting
     pub async fn set_podcast_cover_preference(&self, user_id: i32, podcast_id: i32, use_podcast_covers: bool) -> AppResult<()> {
         dialect_match!(self, {

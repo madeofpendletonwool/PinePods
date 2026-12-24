@@ -3002,5 +3002,47 @@
   },
   "check_again": "Check again",
   "server_needs_confirmation": "A PinePods server answered, but it couldn't be confirmed as yours",
-  "review": "Review"
+  "review": "Review",
+  "keep_latest_downloads": "Keep latest downloads",
+  "keep_latest_downloads_default_description": "Keep only this many of each podcast's newest auto-downloaded episodes on the server. Episodes you downloaded yourself, saved, queued or are listening to stay.",
+  "keep_latest_downloads_description": "Keep only this many of the newest auto-downloaded episodes on the server.",
+  "keep_latest_all": "All",
+  "new_podcast_settings": "New podcasts",
+  "new_podcast_settings_description": "What podcasts you subscribe to from now on start with. Podcasts you already have keep their own settings unless you choose Apply to all.",
+  "new_podcast_auto_download": "Auto-download new episodes",
+  "new_podcast_auto_download_description": "Download new episodes to the server as they come out. Episodes already published aren't downloaded.",
+  "new_podcast_notifications": "Notify about new episodes",
+  "new_podcast_notifications_description": "Send a notification for each new episode, through the services set up on the server.",
+  "new_podcast_auto_play_next": "Auto-play next episode",
+  "new_podcast_auto_play_next_description": "When an episode ends, go on to the podcast's next one.",
+  "new_podcast_trim_silence": "Trim silence",
+  "new_podcast_trim_silence_description": "Shorten the quiet parts of episodes.",
+  "new_podcast_defaults_failed": "Could not save the setting for new podcasts",
+  "new_podcast_defaults_unavailable": "These settings couldn't be loaded. Your server may need an update.",
+  "apply_to_all_podcasts": "Apply to all",
+  "apply_to_all_podcasts_title": "Apply to all your podcasts?",
+  "apply_to_all_podcasts_on": "This turns \"{option}\" on for every podcast you subscribe to, replacing each podcast's own setting. Only episodes that come out from now on are affected.",
+  "@apply_to_all_podcasts_on": {
+    "placeholders": {
+      "option": {
+        "type": "String"
+      }
+    }
+  },
+  "apply_to_all_podcasts_off": "This turns \"{option}\" off for every podcast you subscribe to, replacing each podcast's own setting.",
+  "@apply_to_all_podcasts_off": {
+    "placeholders": {
+      "option": {
+        "type": "String"
+      }
+    }
+  },
+  "apply_to_all_podcasts_done": "Podcasts changed: {count}",
+  "@apply_to_all_podcasts_done": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

@@ -655,7 +655,8 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
   }
 
   /// The server's download settings for this podcast: auto-download to the
-  /// server, delete when finished, and delete after a number of days.
+  /// server, delete when finished, delete after a number of days, and how many
+  /// automatic downloads to keep.
   Future<void> _showServerDownloadsSheet() async {
     final podcastId = _podcast.id;
     final settings =
@@ -672,6 +673,11 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
       _pinepodsService.getAutoDeleteDays(userId),
       _pinepodsService.getAutoDeleteDays(userId, podcastId: podcastId),
     ]);
+    // Null on servers without the setting; videos aren't auto-downloaded.
+    final keepDefault = _isYoutube ? null : await _pinepodsService.getKeepLatestDownloads(userId);
+    final keep = keepDefault == null
+        ? null
+        : await _pinepodsService.getKeepLatestDownloads(userId, podcastId: podcastId);
     if (!mounted) return;
     var autoDownload = results[0] as bool;
     _serverAutoDownload = autoDownload;
@@ -684,6 +690,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
     final days = results[4] as ({int days, bool customized});
     // null = use the default
     int? afterDays = days.customized ? days.days : null;
+    int? keepLatest = keep != null && keep.customized ? keep.count : null;
 
     showModalBottomSheet(
       context: context,
@@ -777,6 +784,26 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
                       ],
                     ),
                   ),
+                  if (keepDefault != null)
+                    ListTile(
+                      title: Text(L.of(context)!.keep_latest_downloads),
+                      subtitle: Text(L.of(context)!.keep_latest_downloads_description),
+                      trailing: DropdownButton<int?>(
+                        value: keepLatest,
+                        onChanged: (v) async {
+                          if (await _pinepodsService.setPodcastKeepLatestDownloads(userId, podcastId, v)) {
+                            setSheetState(() => keepLatest = v);
+                          }
+                        },
+                        items: [
+                          DropdownMenuItem<int?>(
+                              value: null,
+                              child: Text(L.of(context)!.default_value(keepLatestLabel(context, keepDefault.count)))),
+                          for (final n in {...keepLatestChoices, if (keepLatest != null) keepLatest!})
+                            DropdownMenuItem<int?>(value: n, child: Text(keepLatestLabel(context, n))),
+                        ],
+                      ),
+                    ),
                   const SizedBox(height: 8),
                 ],
               ),

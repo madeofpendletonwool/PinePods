@@ -26,6 +26,8 @@ use crate::pages::queue::Queue;
 use crate::pages::saved::Saved;
 use crate::pages::search_new::SearchNew;
 use crate::pages::settings::Settings;
+use crate::components::setting_components::keep_latest_settings::KeepLatestDownloads;
+use crate::components::setting_components::new_podcast_settings::NewPodcastSettings;
 use crate::pages::user_stats::UserStats;
 use crate::requests::login_requests::{GetUserDetails, LoginServerRequest};
 
@@ -38,7 +40,9 @@ enum Page {
     Feed,
     History,
     Home,
+    KeepLatest,
     Login,
+    NewPodcasts,
     NotFound,
     Playlists,
     Podcasts,
@@ -63,7 +67,9 @@ fn harness(props: &HarnessProps) -> Html {
         Page::Feed => html! { <Feed /> },
         Page::History => html! { <PodHistory /> },
         Page::Home => html! { <Home /> },
+        Page::KeepLatest => html! { <KeepLatestDownloads podcast_id={Some(3)} /> },
         Page::Login => html! { <Login /> },
+        Page::NewPodcasts => html! { <NewPodcastSettings /> },
         Page::NotFound => html! { <NotFound /> },
         Page::Playlists => html! { <Playlists /> },
         Page::Podcasts => html! { <Podcasts /> },
@@ -714,4 +720,52 @@ async fn matching_the_system_switches_live_without_changing_the_choice() {
     root.remove();
     storage.clear().unwrap();
     sign_out();
+}
+
+#[wasm_bindgen_test]
+async fn a_podcasts_own_keep_latest_number_is_marked_custom() {
+    answer_api_with(json!({ "/api/data/get_keep_latest_downloads": { "count": 7, "customized": true } }));
+    sign_in();
+    let (root, app) = render(Page::KeepLatest).await;
+    text_once_shown(&root, &["Custom"]).await;
+    let value = root.query_selector("#keep-latest").unwrap().unwrap().unchecked_into::<web_sys::HtmlInputElement>().value();
+    let shown = text(&root);
+    close(root, app);
+    sign_out();
+    assert_eq!(value, "7");
+    assert_shows(&shown, "Custom");
+}
+
+#[wasm_bindgen_test]
+async fn changing_a_new_podcast_default_leaves_podcasts_alone_until_apply_to_all_is_confirmed() {
+    let on = json!({ "auto_download": true });
+    answer_api_with(json!({
+        "/api/data/new_podcast_defaults/2": { "auto_download": false },
+        "/api/data/new_podcast_defaults": on,
+        "/api/data/apply_option_to_podcasts": { "updated": 3 },
+    }));
+    sign_in();
+    let (root, app) = render(Page::NewPodcasts).await;
+    let applied = || {
+        js_sys::eval("window.__apiCalls.filter(u => u.includes('apply_option')).length").unwrap().as_f64().unwrap() as i32
+    };
+    let toggle = root.query_selector("#new-podcast-auto_download").unwrap().unwrap().unchecked_into::<web_sys::HtmlInputElement>();
+    toggle.click();
+    TimeoutFuture::new(300).await;
+    let (checked, after_toggle) = (toggle.checked(), applied());
+
+    root.query_selector(".settings-row button").unwrap().unwrap().unchecked_into::<web_sys::HtmlElement>().click();
+    TimeoutFuture::new(300).await;
+    let body = web_sys::window().unwrap().document().unwrap().body().unwrap();
+    let (asked, before_confirm) = (body.inner_text(), applied());
+    let confirm = body.query_selector(".pm-btn--primary").unwrap().expect("a confirm button");
+    confirm.unchecked_into::<web_sys::HtmlElement>().click();
+    TimeoutFuture::new(300).await;
+    let after_confirm = applied();
+    close(root, app);
+    sign_out();
+
+    assert!(checked);
+    assert_eq!((after_toggle, before_confirm, after_confirm), (0, 0, 1));
+    assert_shows(&asked, "Only episodes that come out from now on are affected");
 }

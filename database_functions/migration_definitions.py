@@ -9145,6 +9145,14 @@ def migration_124_users_oidc_subject(conn, db_type: str) -> None:
         cursor.close()
 
 
+# A switch column that is off for everyone until they turn it on.
+_OFF_BY_DEFAULT = {
+    "postgresql": "BOOLEAN NOT NULL DEFAULT FALSE",
+    "sqlite": "BOOLEAN NOT NULL DEFAULT 0",
+    "mysql": "BOOLEAN NOT NULL DEFAULT FALSE",
+}
+
+
 def _add_missing_columns(conn, db_type: str, columns) -> None:
     """Add each (table, column, {db_type: declaration}) that isn't there yet."""
     cursor = conn.cursor()
@@ -9202,6 +9210,48 @@ def migration_130_user_auto_play_queue(conn, db_type: str) -> None:
 
 
 @register_migration(
+    "132",
+    "keep_latest_downloads",
+    "Keep only the newest N automatic server downloads of a podcast: a user default and per-podcast override",
+    requires=["001", "007"],
+    sqlite=True,
+)
+def migration_132_keep_latest_downloads(conn, db_type: str) -> None:
+    """Users.KeepLatestDownloads is the default (0 = keep all); Podcasts.KeepLatestDownloads
+    overrides it per podcast (NULL = use the default). DownloadedEpisodes.AutoDownloaded marks
+    downloads auto-download made, the only ones the limit counts and removes. Existing downloads
+    stay unmarked: nothing recorded how they were started."""
+    _add_missing_columns(conn, db_type, [
+        ("Users", "KeepLatestDownloads", {
+            "postgresql": "INT NOT NULL DEFAULT 0", "sqlite": "INTEGER NOT NULL DEFAULT 0", "mysql": "INT NOT NULL DEFAULT 0",
+        }),
+        ("Podcasts", "KeepLatestDownloads", {"postgresql": "INT", "sqlite": "INTEGER", "mysql": "INT NULL"}),
+        ("DownloadedEpisodes", "AutoDownloaded", _OFF_BY_DEFAULT),
+    ])
+
+
+@register_migration(
+    "133",
+    "new_podcast_defaults",
+    "UserSettings: options a podcast starts with when the user subscribes",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_133_new_podcast_defaults(conn, db_type: str) -> None:
+    """Next to AutoQueueNewPodcasts: auto-download, new-episode notifications, auto-play next and
+    silence trimming for new subscriptions. All off by default."""
+    _add_missing_columns(conn, db_type, [
+        ("UserSettings", column, _OFF_BY_DEFAULT)
+        for column in (
+            "AutoDownloadNewPodcasts",
+            "NotifyNewPodcasts",
+            "AutoPlayNextNewPodcasts",
+            "TrimSilenceNewPodcasts",
+        )
+    ])
+
+
+@register_migration(
     "135",
     "sponsorblock",
     "SponsorBlock for YouTube videos: per-user opt-in and categories, and when each video was last checked",
@@ -9214,11 +9264,7 @@ def migration_135_sponsorblock(conn, db_type: str) -> None:
     A video with a check but no next check won't be asked about again. Off by default."""
     timestamp = {"postgresql": "TIMESTAMP", "sqlite": "TIMESTAMP", "mysql": "DATETIME NULL"}
     _add_missing_columns(conn, db_type, [
-        ("UserSettings", "SponsorBlockEnabled", {
-            "postgresql": "BOOLEAN NOT NULL DEFAULT FALSE",
-            "sqlite": "BOOLEAN NOT NULL DEFAULT 0",
-            "mysql": "BOOLEAN NOT NULL DEFAULT FALSE",
-        }),
+        ("UserSettings", "SponsorBlockEnabled", _OFF_BY_DEFAULT),
         ("UserSettings", "SponsorBlockCategories", {
             "postgresql": "VARCHAR(255)", "sqlite": "TEXT", "mysql": "VARCHAR(255) NULL",
         }),
@@ -9236,14 +9282,9 @@ def migration_135_sponsorblock(conn, db_type: str) -> None:
 )
 def migration_136_youtube_exclude_shorts(conn, db_type: str) -> None:
     """Videos stored before this are marked when their channel's feed still lists them. Off by default."""
-    flag = {
-        "postgresql": "BOOLEAN NOT NULL DEFAULT FALSE",
-        "sqlite": "BOOLEAN NOT NULL DEFAULT 0",
-        "mysql": "BOOLEAN NOT NULL DEFAULT FALSE",
-    }
     _add_missing_columns(conn, db_type, [
-        ("Podcasts", "VideoExcludeShorts", flag),
-        ("YouTubeVideos", "IsShort", flag),
+        ("Podcasts", "VideoExcludeShorts", _OFF_BY_DEFAULT),
+        ("YouTubeVideos", "IsShort", _OFF_BY_DEFAULT),
     ])
 
 

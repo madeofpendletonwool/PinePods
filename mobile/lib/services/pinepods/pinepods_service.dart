@@ -1288,6 +1288,58 @@ class PinepodsService {
           {'user_id': userId, 'podcast_id': podcastId}) !=
       null;
 
+  /// How many automatic downloads the server keeps per podcast (0 = all). Without [podcastId] this
+  /// is the user's default; with one, the podcast's number and whether it overrides the default.
+  /// Null when the server doesn't have the setting.
+  Future<({int count, bool customized})?> getKeepLatestDownloads(int userId, {int? podcastId}) async {
+    final data = await _postJson('get_keep_latest_downloads', {'user_id': userId, 'podcast_id': podcastId});
+    final count = data?['count'];
+    if (count is! num) return null;
+    return (count: count.toInt(), customized: data?['customized'] == true);
+  }
+
+  Future<bool> setKeepLatestDownloadsDefault(int userId, int count) async =>
+      await _postJson('user/set_keep_latest_downloads', {'user_id': userId, 'count': count}) != null;
+
+  /// [count] null goes back to the user's default.
+  Future<bool> setPodcastKeepLatestDownloads(int userId, int podcastId, int? count) async =>
+      await _postJson('podcast/set_keep_latest_downloads',
+          {'user_id': userId, 'podcast_id': podcastId, 'count': count}) !=
+      null;
+
+  Map<String, bool> _newPodcastDefaults(http.Response response) {
+    if (response.statusCode != 200) {
+      throw Exception('New podcast defaults failed: ${response.statusCode}');
+    }
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    return {for (final e in data.entries) e.key: e.value == true};
+  }
+
+  /// The options podcasts start with when the user subscribes (#592), by name.
+  Future<Map<String, bool>> getNewPodcastDefaults(int userId) async => _newPodcastDefaults(
+      await _get(Uri.parse('$_server/api/data/new_podcast_defaults/$userId'), headers: {'Api-Key': _apiKey!}));
+
+  /// Returns all the defaults as they are now.
+  Future<Map<String, bool>> setNewPodcastDefault(int userId, String option, bool enabled) async =>
+      _newPodcastDefaults(await _put(
+        Uri.parse('$_server/api/data/new_podcast_defaults'),
+        headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
+        body: jsonEncode({'user_id': userId, 'option': option, 'enabled': enabled}),
+      ));
+
+  /// Change an option on every podcast the user has; returns how many changed.
+  Future<int> applyOptionToPodcasts(int userId, String option, bool enabled) async {
+    final response = await _post(
+      Uri.parse('$_server/api/data/apply_option_to_podcasts'),
+      headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
+      body: jsonEncode({'user_id': userId, 'option': option, 'enabled': enabled}),
+    );
+    if (response.statusCode != 200) {
+      throw Exception('Failed to change the podcasts: ${response.statusCode}');
+    }
+    return ((jsonDecode(response.body) as Map<String, dynamic>)['updated'] as num?)?.toInt() ?? 0;
+  }
+
   /// Which app this is, recorded with the listening time for stats.
   static String get progressClient => switch (defaultTargetPlatform) {
         TargetPlatform.iOS => 'ios',

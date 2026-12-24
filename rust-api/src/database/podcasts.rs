@@ -111,30 +111,68 @@ pub(crate) fn clean_categories(
         .collect()
 }
 
-// A new subscription starts with auto-queue on when its user asked for that by default. Runs in
-// the subscription's transaction: a new subscribed row, or a kept-for-episodes row being subscribed.
-dialect_fn!([apply_auto_queue_default_pg, apply_auto_queue_default_lite]
+// A new subscription starts with the options its user turned on for new podcasts. Runs in the
+// subscription's transaction: a new subscribed row, or a kept-for-episodes row being subscribed.
+dialect_fn!([apply_new_podcast_defaults_pg, apply_new_podcast_defaults_lite]
     async fn(conn: &mut q::Conn, podcast_id: i32, user_id: i32) -> AppResult<()> {
+    let defaults: Option<(bool, bool, bool, bool, bool)> = q::query_as(
+        r#"SELECT autodownloadnewpodcasts, autoqueuenewpodcasts, notifynewpodcasts, autoplaynextnewpodcasts, trimsilencenewpodcasts
+           FROM "UserSettings" WHERE userid = $1"#,
+    )
+    .bind(user_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((download, queue, notify, play_next, trim)) = defaults else { return Ok(()) };
+    if !(download || queue || notify || play_next || trim) {
+        return Ok(());
+    }
     q::query(
-        r#"UPDATE "Podcasts" SET autoqueue = TRUE
-           WHERE podcastid = $1
-             AND EXISTS (SELECT 1 FROM "UserSettings" WHERE userid = $2 AND autoqueuenewpodcasts = TRUE)"#,
+        r#"UPDATE "Podcasts" SET
+               autodownload = (COALESCE(autodownload, FALSE) OR $2),
+               autoqueue = (COALESCE(autoqueue, FALSE) OR $3),
+               notificationsenabled = (COALESCE(notificationsenabled, FALSE) OR $4),
+               autoplaynext = (COALESCE(autoplaynext, FALSE) OR $5),
+               trimsilence = (COALESCE(trimsilence, FALSE) OR $6)
+           WHERE podcastid = $1"#,
     )
     .bind(podcast_id)
-    .bind(user_id)
+    .bind(download)
+    .bind(queue)
+    .bind(notify)
+    .bind(play_next)
+    .bind(trim)
     .execute(&mut *conn)
     .await?;
     Ok(())
 });
 
-async fn apply_auto_queue_default_mysql(conn: &mut sqlx::MySqlConnection, podcast_id: i32, user_id: i32) -> AppResult<()> {
-    sqlx::query(
-        "UPDATE Podcasts SET AutoQueue = TRUE
-         WHERE PodcastID = ?
-           AND EXISTS (SELECT 1 FROM UserSettings WHERE UserID = ? AND AutoQueueNewPodcasts = TRUE)",
+async fn apply_new_podcast_defaults_mysql(conn: &mut sqlx::MySqlConnection, podcast_id: i32, user_id: i32) -> AppResult<()> {
+    let defaults: Option<(bool, bool, bool, bool, bool)> = sqlx::query_as(
+        "SELECT AutoDownloadNewPodcasts, AutoQueueNewPodcasts, NotifyNewPodcasts, AutoPlayNextNewPodcasts, TrimSilenceNewPodcasts
+         FROM UserSettings WHERE UserID = ?",
     )
-    .bind(podcast_id)
     .bind(user_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((download, queue, notify, play_next, trim)) = defaults else { return Ok(()) };
+    if !(download || queue || notify || play_next || trim) {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE Podcasts SET
+             AutoDownload = (COALESCE(AutoDownload, 0) OR ?),
+             AutoQueue = (COALESCE(AutoQueue, 0) OR ?),
+             NotificationsEnabled = (COALESCE(NotificationsEnabled, 0) OR ?),
+             AutoPlayNext = (COALESCE(AutoPlayNext, 0) OR ?),
+             TrimSilence = (COALESCE(TrimSilence, 0) OR ?)
+         WHERE PodcastID = ?",
+    )
+    .bind(download)
+    .bind(queue)
+    .bind(notify)
+    .bind(play_next)
+    .bind(trim)
+    .bind(podcast_id)
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -260,7 +298,7 @@ impl DatabasePool {
                 
                 // Update UserStats table
                 if subscribed {
-                    q::pick(apply_auto_queue_default_pg, apply_auto_queue_default_lite)(&mut tx, podcast_id, podcast_values.user_id).await?;
+                    q::pick(apply_new_podcast_defaults_pg, apply_new_podcast_defaults_lite)(&mut tx, podcast_id, podcast_values.user_id).await?;
                     q::query(r#"UPDATE "UserStats" SET podcastsadded = podcastsadded + 1 WHERE userid = $1"#)
                         .bind(podcast_values.user_id)
                         .execute(&mut *tx)
@@ -353,7 +391,7 @@ impl DatabasePool {
                 
                 // Update UserStats table
                 if subscribed {
-                    apply_auto_queue_default_mysql(&mut tx, podcast_id, podcast_values.user_id).await?;
+                    apply_new_podcast_defaults_mysql(&mut tx, podcast_id, podcast_values.user_id).await?;
                     sqlx::query("UPDATE UserStats SET PodcastsAdded = PodcastsAdded + 1 WHERE UserID = ?")
                         .bind(podcast_values.user_id)
                         .execute(&mut *tx)
@@ -420,7 +458,7 @@ impl DatabasePool {
                     .await?
                     .rows_affected() > 0;
                 if flipped {
-                    q::pick(apply_auto_queue_default_pg, apply_auto_queue_default_lite)(&mut tx, podcast_id, user_id).await?;
+                    q::pick(apply_new_podcast_defaults_pg, apply_new_podcast_defaults_lite)(&mut tx, podcast_id, user_id).await?;
                     q::query(r#"UPDATE "UserStats" SET podcastsadded = podcastsadded + 1 WHERE userid = $1"#)
                         .bind(user_id)
                         .execute(&mut *tx)
@@ -439,7 +477,7 @@ impl DatabasePool {
                     .await?
                     .rows_affected() > 0;
                 if flipped {
-                    apply_auto_queue_default_mysql(&mut tx, podcast_id, user_id).await?;
+                    apply_new_podcast_defaults_mysql(&mut tx, podcast_id, user_id).await?;
                     sqlx::query("UPDATE UserStats SET PodcastsAdded = PodcastsAdded + 1 WHERE UserID = ?")
                         .bind(user_id)
                         .execute(&mut *tx)
@@ -610,7 +648,7 @@ impl DatabasePool {
                 .await?;
                 
                 let podcast_id: i32 = row.try_get("podcastid")?;
-                q::pick(apply_auto_queue_default_pg, apply_auto_queue_default_lite)(&mut tx, podcast_id, podcast_values.user_id).await?;
+                q::pick(apply_new_podcast_defaults_pg, apply_new_podcast_defaults_lite)(&mut tx, podcast_id, podcast_values.user_id).await?;
                 
                 // Update UserStats table
                 q::query(r#"UPDATE "UserStats" SET podcastsadded = podcastsadded + 1 WHERE userid = $1"#)
@@ -672,7 +710,7 @@ impl DatabasePool {
                 .await?;
                 
                 let podcast_id = result.last_insert_id() as i32;
-                apply_auto_queue_default_mysql(&mut tx, podcast_id, podcast_values.user_id).await?;
+                apply_new_podcast_defaults_mysql(&mut tx, podcast_id, podcast_values.user_id).await?;
                 
                 // Update UserStats table
                 sqlx::query("UPDATE UserStats SET PodcastsAdded = PodcastsAdded + 1 WHERE UserID = ?")
@@ -753,11 +791,7 @@ impl DatabasePool {
         let Some(files) = files else { return Ok(false) };
         // The download rows are gone with the podcast, so their files go too.
         for path in files {
-            if tokio::fs::metadata(&path).await.is_ok() {
-                if let Err(e) = tokio::fs::remove_file(&path).await {
-                    warn!("Could not remove downloaded file {} of removed podcast {}: {}", path, podcast_id, e);
-                }
-            }
+            self.remove_download_file(Some(&path)).await;
         }
         Ok(true)
     }

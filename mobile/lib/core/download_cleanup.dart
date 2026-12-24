@@ -11,6 +11,9 @@ const Duration finishedGracePeriod = Duration(hours: 1);
 /// "Delete after" choices shared by the device and server download settings.
 const List<int> deleteAfterDayChoices = [0, 1, 3, 7, 14, 30, 60, 90];
 
+/// "Keep latest downloads" choices for the server; 0 keeps all.
+const List<int> keepLatestChoices = [0, 1, 2, 3, 5, 10, 20, 50];
+
 enum CleanupReason { finished, expired }
 
 /// The rules that apply to one podcast: the user's defaults, with any

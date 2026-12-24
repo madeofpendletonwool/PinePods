@@ -76,7 +76,8 @@ const PAGES: &[PageDef] = &[
         group: Group::Personal,
         sections: &[
             sec("playback", "ph-play-circle", "settings.playback_settings", Some("playback_settings.playback_preferences_description"), "speed volume skip forward back seek queue autoplay silence trim sponsorblock youtube sponsor intro"),
-            sec("auto_delete", "ph-trash", "settings.auto_delete_settings", Some("auto_delete_settings.description"), "downloads cleanup storage finished remove"),
+            sec("auto_delete", "ph-trash", "settings.auto_delete_settings", Some("auto_delete_settings.description"), "downloads cleanup storage finished remove keep latest newest"),
+            sec("new_podcasts", "ph-plus-circle", "settings.new_podcast_settings", Some("new_podcast_settings.description"), "defaults new podcasts subscribe auto download notifications silence"),
         ],
     },
     PageDef {
@@ -283,6 +284,7 @@ fn section_body(id: &str, themes_trigger: &UseStateHandle<u32>) -> Html {
         "display" => html! { <start_page_options::StartPageOptions /> },
         "playback" => html! { <playback_settings::PlaybackSettings /> },
         "auto_delete" => html! { <auto_delete_settings::AutoDeleteSettings /> },
+        "new_podcasts" => html! { <new_podcast_settings::NewPodcastSettings /> },
         "inbox" => html! { <inbox_settings::InboxSettings /> },
         "labels" => html! { <inbox_settings::LabelSettings /> },
         "notifications" => html! { <notifications::NotificationOptions /> },

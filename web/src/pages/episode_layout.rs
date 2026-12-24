@@ -2822,6 +2822,7 @@ pub fn episode_layout() -> Html {
 
     // Delete server downloads once an episode is finished: this podcast's override, or the
     // user's default when not customized.
+    let is_youtube_podcast = clicked_podcast_info.as_ref().and_then(|i| i.is_youtube).unwrap_or(false);
     let delete_on_complete = use_state(|| false);
     let delete_on_complete_customized = use_state(|| false);
     let delete_on_complete_default = use_state(|| false);
@@ -3274,6 +3275,10 @@ pub fn episode_layout() -> Html {
                         <option value="off" selected={delete_on_complete_value == "off"}>{ &i18n.t("episodes_layout.delete_on_complete_off") }</option>
                     </select>
                 </div>
+
+                if !is_youtube_podcast {
+                    <crate::components::setting_components::keep_latest_settings::KeepLatestDownloads podcast_id={Some(*podcast_id)} />
+                }
 
                 <div class="pm-setting pm-setting--stack">
                     <div class="pm-setting-text">

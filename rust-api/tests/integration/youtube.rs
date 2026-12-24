@@ -552,3 +552,34 @@ async fn older_apps_leave_the_shorts_choice_alone() {
     let stored = set_filter(&app, &user, pod, json!({ "max_minutes": 90 })).await;
     assert_eq!(stored, json!({ "min_minutes": null, "max_minutes": 90, "title_contains": null, "exclude_shorts": true }));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_channel_keeps_audio_and_episodes_others_use() {
+    let app = TestApp::new().await;
+    let (leaver, stayer) = (app.user("leaver").await, app.user("stayer").await);
+    let channel = app.youtube_channel("shared-audio").video(1, 2);
+    app.publish_channel(&channel);
+    let pod = app.subscribe_channel(&leaver, &channel, 30).await;
+    app.subscribe_channel(&stayer, &channel, 30).await;
+    let audio = crate::harness::files::data_dir().join("downloads/youtube").join(format!("{}.mp3", channel.video_id(1)));
+    std::fs::create_dir_all(audio.parent().unwrap()).unwrap();
+    std::fs::write(&audio, b"audio").unwrap();
+
+    // Episodes are numbered separately: one with a video's number has nothing to do with it.
+    let show = app.subscribe(&stayer, &app.feed("show.xml", &Feed::with_episodes("Show", 1)), 1).await;
+    let episode = app.episode_id(&stayer, show, "Episode 1").await;
+    let taken = int(&app, &format!(r#"SELECT COUNT(*) FROM "YouTubeVideos" WHERE PodcastID = {pod} AND VideoID = {episode}"#)).await;
+    if taken == Some(0) {
+        exec(&app, &format!(r#"UPDATE "YouTubeVideos" SET VideoID = 100000 WHERE VideoID = {episode}"#)).await;
+        exec(&app, &format!(r#"UPDATE "YouTubeVideos" SET VideoID = {episode} WHERE PodcastID = {pod}"#)).await;
+    }
+    exec(&app, &format!(r#"INSERT INTO "DownloadedEpisodes" (UserID, EpisodeID, DownloadedSize, DownloadedLocation) VALUES ({}, {episode}, 1, '/tmp/x.mp3')"#, stayer.id)).await;
+
+    app.db().remove_youtube_channel_by_id(pod, leaver.id).await.unwrap();
+    assert!(audio.exists(), "the other subscriber still plays it");
+    assert_eq!(int(&app, r#"SELECT COUNT(*) FROM "DownloadedEpisodes""#).await, Some(1), "an episode's download isn't a video's");
+
+    let theirs = int(&app, &format!(r#"SELECT PodcastID FROM "Podcasts" WHERE UserID = {} AND FeedURL LIKE '%youtube%'"#, stayer.id)).await.unwrap() as i32;
+    app.db().remove_youtube_channel_by_id(theirs, stayer.id).await.unwrap();
+    assert!(!audio.exists(), "gone with the last subscriber");
+}

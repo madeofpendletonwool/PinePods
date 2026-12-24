@@ -720,6 +720,25 @@ impl DatabasePool {
         self.remove_youtube_channel_by_id(podcast_id, user_id).await
     }
 
+    // Whether any subscription still has this video (by its YouTube id).
+    async fn youtube_video_in_use(&self, youtube_video_id: &str) -> AppResult<bool> {
+        let rows: i64 = dialect_match!(self, {
+            pg(pool) => {
+                q::query_scalar(r#"SELECT COUNT(*) FROM "YouTubeVideos" WHERE youtubevideoid = $1"#)
+                    .bind(youtube_video_id)
+                    .fetch_one(pool)
+                    .await?
+            },
+            mysql(pool) => {
+                sqlx::query_scalar("SELECT COUNT(*) FROM YouTubeVideos WHERE YouTubeVideoID = ?")
+                    .bind(youtube_video_id)
+                    .fetch_one(pool)
+                    .await?
+            },
+        });
+        Ok(rows > 0)
+    }
+
     // Remove YouTube channel by ID - matches Python remove_youtube_channel function exactly
     pub async fn remove_youtube_channel_by_id(
         &self,
@@ -750,35 +769,16 @@ impl DatabasePool {
             },
         });
 
-        // Delete the MP3 files for each video
-        for video_id in &video_ids {
-            let file_paths = vec![
-                format!("{}/{}.mp3", crate::paths::youtube_downloads_dir(), video_id),
-                format!("{}/{}.mp3.mp3", crate::paths::youtube_downloads_dir(), video_id), // In case of double extension
-            ];
-
-            for file_path in file_paths {
-                if tokio::fs::metadata(&file_path).await.is_ok() {
-                    match tokio::fs::remove_file(&file_path).await {
-                        Ok(_) => info!("Deleted file: {}", file_path),
-                        Err(e) => warn!("Failed to delete file {}: {}", file_path, e),
-                    }
-                }
-            }
-        }
-
-        // Delete from the related tables in the correct order
+        // Delete from the related tables in the correct order. Videos and episodes are numbered
+        // separately, so the episode tables must not be touched by video id.
         dialect_match!(self, {
             pg(pool) => {
                 let delete_queries = vec![
-                    r#"DELETE FROM "PlaylistContents" WHERE episodeid IN (SELECT videoid FROM "YouTubeVideos" WHERE podcastid = $1)"#,
-                    r#"DELETE FROM "UserEpisodeHistory" WHERE episodeid IN (SELECT videoid FROM "YouTubeVideos" WHERE podcastid = $1)"#,
+                    r#"DELETE FROM "PlaylistContents" WHERE videoid IN (SELECT videoid FROM "YouTubeVideos" WHERE podcastid = $1)"#,
                     r#"DELETE FROM "UserVideoHistory" WHERE videoid IN (SELECT videoid FROM "YouTubeVideos" WHERE podcastid = $1)"#,
-                    r#"DELETE FROM "DownloadedEpisodes" WHERE episodeid IN (SELECT videoid FROM "YouTubeVideos" WHERE podcastid = $1)"#,
                     r#"DELETE FROM "DownloadedVideos" WHERE videoid IN (SELECT videoid FROM "YouTubeVideos" WHERE podcastid = $1)"#,
                     r#"DELETE FROM "SavedVideos" WHERE videoid IN (SELECT videoid FROM "YouTubeVideos" WHERE podcastid = $1)"#,
-                    r#"DELETE FROM "SavedEpisodes" WHERE episodeid IN (SELECT videoid FROM "YouTubeVideos" WHERE podcastid = $1)"#,
-                    r#"DELETE FROM "EpisodeQueue" WHERE episodeid IN (SELECT videoid FROM "YouTubeVideos" WHERE podcastid = $1)"#,
+                    r#"DELETE FROM "EpisodeQueue" WHERE is_youtube = TRUE AND episodeid IN (SELECT videoid FROM "YouTubeVideos" WHERE podcastid = $1)"#,
                     r#"DELETE FROM "YouTubeVideos" WHERE podcastid = $1"#,
                     r#"DELETE FROM "Podcasts" WHERE podcastid = $1 AND isyoutubechannel = TRUE"#,
                 ];
@@ -798,14 +798,11 @@ impl DatabasePool {
             },
             mysql(pool) => {
                 let delete_queries = vec![
-                    "DELETE FROM PlaylistContents WHERE EpisodeID IN (SELECT VideoID FROM YouTubeVideos WHERE PodcastID = ?)",
-                    "DELETE FROM UserEpisodeHistory WHERE EpisodeID IN (SELECT VideoID FROM YouTubeVideos WHERE PodcastID = ?)",
+                    "DELETE FROM PlaylistContents WHERE VideoID IN (SELECT VideoID FROM YouTubeVideos WHERE PodcastID = ?)",
                     "DELETE FROM UserVideoHistory WHERE VideoID IN (SELECT VideoID FROM YouTubeVideos WHERE PodcastID = ?)",
-                    "DELETE FROM DownloadedEpisodes WHERE EpisodeID IN (SELECT VideoID FROM YouTubeVideos WHERE PodcastID = ?)",
                     "DELETE FROM DownloadedVideos WHERE VideoID IN (SELECT VideoID FROM YouTubeVideos WHERE PodcastID = ?)",
                     "DELETE FROM SavedVideos WHERE VideoID IN (SELECT VideoID FROM YouTubeVideos WHERE PodcastID = ?)",
-                    "DELETE FROM SavedEpisodes WHERE EpisodeID IN (SELECT VideoID FROM YouTubeVideos WHERE PodcastID = ?)",
-                    "DELETE FROM EpisodeQueue WHERE EpisodeID IN (SELECT VideoID FROM YouTubeVideos WHERE PodcastID = ?)",
+                    "DELETE FROM EpisodeQueue WHERE is_youtube = 1 AND EpisodeID IN (SELECT VideoID FROM YouTubeVideos WHERE PodcastID = ?)",
                     "DELETE FROM YouTubeVideos WHERE PodcastID = ?",
                     "DELETE FROM Podcasts WHERE PodcastID = ? AND IsYouTubeChannel = TRUE",
                 ];
@@ -824,6 +821,32 @@ impl DatabasePool {
                     .await?;
             },
         });
+
+        // The audio is one file per video, shared by everyone subscribed to the channel: it goes
+        // with the last of them.
+        for video_id in &video_ids {
+            match self.youtube_video_in_use(video_id).await {
+                Ok(false) => {}
+                Ok(true) => continue,
+                Err(e) => {
+                    warn!("Could not check who else has video {}, keeping its audio: {}", video_id, e);
+                    continue;
+                }
+            }
+            let file_paths = vec![
+                format!("{}/{}.mp3", crate::paths::youtube_downloads_dir(), video_id),
+                format!("{}/{}.mp3.mp3", crate::paths::youtube_downloads_dir(), video_id), // In case of double extension
+            ];
+
+            for file_path in file_paths {
+                if tokio::fs::metadata(&file_path).await.is_ok() {
+                    match tokio::fs::remove_file(&file_path).await {
+                        Ok(_) => info!("Deleted file: {}", file_path),
+                        Err(e) => warn!("Failed to delete file {}: {}", file_path, e),
+                    }
+                }
+            }
+        }
 
         Ok(())
     }

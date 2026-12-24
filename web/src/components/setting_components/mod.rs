@@ -9,6 +9,8 @@ pub mod email_settings;
 pub mod export_settings;
 pub mod feed_problems;
 pub mod import_options;
+pub mod keep_latest_settings;
+pub mod new_podcast_settings;
 pub mod inbox_settings;
 pub mod mfa_settings;
 pub mod nextcloud_options;
