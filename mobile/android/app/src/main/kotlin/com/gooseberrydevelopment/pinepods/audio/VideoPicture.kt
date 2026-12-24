@@ -5,6 +5,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.upstream.DefaultAllocator
 import kotlin.math.roundToInt
 
@@ -64,12 +65,18 @@ internal class EpisodeLoadControl(
     backBufferMs: Int,
     private val limit: BufferLimit,
 ) : DefaultLoadControl(
-    allocator, minBufferMs, maxBufferMs, bufferForPlaybackMs, bufferForPlaybackAfterRebufferMs,
-    targetBufferBytes, /* prioritizeTimeOverSizeThresholds = */ true, backBufferMs,
+    allocator,
+    /* minBufferMs, and the same for files on the device = */ minBufferMs, minBufferMs,
+    /* maxBufferMs = */ maxBufferMs, maxBufferMs,
+    /* bufferForPlaybackMs = */ bufferForPlaybackMs, bufferForPlaybackMs,
+    /* bufferForPlaybackAfterRebufferMs = */ bufferForPlaybackAfterRebufferMs, bufferForPlaybackAfterRebufferMs,
+    targetBufferBytes,
+    /* prioritizeTimeOverSizeThresholds = */ true, true,
+    backBufferMs,
     /* retainBackBufferFromKeyframe = */ true,
 ) {
-    override fun shouldContinueLoading(playbackPositionUs: Long, bufferedDurationUs: Long, playbackSpeed: Float): Boolean {
-        val allowed = limit.allowsLoading(allocator.totalBytesAllocated, bufferedDurationUs)
-        return super.shouldContinueLoading(playbackPositionUs, bufferedDurationUs, playbackSpeed) && allowed
+    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
+        val allowed = limit.allowsLoading(allocator.totalBytesAllocated, parameters.bufferedDurationUs)
+        return super.shouldContinueLoading(parameters) && allowed
     }
 }

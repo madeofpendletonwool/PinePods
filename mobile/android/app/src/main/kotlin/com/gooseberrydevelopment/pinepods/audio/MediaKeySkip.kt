@@ -19,4 +19,7 @@ internal object MediaKeySkip {
         KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD -> Direction.BACK
         else -> null
     }
+
+    /** One press of a key: not the auto-repeat while it is held, nor letting go of it. */
+    fun isPress(action: Int, repeatCount: Int): Boolean = action == KeyEvent.ACTION_DOWN && repeatCount == 0
 }
