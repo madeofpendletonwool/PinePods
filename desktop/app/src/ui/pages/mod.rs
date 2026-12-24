@@ -9,7 +9,7 @@ mod person;
 mod playlists;
 mod podcasts;
 mod search;
-mod settings;
+pub mod settings;
 mod settings_account;
 mod stats;
 

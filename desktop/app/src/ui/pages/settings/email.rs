@@ -174,6 +174,7 @@ impl Render for EmailSection {
             })
             .small()
             .outline()
+            .dropdown_caret(true)
             .dropdown_menu(move |menu, _, cx| {
                 ENCRYPTION.iter().fold(menu, |menu, &choice| {
                     let page = page.clone();

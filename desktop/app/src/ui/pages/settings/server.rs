@@ -3,9 +3,12 @@
 use gpui_kit::component::button::Button;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use pinepods_core::api::{ApiError, UpdateServices};
 
+use super::networks::TrustedNetworks;
+use super::ytdlp::YtDlpRows;
 use super::{api, failed, group, load, notify_done, notify_error, row, send, spinner, when};
 use crate::i18n::{t, tf};
 use crate::icons::Ph;
@@ -16,23 +19,28 @@ struct State {
     downloads: bool,
     self_service: bool,
     services: UpdateServices,
+    /// RSS feeds for other apps; `None` when the server doesn't say.
+    feeds: Option<bool>,
 }
 
 #[derive(Clone, Copy)]
 enum Switched {
     Downloads,
     SelfService,
+    Feeds,
     Podping(bool),
 }
 
 pub struct ServerSection {
     state: Loadable<State>,
     refreshing: bool,
+    ytdlp: Entity<YtDlpRows>,
+    networks: Entity<TrustedNetworks>,
     _task: Task<()>,
 }
 
 impl ServerSection {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let api = api(cx);
         let _task = load(
             cx,
@@ -41,6 +49,7 @@ impl ServerSection {
                     downloads: api.server_downloads_enabled().await?,
                     self_service: api.self_service_enabled().await?,
                     services: api.get_update_services().await?,
+                    feeds: api.http().feeds_enabled().await.ok(),
                 })
             },
             |section: &mut Self, result, _| {
@@ -53,6 +62,8 @@ impl ServerSection {
         Self {
             state: Loadable::Loading,
             refreshing: false,
+            ytdlp: cx.new(YtDlpRows::new),
+            networks: cx.new(|cx| TrustedNetworks::new(window, cx)),
             _task,
         }
     }
@@ -65,6 +76,7 @@ impl ServerSection {
         match which {
             Switched::Downloads => state.downloads = !state.downloads,
             Switched::SelfService => state.self_service = !state.self_service,
+            Switched::Feeds => state.feeds = state.feeds.map(|on| !on),
             Switched::Podping(on) => state.services.podping.enabled = on,
         }
         cx.notify();
@@ -74,9 +86,10 @@ impl ServerSection {
             cx,
             async move {
                 match which {
-                    // These two endpoints flip the setting.
+                    // These endpoints flip the setting.
                     Switched::Downloads => api.toggle_server_downloads().await.map(|()| None),
                     Switched::SelfService => api.toggle_self_service().await.map(|()| None),
+                    Switched::Feeds => api.http().toggle_feeds().await.map(|()| None),
                     Switched::Podping(on) => api.set_podping(on).await.map(Some),
                 }
             },
@@ -181,7 +194,15 @@ impl Render for ServerSection {
                             cx,
                         ),
                         cx,
-                    )),
+                    ))
+                    .when_some(state.feeds, |col, on| {
+                        col.child(row(
+                            t(cx, "settings.server_feeds"),
+                            Some(t(cx, "settings.server_feeds_description")),
+                            toggle("server-feeds", on, |_| Switched::Feeds, cx),
+                            cx,
+                        ))
+                    }),
             )
             .child(
                 group(t(cx, "settings.server_updates"), cx)
@@ -223,6 +244,8 @@ impl Render for ServerSection {
                         cx,
                     )),
             )
+            .child(self.ytdlp.clone())
+            .child(self.networks.clone())
             .into_any_element()
     }
 }

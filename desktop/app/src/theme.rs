@@ -3,6 +3,7 @@
 
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Hsla, SharedString, px, rgb};
+use pinepods_core::api::ThemeSettings;
 use pinepods_core::theme::Tokens;
 
 pub const FONT_FAMILY: &str = "IBM Plex Sans";
@@ -59,6 +60,24 @@ fn forced() -> Option<&'static Tokens> {
         .and_then(|name| Tokens::builtin(&name))
 }
 
+pub const DEFAULT_LIGHT: &str = "Light";
+
+/// The theme an account shows with the system in its dark or light look.
+pub fn chosen(settings: &ThemeSettings, dark: bool) -> &str {
+    let (pick, fallback) = if dark {
+        (&settings.dark_theme, pinepods_core::theme::DEFAULT_THEME)
+    } else {
+        (&settings.light_theme, DEFAULT_LIGHT)
+    };
+    if settings.match_system == Some(true) {
+        pick.as_deref()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(fallback)
+    } else {
+        &settings.theme
+    }
+}
+
 /// Applies `tokens` (named `name`) to every window.
 pub fn apply(name: &str, tokens: &Tokens, cx: &mut App) {
     let (name, tokens) = forced().map_or((name, tokens), |t| (t.name, t));
@@ -93,7 +112,8 @@ pub fn apply(name: &str, tokens: &Tokens, cx: &mut App) {
             c(t.text_secondary)
         };
         k.border = mix(t.background, t.border, 0.22);
-        k.input = mix(t.background, t.border, 0.3);
+        // Edges of fields and buttons have to show on the page and on its cards.
+        k.input = wash(t.container, 0.2);
         k.ring = c(t.link);
         k.caret = c(t.text);
         k.selection = c(t.link).opacity(0.35);
@@ -163,6 +183,7 @@ pub fn apply(name: &str, tokens: &Tokens, cx: &mut App) {
         k.slider_bar = c(accent_of(&t));
         k.slider_thumb = c(accent_of(&t));
         k.switch = mix(t.container, t.text, 0.25);
+        k.switch_thumb = gpui_kit::white();
         k.skeleton = wash(t.container, 0.08);
         k.scrollbar = gpui_kit::transparent_black();
         k.scrollbar_thumb = c(t.text).opacity(0.18);
@@ -216,6 +237,20 @@ fn accent_of(t: &Tokens) -> u32 {
 mod tests {
     use super::{accent_of, contrast, primary_of};
     use pinepods_core::theme::BUILTIN;
+
+    #[test]
+    fn follows_the_system_only_when_asked() {
+        let mut settings = pinepods_core::api::ThemeSettings {
+            theme: "Neon".into(),
+            match_system: Some(false),
+            light_theme: Some("Paper Cream".into()),
+            dark_theme: None,
+        };
+        assert_eq!(super::chosen(&settings, false), "Neon");
+        settings.match_system = Some(true);
+        assert_eq!(super::chosen(&settings, false), "Paper Cream");
+        assert_eq!(super::chosen(&settings, true), "Nordic");
+    }
 
     #[test]
     fn primary_actions_stand_out_in_every_theme() {

@@ -79,6 +79,11 @@ pub fn actions(podcast: &Podcast, cx: &App) -> impl IntoElement {
                     })
                     .item(item(Ph::NotePencil, "notes.mine", show_notes))
                     .item(item(Ph::Rss, "podcast.copy_feed", copy_feed))
+                    .item(item(
+                        Ph::ShareNetwork,
+                        "podcast.copy_own_feed",
+                        copy_own_feed,
+                    ))
                     .separator()
                     .item(item(Ph::PencilSimple, "podcast.edit", edit))
                     .item(item(Ph::Tag, "podcast.categories", categories))
@@ -162,6 +167,22 @@ fn show_notes(podcast: Podcast, window: &mut Window, cx: &mut App) {
 fn copy_feed(podcast: Podcast, window: &mut Window, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(podcast.feedurl));
     notify_done("common.copied", window, cx);
+}
+
+/// A feed of the podcast from PinePods itself, for other apps.
+fn copy_own_feed(podcast: Podcast, window: &mut Window, cx: &mut App) {
+    let http = http(cx);
+    let id = podcast.podcastid;
+    ask(
+        window,
+        cx,
+        async move { http.feed_key(Some(id)).await },
+        move |key, window, cx| {
+            let address = crate::ui::pages::settings::sharing::feed_address(&key, "", Some(id), cx);
+            cx.write_to_clipboard(ClipboardItem::new_string(address));
+            notify_done("common.copied", window, cx);
+        },
+    );
 }
 
 fn confirm(

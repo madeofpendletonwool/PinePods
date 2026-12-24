@@ -11,17 +11,21 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use pinepods_core::api::http::normalize_server_url;
+use pinepods_core::auth::account::{check_new_password, looks_like_email};
 use pinepods_core::auth::error::MIN_SERVER_VERSION;
-use pinepods_core::auth::login_flow::MfaSession;
+use pinepods_core::auth::login_flow::{MfaSession, NewAdmin};
 use pinepods_core::auth::{
     AuthState, LoginError, LoginFlow, LoginResult, OidcProvider, OidcProviders, PendingOidc,
     SessionStorage,
 };
+use pinepods_core::net::Connection;
 
 use crate::i18n::{t, tf};
 use crate::icons::Ph;
 use crate::platform::deep_link::SignInLink;
 use crate::runtime;
+use crate::ui::headers::{HeaderEditor, HeadersChanged};
 
 /// How long typing in the server field pauses before its providers are fetched.
 const PROVIDER_DEBOUNCE: Duration = Duration::from_millis(500);
@@ -34,6 +38,8 @@ impl EventEmitter<LoginEvent> for LoginView {}
 
 enum Step {
     Credentials,
+    /// The server is new: the account typed becomes its administrator.
+    FirstAdmin,
     Mfa(MfaSession),
     /// Waiting for the browser to come back from a provider's page.
     Browser {
@@ -47,6 +53,12 @@ pub struct LoginView {
     username: Entity<InputState>,
     password: Entity<InputState>,
     code: Entity<InputState>,
+    /// For a new server's first account.
+    email: Entity<InputState>,
+    fullname: Entity<InputState>,
+    /// What an access proxy in front of the server wants with every request.
+    headers: Entity<HeaderEditor>,
+    show_headers: bool,
     step: Step,
     busy: bool,
     error: Option<SharedString>,
@@ -78,6 +90,10 @@ impl LoginView {
                 .masked(true)
         });
         let code = cx.new(|cx| InputState::new(window, cx).placeholder("123456"));
+        let email = cx.new(|cx| InputState::new(window, cx).placeholder(t(cx, "login.email")));
+        let fullname =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t(cx, "login.fullname")));
+        let headers = cx.new(|cx| HeaderEditor::new(Vec::new(), window, cx));
         let submit_on_enter =
             |input: &Entity<InputState>, window: &mut Window, cx: &mut Context<Self>| {
                 cx.subscribe_in(input, window, |view, _, event, window, cx| {
@@ -91,6 +107,12 @@ impl LoginView {
             submit_on_enter(&username, window, cx),
             submit_on_enter(&password, window, cx),
             submit_on_enter(&code, window, cx),
+            submit_on_enter(&email, window, cx),
+            submit_on_enter(&fullname, window, cx),
+            cx.subscribe(&headers, |view, _, _: &HeadersChanged, cx| {
+                view.providers = Default::default();
+                view.fetch_providers(Duration::ZERO, cx);
+            }),
             cx.subscribe(&server_input, |view, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     view.fetch_providers(PROVIDER_DEBOUNCE, cx);
@@ -105,6 +127,10 @@ impl LoginView {
             username,
             password,
             code,
+            email,
+            fullname,
+            headers,
+            show_headers: false,
             step: Step::Credentials,
             busy: false,
             error: None,
@@ -134,6 +160,14 @@ impl LoginView {
         self.server.read(cx).value().trim().to_string()
     }
 
+    /// Requests to the typed server carry the headers typed with it from now on.
+    fn use_headers(&self, cx: &App) {
+        Connection::global().set_sign_in(
+            &normalize_server_url(&self.server_text(cx)),
+            self.headers.read(cx).headers().to_vec(),
+        );
+    }
+
     /// The providers shown are the server field's; anything else is stale.
     fn shown_providers(&self, cx: &App) -> Option<&OidcProviders> {
         let server = self.server_text(cx);
@@ -152,6 +186,7 @@ impl LoginView {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
             }
+            this.update(cx, |view, cx| view.use_headers(cx)).ok();
             let lookup = server.clone();
             let providers = runtime::spawn(async move { flow.oidc_providers(lookup).await })
                 .await
@@ -176,7 +211,42 @@ impl LoginView {
                 return;
             }
         };
+        let ready = self
+            .headers
+            .update(cx, |headers, cx| headers.take_typed(window, cx));
+        if !ready {
+            self.show_headers = true;
+            cx.notify();
+            return;
+        }
         let request = match std::mem::replace(&mut self.step, Step::Credentials) {
+            Step::FirstAdmin => {
+                self.step = Step::FirstAdmin;
+                let text = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
+                let server = self.server_text(cx);
+                let admin = NewAdmin {
+                    username: text(&self.username),
+                    password: self.password.read(cx).value().to_string(),
+                    email: text(&self.email),
+                    fullname: text(&self.fullname),
+                };
+                if admin.username.is_empty() || admin.fullname.is_empty() || server.is_empty() {
+                    self.error = Some(t(cx, "login.fill_everything"));
+                } else if !looks_like_email(&admin.email) {
+                    self.error = Some(t(cx, "account.email_invalid"));
+                } else if check_new_password(&admin.password, &admin.password).is_err() {
+                    self.error = Some(t(cx, "login.password_short"));
+                } else {
+                    self.use_headers(cx);
+                    let request = runtime::spawn(async move {
+                        (flow.create_first_admin(server, admin).await, None)
+                    })
+                    .boxed_local();
+                    return self.run(request, window, cx);
+                }
+                cx.notify();
+                return;
+            }
             Step::Credentials => {
                 let server = self.server_text(cx);
                 let username = self.username.read(cx).value().trim().to_string();
@@ -186,6 +256,7 @@ impl LoginView {
                     cx.notify();
                     return;
                 }
+                self.use_headers(cx);
                 runtime::spawn(async move {
                     match flow.clone().verify_server(server.clone()).await {
                         LoginResult::ServerVerified => {
@@ -242,6 +313,7 @@ impl LoginView {
             return;
         }
         let Ok(flow) = LoginFlow::new() else { return };
+        self.use_headers(cx);
         let server = self.server_text(cx);
         let request = runtime::spawn(async move { flow.start_oidc(server, provider).await });
         self.busy = true;
@@ -314,7 +386,8 @@ impl LoginView {
                 self.code.update(cx, |code, cx| code.focus(window, cx));
             }
             LoginResult::FirstAdminRequired => {
-                self.error = Some(t(cx, "login.first_admin_required"))
+                self.step = Step::FirstAdmin;
+                self.email.update(cx, |email, cx| email.focus(window, cx));
             }
             LoginResult::ServerVerified => {}
             LoginResult::Error(error) => {
@@ -373,6 +446,58 @@ pub fn hex_color(hex: &str) -> Option<Hsla> {
 }
 
 impl LoginView {
+    /// Custom headers, folded away until asked for, and where to go without a password.
+    fn advanced(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let server = self.server_text(cx);
+        let count = self.headers.read(cx).headers().len();
+        let label = if count > 0 {
+            format!("{} ({count})", t(cx, "login.advanced")).into()
+        } else {
+            t(cx, "login.advanced")
+        };
+        v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(
+                        Button::new("advanced")
+                            .label(label)
+                            .icon(if self.show_headers {
+                                Ph::CaretUp
+                            } else {
+                                Ph::CaretDown
+                            })
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.show_headers = !view.show_headers;
+                                cx.notify();
+                            })),
+                    )
+                    .when(server.contains(['.', ':']), |row| {
+                        row.child(
+                            Button::new("forgot")
+                                .label(t(cx, "login.forgot"))
+                                .link()
+                                .small()
+                                .on_click(move |_, _, cx| {
+                                    cx.open_url(&normalize_server_url(&server))
+                                }),
+                        )
+                    }),
+            )
+            .when(self.show_headers, |col| {
+                col.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(t(cx, "connection.headers_body")),
+                )
+                .child(self.headers.clone())
+            })
+    }
+
     fn provider_button(
         &self,
         index: usize,
@@ -423,6 +548,7 @@ impl Render for LoginView {
         let theme = cx.theme();
         let mfa = matches!(self.step, Step::Mfa(_));
         let browser = matches!(self.step, Step::Browser { .. });
+        let first_admin = matches!(self.step, Step::FirstAdmin);
         let providers = self.shown_providers(cx).cloned().unwrap_or_default();
         let sso_only = providers.disable_standard_login && !providers.providers.is_empty();
         let muted = theme.muted_foreground;
@@ -482,6 +608,24 @@ impl Render for LoginView {
             v_flex()
                 .gap_4()
                 .child(field(t(cx, "login.server"), Ph::Globe, &self.server))
+                .when(first_admin, |form| {
+                    form.child(
+                        div()
+                            .text_sm()
+                            .text_color(muted)
+                            .child(t(cx, "login.first_admin_body")),
+                    )
+                    .child(field(
+                        t(cx, "login.fullname"),
+                        Ph::UserCircle,
+                        &self.fullname,
+                    ))
+                    .child(field(
+                        t(cx, "login.email"),
+                        Ph::Envelope,
+                        &self.email,
+                    ))
+                })
                 .when(!sso_only, |form| {
                     form.child(field(t(cx, "login.username"), Ph::User, &self.username))
                         .child(
@@ -500,9 +644,10 @@ impl Render for LoginView {
                                 ),
                         )
                 })
+                .child(self.advanced(cx))
         };
 
-        let show_providers = !mfa && !browser && !providers.providers.is_empty();
+        let show_providers = !mfa && !browser && !first_admin && !providers.providers.is_empty();
         let provider_buttons: Vec<_> = if show_providers {
             providers
                 .providers
@@ -581,7 +726,16 @@ impl Render for LoginView {
                         .large()
                         .w_full()
                         .loading(self.busy)
-                        .label(t(cx, if mfa { "login.verify" } else { "login.sign_in" }))
+                        .label(t(
+                            cx,
+                            if mfa {
+                                "login.verify"
+                            } else if first_admin {
+                                "login.create_admin"
+                            } else {
+                                "login.sign_in"
+                            },
+                        ))
                         .on_click(cx.listener(|view, _, window, cx| view.submit(window, cx))),
                 )
             })

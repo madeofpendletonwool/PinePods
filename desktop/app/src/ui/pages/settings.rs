@@ -4,14 +4,22 @@
 
 mod about;
 mod appearance;
+mod backups;
+mod clock;
+mod connection;
 mod email;
 mod import_export;
+mod library;
+mod networks;
 mod notifications;
 mod playback;
 mod server;
+pub mod sharing;
+mod sponsorblock;
 mod sync;
 mod tasks;
 mod users;
+mod ytdlp;
 
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
@@ -32,8 +40,11 @@ pub enum Section {
     Account,
     Appearance,
     Playback,
+    Library,
     Downloads,
     Notifications,
+    Sharing,
+    Connection,
     Sync,
     ImportExport,
     About,
@@ -47,8 +58,11 @@ const PERSONAL: &[Section] = &[
     Section::Account,
     Section::Appearance,
     Section::Playback,
+    Section::Library,
     Section::Downloads,
     Section::Notifications,
+    Section::Sharing,
+    Section::Connection,
     Section::Sync,
     Section::ImportExport,
     Section::About,
@@ -67,6 +81,9 @@ impl Section {
             Section::Account => "account",
             Section::Appearance => "appearance",
             Section::Playback => "playback",
+            Section::Library => "library",
+            Section::Connection => "connection",
+            Section::Sharing => "sharing",
             Section::Downloads => "downloads",
             Section::Notifications => "notifications",
             Section::Sync => "sync",
@@ -88,6 +105,9 @@ impl Section {
             Section::Account => "settings.account",
             Section::Appearance => "settings.section_appearance",
             Section::Playback => "settings.playback",
+            Section::Library => "settings.section_library",
+            Section::Connection => "settings.section_connection",
+            Section::Sharing => "settings.section_sharing",
             Section::Downloads => "downloads.settings_section",
             Section::Notifications => "settings.section_notifications",
             Section::Sync => "settings.section_sync",
@@ -105,6 +125,9 @@ impl Section {
             Section::Account => Ph::UserCircle,
             Section::Appearance => Ph::Palette,
             Section::Playback => Ph::Play,
+            Section::Library => Ph::MicrophoneStage,
+            Section::Connection => Ph::Globe,
+            Section::Sharing => Ph::ShareNetwork,
             Section::Downloads => Ph::DownloadSimple,
             Section::Notifications => Ph::BellRinging,
             Section::Sync => Ph::ArrowsClockwise,
@@ -206,6 +229,11 @@ fn build(section: Section, shell: WeakEntity<Shell>, window: &mut Window, cx: &m
             .into(),
         Section::Appearance => cx.new(appearance::AppearanceSection::new).into(),
         Section::Playback => cx.new(playback::PlaybackSection::new).into(),
+        Section::Library => cx.new(library::LibrarySection::new).into(),
+        Section::Sharing => cx.new(sharing::SharingSection::new).into(),
+        Section::Connection => cx
+            .new(|cx| connection::ConnectionSection::new(window, cx))
+            .into(),
         Section::Downloads => cx.new(|_| DownloadsSection).into(),
         Section::Notifications => cx
             .new(|cx| notifications::NotificationsSection::new(window, cx))
@@ -214,7 +242,7 @@ fn build(section: Section, shell: WeakEntity<Shell>, window: &mut Window, cx: &m
         Section::ImportExport => cx.new(import_export::ImportExportSection::new).into(),
         Section::About => cx.new(|_| about::AboutSection).into(),
         Section::Users => cx.new(users::UsersSection::new).into(),
-        Section::Server => cx.new(server::ServerSection::new).into(),
+        Section::Server => cx.new(|cx| server::ServerSection::new(window, cx)).into(),
         Section::Email => cx.new(|cx| email::EmailSection::new(window, cx)).into(),
         Section::Tasks => cx.new(|cx| tasks::TasksSection::new(window, cx)).into(),
     }

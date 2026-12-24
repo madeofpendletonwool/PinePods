@@ -5,9 +5,11 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use pinepods_core::api::{ApiError, QueuePosition};
 
+use super::sponsorblock::SponsorBlockRows;
 use super::{api, failed, group, load, notify_error, row, send, spinner};
 use crate::i18n::{t, tf};
 use crate::icons::Ph;
@@ -26,6 +28,8 @@ struct Account {
     auto_complete: i64,
     queue: QueuePosition,
     auto_queue: bool,
+    /// `None` on servers that always carry on.
+    play_queue: Option<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -34,10 +38,12 @@ enum Change {
     AutoComplete(i64),
     Queue(QueuePosition),
     AutoQueue(bool),
+    PlayQueue(bool),
 }
 
 pub struct PlaybackSection {
     account: Loadable<Account>,
+    sponsors: Entity<SponsorBlockRows>,
     _task: Task<()>,
 }
 
@@ -52,6 +58,7 @@ impl PlaybackSection {
                     auto_complete: api.get_auto_complete_seconds().await?,
                     queue: api.get_queue_position().await?,
                     auto_queue: api.get_auto_queue_new_podcasts().await?,
+                    play_queue: api.http().get_auto_play_queue().await.ok(),
                 })
             },
             |section: &mut Self, result, _| {
@@ -63,6 +70,7 @@ impl PlaybackSection {
         );
         Self {
             account: Loadable::Loading,
+            sponsors: cx.new(SponsorBlockRows::new),
             _task,
         }
     }
@@ -78,6 +86,7 @@ impl PlaybackSection {
             Change::AutoComplete(v) => account.auto_complete = v,
             Change::Queue(v) => account.queue = v,
             Change::AutoQueue(v) => account.auto_queue = v,
+            Change::PlayQueue(v) => account.play_queue = Some(v),
         }
         cx.notify();
         let api = api(cx);
@@ -90,6 +99,7 @@ impl PlaybackSection {
                     Change::AutoComplete(v) => api.set_auto_complete_seconds(v).await,
                     Change::Queue(v) => api.set_queue_position(v).await,
                     Change::AutoQueue(v) => api.set_auto_queue_new_podcasts(v).await,
+                    Change::PlayQueue(v) => api.http().set_auto_play_queue(v).await,
                 }
             },
             move |section: &mut Self, result, window, cx| {
@@ -162,6 +172,7 @@ impl PlaybackSection {
                 .label(auto_complete_label(account.auto_complete, cx))
                 .small()
                 .outline()
+                .dropdown_caret(true)
                 .dropdown_menu(move |menu, _, cx| {
                     AUTO_COMPLETE_CHOICES.iter().fold(menu, |menu, &secs| {
                         let apply = apply(Change::AutoComplete(secs));
@@ -184,6 +195,7 @@ impl PlaybackSection {
                 .label(queue_label(account.queue, cx))
                 .small()
                 .outline()
+                .dropdown_caret(true)
                 .dropdown_menu(move |menu, _, cx| {
                     [QueuePosition::Top, QueuePosition::Bottom]
                         .into_iter()
@@ -233,6 +245,19 @@ impl PlaybackSection {
                 auto_queue,
                 cx,
             ))
+            .when_some(account.play_queue, |col, on| {
+                let apply = apply.clone();
+                col.child(row(
+                    t(cx, "settings.play_queue"),
+                    Some(t(cx, "settings.play_queue_description")),
+                    Switch::new("play-queue")
+                        .checked(on)
+                        .on_click(move |on: &bool, window, cx| {
+                            apply(Change::PlayQueue(*on))(window, cx)
+                        }),
+                    cx,
+                ))
+            })
             .into_any_element()
     }
 }
@@ -242,6 +267,7 @@ fn skip_menu(id: &'static str, current: u64, forward: bool, cx: &App) -> impl In
         .label(tf(cx, "settings.seconds", &[("seconds", &current)]))
         .small()
         .outline()
+        .dropdown_caret(true)
         .dropdown_menu(move |menu, _, cx| {
             SKIP_CHOICES.iter().fold(menu, |menu, &secs| {
                 menu.item(
@@ -315,5 +341,6 @@ impl Render for PlaybackSection {
                     )
                     .child(self.account_rows(cx)),
             )
+            .child(self.sponsors.clone())
     }
 }

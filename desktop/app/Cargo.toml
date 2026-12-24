@@ -17,6 +17,7 @@ gpui-kit = "=0.11.0"
 pinepods-core = { path = "../core" }
 anyhow = "1.0.104"
 chrono = { version = "0.4.45", features = ["clock"] }
+iana-time-zone = "0.1"
 futures = "0.3.31"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 rust-embed = "8.7.2"

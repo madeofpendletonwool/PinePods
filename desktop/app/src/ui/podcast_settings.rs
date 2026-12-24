@@ -367,6 +367,7 @@ pub fn choice(
         .label(current)
         .small()
         .outline()
+        .dropdown_caret(true)
         .dropdown_menu(move |menu, _, _| {
             choices
                 .iter()

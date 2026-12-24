@@ -43,6 +43,12 @@ impl RootView {
             root.show_login(Some(server).filter(|s| !s.is_empty()), false, window, cx);
             return root;
         }
+        cx.observe_window_appearance(window, |_, _, cx| {
+            if cx.has_global::<Session>() {
+                load_theme(cx);
+            }
+        })
+        .detach();
         let from_env = std::env::var("PINEPODS_SERVER")
             .ok()
             .zip(std::env::var("PINEPODS_API_KEY").ok());
@@ -113,6 +119,7 @@ impl RootView {
             return;
         }
         load_theme(cx);
+        load_date_format(cx);
         self.show_main(window, cx);
     }
 
@@ -137,11 +144,34 @@ impl RootView {
     }
 }
 
-/// Uses the account's theme, built in or one of its custom themes.
+fn load_date_format(cx: &mut App) {
+    let http = crate::ui::request::http(cx);
+    let clock = runtime::spawn(async move { http.account_clock().await });
+    cx.spawn(async move |cx| {
+        if let Ok(Ok(clock)) = clock.await {
+            crate::ui::set_date_format(&clock.dateformat);
+            cx.update(|cx| cx.refresh_windows());
+        }
+    })
+    .detach();
+}
+
+fn system_is_dark(cx: &App) -> bool {
+    matches!(
+        cx.window_appearance(),
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    )
+}
+
+/// Uses the account's theme, or the one it has for the system's light or dark look: built in or one of its custom themes.
 pub(crate) fn load_theme(cx: &mut App) {
     let api = cx.global::<Session>().api();
+    let dark = system_is_dark(cx);
     let request = runtime::spawn(async move {
-        let name = api.get_theme().await.ok()?;
+        let name = match api.http().theme_settings().await {
+            Ok(settings) => crate::theme::chosen(&settings, dark).to_string(),
+            Err(_) => api.get_theme().await.ok()?,
+        };
         if Tokens::builtin(&name).is_some() {
             return Some((name, None));
         }

@@ -1,18 +1,14 @@
-//! Background work: the scheduled backup, a backup on demand, and recent jobs.
+//! Backups and recent background jobs.
 
-use std::path::PathBuf;
-
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dialog::DialogFooter;
-use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
-use pinepods_core::api::{ApiError, ScheduledBackup, TaskInfo};
+use pinepods_core::api::{ApiError, TaskInfo};
 
-use super::{api, failed, field, group, note, notify_done, notify_error, row, send, spinner};
-use crate::i18n::{t, tf};
+use super::backups::Backups;
+use super::{api, failed, group, note, send, spinner};
+use crate::i18n::t;
 use crate::icons::Ph;
 use crate::ui::Loadable;
 
@@ -20,20 +16,19 @@ use crate::ui::Loadable;
 const RECENT: usize = 15;
 
 struct State {
-    backup: ScheduledBackup,
     tasks: Vec<TaskInfo>,
 }
 
 pub struct TasksSection {
     state: Loadable<State>,
-    backing_up: bool,
+    backups: Entity<Backups>,
 }
 
 impl TasksSection {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut section = Self {
             state: Loadable::Loading,
-            backing_up: false,
+            backups: cx.new(|cx| Backups::new(window, cx)),
         };
         section.reload(window, cx);
         section
@@ -46,7 +41,6 @@ impl TasksSection {
             cx,
             async move {
                 Ok::<_, ApiError>(State {
-                    backup: api.get_scheduled_backup().await.unwrap_or_default(),
                     tasks: api.get_tasks().await?,
                 })
             },
@@ -57,93 +51,6 @@ impl TasksSection {
                 };
             },
         );
-    }
-
-    /// Asks for the database password, then where to save the dump.
-    fn backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let password = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(t(cx, "settings.backup_password"))
-                .masked(true)
-        });
-        let page = cx.entity().downgrade();
-        let focused = std::cell::Cell::new(false);
-        window.open_dialog(cx, move |dialog, window, cx| {
-            if !focused.replace(true) {
-                password.focus_handle(cx).focus(window, cx);
-            }
-            let (password_ok, page) = (password.clone(), page.clone());
-            dialog
-                .title(t(cx, "settings.backup_title"))
-                .w(px(440.))
-                .child(
-                    v_flex()
-                        .gap_3()
-                        .child(note(t(cx, "settings.backup_body"), cx))
-                        .child(field(
-                            t(cx, "settings.backup_password"),
-                            Input::new(&password).mask_toggle(),
-                            cx,
-                        )),
-                )
-                .footer(
-                    DialogFooter::new()
-                        .child(
-                            Button::new("backup-cancel")
-                                .label(t(cx, "common.cancel"))
-                                .outline()
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        )
-                        .child(
-                            Button::new("backup-save")
-                                .label(t(cx, "settings.backup_choose_file"))
-                                .primary()
-                                .on_click(move |_, window, cx| {
-                                    let secret = password_ok.read(cx).value().to_string();
-                                    window.close_dialog(cx);
-                                    page.update(cx, |section, cx| {
-                                        section.save_backup(secret, window, cx)
-                                    })
-                                    .ok();
-                                }),
-                        ),
-                )
-        });
-    }
-
-    fn save_backup(&mut self, password: String, window: &mut Window, cx: &mut Context<Self>) {
-        let dir = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
-        let name = format!(
-            "pinepods-backup-{}.sql",
-            chrono::Local::now().format("%Y-%m-%d")
-        );
-        let chosen = cx.prompt_for_new_path(&dir, Some(&name));
-        let api = api(cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(path))) = chosen.await else {
-                return;
-            };
-            this.update(cx, |section, cx| {
-                section.backing_up = true;
-                cx.notify();
-            })
-            .ok();
-            let request =
-                crate::runtime::spawn(async move { api.backup_server(&password, &path).await });
-            let result = crate::ui::request::outcome(request.await);
-            this.update_in(cx, |section, window, cx| {
-                section.backing_up = false;
-                match result {
-                    Ok(_) => notify_done("settings.backup_saved", window, cx),
-                    Err(e) => notify_error(e, window, cx),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 }
 
@@ -183,10 +90,6 @@ impl Render for TasksSection {
             Loadable::Ready(state) => state,
         };
         let theme = cx.theme().clone();
-        let schedule: SharedString = match (&state.backup.schedule, state.backup.enabled) {
-            (Some(cron), true) => tf(cx, "settings.backup_scheduled", &[("cron", cron)]),
-            _ => t(cx, "settings.backup_not_scheduled"),
-        };
         let none = state
             .tasks
             .is_empty()
@@ -234,29 +137,7 @@ impl Render for TasksSection {
                 .child(status_tag(&task.status, cx))
         });
         v_flex()
-            .child(
-                group(t(cx, "settings.backups"), cx)
-                    .child(row(
-                        t(cx, "settings.backup_schedule"),
-                        Some(schedule),
-                        div(),
-                        cx,
-                    ))
-                    .child(row(
-                        t(cx, "settings.backup_now"),
-                        Some(t(cx, "settings.backup_now_description")),
-                        Button::new("backup-now")
-                            .icon(Ph::Database)
-                            .label(t(cx, "settings.backup_now_button"))
-                            .small()
-                            .outline()
-                            .loading(self.backing_up)
-                            .on_click(
-                                cx.listener(|section, _, window, cx| section.backup(window, cx)),
-                            ),
-                        cx,
-                    )),
-            )
+            .child(self.backups.clone())
             .child(
                 group(t(cx, "settings.tasks_recent"), cx)
                     .child(

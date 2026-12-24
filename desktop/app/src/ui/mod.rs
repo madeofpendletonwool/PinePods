@@ -7,6 +7,7 @@ pub mod controls;
 pub mod cover;
 pub mod devices;
 pub mod episode_row;
+pub mod headers;
 pub mod labels;
 pub mod login;
 pub mod motion;
@@ -27,6 +28,8 @@ pub mod sidebar;
 pub mod skeleton;
 pub mod transcript;
 pub mod video;
+
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui_kit::component::h_flex;
 use gpui_kit::component::v_flex;
@@ -92,15 +95,34 @@ fn length_parts(seconds: i64) -> Option<(&'static str, i64, i64)> {
 
 /// A release date from the server (`2024-05-01T10:00:00` and friends) as `May 1, 2024`.
 pub fn date(raw: &str) -> String {
+    let format = DATE_FORMATS[DATE_FORMAT.load(Ordering::Relaxed)].1;
     let raw = raw.trim();
     let parsed = chrono::DateTime::parse_from_rfc3339(raw)
         .map(|d| d.naive_local())
         .or_else(|_| chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S"))
         .or_else(|_| chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S"));
     match parsed {
-        Ok(d) => d.format("%b %-d, %Y").to_string(),
+        Ok(d) => d.format(format).to_string(),
         Err(_) => raw.split('T').next().unwrap_or(raw).to_string(),
     }
+}
+
+/// The account's date formats by the server's names. The first is what new accounts
+/// have, so it stands for no choice and gets the friendlier form.
+pub const DATE_FORMATS: [(&str, &str); 6] = [
+    ("ISO", "%b %-d, %Y"),
+    ("YMD", "%Y-%m-%d"),
+    ("MDY", "%m-%d-%Y"),
+    ("DMY", "%d-%m-%Y"),
+    ("USA", "%m/%d/%Y"),
+    ("EUR", "%d.%m.%Y"),
+];
+
+static DATE_FORMAT: AtomicUsize = AtomicUsize::new(0);
+
+pub fn set_date_format(name: &str) {
+    let index = DATE_FORMATS.iter().position(|(n, _)| *n == name);
+    DATE_FORMAT.store(index.unwrap_or(0), Ordering::Relaxed);
 }
 
 /// Show-note HTML as plain text, for one-line previews.
@@ -295,6 +317,22 @@ pub fn segmented(
     _cx: &App,
 ) -> AnyElement {
     segmented::Segmented::new(id, labels, selected, on_select).into_any_element()
+}
+
+/// A file's size, as people read one.
+pub fn file_size(bytes: u64) -> String {
+    let units = ["B", "KB", "MB", "GB", "TB"];
+    let mut size = bytes as f64;
+    let mut unit = 0;
+    while size >= 1000.0 && unit < units.len() - 1 {
+        size /= 1000.0;
+        unit += 1;
+    }
+    if unit == 0 || size >= 100.0 {
+        format!("{size:.0} {}", units[unit])
+    } else {
+        format!("{size:.1} {}", units[unit])
+    }
 }
 
 #[cfg(test)]

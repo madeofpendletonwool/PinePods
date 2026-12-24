@@ -10,17 +10,20 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use pinepods_core::api::{ApiError, AppPassword, SyncCredentials, SyncServerInfo, SyncTarget};
+use pinepods_core::api::{
+    ApiError, AppPassword, SyncCredentials, SyncDevice, SyncServerInfo, SyncTarget,
+};
 
 use super::{api, failed, field, group, note, notify_done, notify_error, row, send, spinner, when};
 use crate::i18n::{t, tf};
 use crate::icons::Ph;
-use crate::ui::Loadable;
+use crate::ui::{Labelled as _, Loadable};
 
 struct State {
     server: SyncServerInfo,
     passwords: Vec<AppPassword>,
     target: Option<SyncTarget>,
+    devices: Vec<SyncDevice>,
 }
 
 pub struct SyncSection {
@@ -74,7 +77,9 @@ impl SyncSection {
                     Vec::new()
                 };
                 let target = api.get_sync_target().await?;
+                let devices = api.http().sync_devices().await.unwrap_or_default();
                 Ok::<_, ApiError>(State {
+                    devices,
                     server,
                     passwords,
                     target,
@@ -439,6 +444,7 @@ impl SyncSection {
             .label(kind_label(kind, cx))
             .small()
             .outline()
+            .dropdown_caret(true)
             .dropdown_menu({
                 let page = cx.entity().downgrade();
                 move |menu, _, cx| {
@@ -524,6 +530,56 @@ impl SyncSection {
     }
 }
 
+impl SyncSection {
+    /// The apps and devices that sync with this account.
+    fn devices_group(&self, devices: &[SyncDevice], cx: &mut Context<Self>) -> Option<Div> {
+        if devices.is_empty() {
+            return None;
+        }
+        let rows = devices.iter().map(|device| {
+            let name = if device.caption.is_empty() {
+                device.name.clone()
+            } else {
+                device.caption.clone()
+            };
+            let seen = match device.last_seen {
+                Some(at) => tf(cx, "settings.device_seen", &[("when", &when(at))]),
+                None => t(cx, "settings.device_never_seen"),
+            };
+            let (id, protected) = (device.id, device.protected);
+            row(
+                name.into(),
+                Some(seen),
+                div().when(!protected, |cell| {
+                    cell.child(
+                        Button::new(("remove-device", id as u64))
+                            .icon(Ph::Trash)
+                            .ghost()
+                            .small()
+                            .labelled(t(cx, "settings.device_remove"))
+                            .on_click(cx.listener(move |section, _, window, cx| {
+                                let api = api(cx);
+                                section.act(
+                                    async move { api.http().remove_sync_device(id).await },
+                                    None,
+                                    |_, _, _, _| {},
+                                    window,
+                                    cx,
+                                )
+                            })),
+                    )
+                }),
+                cx,
+            )
+        });
+        Some(
+            group(t(cx, "settings.devices"), cx)
+                .child(note(t(cx, "settings.devices_description"), cx))
+                .children(rows),
+        )
+    }
+}
+
 fn kind_label(kind: &str, cx: &App) -> SharedString {
     match kind {
         "nextcloud" => t(cx, "settings.sync_nextcloud"),
@@ -587,6 +643,7 @@ impl Render for SyncSection {
         let view = v_flex()
             .child(self.server_group(&state, cx))
             .child(self.target_group(&state, cx))
+            .children(self.devices_group(&state.devices, cx))
             .into_any_element();
         self.state = Loadable::Ready(state);
         view

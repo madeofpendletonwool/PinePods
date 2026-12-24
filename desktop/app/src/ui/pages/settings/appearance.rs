@@ -6,20 +6,27 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use pinepods_core::api::CustomTheme;
+use pinepods_core::api::{CustomTheme, ThemeSettings};
 use pinepods_core::theme::{BUILTIN, Tokens};
 
-use super::{api, group, load, row};
+use super::clock::ClockRows;
+use super::{api, group, load, notify_error, row, send};
 use crate::i18n::{self, LANGUAGE_NAMES, t};
 use crate::icons::Ph;
 use crate::runtime;
 use crate::session::Session;
 use crate::settings::Settings;
+use crate::ui::podcast_settings::choice;
+use crate::ui::request::http;
 use crate::ui::shell;
 
 pub struct AppearanceSection {
     custom_themes: Vec<CustomTheme>,
+    /// The light and dark pair; `None` on servers without them.
+    pair: Option<ThemeSettings>,
+    clock: Entity<ClockRows>,
     _task: Task<()>,
+    _pair: Task<()>,
 }
 
 impl AppearanceSection {
@@ -32,10 +39,101 @@ impl AppearanceSection {
             },
             |section: &mut Self, themes, _| section.custom_themes = themes.unwrap_or_default(),
         );
+        let http = http(cx);
+        let _pair = load(
+            cx,
+            async move { http.theme_settings().await },
+            |section: &mut Self, settings, _| {
+                section.pair = settings.ok().filter(|s| s.match_system.is_some())
+            },
+        );
         Self {
             custom_themes: Vec::new(),
+            pair: None,
+            clock: cx.new(ClockRows::new),
+            _pair,
             _task,
         }
+    }
+}
+
+impl AppearanceSection {
+    /// Saves how the theme follows the system, and shows the one it leads to.
+    fn follow(
+        &mut self,
+        on: Option<bool>,
+        light: Option<String>,
+        dark: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pair) = &mut self.pair else { return };
+        let before = pair.clone();
+        if on.is_some() {
+            pair.match_system = on;
+        }
+        if light.is_some() {
+            pair.light_theme = light.clone();
+        }
+        if dark.is_some() {
+            pair.dark_theme = dark.clone();
+        }
+        cx.notify();
+        let http = http(cx);
+        send(
+            window,
+            cx,
+            async move {
+                http.set_theme_settings(on, light.as_deref(), dark.as_deref())
+                    .await
+            },
+            move |section: &mut Self, result, window, cx| match result {
+                Ok(()) => crate::ui::root::load_theme(cx),
+                Err(e) => {
+                    section.pair = Some(before);
+                    notify_error(e, window, cx);
+                }
+            },
+        );
+    }
+
+    /// A drop-down with every light, or every dark, theme.
+    fn theme_menu(&self, dark: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let mut names: Vec<String> = BUILTIN
+            .iter()
+            .filter(|t| t.is_dark() == dark)
+            .map(|t| t.name.to_string())
+            .collect();
+        names.extend(
+            self.custom_themes.iter().filter_map(|c| {
+                (Tokens::from_custom(c)?.is_dark() == dark).then(|| c.name.clone())
+            }),
+        );
+        let settings = ThemeSettings {
+            match_system: Some(true),
+            ..self.pair.clone().unwrap_or_default()
+        };
+        let current = crate::theme::chosen(&settings, dark).to_string();
+        if !names.contains(&current) {
+            names.push(current.clone());
+        }
+        let page = cx.entity().downgrade();
+        let choices = names
+            .iter()
+            .map(|n| (n.clone().into(), *n == current))
+            .collect();
+        choice(
+            if dark { "dark-theme" } else { "light-theme" },
+            choices,
+            move |i, window, cx| {
+                let name = Some(names[i].clone());
+                let (light, dark) = if dark { (None, name) } else { (name, None) };
+                page.update(cx, |section, cx| {
+                    section.follow(None, light, dark, window, cx)
+                })
+                .ok();
+            },
+        )
     }
 }
 
@@ -125,6 +223,7 @@ fn start_page_button(cx: &App) -> impl IntoElement {
         .label(label)
         .small()
         .outline()
+        .dropdown_caret(true)
         .dropdown_menu(move |menu, _, cx| {
             let current = cx.global::<Settings>().start_page.clone();
             let mut menu = menu.item(
@@ -154,6 +253,10 @@ impl Render for AppearanceSection {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let current_theme = cx.global::<crate::theme::ActiveTheme>().name.clone();
         let settings = cx.global::<Settings>().clone();
+        let follows = self
+            .pair
+            .as_ref()
+            .is_some_and(|p| p.match_system == Some(true));
         let language = cx.global::<i18n::I18n>().language();
         let language_name = LANGUAGE_NAMES
             .iter()
@@ -204,6 +307,7 @@ impl Render for AppearanceSection {
             .label(language_name.to_string())
             .small()
             .outline()
+            .dropdown_caret(true)
             .dropdown_menu(move |menu, _, cx| {
                 let mut menu = menu.scrollable(true).max_h(px(420.)).item(
                     PopupMenuItem::new(t(cx, "settings.language_system"))
@@ -256,8 +360,26 @@ impl Render for AppearanceSection {
         v_flex()
             .child(
                 group(t(cx, "settings.appearance"), cx)
-                    .child(themes)
-                    .when(!self.custom_themes.is_empty(), |s| {
+                    .when_some(self.pair.is_some().then_some(follows), |col, follows| {
+                        col.child(row(
+                            t(cx, "settings.match_system"),
+                            Some(t(cx, "settings.match_system_description")),
+                            Switch::new("match-system")
+                                .checked(follows)
+                                .on_click(cx.listener(|section, on: &bool, window, cx| {
+                                    section.follow(Some(*on), None, None, window, cx)
+                                })),
+                            cx,
+                        ))
+                    })
+                    .when(follows, |col| {
+                        let light = self.theme_menu(false, cx);
+                        let dark = self.theme_menu(true, cx);
+                        col.child(row(t(cx, "settings.light_theme"), None, light, cx))
+                            .child(row(t(cx, "settings.dark_theme"), None, dark, cx))
+                    })
+                    .when(!follows, |col| col.child(themes))
+                    .when(!follows && !self.custom_themes.is_empty(), |s| {
                         s.child(
                             div()
                                 .pt_2()
@@ -287,6 +409,7 @@ impl Render for AppearanceSection {
                 language_button,
                 cx,
             )))
+            .child(self.clock.clone())
             .child(
                 group(t(cx, "settings.sidebar"), cx)
                     .child(row(

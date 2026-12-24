@@ -5940,6 +5940,7 @@ dependencies = [
  "chrono",
  "futures",
  "gpui-kit",
+ "iana-time-zone",
  "image",
  "pinepods-core",
  "rust-embed",
