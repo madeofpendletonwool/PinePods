@@ -3897,9 +3897,22 @@ pub struct StoredTranscript {
     pub segments: Option<String>,
 }
 
-#[derive(Deserialize, Debug)]
-struct EpisodeTranscriptResponse {
-    transcript: Option<StoredTranscript>,
+/// An episode's stored transcripts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EpisodeTranscripts {
+    /// Made by the server.
+    pub generated: Option<StoredTranscript>,
+    /// Uploaded by this user.
+    pub uploaded: Option<StoredTranscript>,
+    /// False on servers from before transcripts could be uploaded.
+    pub can_upload: bool,
+}
+
+impl EpisodeTranscripts {
+    pub fn from_response(data: &serde_json::Value) -> Self {
+        let read = |key: &str| data.get(key).cloned().and_then(|t| serde_json::from_value(t).ok()).flatten();
+        Self { generated: read("transcript"), uploaded: read("uploaded"), can_upload: data.get("uploaded").is_some() }
+    }
 }
 
 pub async fn call_get_episode_transcript(
@@ -3907,7 +3920,7 @@ pub async fn call_get_episode_transcript(
     api_key: &Option<String>,
     user_id: i32,
     episode_id: i32,
-) -> Result<Option<StoredTranscript>, Error> {
+) -> Result<EpisodeTranscripts, Error> {
     let url = format!(
         "{}/api/data/episode_transcript?episode_id={}&user_id={}",
         server_name, episode_id, user_id
@@ -3917,11 +3930,41 @@ pub async fn call_get_episode_transcript(
         .ok_or_else(|| anyhow::Error::msg("API key is missing"))?;
     let response = Request::get(&url).header("Api-Key", api_key_ref).send().await?;
     if response.ok() {
-        let data: EpisodeTranscriptResponse = response.json().await?;
-        Ok(data.transcript)
+        Ok(EpisodeTranscripts::from_response(&response.json().await?))
     } else {
-        Ok(None)
+        Ok(EpisodeTranscripts::default())
     }
+}
+
+/// The reason a request was refused, as the server words it.
+async fn refusal(response: gloo_net::http::Response) -> Error {
+    let body: serde_json::Value = response.json().await.unwrap_or_default();
+    let message = body["message"].as_str().unwrap_or("").trim_start_matches("Bad request: ").to_string();
+    Error::msg(if message.is_empty() { format!("{} {}", response.status(), response.status_text()) } else { message })
+}
+
+/// Upload the user's own transcript (txt, vtt or srt) for an episode, replacing the one before.
+pub async fn call_upload_transcript(
+    server_name: &str,
+    api_key: &str,
+    user_id: i32,
+    episode_id: i32,
+    file: &web_sys::File,
+) -> Result<StoredTranscript, Error> {
+    let js = |_| anyhow::Error::msg("form data");
+    let form = web_sys::FormData::new().map_err(js)?;
+    form.append_with_str("episode_id", &episode_id.to_string()).map_err(js)?;
+    form.append_with_str("user_id", &user_id.to_string()).map_err(js)?;
+    form.append_with_blob_and_filename("file", file, &file.name()).map_err(js)?;
+    let url = format!("{}/api/data/uploaded_transcript", server_name);
+    let response = Request::post(&url).header("Api-Key", api_key).body(form)?.send().await?;
+    if response.ok() { Ok(response.json().await?) } else { Err(refusal(response).await) }
+}
+
+pub async fn call_remove_uploaded_transcript(server_name: &str, api_key: &str, user_id: i32, episode_id: i32) -> Result<(), Error> {
+    let url = format!("{}/api/data/uploaded_transcript?episode_id={}&user_id={}", server_name, episode_id, user_id);
+    let response = Request::delete(&url).header("Api-Key", api_key).send().await?;
+    if response.ok() { Ok(()) } else { Err(refusal(response).await) }
 }
 
 /// The generated transcript as a file: format is "srt", "vtt" or "txt".
@@ -3948,6 +3991,17 @@ pub struct AutoTranscribeRequest {
     pub podcast_id: i32,
     pub user_id: i32,
     pub enabled: bool,
+    /// Only episodes in the queue rather than every new one.
+    pub queued_only: bool,
+}
+
+/// A podcast's own auto-transcribe setting.
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+pub struct AutoTranscribe {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub queued_only: bool,
 }
 
 pub async fn call_get_auto_transcribe(
@@ -3955,7 +4009,7 @@ pub async fn call_get_auto_transcribe(
     api_key: &Option<String>,
     user_id: i32,
     podcast_id: i32,
-) -> Result<bool, Error> {
+) -> Result<AutoTranscribe, Error> {
     let url = format!(
         "{}/api/data/get_auto_transcribe?podcast_id={}&user_id={}",
         server_name, podcast_id, user_id
@@ -3965,10 +4019,9 @@ pub async fn call_get_auto_transcribe(
         .ok_or_else(|| anyhow::Error::msg("API key is missing"))?;
     let response = Request::get(&url).header("Api-Key", api_key_ref).send().await?;
     if response.ok() {
-        let data: serde_json::Value = response.json().await?;
-        Ok(data.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false))
+        Ok(response.json().await?)
     } else {
-        Ok(false)
+        Ok(AutoTranscribe::default())
     }
 }
 
@@ -4035,6 +4088,9 @@ pub struct AiStatus {
     /// Admin switch: every podcast auto-detects ads once transcribed.
     #[serde(default)]
     pub auto_detect_ads_all: bool,
+    /// The two switches above only cover episodes in a queue. None on older servers.
+    #[serde(default)]
+    pub auto_queued_only: Option<bool>,
 }
 
 fn default_true() -> bool {
@@ -4064,12 +4120,13 @@ pub async fn call_set_ai_enabled(
     }
 }
 
-/// Set either server-wide auto switch; `None` keeps it.
+/// Set the server-wide auto switches; `None` keeps one.
 pub async fn call_set_ai_auto_defaults(
     server_name: &str,
     api_key: &Option<String>,
     auto_transcribe_all: Option<bool>,
     auto_detect_ads_all: Option<bool>,
+    auto_queued_only: Option<bool>,
 ) -> Result<(), Error> {
     let url = format!("{}/api/data/ai_auto_defaults", server_name);
     let api_key_ref = api_key
@@ -4078,6 +4135,7 @@ pub async fn call_set_ai_auto_defaults(
     let body = serde_json::json!({
         "auto_transcribe_all": auto_transcribe_all,
         "auto_detect_ads_all": auto_detect_ads_all,
+        "auto_queued_only": auto_queued_only,
     });
     let response = Request::post(&url)
         .header("Api-Key", api_key_ref)

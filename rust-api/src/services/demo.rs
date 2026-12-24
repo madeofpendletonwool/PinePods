@@ -109,6 +109,7 @@ const BLOCKED_WRITES: &[&str] = &[
     "gpodder/toggle",
     // AI (heavy, and the models are the server's)
     "transcribe_episode",
+    "uploaded_transcript",
     "bulk_transcribe_episodes",
     "adjust_auto_transcribe",
     "detect_ads",

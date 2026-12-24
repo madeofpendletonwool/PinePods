@@ -9359,3 +9359,100 @@ def migration_140_user_theme_match_system(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "143",
+    "episode_inline_chapters",
+    "Episodes.InlineChapters: chapters written in the feed itself (Podlove Simple Chapters)",
+    requires=["001", "082"],
+    sqlite=True,
+)
+def migration_143_episode_inline_chapters(conn, db_type: str) -> None:
+    """JSON list of {startTime, title, url, img}, stored at refresh time. Refreshes skip feeds that
+    haven't changed, so what is remembered of each feed's last response is cleared: the next
+    refresh reads it in full once and fills in the episodes that are already here."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Episodes")')
+            exists = any(row[1].lower() == "inlinechapters" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "Episodes", "InlineChapters")
+        if not exists:
+            # SQLite reports a column by its declared name, and its schema is all lowercase.
+            table, column = {
+                "postgresql": ('"Episodes"', "InlineChapters TEXT"),
+                "sqlite": ('"Episodes"', "inlinechapters TEXT"),
+            }.get(db_type, ("Episodes", "InlineChapters LONGTEXT"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+        for name in ("Feeds", "Podcasts"):
+            table = name if db_type not in ("postgresql", "sqlite") else f'"{name}"'
+            cursor.execute(
+                f"UPDATE {table} SET FeedETag = NULL, FeedLastModified = NULL, FeedContentHash = NULL "
+                "WHERE COALESCE(IsYouTubeChannel, FALSE) = FALSE"
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "144",
+    "uploaded_transcripts_and_queued_only",
+    "EpisodeTranscripts.UserID for transcripts a user uploaded; AutoQueuedOnly: transcribe and detect ads only for queued episodes",
+    requires=["051", "056", "121"],
+    sqlite=True,
+)
+def migration_144_uploaded_transcripts_and_queued_only(conn, db_type: str) -> None:
+    """EpisodeTranscripts.UserID is NULL for feed and generated transcripts, which every subscriber
+    shares, and the uploader for Source 'upload', which only they see. One upload per user and
+    episode.
+
+    AutoQueuedOnly narrows the automatic transcription and ad detection of a podcast (or, on
+    AISettings, of every podcast) to episodes in the queue. Off by default: new episodes."""
+    cursor = conn.cursor()
+    try:
+        def has_column(table, column):
+            if db_type == "sqlite":
+                cursor.execute(f'PRAGMA table_info("{table}")')
+                return any(row[1].lower() == column.lower() for row in cursor.fetchall())
+            return _column_exists(cursor, db_type, table, column)
+
+        quoted = db_type in ("postgresql", "sqlite")
+        name = (lambda c: c.lower()) if db_type == "sqlite" else (lambda c: c)
+        transcripts = '"EpisodeTranscripts"' if quoted else "EpisodeTranscripts"
+        if not has_column("EpisodeTranscripts", "UserID"):
+            users = '"Users"(userid)' if quoted else "Users(UserID)"
+            if quoted:
+                cursor.execute(
+                    f"ALTER TABLE {transcripts} ADD COLUMN {name('UserID')} INTEGER REFERENCES {users} ON DELETE CASCADE"
+                )
+            else:
+                cursor.execute(
+                    f"ALTER TABLE {transcripts} ADD COLUMN UserID INT NULL, "
+                    f"ADD CONSTRAINT fk_episode_transcripts_user FOREIGN KEY (UserID) REFERENCES {users} ON DELETE CASCADE"
+                )
+        # Rows without a user don't count: NULLs are distinct in a unique index.
+        index = "idx_episode_transcripts_upload"
+        if db_type == "sqlite":
+            cursor.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS {index} ON {transcripts}(episodeid, userid)")
+        elif not check_index_exists(cursor, db_type, index):
+            cursor.execute(f"CREATE UNIQUE INDEX {index} ON {transcripts}(EpisodeID, UserID)")
+
+        for table in ("Podcasts", "AISettings"):
+            if not has_column(table, "AutoQueuedOnly"):
+                target = f'"{table}"' if quoted else table
+                default = "0" if db_type == "sqlite" else "FALSE"
+                cursor.execute(
+                    f"ALTER TABLE {target} ADD COLUMN {name('AutoQueuedOnly')} BOOLEAN NOT NULL DEFAULT {default}"
+                )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

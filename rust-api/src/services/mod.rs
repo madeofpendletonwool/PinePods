@@ -5,6 +5,7 @@ pub mod ai_settings;
 pub mod audio_duration;
 pub mod audio_processing;
 pub mod auth;
+pub mod auto_processing;
 pub mod demo;
 pub mod download_metadata;
 pub mod episode_aliases;
@@ -31,6 +32,7 @@ pub mod transcript_search;
 pub mod transcription;
 pub mod transcription_openai;
 pub mod trusted_networks;
+pub mod uploaded_transcripts;
 pub mod url_guard;
 pub mod ytdlp;
 

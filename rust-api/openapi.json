@@ -3415,7 +3415,7 @@
         "tags": [
           "settings"
         ],
-        "summary": "Get the stored (generated) transcript for an episode",
+        "summary": "Get an episode's generated transcript, and the one the user uploaded",
         "operationId": "get_episode_transcript",
         "parameters": [
           {
@@ -12879,6 +12879,100 @@
         ]
       }
     },
+    "/api/data/uploaded_transcript": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Upload a transcript (txt, vtt or srt) for an episode",
+        "operationId": "upload_transcript",
+        "requestBody": {
+          "description": "episode_id, user_id and the file",
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The stored transcript",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoredTranscript"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a transcript that can be read"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "Episode not found"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Remove the transcript the user uploaded for an episode",
+        "operationId": "remove_uploaded_transcript",
+        "parameters": [
+          {
+            "name": "episode_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`removed` is false when there was none",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "Episode not found"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/user/custom_themes": {
       "post": {
         "tags": [
@@ -16097,6 +16191,13 @@
               "boolean",
               "null"
             ]
+          },
+          "auto_queued_only": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Transcribe and detect ads only for episodes in a user's queue, not for every new one."
           }
         }
       },
@@ -16290,7 +16391,8 @@
         "description": "Server-wide switches, OR'd with each podcast's own opt-ins (`Podcasts.AutoTranscribe` /\n`AutoAdDetect`). Ad detection still runs only once a transcript exists.",
         "required": [
           "auto_transcribe_all",
-          "auto_detect_ads_all"
+          "auto_detect_ads_all",
+          "auto_queued_only"
         ],
         "properties": {
           "auto_transcribe_all": {
@@ -16298,6 +16400,10 @@
           },
           "auto_detect_ads_all": {
             "type": "boolean"
+          },
+          "auto_queued_only": {
+            "type": "boolean",
+            "description": "Both only for episodes in a user's queue, rather than every new episode."
           }
         }
       },
@@ -16511,6 +16617,13 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "queued_only": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Transcribe (and detect ads) only for episodes added to the queue, not for every new one.\nLeft as it is when absent."
           }
         }
       },
@@ -23146,6 +23259,47 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "StoredTranscript": {
+        "type": "object",
+        "description": "A stored transcript as served to clients.",
+        "required": [
+          "source",
+          "status"
+        ],
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "full_text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "segments": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Raw JSON string of `[{start,end,text}]` segments, or null."
           }
         }
       },

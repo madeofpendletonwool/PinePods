@@ -1043,6 +1043,8 @@ class PinepodsService {
           transcriptionReady: data['transcription_ready'] == true,
           adRemovalReady: data['ad_removal_ready'] == true,
           downloadsEnabled: data['downloads_enabled'] == true,
+          autoTranscribeAll: data['auto_transcribe_all'] == true,
+          autoQueuedOnly: data['auto_queued_only'] as bool?,
         );
       }
     } catch (e) {
@@ -1104,8 +1106,9 @@ class PinepodsService {
     }
   }
 
-  // GET /api/data/episode_transcript — stored AI transcript (with cue segments).
-  Future<StoredTranscript?> getEpisodeTranscript(
+  // GET /api/data/episode_transcript — the AI transcript and the user's own
+  // upload (with cue segments).
+  Future<EpisodeTranscripts> getEpisodeTranscripts(
       int episodeId, int userId) async {
     if (_server == null || _apiKey == null) {
       throw Exception('Not authenticated');
@@ -1114,24 +1117,59 @@ class PinepodsService {
       '$_server/api/data/episode_transcript?episode_id=$episodeId&user_id=$userId',
     );
     try {
-      final response = await http.get(url, headers: {'Api-Key': _apiKey!});
+      final response = await _get(url, headers: {'Api-Key': _apiKey!});
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        final t = data['transcript'];
-        if (t == null) return null;
-        return StoredTranscript(
-          source: t['source'] ?? '',
-          language: t['language'] as String?,
-          model: t['model'] as String?,
-          status: t['status'] ?? '',
-          fullText: t['full_text'] as String?,
-          segments: t['segments'] as String?,
-        );
+        return EpisodeTranscripts.fromJson(
+            jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>);
       }
     } catch (e) {
       _devLog('Error getting episode transcript: $e');
     }
-    return null;
+    return const EpisodeTranscripts();
+  }
+
+  /// Upload the user's own transcript file (txt, vtt or srt) for an episode,
+  /// replacing the one uploaded before. Throws with the server's reason when
+  /// the file is refused.
+  Future<StoredTranscript> uploadTranscript(
+      int episodeId, int userId, String fileName, List<int> bytes) async {
+    if (_server == null || _apiKey == null) {
+      throw Exception('Not authenticated');
+    }
+    final request = http.MultipartRequest('POST', Uri.parse('$_server/api/data/uploaded_transcript'))
+      ..headers['Api-Key'] = _apiKey!
+      ..fields['episode_id'] = '$episodeId'
+      ..fields['user_id'] = '$userId'
+      ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: fileName));
+    final response = await http.Response.fromStream(
+        await _client.send(request).timeout(const Duration(seconds: 90)));
+    if (response.statusCode != 200) {
+      throw TranscriptRefused(_refusal(response));
+    }
+    return StoredTranscript.fromJson(
+        jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>);
+  }
+
+  /// Remove the transcript the user uploaded for an episode.
+  Future<void> removeUploadedTranscript(int episodeId, int userId) async {
+    if (_server == null || _apiKey == null) {
+      throw Exception('Not authenticated');
+    }
+    final response = await _delete(
+      Uri.parse('$_server/api/data/uploaded_transcript?episode_id=$episodeId&user_id=$userId'),
+      headers: {'Api-Key': _apiKey!},
+    );
+    if (response.statusCode != 200) {
+      throw TranscriptRefused(_refusal(response));
+    }
+  }
+
+  static String _refusal(http.Response response) {
+    try {
+      final message = (jsonDecode(utf8.decode(response.bodyBytes)) as Map)['message'] as String?;
+      if (message != null) return message.replaceFirst('Bad request: ', '');
+    } catch (_) {}
+    return 'HTTP ${response.statusCode}';
   }
 
   /// The generated transcript as a file body: [format] is 'srt', 'vtt' or 'txt'.
@@ -1223,6 +1261,37 @@ class PinepodsService {
 
   Future<bool> getAutoTranscribe(int userId, int podcastId) =>
       _getPodcastEnabled('get_auto_transcribe', userId, podcastId, false);
+
+  /// Whether a podcast's automatic transcripts and ad detection are only for
+  /// episodes in the queue. Null on servers that only know new episodes.
+  Future<bool?> getAutoQueuedOnly(int userId, int podcastId) async {
+    if (_server == null || _apiKey == null) {
+      throw Exception('Not authenticated');
+    }
+    try {
+      final response = await _get(
+        Uri.parse('$_server/api/data/get_auto_transcribe?podcast_id=$podcastId&user_id=$userId'),
+        headers: {'Api-Key': _apiKey!},
+      );
+      if (response.statusCode == 200) {
+        return (jsonDecode(response.body) as Map<String, dynamic>)['queued_only'] as bool?;
+      }
+    } catch (e) {
+      _devLog('Error getting auto-transcribe mode: $e');
+    }
+    return null;
+  }
+
+  Future<bool> setAutoQueuedOnly(int userId, int podcastId, bool queuedOnly) async {
+    final data = await _postJson('adjust_auto_transcribe', {
+      'podcast_id': podcastId,
+      'user_id': userId,
+      'enabled': true,
+      'queued_only': queuedOnly,
+    });
+    return data != null;
+  }
+
   Future<bool> adjustAutoTranscribe(int userId, int podcastId, bool enabled) =>
       _setPodcastEnabled('adjust_auto_transcribe', userId, podcastId, enabled);
 
@@ -4215,12 +4284,63 @@ class AiStatus {
   final bool adRemovalReady;
   final bool downloadsEnabled;
 
+  /// The admin turned transcription on for every podcast.
+  final bool autoTranscribeAll;
+
+  /// That covers only queued episodes. Null on older servers.
+  final bool? autoQueuedOnly;
+
   const AiStatus({
     this.available = false,
     this.transcriptionReady = false,
     this.adRemovalReady = false,
     this.downloadsEnabled = false,
+    this.autoTranscribeAll = false,
+    this.autoQueuedOnly,
   });
+}
+
+/// The server refused a transcript; the message is its reason.
+class TranscriptRefused implements Exception {
+  final String message;
+
+  const TranscriptRefused(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// An episode's stored transcripts from GET /api/data/episode_transcript.
+class EpisodeTranscripts {
+  /// Made by the server.
+  final StoredTranscript? generated;
+
+  /// Uploaded by this user, and only shown to them.
+  final StoredTranscript? uploaded;
+
+  /// False on servers from before transcripts could be uploaded.
+  final bool canUpload;
+
+  const EpisodeTranscripts({this.generated, this.uploaded, this.canUpload = false});
+
+  factory EpisodeTranscripts.fromJson(Map<String, dynamic> json) {
+    StoredTranscript? read(String key) {
+      final t = json[key];
+      return t is Map<String, dynamic> ? StoredTranscript.fromJson(t) : null;
+    }
+
+    return EpisodeTranscripts(
+      generated: read('transcript'),
+      uploaded: read('uploaded'),
+      canUpload: json.containsKey('uploaded'),
+    );
+  }
+
+  /// The timed lines to follow while playing: the user's own when it has any.
+  List<TranscriptCue> get cues {
+    final own = uploaded?.cues ?? const <TranscriptCue>[];
+    return own.isNotEmpty ? own : generated?.cues ?? const [];
+  }
 }
 
 // Stored AI transcript from GET /api/data/episode_transcript.
@@ -4250,6 +4370,15 @@ class StoredTranscript {
     this.fullText,
     this.segments,
   });
+
+  factory StoredTranscript.fromJson(Map<String, dynamic> json) => StoredTranscript(
+        source: json['source'] as String? ?? '',
+        language: json['language'] as String?,
+        model: json['model'] as String?,
+        status: json['status'] as String? ?? '',
+        fullText: json['full_text'] as String?,
+        segments: json['segments'] as String?,
+      );
 
   /// The timed lines parsed from [segments]; empty when there are none.
   List<TranscriptCue> get cues {

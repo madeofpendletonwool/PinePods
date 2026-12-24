@@ -270,10 +270,10 @@ fn render_hit(
             expanded.set(set);
         })
     };
-    let source_label = if hit.source == "generated" {
-        i18n.t("search.transcripts_source_ai")
-    } else {
-        i18n.t("search.transcripts_source_feed")
+    let source_label = match hit.source.as_str() {
+        "generated" => i18n.t("search.transcripts_source_ai"),
+        "upload" => i18n.t("search.transcripts_source_upload"),
+        _ => i18n.t("search.transcripts_source_feed"),
     };
     let mentions = if hit.mentions == 1 {
         i18n.t("search.transcripts_one_mention")

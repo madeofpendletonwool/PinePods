@@ -132,9 +132,13 @@ pub async fn bulk_queue_episodes(
     require_episodes_owner(&state, request.user_id, &request.episode_ids, is_youtube).await?;
     // The batch keeps its order, placed like a single add.
     let placement = crate::handlers::podcasts::resolve_queue_placement(&state, request.user_id, request.position, None).await?;
-    let (processed_count, failed_count) = state.db_pool
+    let (added, failed_count) = state.db_pool
         .bulk_queue_episodes(request.episode_ids, request.user_id, is_youtube, placement)
         .await?;
+    let processed_count = added.len() as i32;
+    if !is_youtube {
+        crate::services::auto_processing::episodes_queued(&state.task_spawner, added, request.user_id, Vec::new());
+    }
 
     let message = if failed_count > 0 {
         format!("Queued {} episodes, {} failed or already queued", processed_count, failed_count)

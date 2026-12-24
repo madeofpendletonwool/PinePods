@@ -488,3 +488,35 @@ fn new_podcast_defaults_read_from_any_server_and_change_one_option() {
     defaults.set("unknown", true);
     assert!(defaults.auto_download && !defaults.auto_queue && !defaults.get("unknown"));
 }
+
+#[wasm_bindgen_test]
+fn an_uploaded_transcript_is_read_and_shown_as_text() {
+    use crate::components::transcript_upload::{is_upload, uploaded_transcript_entry};
+    use crate::requests::pod_req::EpisodeTranscripts;
+
+    let both = EpisodeTranscripts::from_response(&serde_json::json!({
+        "transcript": null,
+        "uploaded": {"source": "upload", "status": "complete", "full_text": "hi",
+                     "segments": "[{\"start\":1.0,\"end\":2.0,\"text\":\"hi\"}]"},
+    }));
+    assert!(both.can_upload && both.generated.is_none());
+    let mut uploaded = both.uploaded.expect("the upload");
+    let timed = uploaded_transcript_entry(7, &uploaded);
+    assert!(is_upload(&timed));
+    assert_eq!(timed.mime_type, "application/srt");
+    assert_eq!(timed.url, "pinepods-internal://transcript/upload/7");
+    uploaded.segments = None;
+    assert_eq!(uploaded_transcript_entry(7, &uploaded).mime_type, "text/plain");
+
+    // Nothing uploaded yet, and a server that can't store one.
+    let none = EpisodeTranscripts::from_response(&serde_json::json!({"transcript": null, "uploaded": null}));
+    assert!(none.can_upload && none.uploaded.is_none());
+    assert!(!EpisodeTranscripts::from_response(&serde_json::json!({"transcript": null})).can_upload);
+}
+
+#[wasm_bindgen_test]
+fn auto_transcribe_without_a_mode_means_new_episodes() {
+    use crate::requests::pod_req::AutoTranscribe;
+    let old: AutoTranscribe = serde_json::from_str(r#"{"enabled": true}"#).unwrap();
+    assert!(old.enabled && !old.queued_only);
+}
