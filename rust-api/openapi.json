@@ -8397,6 +8397,101 @@
         ]
       }
     },
+    "/api/data/podcast/{podcast_id}/audio_only": {
+      "get": {
+        "tags": [
+          "podcasts"
+        ],
+        "summary": "Whether a podcast's video episodes play as audio only",
+        "operationId": "get_podcast_audio_only",
+        "parameters": [
+          {
+            "name": "podcast_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PodcastAudioOnly"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such podcast"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "podcasts"
+        ],
+        "summary": "Play a podcast's video episodes as audio only",
+        "description": "Players show no picture for this podcast's video episodes. Episodes downloaded to the server can be streamed as sound alone with `audio_only` on `/stream/{episode_id}`; others are still downloaded from the feed's host as video.",
+        "operationId": "set_podcast_audio_only",
+        "parameters": [
+          {
+            "name": "podcast_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PodcastAudioOnly"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PodcastAudioOnly"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such podcast"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/podcast/{podcast_id}/auto_refresh": {
       "get": {
         "tags": [
@@ -11283,6 +11378,18 @@
             }
           },
           {
+            "name": "audio_only",
+            "in": "query",
+            "description": "For a downloaded video episode: send its sound as an audio file instead of the video. The first\nrequest for an episode waits while the server takes the sound out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "episode_id",
             "in": "path",
             "required": true,
@@ -11342,6 +11449,18 @@
             "schema": {
               "type": [
                 "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "audio_only",
+            "in": "query",
+            "description": "For a downloaded video episode: send its sound as an audio file instead of the video. The first\nrequest for an episode waits while the server takes the sound out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
                 "null"
               ]
             }
@@ -19700,7 +19819,8 @@
           "playback_speed",
           "start_skip",
           "end_skip",
-          "playback_speed_customized"
+          "playback_speed_customized",
+          "audio_only"
         ],
         "properties": {
           "playback_speed": {
@@ -19717,6 +19837,22 @@
           },
           "playback_speed_customized": {
             "type": "boolean"
+          },
+          "audio_only": {
+            "type": "boolean",
+            "description": "Play this podcast's video episodes without their picture."
+          }
+        }
+      },
+      "PodcastAudioOnly": {
+        "type": "object",
+        "required": [
+          "audio_only"
+        ],
+        "properties": {
+          "audio_only": {
+            "type": "boolean",
+            "description": "Video episodes play without their picture."
           }
         }
       },

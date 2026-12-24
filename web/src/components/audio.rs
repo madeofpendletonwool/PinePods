@@ -1,3 +1,4 @@
+use crate::components::audio_only::{plays_audio_only, sound_src, PictureButton};
 use crate::components::context::{AppState, EpisodeDetailState, EpisodeNavigationState, EpisodeStatusState, PodcastFeedState, UIState};
 use crate::components::context::NotificationState;
 use crate::components::gen_components::{EpisodeModal, FallbackImage};
@@ -532,7 +533,6 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
 
     // Effect for setting up an interval to update the current playback time
     // Clone `audio_ref` for `use_effect_with`
-    let state_clone = audio_state.clone();
     use_effect_with((offline_status.clone(), episode_id.clone()), {
         let audio_dispatch = _audio_dispatch.clone();
         let progress = progress.clone(); // Clone for the interval closure
@@ -543,6 +543,8 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
             let interval_handle: Rc<Cell<Option<Interval>>> = Rc::new(Cell::new(None));
             let interval_handle_clone = interval_handle.clone();
             let interval = Interval::new(1000, move || {
+                // Read now: turning a video's picture off or on replaces the element.
+                let state_clone = audio_dispatch.get();
                 // Support both new media_element and legacy audio_element
                 let (time_in_seconds, duration) = if let Some(media_element) = state_clone.media_element.as_ref() {
                     (media_element.current_time(), media_element.duration())
@@ -1474,6 +1476,7 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                                 on_change={update_volume_closure.clone()}
                                 class={classes!("pp-hover-only")}
                             />
+                            <PictureButton />
                             {
                                 if episode_in_db {
                                     html! {
@@ -1742,6 +1745,69 @@ pub fn on_play_click(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// The length of the audio or video at `audio_src`; `None` when it can't be played.
+pub async fn get_actual_duration(audio_src: &str) -> Option<f64> {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_futures::JsFuture;
+
+    // Create a temporary audio element
+    let window = web_sys::window()?;
+    let document = window.document()?;
+    let audio_element = document.create_element("audio").ok()?;
+    let audio: HtmlAudioElement = audio_element.dyn_into().ok()?;
+
+    // Set the source
+    audio.set_src(audio_src);
+
+    // Create a promise that resolves when metadata is loaded
+    let promise = js_sys::Promise::new(&mut |resolve, reject| {
+        let resolve_clone = resolve.clone();
+        let reject_clone = reject.clone();
+        let big_audio = audio.clone();
+        // Set up loadedmetadata event listener
+        let onloadedmetadata = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            let duration = big_audio.duration();
+            if !duration.is_nan() && !duration.is_infinite() && duration > 0.0 {
+                resolve_clone
+                    .call1(&JsValue::UNDEFINED, &JsValue::from_f64(duration))
+                    .unwrap();
+            } else {
+                reject_clone
+                    .call1(&JsValue::UNDEFINED, &JsValue::from_str("Invalid duration"))
+                    .unwrap();
+            }
+        })
+            as Box<dyn FnMut(_)>);
+
+        // Set up error handler
+        let onerror = Closure::wrap(Box::new(move |_event: web_sys::Event| {
+            reject
+                .call1(
+                    &JsValue::UNDEFINED,
+                    &JsValue::from_str("Failed to load metadata"),
+                )
+                .unwrap();
+        }) as Box<dyn FnMut(_)>);
+
+        audio.set_onloadedmetadata(Some(onloadedmetadata.as_ref().unchecked_ref()));
+        audio.set_onerror(Some(onerror.as_ref().unchecked_ref()));
+
+        // Preload metadata only
+        audio.set_preload("metadata");
+        audio.load();
+
+        // Prevent closures from being dropped
+        onloadedmetadata.forget();
+        onerror.forget();
+    });
+
+    // Convert promise to future and await it with timeout
+    match JsFuture::from(promise).await {
+        Ok(value) => value.as_f64(),
+        Err(_) => None,
+    }
+}
+
 fn play_episode(
     mut episode: Episode,
     api_key: String,
@@ -1937,7 +2003,6 @@ fn play_episode(
         };
 
         // NEW CODE: Analyze the actual audio duration before playing
-        let src_for_analysis = src.clone();
         let audio_dispatch_for_duration = audio_dispatch.clone();
         let server_name_for_player = server_name.clone();
         let api_key_for_player = api_key.clone();
@@ -1948,71 +2013,22 @@ fn play_episode(
         let artworkurl = episode.episodeartwork.clone();
         let episode = episode.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            // Function to get actual duration from audio file
-            async fn get_actual_duration(audio_src: &str) -> Option<f64> {
-                use wasm_bindgen::JsCast;
-                use wasm_bindgen_futures::JsFuture;
-
-                // Create a temporary audio element
-                let window = web_sys::window()?;
-                let document = window.document()?;
-                let audio_element = document.create_element("audio").ok()?;
-                let audio: HtmlAudioElement = audio_element.dyn_into().ok()?;
-
-                // Set the source
-                audio.set_src(audio_src);
-
-                // Create a promise that resolves when metadata is loaded
-                let promise = js_sys::Promise::new(&mut |resolve, reject| {
-                    let resolve_clone = resolve.clone();
-                    let reject_clone = reject.clone();
-                    let big_audio = audio.clone();
-                    // Set up loadedmetadata event listener
-                    let onloadedmetadata = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-                        let duration = big_audio.duration();
-                        if !duration.is_nan() && !duration.is_infinite() && duration > 0.0 {
-                            resolve_clone
-                                .call1(&JsValue::UNDEFINED, &JsValue::from_f64(duration))
-                                .unwrap();
-                        } else {
-                            reject_clone
-                                .call1(&JsValue::UNDEFINED, &JsValue::from_str("Invalid duration"))
-                                .unwrap();
-                        }
-                    })
-                        as Box<dyn FnMut(_)>);
-
-                    // Set up error handler
-                    let onerror = Closure::wrap(Box::new(move |_event: web_sys::Event| {
-                        reject
-                            .call1(
-                                &JsValue::UNDEFINED,
-                                &JsValue::from_str("Failed to load metadata"),
-                            )
-                            .unwrap();
-                    }) as Box<dyn FnMut(_)>);
-
-                    audio.set_onloadedmetadata(Some(onloadedmetadata.as_ref().unchecked_ref()));
-                    audio.set_onerror(Some(onerror.as_ref().unchecked_ref()));
-
-                    // Preload metadata only
-                    audio.set_preload("metadata");
-                    audio.load();
-
-                    // Prevent closures from being dropped
-                    onloadedmetadata.forget();
-                    onerror.forget();
-                });
-
-                // Convert promise to future and await it with timeout
-                match JsFuture::from(promise).await {
-                    Ok(value) => value.as_f64(),
-                    Err(_) => None,
+            // Get the actual duration
+            let mut src = src;
+            let mut is_video = episode.is_video;
+            let mut actual_duration_sec = None;
+            if plays_audio_only(&server_name_for_player, &api_key_for_player, user_id, &episode).await {
+                is_video = false;
+                if let Some(sound) = sound_src(&src) {
+                    actual_duration_sec = get_actual_duration(&sound).await;
+                    if actual_duration_sec.is_some() {
+                        src = sound;
+                    }
                 }
             }
-
-            // Get the actual duration
-            let actual_duration_sec = get_actual_duration(&src_for_analysis).await;
+            if actual_duration_sec.is_none() {
+                actual_duration_sec = get_actual_duration(&src).await;
+            }
 
             // Use the actual duration if available, otherwise fall back to provided duration
             let final_duration_sec = actual_duration_sec.unwrap_or(episode.episodeduration as f64);
@@ -2096,10 +2112,10 @@ fn play_episode(
                                         end_pos_sec: end_pos_sec as f64,
                                         offline: false,
                                         is_youtube: episode.is_youtube,
-                                        is_video: episode.is_video,
+                                        is_video,
                                     });
                                     // Use new media_element that supports both audio and video
-                                    audio_state.set_media_source(src.to_string(), episode.is_video, dispatch_for_media);
+                                    audio_state.set_media_source(src.to_string(), is_video, dispatch_for_media);
                                     let session_vol = audio_state.effective_volume();
                                     if let Some(media) = &audio_state.media_element {
                                         media.set_current_time(start_pos_sec);
@@ -2153,10 +2169,10 @@ fn play_episode(
                         end_pos_sec: 0.0,
                         offline: false,
                         is_youtube: episode.is_youtube,
-                        is_video: episode.is_video,
+                        is_video,
                     });
                     // Use new media_element that supports both audio and video
-                    audio_state.set_media_source(src.to_string(), episode.is_video, dispatch_for_media);
+                    audio_state.set_media_source(src.to_string(), is_video, dispatch_for_media);
                     let session_vol = audio_state.effective_volume();
                     if let Some(media) = &audio_state.media_element {
                         // Apply the live session volume to the new element (#828/#775)

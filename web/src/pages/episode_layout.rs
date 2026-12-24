@@ -3193,6 +3193,10 @@ pub fn episode_layout() -> Html {
                         <span class="toggle-track"><span class="toggle-thumb"></span></span>
                     </span>
                 </label>
+                <crate::components::audio_only::AudioOnlySetting
+                    podcast_id={*podcast_id}
+                    has_video={podcast_feed_results.as_ref().is_some_and(|r| r.episodes.iter().any(|e| e.is_video))}
+                />
                 <label class="pm-setting">
                     <span class="pm-setting-text">
                         <span class="pm-setting-title">{ label_text(&i18n_use_podcast_covers) }</span>

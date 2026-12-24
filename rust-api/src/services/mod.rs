@@ -33,3 +33,4 @@ pub mod url_guard;
 pub mod ytdlp;
 
 // Common service utilities and shared functionality
+pub mod audio_only;

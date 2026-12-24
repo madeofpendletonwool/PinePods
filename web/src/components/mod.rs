@@ -28,6 +28,7 @@ pub(crate) mod virtual_list;
 pub(crate) mod youtube_video_filter;
 
 pub(crate) mod audio;
+pub(crate) mod audio_only;
 pub(crate) mod art_accent;
 pub(crate) mod page_cache;
 pub(crate) mod click_events;

@@ -148,6 +148,8 @@
     "add_by_feed_url": "Add by feed URL"
   },
   "audio": {
+    "picture_off": "Turn the picture off",
+    "picture_on": "Turn the picture on",
     "chapters": "Chapters",
     "no_audio_playing": "No audio playing",
     "no_chapters_available": "No chapters available",
@@ -731,6 +733,8 @@
     "ad_skip_auto_activate_desc": "Skip detected ads automatically (off = confirm each on the episode page first)",
     "silence_trim_updated": "Silence trim settings updated.",
     "silence_trim_error": "Error updating silence trim.",
+    "audio_only": "Audio only for video episodes",
+    "audio_only_description": "Plays this podcast's video episodes without the picture. Episodes downloaded to the server send only their sound, which uses much less data. Others still load the whole video file from the podcast's host.",
     "show_in_inbox": "Show in Inbox",
     "show_in_inbox_description": "New episodes of this podcast go to your inbox."
   },

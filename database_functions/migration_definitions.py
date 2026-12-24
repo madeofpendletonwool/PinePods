@@ -9175,3 +9175,32 @@ def migration_148_episode_edited_metadata(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "149",
+    "podcast_audio_only",
+    "Podcasts.AudioOnly: play this podcast's video episodes without their picture",
+    requires=["005"],
+    sqlite=True,
+)
+def migration_149_podcast_audio_only(conn, db_type: str) -> None:
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Podcasts")')
+            exists = any(row[1].lower() == "audioonly" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "Podcasts", "AudioOnly")
+        if not exists:
+            table, column, default = {
+                "postgresql": ('"Podcasts"', "AudioOnly", "FALSE"),
+                "sqlite": ('"Podcasts"', "audioonly", "0"),
+            }.get(db_type, ("Podcasts", "AudioOnly", "FALSE"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} BOOLEAN NOT NULL DEFAULT {default}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

@@ -265,6 +265,7 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::inbox::clear_inbox))
         .routes(routes!(handlers::inbox::get_inbox_settings, handlers::inbox::set_inbox_settings))
         .routes(routes!(handlers::inbox::get_podcast_inbox, handlers::inbox::set_podcast_inbox))
+        .routes(routes!(handlers::audio_only::get_podcast_audio_only, handlers::audio_only::set_podcast_audio_only))
         .routes(routes!(handlers::inbox::list_labels, handlers::inbox::create_label))
         .routes(routes!(handlers::inbox::list_label_assignments))
         .routes(routes!(handlers::inbox::update_label, handlers::inbox::delete_label))

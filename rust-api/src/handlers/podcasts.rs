@@ -2285,6 +2285,8 @@ pub struct PlayEpisodeDetailsResponse {
     pub start_skip: i32,
     pub end_skip: i32,
     pub playback_speed_customized: bool,
+    /// Play this podcast's video episodes without their picture.
+    pub audio_only: bool,
 }
 
 // Get play episode details - matches Python get_play_episode_details endpoint exactly
@@ -2318,7 +2320,7 @@ pub async fn get_play_episode_details(
 
     if key_id == request.user_id || is_web_key {
         // Get all details in one function call
-        let (playback_speed, start_skip, end_skip, playback_speed_customized) = state.db_pool.get_play_episode_details(
+        let (playback_speed, start_skip, end_skip, playback_speed_customized, audio_only) = state.db_pool.get_play_episode_details(
             request.user_id,
             request.podcast_id,
             request.is_youtube.unwrap_or(false)
@@ -2328,7 +2330,8 @@ pub async fn get_play_episode_details(
             playback_speed,
             start_skip,
             end_skip,
-            playback_speed_customized
+            playback_speed_customized,
+            audio_only,
         }))
     } else {
         Err(AppError::forbidden("You can only get metadata for yourself!"))
@@ -3501,6 +3504,9 @@ pub struct StreamQuery {
     pub user_id: i32,
     #[serde(rename = "type", alias = "amp;type")]
     pub source_type: Option<String>,
+    /// For a downloaded video episode: send its sound as an audio file instead of the video. The first
+    /// request for an episode waits while the server takes the sound out.
+    pub audio_only: Option<bool>,
 }
 
 // Stream episode - matches Python stream_episode function exactly
@@ -3549,8 +3555,15 @@ pub async fn stream_episode(
         }
     }
 
-    if let Some(path) = file_path {
+    if let Some(mut path) = file_path {
         debug!("Found file at: {}", path);
+        if query.audio_only.unwrap_or(false) && !is_youtube && state.db_pool.episode_is_video(episode_id).await? {
+            // Never fall back to the video here: a player could mix parts of the two files.
+            path = crate::services::audio_only::sound_of(std::path::Path::new(&path))
+                .await?
+                .to_string_lossy()
+                .to_string();
+        }
         
         super::media_stream::serve_episode_file(&path, method, &headers).await
     } else {

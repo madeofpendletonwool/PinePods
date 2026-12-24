@@ -1407,7 +1407,7 @@ impl DatabasePool {
     }
 
     // Resolve account defaults and podcast overrides in one database round trip.
-    pub async fn get_play_episode_details(&self, user_id: i32, podcast_id: i32, _is_youtube: bool) -> AppResult<(f64, i32, i32, bool)> {
+    pub async fn get_play_episode_details(&self, user_id: i32, podcast_id: i32, _is_youtube: bool) -> AppResult<(f64, i32, i32, bool, bool)> {
         dialect_match!(self, {
             pg(pool) => {
                 let row = q::query(r#"
@@ -1417,7 +1417,8 @@ impl DatabasePool {
                     ) AS playback_speed,
                     COALESCE(p.startskip, 0) AS start_skip,
                     COALESCE(p.endskip, 0) AS end_skip,
-                    COALESCE(p.playbackspeedcustomized, FALSE) AS customized
+                    COALESCE(p.playbackspeedcustomized, FALSE) AS customized,
+                    COALESCE(p.audioonly, FALSE) AS audio_only
                     FROM "Users" u
                     LEFT JOIN "Podcasts" p ON p.userid = u.userid AND p.podcastid = $2
                     WHERE u.userid = $1
@@ -1432,8 +1433,9 @@ impl DatabasePool {
                         row.try_get("start_skip")?,
                         row.try_get("end_skip")?,
                         row.try_get("customized")?,
+                        row.try_get("audio_only")?,
                     )),
-                    None => Ok((1.0, 0, 0, false)),
+                    None => Ok((1.0, 0, 0, false, false)),
                 }
             },
             mysql(pool) => {
@@ -1444,7 +1446,8 @@ impl DatabasePool {
                     ) AS playback_speed,
                     COALESCE(p.StartSkip, 0) AS start_skip,
                     COALESCE(p.EndSkip, 0) AS end_skip,
-                    COALESCE(p.PlaybackSpeedCustomized, FALSE) AS customized
+                    COALESCE(p.PlaybackSpeedCustomized, FALSE) AS customized,
+                    COALESCE(p.AudioOnly, FALSE) AS audio_only
                     FROM Users u
                     LEFT JOIN Podcasts p ON p.UserID = u.UserID AND p.PodcastID = ?
                     WHERE u.UserID = ?
@@ -1459,8 +1462,9 @@ impl DatabasePool {
                         row.try_get("start_skip")?,
                         row.try_get("end_skip")?,
                         row.try_get("customized")?,
+                        row.try_get("audio_only")?,
                     )),
-                    None => Ok((1.0, 0, 0, false)),
+                    None => Ok((1.0, 0, 0, false, false)),
                 }
             },
         })

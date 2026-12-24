@@ -653,6 +653,7 @@ CREATE TABLE "Podcasts" (
     videotitlefilter TEXT,
     autodeleteoncomplete BOOLEAN,
     feedid INTEGER,
+    audioonly BOOLEAN NOT NULL DEFAULT 0,
     FOREIGN KEY (userid) REFERENCES "Users"(userid),
     FOREIGN KEY (feedid) REFERENCES "Feeds"(feedid) ON DELETE SET NULL,
     UNIQUE (userid, feedurl)
