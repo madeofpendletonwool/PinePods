@@ -84,8 +84,9 @@ pub struct RemoteState {
 }
 
 /// Why a device didn't take a command.
-fn refusal(name: &str, reason: &str) -> String {
-    match reason {
+fn refusal(name: &str, reason: Option<&str>) -> String {
+    // Older servers only ever refuse for one reason, and don't name it.
+    match reason.unwrap_or("offline") {
         "in_use" => format!("Someone else is using {name}"),
         "unplayable" | "not_found" => format!("{name} can't play this episode"),
         "cannot_reach_server" => format!("{name} can't reach the server"),
@@ -94,7 +95,7 @@ fn refusal(name: &str, reason: &str) -> String {
         }
         "not_downloaded" => format!("The server needs its own copy for {name} to play this"),
         "nothing_next" => "Nothing is waiting to play next".into(),
-        "" | "offline" | "device offline" => {
+        "offline" => {
             format!("{name} is offline, so the command wasn't delivered")
         }
         _ => format!("{name} couldn't do that"),
@@ -557,15 +558,16 @@ impl Service {
             },
             Incoming::Ack {
                 ok,
-                detail,
+                reason,
                 cmd_id,
                 target_device_id,
-            } => self.on_ack(ok, &detail, cmd_id.as_deref(), &target_device_id),
+                ..
+            } => self.on_ack(ok, reason.as_deref(), cmd_id.as_deref(), &target_device_id),
             Incoming::Unknown => {}
         }
     }
 
-    fn on_ack(&mut self, ok: bool, detail: &str, cmd_id: Option<&str>, target: &str) {
+    fn on_ack(&mut self, ok: bool, reason: Option<&str>, cmd_id: Option<&str>, target: &str) {
         let pending = cmd_id.and_then(|id| {
             let index = self.pending.iter().position(|(pid, _, _)| pid == id)?;
             self.pending.remove(index)
@@ -574,8 +576,8 @@ impl Service {
             return;
         };
         if !ok {
-            tracing::info!(target, detail, "command not delivered");
-            self.notify(&refusal(&name, detail), true);
+            tracing::info!(target, reason, "command not delivered");
+            self.notify(&refusal(&name, reason), true);
             return;
         }
         match kind {
@@ -831,6 +833,20 @@ fn tls_config() -> Option<Arc<rustls::ClientConfig>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_command_says_why() {
+        let say = |ack: &str| match serde_json::from_str(ack).unwrap() {
+            Incoming::Ack { reason, .. } => refusal("Den", reason.as_deref()),
+            other => panic!("{other:?}"),
+        };
+        let busy = say(
+            r#"{"type":"ack","ok":false,"detail":"refused by the device","reason":"in_use","cmd_id":"1","target_device_id":"d"}"#,
+        );
+        assert_eq!(busy, "Someone else is using Den");
+        let gone = say(r#"{"type":"ack","ok":false,"detail":"device offline","cmd_id":"1"}"#);
+        assert!(gone.contains("offline"), "{gone}");
+    }
 
     #[test]
     fn url_follows_the_server_scheme_and_encodes_params() {

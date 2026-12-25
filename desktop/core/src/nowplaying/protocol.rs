@@ -123,6 +123,9 @@ pub enum Incoming {
         ok: bool,
         #[serde(default)]
         detail: String,
+        /// Why a speaker couldn't do it; `offline` for any device that isn't there.
+        #[serde(default)]
+        reason: Option<String>,
         #[serde(default)]
         cmd_id: Option<String>,
         #[serde(default)]
@@ -286,6 +289,7 @@ mod tests {
             Incoming::Ack {
                 ok: false,
                 detail: "device offline".into(),
+                reason: None,
                 cmd_id: Some("3".into()),
                 target_device_id: "b".into(),
             }
