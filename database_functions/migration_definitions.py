@@ -9678,6 +9678,43 @@ def migration_149_podcast_audio_only(conn, db_type: str) -> None:
 
 
 @register_migration(
+    "150",
+    "auto_queue_filter",
+    "Podcasts.AutoQueueSkipPhrases/AutoQueueMinMinutes/AutoQueueMaxMinutes: new episodes auto-queue leaves out",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_150_auto_queue_filter(conn, db_type: str) -> None:
+    """AutoQueueSkipPhrases is a JSON list of texts; an episode with one in its title isn't queued.
+    NULLs mean no limit."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Podcasts")')
+            existing = {row[1].lower() for row in cursor.fetchall()}
+        table = "Podcasts" if db_type == "mysql" else '"Podcasts"'
+        for column, kind in (
+            ("AutoQueueSkipPhrases", "TEXT"),
+            ("AutoQueueMinMinutes", "INTEGER"),
+            ("AutoQueueMaxMinutes", "INTEGER"),
+        ):
+            if db_type == "sqlite":
+                # SQLite reports a column by its declared name, and its schema is all lowercase.
+                column = column.lower()
+                exists = column in existing
+            else:
+                exists = _column_exists(cursor, db_type, "Podcasts", column)
+            if not exists:
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind} NULL")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
     "151",
     "youtube_waiting_videos",
     "YouTubeWaitingVideos: live streams and premieres to add once their recording is up",
@@ -9715,6 +9752,378 @@ def migration_151_youtube_waiting_videos(conn, db_type: str) -> None:
                     LastLiveAt BIGINT NOT NULL,
                     PRIMARY KEY (FeedID, YouTubeVideoID),
                     FOREIGN KEY (FeedID) REFERENCES Feeds(FeedID) ON DELETE CASCADE
+                )
+            """)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "152",
+    "clips",
+    "ListeningNotes: a title and a public link, which make a highlight a clip",
+    requires=["145"],
+    sqlite=True,
+)
+def migration_152_clips(conn, db_type: str) -> None:
+    """ClipTitle is set for clips only. ShareKey is the secret in the clip's public link, NULL
+    when it has none; ShareExpires is UTC, NULL when the link doesn't expire."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("ListeningNotes")')
+            present = {row[1].lower() for row in cursor.fetchall()}
+        else:
+            present = {
+                name.lower()
+                for name in ("ClipTitle", "ShareKey", "ShareExpires")
+                if _column_exists(cursor, db_type, "ListeningNotes", name)
+            }
+        table = '"ListeningNotes"' if db_type in ("postgresql", "sqlite") else "ListeningNotes"
+        for name, kind in (
+            ("ClipTitle", "TEXT"),
+            ("ShareKey", "TEXT" if db_type == "sqlite" else "VARCHAR(64)"),
+            ("ShareExpires", "DATETIME NULL" if db_type not in ("postgresql", "sqlite") else "TIMESTAMP"),
+        ):
+            if name.lower() not in present:
+                column = name.lower() if db_type == "sqlite" else name
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+        index = "idx_listeningnotes_sharekey"
+        if db_type in ("postgresql", "sqlite"):
+            cursor.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS {index} ON {table}(sharekey)")
+        else:
+            cursor.execute(
+                "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() "
+                "AND TABLE_NAME = 'ListeningNotes' AND INDEX_NAME = %s",
+                (index,),
+            )
+            if cursor.fetchone()[0] == 0:
+                cursor.execute(f"CREATE UNIQUE INDEX {index} ON {table}(ShareKey)")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "153",
+    "episode_link",
+    "Episodes.EpisodeLink: the episode's own web page, from the feed",
+    requires=["001", "082"],
+    sqlite=True,
+)
+def migration_153_episode_link(conn, db_type: str) -> None:
+    """Refreshes skip feeds that haven't changed, so what is remembered of each feed's last
+    response is cleared: the next refresh reads it in full once and fills in the links."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Episodes")')
+            exists = any(row[1].lower() == "episodelink" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "Episodes", "EpisodeLink")
+        if not exists:
+            table, column = {
+                "postgresql": ('"Episodes"', "EpisodeLink"),
+                "sqlite": ('"Episodes"', "episodelink"),
+            }.get(db_type, ("Episodes", "EpisodeLink"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+        for name in ("Feeds", "Podcasts"):
+            table = name if db_type not in ("postgresql", "sqlite") else f'"{name}"'
+            cursor.execute(
+                f"UPDATE {table} SET FeedETag = NULL, FeedLastModified = NULL, FeedContentHash = NULL "
+                "WHERE COALESCE(IsYouTubeChannel, FALSE) = FALSE"
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "154",
+    "ask_questions",
+    "AskQuestions: questions a user asked about their podcasts' transcripts, with the answers",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_154_ask_questions(conn, db_type: str) -> None:
+    """One row per question; follow-ups share the ThreadID of the first one, which is its own
+    AskID. PodcastID or EpisodeID narrow it down (no foreign keys: the history outlives them).
+    Status is running, done or failed, with ErrorCode saying why. Answer is JSON. CreatedAt is UTC."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "AskQuestions" (
+                    AskID SERIAL PRIMARY KEY,
+                    UserID INT NOT NULL REFERENCES "Users"(UserID) ON DELETE CASCADE,
+                    ThreadID INT NOT NULL,
+                    PodcastID INT,
+                    EpisodeID INT,
+                    Question TEXT NOT NULL,
+                    Status VARCHAR(16) NOT NULL,
+                    ErrorCode VARCHAR(32),
+                    Answer TEXT,
+                    CreatedAt TIMESTAMP NOT NULL
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_askquestions_user_thread ON "AskQuestions"(UserID, ThreadID)')
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "AskQuestions" (
+                    askid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    userid INTEGER NOT NULL REFERENCES "Users"(userid) ON DELETE CASCADE,
+                    threadid INTEGER NOT NULL,
+                    podcastid INTEGER,
+                    episodeid INTEGER,
+                    question TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    errorcode TEXT,
+                    answer TEXT,
+                    createdat TIMESTAMP NOT NULL
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_askquestions_user_thread ON "AskQuestions"(userid, threadid)')
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS AskQuestions (
+                    AskID INT AUTO_INCREMENT PRIMARY KEY,
+                    UserID INT NOT NULL,
+                    ThreadID INT NOT NULL,
+                    PodcastID INT,
+                    EpisodeID INT,
+                    Question TEXT NOT NULL,
+                    Status VARCHAR(16) NOT NULL,
+                    ErrorCode VARCHAR(32),
+                    Answer MEDIUMTEXT,
+                    CreatedAt DATETIME NOT NULL,
+                    INDEX idx_askquestions_user_thread (UserID, ThreadID),
+                    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE
+                )
+            """)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "155",
+    "episode_summaries",
+    "EpisodeSummaries: summaries of episodes made from their transcripts",
+    requires=["051", "144"],
+    sqlite=True,
+)
+def migration_155_episode_summaries(conn, db_type: str) -> None:
+    """UserID is NULL for a summary made from a feed or generated transcript, which everybody with
+    the episode shares, and the uploader for one made from a transcript they uploaded, which only
+    they see. SourceVersion identifies the transcript it was made from; a summary of another one is
+    out of date. Summary is JSON. CreatedAt is UTC."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "EpisodeSummaries" (
+                    SummaryID SERIAL PRIMARY KEY,
+                    EpisodeID INT NOT NULL REFERENCES "Episodes"(EpisodeID) ON DELETE CASCADE,
+                    UserID INT REFERENCES "Users"(UserID) ON DELETE CASCADE,
+                    SourceVersion VARCHAR(64) NOT NULL,
+                    Summary TEXT NOT NULL,
+                    CreatedAt TIMESTAMP NOT NULL
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_episodesummaries_episode ON "EpisodeSummaries"(EpisodeID, UserID)')
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "EpisodeSummaries" (
+                    summaryid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    episodeid INTEGER NOT NULL REFERENCES "Episodes"(episodeid) ON DELETE CASCADE,
+                    userid INTEGER REFERENCES "Users"(userid) ON DELETE CASCADE,
+                    sourceversion TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    createdat TIMESTAMP NOT NULL
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_episodesummaries_episode ON "EpisodeSummaries"(episodeid, userid)')
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS EpisodeSummaries (
+                    SummaryID INT AUTO_INCREMENT PRIMARY KEY,
+                    EpisodeID INT NOT NULL,
+                    UserID INT NULL,
+                    SourceVersion VARCHAR(64) NOT NULL,
+                    Summary MEDIUMTEXT NOT NULL,
+                    CreatedAt DATETIME NOT NULL,
+                    INDEX idx_episodesummaries_episode (EpisodeID, UserID),
+                    FOREIGN KEY (EpisodeID) REFERENCES Episodes(EpisodeID) ON DELETE CASCADE,
+                    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE
+                )
+            """)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "156",
+    "cast_devices",
+    "CastDevices: speakers and TVs the server can play on; the admin's switch and server address for them; Users.CastAllowed",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_156_cast_devices(conn, db_type: str) -> None:
+    cursor = conn.cursor()
+    try:
+        columns = [
+            ("AppSettings", "CastEnabled", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("AppSettings", "CastServerUrl", "VARCHAR(255)"),
+            ("Users", "CastAllowed", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ]
+        for table, column, kind in columns:
+            if db_type == "sqlite":
+                cursor.execute(f'PRAGMA table_info("{table}")')
+                exists = any(row[1].lower() == column.lower() for row in cursor.fetchall())
+                kind = kind.replace("FALSE", "0").replace("VARCHAR(255)", "TEXT")
+                column = column.lower()
+            else:
+                exists = _column_exists(cursor, db_type, table, column)
+            if not exists:
+                name = table if db_type not in ("postgresql", "sqlite") else f'"{table}"'
+                cursor.execute(f"ALTER TABLE {name} ADD COLUMN {column} {kind}")
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "CastDevices" (
+                    CastDeviceID SERIAL PRIMARY KEY,
+                    Kind VARCHAR(16) NOT NULL,
+                    UniqueKey VARCHAR(191) NOT NULL UNIQUE,
+                    Name VARCHAR(255) NOT NULL,
+                    CustomName VARCHAR(255),
+                    Model VARCHAR(255),
+                    Address VARCHAR(512) NOT NULL,
+                    HasVideo BOOLEAN NOT NULL DEFAULT FALSE,
+                    Manual BOOLEAN NOT NULL DEFAULT FALSE,
+                    Enabled BOOLEAN NOT NULL DEFAULT TRUE
+                )
+            """)
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "CastDevices" (
+                    castdeviceid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    kind TEXT NOT NULL,
+                    uniquekey TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    customname TEXT,
+                    model TEXT,
+                    address TEXT NOT NULL,
+                    hasvideo BOOLEAN NOT NULL DEFAULT 0,
+                    manual BOOLEAN NOT NULL DEFAULT 0,
+                    enabled BOOLEAN NOT NULL DEFAULT 1,
+                    UNIQUE (uniquekey)
+                )
+            """)
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS CastDevices (
+                    CastDeviceID INT AUTO_INCREMENT PRIMARY KEY,
+                    Kind VARCHAR(16) NOT NULL,
+                    UniqueKey VARCHAR(191) NOT NULL UNIQUE,
+                    Name VARCHAR(255) NOT NULL,
+                    CustomName VARCHAR(255),
+                    Model VARCHAR(255),
+                    Address VARCHAR(512) NOT NULL,
+                    HasVideo BOOLEAN NOT NULL DEFAULT FALSE,
+                    Manual BOOLEAN NOT NULL DEFAULT FALSE,
+                    Enabled BOOLEAN NOT NULL DEFAULT TRUE
+                )
+            """)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "157",
+    "cast_sessions",
+    "CastSessions: what each speaker or TV is playing and for whom, so a restarted server can carry on",
+    requires=["156"],
+    sqlite=True,
+)
+def migration_157_cast_sessions(conn, db_type: str) -> None:
+    """TokenHash is the SHA-256 of the key in the link the device plays from. Times are Unix
+    seconds."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "CastSessions" (
+                    CastDeviceID INT PRIMARY KEY REFERENCES "CastDevices"(CastDeviceID) ON DELETE CASCADE,
+                    UserID INT NOT NULL REFERENCES "Users"(UserID) ON DELETE CASCADE,
+                    EpisodeID INT NOT NULL,
+                    IsYouTube BOOLEAN NOT NULL DEFAULT FALSE,
+                    PlaylistID INT,
+                    TokenHash VARCHAR(64) NOT NULL,
+                    SoundOnly BOOLEAN NOT NULL DEFAULT FALSE,
+                    AppSession VARCHAR(255),
+                    PositionSec INT NOT NULL DEFAULT 0,
+                    DurationSec INT NOT NULL DEFAULT 0,
+                    SpeedPercent INT NOT NULL DEFAULT 100,
+                    SleepTimer VARCHAR(255),
+                    UpdatedAt BIGINT NOT NULL
+                )
+            """)
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "CastSessions" (
+                    castdeviceid INTEGER PRIMARY KEY REFERENCES "CastDevices"(castdeviceid) ON DELETE CASCADE,
+                    userid INTEGER NOT NULL REFERENCES "Users"(userid) ON DELETE CASCADE,
+                    episodeid INTEGER NOT NULL,
+                    isyoutube BOOLEAN NOT NULL DEFAULT 0,
+                    playlistid INTEGER,
+                    tokenhash TEXT NOT NULL,
+                    soundonly BOOLEAN NOT NULL DEFAULT 0,
+                    appsession TEXT,
+                    positionsec INTEGER NOT NULL DEFAULT 0,
+                    durationsec INTEGER NOT NULL DEFAULT 0,
+                    speedpercent INTEGER NOT NULL DEFAULT 100,
+                    sleeptimer TEXT,
+                    updatedat BIGINT NOT NULL
+                )
+            """)
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS CastSessions (
+                    CastDeviceID INT PRIMARY KEY,
+                    UserID INT NOT NULL,
+                    EpisodeID INT NOT NULL,
+                    IsYouTube BOOLEAN NOT NULL DEFAULT FALSE,
+                    PlaylistID INT,
+                    TokenHash VARCHAR(64) NOT NULL,
+                    SoundOnly BOOLEAN NOT NULL DEFAULT FALSE,
+                    AppSession VARCHAR(255),
+                    PositionSec INT NOT NULL DEFAULT 0,
+                    DurationSec INT NOT NULL DEFAULT 0,
+                    SpeedPercent INT NOT NULL DEFAULT 100,
+                    SleepTimer VARCHAR(255),
+                    UpdatedAt BIGINT NOT NULL,
+                    FOREIGN KEY (CastDeviceID) REFERENCES CastDevices(CastDeviceID) ON DELETE CASCADE,
+                    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE
                 )
             """)
         conn.commit()

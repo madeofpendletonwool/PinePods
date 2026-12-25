@@ -97,6 +97,8 @@ pub async fn store(db: &DatabasePool, episode_id: i32, user_id: i32, parsed: &Pa
         r#"INSERT INTO "EpisodeTranscripts" (episodeid, source, userid, transcripttext, segments, status) VALUES ({values}) {conflict}"#
     );
     let stored: AppResult<()> = async {
+        // Made from the transcript this one replaces.
+        db.delete_summary(episode_id, Some(user_id)).await?;
         execute!(db, sql, [episode_id, user_id, parsed.text.as_str(), segments]);
         Ok(())
     }
@@ -112,6 +114,7 @@ pub async fn store(db: &DatabasePool, episode_id: i32, user_id: i32, parsed: &Pa
 
 /// Remove the user's transcript of an episode; false when there was none.
 pub async fn remove(db: &DatabasePool, episode_id: i32, user_id: i32) -> AppResult<bool> {
+    db.delete_summary(episode_id, Some(user_id)).await?;
     Ok(execute!(
         db,
         r#"DELETE FROM "EpisodeTranscripts" WHERE episodeid = $1 AND userid = $2 AND source = 'upload'"#,

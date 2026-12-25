@@ -6,7 +6,7 @@ use crate::harness::*;
 
 const SEED: &str = "demo/starter.xml";
 
-async fn demo_app(tweak: impl FnOnce(&mut pinepods_api::config::DemoConfig)) -> TestApp {
+pub(crate) async fn demo_app(tweak: impl FnOnce(&mut pinepods_api::config::DemoConfig)) -> TestApp {
     let app = TestApp::with_config_and_fixtures(|config, fixtures| {
         config.demo.enabled = true;
         config.demo.seed_feeds = vec![fixtures.url(SEED)];
@@ -19,7 +19,7 @@ async fn demo_app(tweak: impl FnOnce(&mut pinepods_api::config::DemoConfig)) -> 
 }
 
 /// Start a demo the way the login page does; returns the visitor as a test user.
-async fn start(app: &TestApp, client: &str) -> TestUser {
+pub(crate) async fn start(app: &TestApp, client: &str) -> TestUser {
     let resp = app.post("/api/data/demo_session").header("x-forwarded-for", client).send().await;
     let body = resp.ok_json();
     TestUser {

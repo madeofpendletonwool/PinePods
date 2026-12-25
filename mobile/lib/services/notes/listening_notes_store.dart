@@ -31,6 +31,10 @@ class ListeningNotesStore extends ChangeNotifier {
   bool get unsupported => _unsupported;
   bool _unsupported = false;
 
+  /// The server can make clips.
+  bool get clips => _clips;
+  bool _clips = false;
+
   /// Goes up whenever a note is added, changed, sent or deleted.
   int get revision => _revision;
   int _revision = 0;
@@ -51,6 +55,7 @@ class ListeningNotesStore extends ChangeNotifier {
       _stored.clear();
       _pending = const [];
       _unsupported = false;
+      _clips = false;
     }
     if (server == null || apiKey == null || userId == null) return null;
     service.setCredentials(server, apiKey);
@@ -87,32 +92,39 @@ class ListeningNotesStore extends ChangeNotifier {
   /// Notes still to be sent that match [search].
   List<ListeningNote> pendingMatching(String search) => [for (final n in _pending) if (n.matches(search)) n];
 
-  /// Fetch [target]'s notes. Those already known stay when the server can't be reached.
-  Future<void> load(NoteTarget target) async {
+  /// Fetch [target]'s notes. Those already known stay when the server can't be reached; only then
+  /// is the answer false.
+  Future<bool> load(NoteTarget target) async {
     final services = _connect();
-    if (services == null || target.id <= 0) return;
+    if (services == null || target.id <= 0) return true;
+    var answered = true;
     final account = _account;
     _pending = await services.$1.pendingNotes();
     notifyListeners();
     try {
       final page = await services.$2.getNotes(target: target, limit: 500);
-      if (account != _account) return;
+      if (account != _account) return true;
       _unsupported = false;
+      _clips = page.clips;
       _stored[target] = page.notes;
     } on NotesException catch (e) {
       if (account == _account && e.unsupported) _unsupported = true;
     } catch (_) {
       // Offline: notes are an extra on every page that shows them.
+      answered = false;
     }
     notifyListeners();
+    return answered;
   }
 
   /// A page of every note the server has, with the unsent ones read again alongside.
-  Future<NotesPage> search(String text, {int limit = 100, int offset = 0}) async {
+  Future<NotesPage> search(String text, {bool clips = false, int limit = 100, int offset = 0}) async {
     final services = _connect();
     if (services == null) return const NotesPage(notes: [], total: 0);
     _pending = await services.$1.pendingNotes();
-    return services.$2.getNotes(search: text, limit: limit, offset: offset);
+    final page = await services.$2.getNotes(search: text, clips: clips, limit: limit, offset: offset);
+    _clips = page.clips;
+    return page;
   }
 
   /// Add a note. It's kept on the device until the server has it.
@@ -139,6 +151,50 @@ class ListeningNotesStore extends ChangeNotifier {
     final saved = await services.$2.updateNote(id, start: start, end: end, text: text);
     final target = saved.target;
     await _changed(target == null ? null : [..._without(target, saved.clientId), saved], target);
+  }
+
+  Future<ListeningNote> _saved(ListeningNote note) async {
+    final target = note.target;
+    await _changed(target == null ? null : [..._without(target, note.clientId), note], target);
+    return note;
+  }
+
+  /// Store a clip on the server. With [snap] its ends move to whole lines of the transcript.
+  Future<ListeningNote> addClip(ListeningNote clip, {bool snap = false}) async {
+    final services = _connect();
+    if (services == null) throw StateError('Not signed in');
+    return _saved(await services.$2.addNote({
+      'client_id': clip.clientId,
+      'episode_id': clip.episodeId,
+      'is_youtube': clip.item == NoteItem.video,
+      'start': clip.start,
+      'end': clip.end,
+      'text': clip.text,
+      'clip': true,
+      'snap': snap,
+    }));
+  }
+
+  /// Change a clip, or make a highlight one.
+  Future<ListeningNote> updateClip(ListeningNote note,
+      {required double start, required double end, required String title}) async {
+    final services = _connect();
+    final stored = _sent(note);
+    if (services == null) throw StateError('Not signed in');
+    if (stored == null) throw const NotesException(404, null);
+    return _saved(await services.$2.updateClip(stored, start: start, end: end, title: title));
+  }
+
+  Future<ListeningNote> shareClip(ListeningNote clip, {int? days, bool allowPrivate = false}) async {
+    final services = _connect();
+    if (services == null) throw StateError('Not signed in');
+    return _saved(await services.$2.shareClip(clip.id!, days: days, allowPrivate: allowPrivate));
+  }
+
+  Future<ListeningNote> unshareClip(ListeningNote clip) async {
+    final services = _connect();
+    if (services == null) throw StateError('Not signed in');
+    return _saved(await services.$2.unshareClip(clip.id!));
   }
 
   Future<void> delete(ListeningNote note) async {

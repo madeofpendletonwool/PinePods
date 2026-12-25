@@ -44,6 +44,8 @@ pub fn app_drawer() -> Html {
     let i18n_home = i18n.t("navigation.home").to_string();
     let i18n_feed = i18n.t("app_drawer.feed").to_string();
     let i18n_inbox = i18n.t("app_drawer.inbox").to_string();
+    let ask_ready = crate::components::ask::use_ask_ready();
+    let i18n_ask = i18n.t("ask.title").to_string();
     let i18n_notes = i18n.t("app_drawer.notes").to_string();
     let i18n_search = i18n.t("navigation.search").to_string();
     let i18n_collections = i18n.t("navigation.collections").to_string();
@@ -212,6 +214,7 @@ pub fn app_drawer() -> Html {
         "/feed",
         "/inbox",
         "/notes",
+        "/ask",
         "/playlists",
     ]
     .iter()
@@ -305,6 +308,9 @@ pub fn app_drawer() -> Html {
                     { nav_item(Route::Podcasts, "ph-microphone-stage", &i18n_podcasts) }
                     { nav_item(Route::SubscribedPeople, "ph-user", &i18n_subscribed_people) }
                     { nav_item(Route::Search, "ph-magnifying-glass", &i18n_search) }
+                    if ask_ready {
+                        { nav_item(Route::Ask, "ph-chats-circle", &i18n_ask) }
+                    }
                     if features.search {
                         <div class="sb-section">{&i18n_explore}</div>
                         { nav_item(Route::Discover, "ph-compass", &i18n_discover) }

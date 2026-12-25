@@ -7,21 +7,27 @@
 // while `RemoteDevicesPanel` — the drawer plus the inbound remote-play observer —
 // is mounted once regardless of layout, so narrow screens still receive beams and
 // the full-screen player can open the drawer via `NowPlayingState::panel_open`.
+//
+// Speakers and TVs the server plays on (rust-api services/cast) are devices like any other.
 
-use serde_json::json;
+use gloo_timers::callback::{Interval, Timeout};
+use serde_json::{json, Value};
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yewdux::prelude::*;
 
 use crate::components::audio::on_play_click;
+use crate::components::player_ui::{Slider, SpeedControl};
 use crate::components::context::{AppState, UIState};
 use crate::requests::now_playing::{
-    send_command, send_playback_to, NowPlayingDevice, NowPlayingState, PendingRemotePlay,
+    connect_now_playing_ws,
+    send_command, send_playback_to, NowPlayingDevice, NowPlayingState, PendingRemotePlay, SleepTimer,
 };
-use crate::requests::notify::toast_info;
+use crate::requests::notify::{toast_error, toast_info};
 use crate::components::context::NotificationState;
 use crate::requests::pod_req::{call_get_episode_metadata, EpisodeRequest};
-use crate::components::i18n::use_translation;
+use crate::components::gen_components::{FallbackImage, DEFAULT_EPISODE_ART};
+use crate::components::i18n::{use_translation, Translations};
 
 fn fmt_time(secs: f64) -> String {
     if !secs.is_finite() || secs < 0.0 {
@@ -44,6 +50,8 @@ pub fn device_icon(device_type: &str) -> &'static str {
         "web" => "ph ph-browser",
         "ios" | "android" | "mobile" => "ph ph-device-mobile",
         "firewood" => "ph ph-terminal-window",
+        "speaker" => "ph ph-speaker-hifi",
+        "tv" => "ph ph-television",
         _ => "ph ph-monitor",
     }
 }
@@ -65,13 +73,14 @@ pub fn remote_devices() -> Html {
         e.stop_propagation();
         np_dispatch.reduce_mut(|s| s.panel_open = !s.panel_open);
     });
+    let (i18n, _) = use_translation();
     let device_count = np_state.devices.len();
     html! {
         <div class="remote-devices">
             <button
                 type="button"
                 class="iconbtn"
-                title="Other devices"
+                title={i18n.t("remote_devices.devices")}
                 onclick={toggle}
             >
                 <i class="ph ph-broadcast text-2xl"></i>
@@ -81,6 +90,326 @@ pub fn remote_devices() -> Html {
                     </span>
                 }
             </button>
+        </div>
+    }
+}
+
+/// The message for a failed command.
+fn failure_key(reason: Option<&str>) -> &'static str {
+    match reason {
+        None | Some("offline") => "remote_devices.error_offline",
+        Some("in_use") => "remote_devices.error_in_use",
+        Some("unplayable" | "not_found") => "remote_devices.error_unplayable",
+        Some("cannot_reach_server") => "remote_devices.error_cannot_reach_server",
+        Some("no_server_address") => "remote_devices.error_no_server_address",
+        Some("not_downloaded") => "remote_devices.error_not_downloaded",
+        Some("nothing_next") => "remote_devices.error_nothing_next",
+        Some(_) => "remote_devices.error_failed",
+    }
+}
+
+/// A value that lives on another device: shows what the user picks at once, sends it when they
+/// stop moving, and goes back to what the device says after a moment.
+#[hook]
+fn use_remote_value(value: f64, send: Callback<f64>) -> (f64, Callback<f64>) {
+    let picked = use_state(|| None::<f64>);
+    let (sending, forgetting) = (use_mut_ref(|| None::<Timeout>), use_mut_ref(|| None::<Timeout>));
+    let change = {
+        let picked = picked.clone();
+        Callback::from(move |v: f64| {
+            picked.set(Some(v));
+            *forgetting.borrow_mut() = None;
+            let (picked, send, forgetting) = (picked.clone(), send.clone(), forgetting.clone());
+            *sending.borrow_mut() = Some(Timeout::new(250, move || {
+                send.emit(v);
+                *forgetting.borrow_mut() = Some(Timeout::new(2500, move || picked.set(None)));
+            }));
+        })
+    };
+    (picked.unwrap_or(value), change)
+}
+
+#[derive(Properties, PartialEq)]
+struct DeviceProps {
+    device: NowPlayingDevice,
+}
+
+/// Position and length of what a device plays; draggable when it can seek.
+#[function_component(RemoteSeek)]
+fn remote_seek(DeviceProps { device }: &DeviceProps) -> Html {
+    let (i18n, _) = use_translation();
+    let tick = use_force_update();
+    use_effect_with(device.playing, move |playing| {
+        let ticker = playing.then(|| Interval::new(1000, move || tick.force_update()));
+        move || drop(ticker)
+    });
+    let id = device.device_id.clone();
+    let send = Callback::from(move |to: f64| {
+        send_command(&id, "seek", json!({ "position_sec": to }));
+    });
+    let (position, change) = use_remote_value(device.position_now(), send);
+    html! {
+        <div class="rd-seek">
+            <span class="rd-time">{ fmt_time(position) }</span>
+            if device.duration_sec > 0.0 {
+                if device.supports("seek") {
+                    <Slider value={position} min={0.0} max={device.duration_sec} step={1.0} on_input={change}
+                        label={i18n.t("remote_devices.seek")} value_text={Some(AttrValue::from(fmt_time(position)))} />
+                }
+                <span class="rd-time">{ fmt_time(device.duration_sec) }</span>
+            }
+        </div>
+    }
+}
+
+#[function_component(RemoteVolume)]
+fn remote_volume(DeviceProps { device }: &DeviceProps) -> Html {
+    let (i18n, _) = use_translation();
+    let id = device.device_id.clone();
+    let send = Callback::from(move |level: f64| {
+        send_command(&id, "volume_set", json!({ "volume_level": level }));
+    });
+    let (level, change) = use_remote_value(device.volume_level.unwrap_or(0.0), send);
+    let muted = device.volume_muted.unwrap_or(false);
+    let id = device.device_id.clone();
+    let mute = Callback::from(move |e: MouseEvent| {
+        e.stop_propagation();
+        send_command(&id, "volume_mute", json!({ "muted": !muted }));
+    });
+    let icon = match level {
+        _ if muted => "ph-speaker-x",
+        v if v < 1.0 => "ph-speaker-none",
+        v if v < 50.0 => "ph-speaker-low",
+        _ => "ph-speaker-high",
+    };
+    html! {
+        <div class="rd-volume">
+            <button type="button" class="iconbtn" onclick={mute} disabled={!device.supports("volume_mute")}
+                title={i18n.t(if muted { "remote_devices.unmute" } else { "remote_devices.mute" })}>
+                <i class={classes!("ph", icon)}></i>
+            </button>
+            <Slider value={level} min={0.0} max={100.0} step={1.0} on_input={change}
+                label={i18n.t("remote_devices.volume")} value_text={Some(AttrValue::from(format!("{level:.0}%")))} />
+        </div>
+    }
+}
+
+#[function_component(RemoteSpeed)]
+fn remote_speed(DeviceProps { device }: &DeviceProps) -> Html {
+    let id = device.device_id.clone();
+    let send = Callback::from(move |speed: f64| {
+        send_command(&id, "set_speed", json!({ "speed": speed }));
+    });
+    let (speed, on_change) = use_remote_value(if device.speed > 0.0 { device.speed } else { 1.0 }, send);
+    html! { <SpeedControl {speed} {on_change} max={if device.is_speaker() { 2.0 } else { 3.0 }} /> }
+}
+
+#[function_component(RemoteSleep)]
+fn remote_sleep(DeviceProps { device }: &DeviceProps) -> Html {
+    let (i18n, _) = use_translation();
+    let open = use_state(|| false);
+    let title = i18n.t("remote_devices.sleep_timer");
+    let minutes = |n: i64| i18n.t("remote_devices.sleep_minutes").replace("{minutes}", &n.to_string());
+    let now = match &device.sleep_timer {
+        None => None,
+        Some(SleepTimer::Minutes { ends_at }) => Some(minutes((((*ends_at as f64) - js_sys::Date::now() / 1000.0) / 60.0).ceil().max(0.0) as i64)),
+        Some(SleepTimer::EndOfEpisode) => Some(i18n.t("remote_devices.sleep_end_of_episode")),
+        Some(SleepTimer::Episodes { left }) => Some(left.to_string()),
+    };
+    let choice = |label: String, args: Value, active: bool| {
+        let (open, id) = (open.clone(), device.device_id.clone());
+        let onclick = Callback::from(move |_: MouseEvent| {
+            send_command(&id, "sleep_timer", args.clone());
+            open.set(false);
+        });
+        html! { <button type="button" class={classes!("pp-chip", active.then_some("is-active"))} {onclick}>{ label }</button> }
+    };
+    let toggle = {
+        let open = open.clone();
+        Callback::from(move |_: MouseEvent| open.set(!*open))
+    };
+    let close = {
+        let open = open.clone();
+        Callback::from(move |_: MouseEvent| open.set(false))
+    };
+    let end = matches!(device.sleep_timer, Some(SleepTimer::EndOfEpisode));
+    html! {
+        <div class="pp-speed">
+            <button type="button" class={classes!("pp-pill", (*open || now.is_some()).then_some("is-open"))}
+                onclick={toggle} title={title.clone()} aria-label={title.clone()} aria-expanded={open.to_string()}>
+                <i class="ph ph-moon"></i>
+                if let Some(now) = now { <span>{ now }</span> }
+            </button>
+            if *open {
+                <div class="pp-popover-scrim" onclick={close} />
+                <div class="pp-popover rd-sleep" role="dialog" aria-label={title.clone()}>
+                    <div class="pp-popover-head"><span>{ title }</span></div>
+                    <div class="pp-chips">
+                        { for [15, 30, 45, 60].map(|n| choice(minutes(n), json!({ "mode": "minutes", "minutes": n }), false)) }
+                    </div>
+                    <div class="pp-chips rd-sleep-more">
+                        { choice(i18n.t("remote_devices.sleep_end_of_episode"), json!({ "mode": "end_of_episode" }), end) }
+                        { choice(i18n.t("remote_devices.sleep_off"), json!({ "mode": "off" }), device.sleep_timer.is_none()) }
+                    </div>
+                </div>
+            }
+        </div>
+    }
+}
+
+/// A button that sends one command, if the device knows it.
+fn command_button(device: &NowPlayingDevice, action: &'static str, args: Value, icon: &'static str, title: String, class: &'static str) -> Html {
+    if !device.supports(action) {
+        return html! {};
+    }
+    let id = device.device_id.clone();
+    let onclick = Callback::from(move |e: MouseEvent| {
+        e.stop_propagation();
+        send_command(&id, action, args.clone());
+    });
+    html! {
+        // type="button": a bare <button> defaults to submit.
+        <button type="button" {class} title={title.clone()} aria-label={title} {onclick}><i class={classes!("ph", icon)}></i></button>
+    }
+}
+
+/// Back, play or pause, forward, next.
+fn transport(device: &NowPlayingDevice, i18n: &Translations, class: &'static str) -> Html {
+    let skip = |key: &str, seconds: i32| i18n.t(key).replace("{seconds}", &seconds.to_string());
+    let (action, icon) = if device.playing { ("pause", "ph-pause") } else { ("play", "ph-play") };
+    let play_label = i18n.t(if device.playing { "remote_devices.pause" } else { "remote_devices.play" });
+    html! {
+        <>
+            { command_button(device, "skip_back", json!({ "seconds": 15 }), "ph-arrow-counter-clockwise", skip("remote_devices.skip_back", 15), class) }
+            { command_button(device, action, json!({}), icon, play_label, class) }
+            { command_button(device, "skip_forward", json!({ "seconds": 30 }), "ph-arrow-clockwise", skip("remote_devices.skip_forward", 30), class) }
+            { command_button(device, "next", json!({}), "ph-skip-forward", i18n.t("remote_devices.next_episode"), class) }
+        </>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct DeviceRowProps {
+    device: NowPlayingDevice,
+    /// Something plays in this tab that could be sent over.
+    local_playing: bool,
+    on_play_here: Callback<NowPlayingDevice>,
+    on_send_here: Callback<NowPlayingDevice>,
+}
+
+/// One device in the drawer. Only shows what the device says it can do.
+#[function_component(DeviceRow)]
+fn device_row(props: &DeviceRowProps) -> Html {
+    let (i18n, _) = use_translation();
+    let device = &props.device;
+    // Connected but nothing loaded: listed so it can be a target.
+    let is_idle = device.episode_id == 0;
+    let label = device_label(device);
+    let can_send_here = props.local_playing && device.supports("play_episode");
+    let state = match device {
+        d if d.in_use => "remote_devices.in_use",
+        _ if is_idle => "remote_devices.idle",
+        d if d.playing => "remote_devices.playing",
+        _ => "remote_devices.paused",
+    };
+    let emit = |callback: &Callback<NowPlayingDevice>| {
+        let (callback, device) = (callback.clone(), device.clone());
+        Callback::from(move |_: MouseEvent| callback.emit(device.clone()))
+    };
+    let (has_volume, has_speed, has_sleep) = (
+        device.supports("volume_set") && device.volume_level.is_some(),
+        !is_idle && device.is_speaker() && device.supports("set_speed"),
+        !is_idle && device.supports("sleep_timer"),
+    );
+    html! {
+        <div class="rd-row">
+            <div class="rd-row-top">
+                <span class="rd-name"><i class={ device_icon(&device.device_type) }></i><span>{ &label }</span></span>
+                <span class={classes!("rd-state", device.playing.then_some("is-playing"))}>{ i18n.t(state) }</span>
+            </div>
+            if !is_idle {
+                <span class="rd-track">{ &device.title }</span>
+                <RemoteSeek device={device.clone()} />
+            }
+            if !is_idle || can_send_here {
+                <div class="rd-controls">
+                    if !is_idle {
+                        { transport(device, &i18n, "iconbtn") }
+                        { command_button(device, "stop", json!({}), "ph-stop", i18n.t("remote_devices.stop"), "iconbtn") }
+                    }
+                    <div class="rd-actions">
+                        if can_send_here {
+                            <button type="button" class="rd-play-here" onclick={emit(&props.on_send_here)}>
+                                <i class="ph ph-arrow-square-out mr-1"></i>{ i18n.t("remote_devices.send_here").replace("{name}", &label) }
+                            </button>
+                        }
+                        if !is_idle {
+                            <button type="button" class="rd-play-here" onclick={emit(&props.on_play_here)}>
+                                <i class="ph ph-monitor-play mr-1"></i>{ i18n.t("remote_devices.play_here") }
+                            </button>
+                        }
+                    </div>
+                </div>
+            }
+            if has_volume || has_speed || has_sleep {
+                <div class="rd-extras">
+                    if has_volume { <RemoteVolume device={device.clone()} /> }
+                    if has_speed { <RemoteSpeed device={device.clone()} /> }
+                    if has_sleep { <RemoteSleep device={device.clone()} /> }
+                </div>
+            }
+        </div>
+    }
+}
+
+/// The player bar while a speaker or TV plays: the same bar, with the device's controls. The
+/// rest is in the drawer, which it opens.
+#[function_component(SpeakerBar)]
+fn speaker_bar(DeviceProps { device }: &DeviceProps) -> Html {
+    let (i18n, _) = use_translation();
+    use_effect_with((), |_| {
+        let body = || web_sys::window().and_then(|w| w.document()).and_then(|d| d.body());
+        if let Some(body) = body() {
+            body.class_list().add_1("audio-player-active").ok();
+        }
+        move || {
+            if let Some(body) = body() {
+                body.class_list().remove_1("audio-player-active").ok();
+            }
+        }
+    });
+    let open = Callback::from(|_: MouseEvent| Dispatch::<NowPlayingState>::global().reduce_mut(|s| s.panel_open = true));
+    let devices = i18n.t("remote_devices.devices");
+    let (action, icon, play_key) = if device.playing { ("pause", "ph-pause", "remote_devices.pause") } else { ("play", "ph-play", "remote_devices.play") };
+    html! {
+        <div class="audio-player rd-bar">
+            <div class="player-bar">
+                <div class="player-left" onclick={open.clone()} title={devices.clone()}>
+                    <div class="artwork-container">
+                        <FallbackImage src={device.artwork_url.clone()} fallback={DEFAULT_EPISODE_ART} alt={device.title.clone()} class={Some("artwork".to_string())} />
+                    </div>
+                    <div class="player-info">
+                        <div class="player-title">{ &device.title }</div>
+                        <div class="player-subtitle rd-on">
+                            <i class={device_icon(&device.device_type)}></i>
+                            { i18n.t("remote_devices.on_device").replace("{name}", &device_label(device)) }
+                        </div>
+                    </div>
+                </div>
+                <div class="player-center">
+                    <div class="player-buttons">{ transport(device, &i18n, "player-btn") }</div>
+                    <RemoteSeek device={device.clone()} />
+                </div>
+                <div class="player-right">
+                    if device.volume_level.is_some() && device.supports("volume_set") {
+                        <div class="pp-hover-only pp-bar-volume"><RemoteVolume device={device.clone()} /></div>
+                    }
+                    { command_button(device, action, json!({}), icon, i18n.t(play_key), "player-btn pp-phone-only") }
+                    <button type="button" class="player-btn" title={devices.clone()} aria-label={devices} onclick={open}>
+                        <i class="ph ph-broadcast"></i>
+                    </button>
+                </div>
+            </div>
         </div>
     }
 }
@@ -98,14 +427,20 @@ pub fn remote_devices_panel() -> Html {
     let local_playing = ui_state.currently_playing.is_some();
 
     let (i18n, _) = use_translation();
-    let i18n_pause = i18n.t("remote_devices.pause").to_string();
-    let i18n_play = i18n.t("remote_devices.play").to_string();
-    let i18n_play_here = i18n.t("remote_devices.play_here").to_string();
-    let i18n_send_here = i18n.t("remote_devices.send_here").to_string();
     let i18n_sent_to = i18n.t("remote_devices.sent_to").to_string();
     let i18n_other_devices = i18n.t("remote_devices.other_devices").to_string();
     let i18n_no_other_devices = i18n.t("remote_devices.no_other_devices").to_string();
     let i18n_no_devices_description = i18n.t("remote_devices.no_devices_description").to_string();
+
+    // Open the persistent now-playing socket once credentials are available.
+    let creds = app_state.auth_details.as_ref().zip(app_state.user_details.as_ref()).and_then(|(ad, ud)| {
+        Some((ad.server_name.clone(), ud.UserID, ad.api_key.clone()?))
+    });
+    use_effect_with(creds, move |creds| {
+        if let Some((server_name, user_id, api_key)) = creds.clone() {
+            connect_now_playing_ws(server_name, user_id, api_key);
+        }
+    });
 
     // Observe "Play here" / inbound remote-play requests and start playback on THIS
     // device. This lives here (not in AudioPlayer) because AudioPlayer only mounts
@@ -183,155 +518,56 @@ pub fn remote_devices_panel() -> Html {
     // Stop clicks inside the panel from bubbling to the topbar / closing it.
     let stop = Callback::from(|e: MouseEvent| e.stop_propagation());
 
-    let render_device = {
+    let on_play_here = {
         let np_dispatch = np_dispatch.clone();
-        let i18n_pause = i18n_pause.clone();
-        let i18n_play = i18n_play.clone();
-        let i18n_play_here = i18n_play_here.clone();
-        let i18n_send_here = i18n_send_here.clone();
-        let i18n_sent_to = i18n_sent_to.clone();
-        let notif_dispatch = notif_dispatch.clone();
-        move |device: &NowPlayingDevice| -> Html {
-            let id = device.device_id.clone();
-            let is_playing = device.playing;
-            // Connected but nothing loaded (episode_id 0): listed so it can be a
-            // target, but there's nothing to transport-control or take over.
-            let is_idle = device.episode_id == 0;
-            // Hide what the device says it can't do; a click would do nothing.
-            let can_skip_back = device.supports("skip_back");
-            let can_skip_fwd = device.supports("skip_forward");
-            let can_play_pause = device.supports(if is_playing { "pause" } else { "play" });
-            let can_send_here = local_playing && device.supports("play_episode");
-            let source_pauses = device.supports("pause");
-
-            let on_play_pause = {
-                let id = id.clone();
-                Callback::from(move |_: MouseEvent| {
-                    let action = if is_playing { "pause" } else { "play" };
-                    send_command(&id, action, json!({}));
-                })
-            };
-            let on_back = {
-                let id = id.clone();
-                Callback::from(move |_: MouseEvent| {
-                    send_command(&id, "skip_back", json!({ "seconds": 15 }));
-                })
-            };
-            let on_fwd = {
-                let id = id.clone();
-                Callback::from(move |_: MouseEvent| {
-                    send_command(&id, "skip_forward", json!({ "seconds": 30 }));
-                })
-            };
-            let on_play_here = {
-                let np_dispatch = np_dispatch.clone();
-                let episode_id = device.episode_id;
-                let is_youtube = device.is_youtube;
-                let position_sec = device.position_sec;
-                let source_id = id.clone();
-                let source_playing = is_playing;
-                Callback::from(move |_: MouseEvent| {
-                    // Taking over playback: pause the source device (best-effort,
-                    // advisory) so we're not playing the same thing in two places.
-                    if source_playing && source_pauses {
-                        send_command(&source_id, "pause", json!({}));
-                    }
-                    // Reuse the audio component's remote-play flow: it observes this
-                    // field, fetches the episode, and starts it locally — resuming at
-                    // the source's live position rather than the (staler) server one.
-                    np_dispatch.reduce_mut(|s| {
-                        s.pending_remote_play = Some(PendingRemotePlay {
-                            episode_id,
-                            is_youtube,
-                            resume_pos_sec: Some(position_sec),
-                        })
-                    });
-                })
-            };
-
-            let label = device_label(device);
-            let send_here_text = i18n_send_here.replace("{name}", &label);
-            let on_send_here = {
-                let id = id.clone();
-                let np_dispatch = np_dispatch.clone();
-                let notif_dispatch = notif_dispatch.clone();
-                let toast = i18n_sent_to.replace("{name}", &label);
-                Callback::from(move |_: MouseEvent| {
-                    if send_playback_to(&id) {
-                        toast_info(&notif_dispatch, toast.clone());
-                        np_dispatch.reduce_mut(|s| s.panel_open = false);
-                    }
-                })
-            };
-
-            let track = if device.title.is_empty() {
-                "Idle".to_string()
-            } else {
-                device.title.clone()
-            };
-            let progress = if device.duration_sec > 0.0 {
-                format!("{} / {}", fmt_time(device.position_sec), fmt_time(device.duration_sec))
-            } else {
-                fmt_time(device.position_sec)
-            };
-
-            html! {
-                <div class="rd-row">
-                    <div class="rd-row-top">
-                        <span class="rd-name">
-                            <i class={ device_icon(&device.device_type) }></i>{ label }
-                        </span>
-                        <span class={classes!("rd-state", is_playing.then_some("is-playing"))}>
-                            { if is_idle { "idle" } else if is_playing { "▶ playing" } else { "⏸ paused" } }
-                        </span>
-                    </div>
-                    <span class="rd-track">{ track }</span>
-                    if !is_idle {
-                        <span class="rd-progress">{ progress }</span>
-                    }
-                    if !is_idle || can_send_here {
-                    <div class="rd-controls">
-                        // type="button" on every one: a bare <button> defaults to
-                        // submit, and this drawer used to render inside the topbar
-                        // search <form> (an empty-query search ate the click).
-                        if !is_idle {
-                        if can_skip_back {
-                        <button type="button" class="iconbtn" title="Skip back 15s" onclick={on_back}>
-                            <i class="ph ph-skip-back"></i>
-                        </button>
-                        }
-                        if can_play_pause {
-                        <button type="button" class="iconbtn" title={ if is_playing { i18n_pause.clone() } else { i18n_play.clone() } } onclick={on_play_pause}>
-                            <i class={ if is_playing { "ph ph-pause" } else { "ph ph-play" } }></i>
-                        </button>
-                        }
-                        if can_skip_fwd {
-                        <button type="button" class="iconbtn" title="Skip forward 30s" onclick={on_fwd}>
-                            <i class="ph ph-skip-forward"></i>
-                        </button>
-                        }
-                        }
-                        <div class="rd-actions">
-                            if can_send_here {
-                                <button type="button" class="rd-play-here" title="Move what's playing on this device over to that one" onclick={on_send_here}>
-                                    <i class="ph ph-arrow-square-out mr-1"></i>{ send_here_text }
-                                </button>
-                            }
-                            if !is_idle {
-                                <button type="button" class="rd-play-here" title="Play this here" onclick={on_play_here}>
-                                    <i class="ph ph-monitor-play mr-1"></i>{ &i18n_play_here }
-                                </button>
-                            }
-                        </div>
-                    </div>
-                    }
-                </div>
+        Callback::from(move |device: NowPlayingDevice| {
+            // Not in two places at once. A speaker is freed for others; an app keeps its place.
+            if device.supports("stop") {
+                send_command(&device.device_id, "stop", json!({}));
+            } else if device.playing && device.supports("pause") {
+                send_command(&device.device_id, "pause", json!({}));
             }
-        }
+            // The effect above fetches the episode and starts it here, at the live position
+            // rather than the older one the server has.
+            np_dispatch.reduce_mut(|s| {
+                s.pending_remote_play = Some(PendingRemotePlay {
+                    episode_id: device.episode_id,
+                    is_youtube: device.is_youtube,
+                    resume_pos_sec: Some(device.position_now()),
+                })
+            });
+        })
     };
+    let on_send_here = {
+        let (np_dispatch, notif_dispatch) = (np_dispatch.clone(), notif_dispatch.clone());
+        Callback::from(move |device: NowPlayingDevice| {
+            if send_playback_to(&device.device_id) {
+                toast_info(&notif_dispatch, i18n_sent_to.replace("{name}", &device_label(&device)));
+                np_dispatch.reduce_mut(|s| s.panel_open = false);
+            }
+        })
+    };
+
+    // Say why a command failed, whatever page sent it.
+    {
+        let (np_dispatch, i18n) = (np_dispatch.clone(), i18n.clone());
+        use_effect_with(np_state.failed_command.clone(), move |failed| {
+            if let Some((name, reason)) = failed {
+                np_dispatch.reduce_mut(|s| s.failed_command = None);
+                let name = if name.is_empty() { i18n.t("remote_devices.that_device") } else { name.clone() };
+                toast_error(&notif_dispatch, i18n.t(failure_key(reason.as_deref())).replace("{name}", &name));
+            }
+        });
+    }
+
+    // A speaker or TV has no app of its own, so while nothing plays here the player bar is its.
+    let speaker = (!local_playing).then(|| np_state.devices.iter().find(|d| d.is_speaker() && d.episode_id != 0).cloned()).flatten();
 
     html! {
         <>
+            if let Some(device) = speaker {
+                <SpeakerBar {device} />
+            }
             // Scrim + panel stay mounted; `.is-open` drives the two-way CSS
             // transition (mirrors the Activity drawer) so closing animates too.
             <div class={classes!("nc-scrim", open.then_some("is-open"))} onclick={close.clone()}></div>
@@ -340,7 +576,7 @@ pub fn remote_devices_panel() -> Html {
                 <div class="nc-header">
                     <h3 class="nc-h-title">{ &i18n_other_devices }</h3>
                     <div class="nc-h-spacer"></div>
-                    <button type="button" class="nc-h-btn" title="Close" onclick={close.clone()}>
+                    <button type="button" class="nc-h-btn" title={i18n.t("remote_devices.close")} onclick={close.clone()}>
                         <i class="ph ph-arrow-line-right"></i>
                     </button>
                 </div>
@@ -352,7 +588,10 @@ pub fn remote_devices_panel() -> Html {
                             <div class="nc-empty-s">{ &i18n_no_devices_description }</div>
                         </div>
                     } else {
-                        { for np_state.devices.iter().map(|d| render_device(d)) }
+                        { for np_state.devices.iter().map(|d| html! {
+                            <DeviceRow key={d.device_id.clone()} device={d.clone()} {local_playing}
+                                on_play_here={on_play_here.clone()} on_send_here={on_send_here.clone()} />
+                        }) }
                     }
                 </div>
             </div>

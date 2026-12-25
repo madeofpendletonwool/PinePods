@@ -305,6 +305,7 @@ pub async fn cleanup_tasks_internal(state: &AppState) -> AppResult<()> {
     }
 
     crate::services::audio_only::remove_old().await;
+    crate::services::clips::clean_up(&state.db_pool).await;
 
     tracing::info!("Cleanup tasks completed successfully");
 

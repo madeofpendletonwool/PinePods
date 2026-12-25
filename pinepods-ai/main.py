@@ -11,6 +11,8 @@ Capabilities:
   - Ad / sponsor detection via an LLM (#790). The API sends the already-generated
     transcript segments; a local GGUF model (llama.cpp) or a remote OpenAI-compatible
     endpoint labels the ad spans, which map back to audio time ranges.
+  - Chat with the local GGUF model, for answers and summaries the API builds from transcripts.
+    Remote LLMs are called by the API itself.
   - Model management: list installed models and pull new ones.
 
 The active models are chosen by the PinePods API (stored in its DB) and passed on each
@@ -20,6 +22,7 @@ Endpoints:
   GET  /health       -> readiness + loaded model info
   POST /transcribe   -> { file_path, language?, model? } -> NDJSON progress + result
   POST /detect_ads   -> { segments[], language?, llm{} }  -> NDJSON progress + result
+  POST /chat         -> { messages[], llm{}, schema? }    -> NDJSON progress + result
   GET  /models       -> installed whisper + local GGUFs (+ remote enumerate)
   POST /models/pull  -> download a model, NDJSON progress
 """
@@ -209,6 +212,18 @@ class DetectAdsRequest(BaseModel):
     llm: LlmSpec = LlmSpec()
 
 
+class ChatMessage(BaseModel):
+    role: str                        # 'system' | 'user' | 'assistant'
+    content: str
+
+
+class ChatRequest(BaseModel):
+    messages: list[ChatMessage]
+    llm: LlmSpec = LlmSpec()
+    json_schema: Optional[dict] = None  # constrain the reply to this JSON schema
+    max_tokens: Optional[int] = None
+
+
 class PullRequest(BaseModel):
     kind: str                        # 'whisper' | 'gguf' | 'ollama'
     model: str                       # whisper size, GGUF filename, or ollama tag
@@ -254,6 +269,11 @@ async def health():
         "whisper_loaded": [n for (n, _, _) in _whisper_models.loaded()],
         "llm_loaded": _llama_models.loaded(),
         "idle_unload_secs": IDLE_UNLOAD_SECS,
+        # What the API needs to know before offering features built on /chat.
+        "features": ["chat"],
+        "llm_local": _list_local_ggufs(),
+        "llm_default": LLM_MODEL_DEFAULT,
+        "llm_n_ctx": LLM_N_CTX,
     }
 
 
@@ -567,6 +587,68 @@ def _detect(req: DetectAdsRequest, segments: list[dict]):
     except Exception as e:  # full traceback in logs; summary to the client
         log.exception("Ad detection failed")
         yield json.dumps({"type": "error", "error": f"ad detection failed: {type(e).__name__}: {e}"}) + "\n"
+
+
+# --- Chat ------------------------------------------------------------------------
+
+# Messages hold a user's question and transcript passages: never log them.
+
+@app.post("/chat")
+def chat(req: ChatRequest, x_ai_token: Optional[str] = Header(default=None)):
+    """Run one chat completion on the local model, streaming NDJSON: a `progress` line now and
+    then while it writes, and a final `result` line with the whole reply."""
+    _check_auth(x_ai_token)
+    if req.llm.backend != "local":
+        raise HTTPException(status_code=400, detail="chat only runs local models")
+    model = req.llm.model or LLM_MODEL_DEFAULT
+    if not model:
+        raise HTTPException(status_code=400, detail="no local LLM model configured")
+    _resolve_gguf_path(model)
+
+    def stream():
+        # Lines keep coming while waiting, so a caller that hung up is noticed and its job dropped.
+        while not _llm_lock.acquire(timeout=2):
+            yield _queued_line()
+        try:
+            yield from _chat(req, model)
+        finally:
+            _llm_lock.release()
+
+    return StreamingResponse(stream(), media_type="application/x-ndjson")
+
+
+def _chat(req: ChatRequest, model: str):
+    started = time.time()
+    try:
+        yield json.dumps({"type": "progress", "progress": 0.0, "status": "reading"}) + "\n"
+        options = {}
+        if req.json_schema:
+            options["response_format"] = {"type": "json_object", "schema": req.json_schema}
+        limit = max(16, min(req.max_tokens or LLM_MAX_TOKENS, LLM_N_CTX // 2))
+        parts: list[str] = []
+        finish = None
+        with _llama_models.use(model) as llama:
+            chunks = llama.create_chat_completion(
+                messages=[m.model_dump() for m in req.messages],
+                temperature=0.1,
+                max_tokens=limit,
+                stream=True,
+                **options,
+            )
+            for i, chunk in enumerate(chunks):
+                choice = chunk["choices"][0]
+                parts.append(choice["delta"].get("content") or "")
+                finish = choice.get("finish_reason") or finish
+                if i % 16 == 0:
+                    yield json.dumps({"type": "progress", "progress": round(min(i / limit, 1.0), 4),
+                                      "status": "writing"}) + "\n"
+        log.info("Chat reply of %d tokens in %.1fs", len(parts), time.time() - started)
+        yield json.dumps({"type": "result", "text": "".join(parts), "truncated": finish == "length"}) + "\n"
+    except Exception as e:
+        # The type only: a message could repeat part of the prompt.
+        log.error("Chat failed: %s", type(e).__name__)
+        too_long = isinstance(e, ValueError) and "context window" in str(e)
+        yield json.dumps({"type": "error", "error": "prompt too long" if too_long else f"chat failed: {type(e).__name__}"}) + "\n"
 
 
 # --- Model management ------------------------------------------------------------

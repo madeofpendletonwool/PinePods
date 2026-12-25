@@ -44,6 +44,17 @@ class NowPlayingDevice {
   /// connect parameter, so it handles [legacyActions].
   final List<String> capabilities;
 
+  /// Another user, or another app, is using this speaker or TV.
+  final bool inUse;
+
+  /// 0-100, from devices that have a volume of their own.
+  final double? volumeLevel;
+  final bool volumeMuted;
+  final RemoteSleepTimer? sleepTimer;
+
+  /// When this position was heard.
+  final DateTime? receivedAt;
+
   /// What every client applied before devices could list their actions.
   static const legacyActions = [
     'play',
@@ -69,7 +80,26 @@ class NowPlayingDevice {
     required this.speed,
     required this.updatedAt,
     this.capabilities = const [],
+    this.inUse = false,
+    this.volumeLevel,
+    this.volumeMuted = false,
+    this.sleepTimer,
+    this.receivedAt,
   });
+
+  /// A speaker or TV the server plays on: it has no app of its own to control
+  /// it with.
+  bool get isSpeaker => deviceType == 'Speaker' || deviceType == 'TV';
+
+  /// Where it is now, going by the clock since it last said so.
+  double get positionNow {
+    final heard = receivedAt;
+    var position = positionSec;
+    if (playing && heard != null) {
+      position += DateTime.now().difference(heard).inMilliseconds / 1000 * (speed > 0 ? speed : 1);
+    }
+    return durationSec > 0 && position > durationSec ? durationSec : position;
+  }
 
   /// Whether this device applies [action], so the UI can hide controls it lacks.
   bool supports(String action) => capabilities.isEmpty
@@ -79,7 +109,7 @@ class NowPlayingDevice {
   static double _toDouble(dynamic v) => (v is num) ? v.toDouble() : 0.0;
   static int _toInt(dynamic v) => (v is num) ? v.toInt() : 0;
 
-  factory NowPlayingDevice.fromJson(Map<String, dynamic> json) {
+  factory NowPlayingDevice.fromJson(Map<String, dynamic> json, {DateTime? receivedAt}) {
     return NowPlayingDevice(
       deviceId: json['device_id'] as String? ?? '',
       deviceName: json['device_name'] as String? ?? '',
@@ -96,9 +126,47 @@ class NowPlayingDevice {
       capabilities:
           (json['capabilities'] as List?)?.whereType<String>().toList() ??
               const [],
+      inUse: json['in_use'] == true,
+      volumeLevel: (json['volume_level'] as num?)?.toDouble(),
+      volumeMuted: json['volume_muted'] == true,
+      sleepTimer: RemoteSleepTimer.fromJson(json['sleep_timer']),
+      receivedAt: receivedAt,
     );
   }
 }
+
+/// When a device stops by itself: at a time, or after some episodes.
+class RemoteSleepTimer {
+  final DateTime? endsAt;
+  final int? episodes;
+
+  const RemoteSleepTimer({this.endsAt, this.episodes});
+
+  static RemoteSleepTimer? fromJson(dynamic json) {
+    if (json is! Map) return null;
+    return switch (json['mode']) {
+      'minutes' => RemoteSleepTimer(
+          endsAt: DateTime.fromMillisecondsSinceEpoch(NowPlayingDevice._toInt(json['ends_at']) * 1000)),
+      'end_of_episode' => const RemoteSleepTimer(episodes: 1),
+      'episodes' => RemoteSleepTimer(episodes: NowPlayingDevice._toInt(json['left'])),
+      _ => null,
+    };
+  }
+}
+
+/// What to tell the user when [name] didn't do what was asked. [reason] is the
+/// server's code; other apps' devices and older servers give none.
+String commandErrorText(String name, String? reason) => switch (reason) {
+      null => L.current.device_offline_not_delivered(name),
+      'offline' => L.current.device_not_reachable(name),
+      'in_use' => L.current.device_error_in_use(name),
+      'unplayable' || 'not_found' => L.current.device_error_unplayable(name),
+      'cannot_reach_server' => L.current.device_error_cannot_reach_server(name),
+      'no_server_address' => L.current.device_error_no_server_address(name),
+      'not_downloaded' => L.current.device_error_not_downloaded(name),
+      'nothing_next' => L.current.device_error_nothing_next,
+      _ => L.current.device_error_failed(name),
+    };
 
 /// Manages the now-playing socket, exposes the user's other devices to the UI
 /// (via [devices] / [connected]), and applies inbound remote commands to the
@@ -148,6 +216,9 @@ class NowPlayingService {
   // server acks delivery, so an offline target doesn't strand playback.
   String? _pendingHandoffCmdId;
 
+  /// Commands whose outcome someone waits for.
+  final Map<String, Completer<String?>> _waiting = {};
+
   int _cmdSeq = 0;
 
   WebSocketChannel? _channel;
@@ -194,11 +265,18 @@ class NowPlayingService {
   /// setup was superseded by a newer call bails out instead of leaking a socket.
   int _connectGen = 0;
 
+  Future<String>? _deviceIdLookup;
+
   String? get selfDeviceId => _deviceId;
 
   /// Stable per-install device id, persisted in secure storage.
+  /// Shared by overlapping connects, which would otherwise each make up an id.
   Future<String> _getOrCreateDeviceId() async {
-    if (_deviceId != null) return _deviceId!;
+    final known = _deviceId;
+    return known ?? await (_deviceIdLookup ??= _loadDeviceId());
+  }
+
+  Future<String> _loadDeviceId() async {
     try {
       final existing = await _storage.read(key: _deviceIdKey);
       if (existing != null && existing.isNotEmpty) {
@@ -497,10 +575,20 @@ class NowPlayingService {
 
   /// "Play on ▸": start an episode on another device. With no position the
   /// target resumes from the server-stored listen position.
-  void playOnDevice(String targetDeviceId, int episodeId, bool isYoutube) {
-    sendCommand(targetDeviceId, 'play_episode', {
+  /// Completes with what went wrong, or null.
+  Future<String?> playOnDevice(String targetDeviceId, int episodeId, bool isYoutube) {
+    return _outcome(sendCommand(targetDeviceId, 'play_episode', {
       'episode_id': episodeId,
       'is_youtube': isYoutube,
+    }));
+  }
+
+  Future<String?> _outcome(String cmdId) {
+    final completer = _waiting[cmdId] = Completer<String?>();
+    // A speaker may take a while to start; one that says nothing isn't an error.
+    return completer.future.timeout(const Duration(seconds: 60), onTimeout: () {
+      _waiting.remove(cmdId);
+      return null;
     });
   }
 
@@ -510,19 +598,22 @@ class NowPlayingService {
 
   /// "Send to ▸": hand off what this device is playing to another device at the
   /// live position — the push mirror of [playHere]. The local player pauses once
-  /// the server acks delivery. Returns false when nothing is playing here.
-  bool sendPlaybackTo(String targetDeviceId) {
+  /// the server acks delivery. Returns null when nothing is playing here, else
+  /// what went wrong, or null.
+  Future<String?>? sendPlaybackTo(String targetDeviceId) {
     final episodeId = _reportedEpisodeId;
-    if (episodeId == null || _audioPlayerService.nowPlaying == null) return false;
+    if (episodeId == null || _audioPlayerService.nowPlaying == null) return null;
     final live = _audioPlayerService.playPosition?.valueOrNull;
     final positionSec =
         live?.position.inSeconds.toDouble() ?? _reportedPositionSec;
-    _pendingHandoffCmdId = sendCommand(targetDeviceId, 'play_episode', {
+    final cmdId = _pendingHandoffCmdId = sendCommand(targetDeviceId, 'play_episode', {
       'episode_id': episodeId,
       'is_youtube': _reportedIsYoutube,
       'position_sec': positionSec,
+      // So a speaker goes on with the same playlist.
+      'playlist_id': ?_pinepodsAudioService.currentPlaylistId,
     });
-    return true;
+    return _outcome(cmdId);
   }
 
   void _handleInbound(dynamic raw) {
@@ -539,9 +630,19 @@ class NowPlayingService {
     switch (msg['type'] as String?) {
       case 'devices':
         final list = (msg['devices'] as List?) ?? const [];
+        final now = DateTime.now();
+        final known = {for (final d in devices.value) d.deviceId: d};
         devices.value = list
             .whereType<Map>()
-            .map((d) => NowPlayingDevice.fromJson(d.cast<String, dynamic>()))
+            .map((d) {
+              // The list comes again whenever any device reports; only a new
+              // report says where this one is now.
+              final old = known[d['device_id']];
+              final same = old != null &&
+                  old.updatedAt == NowPlayingDevice._toInt(d['updated_at']) &&
+                  old.positionSec == NowPlayingDevice._toDouble(d['position_sec']);
+              return NowPlayingDevice.fromJson(d.cast<String, dynamic>(), receivedAt: same ? old.receivedAt : now);
+            })
             .where((d) => d.deviceId != _deviceId)
             .toList();
         break;
@@ -561,14 +662,17 @@ class NowPlayingService {
         if (msg['ok'] == true && handoff) {
           unawaited(_applyCommand('pause', const {}));
         }
+        String? error;
         if (msg['ok'] == false) {
           final targetId = msg['target_device_id'] as String?;
           final match = devices.value.where((d) => d.deviceId == targetId);
           final name = match.isNotEmpty && match.first.deviceName.isNotEmpty
               ? match.first.deviceName
               : L.current.that_device;
-          lastCommandError.value = L.current.device_offline_not_delivered(name);
+          error = commandErrorText(name, msg['reason'] as String?);
+          lastCommandError.value = error;
         }
+        _waiting.remove(cmdId)?.complete(error);
         break;
     }
   }
@@ -636,13 +740,17 @@ class NowPlayingService {
   /// two places, and resume at its live position rather than the staler
   /// server-stored one. Mirrors web remote_devices.rs.
   Future<void> playHere(NowPlayingDevice source) async {
-    if (source.playing && source.supports('pause')) {
+    final positionSec = source.positionNow;
+    if (source.supports('stop')) {
+      // Free the speaker for others.
+      sendCommand(source.deviceId, 'stop');
+    } else if (source.playing && source.supports('pause')) {
       sendCommand(source.deviceId, 'pause');
     }
     await _playEpisodeById(
       source.episodeId,
       source.isYoutube,
-      positionSec: source.positionSec,
+      positionSec: positionSec,
     );
   }
 

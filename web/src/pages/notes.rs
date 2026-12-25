@@ -2,6 +2,7 @@
 
 use crate::components::app_drawer::App_drawer;
 use crate::components::audio_player_bar::AudioPlayerBar;
+use crate::components::clips::ClipRow;
 use crate::components::context::NotificationState;
 use crate::components::gen_components::{empty_message, FallbackImage, Search_nav, UseScrollToTop, DEFAULT_EPISODE_ART};
 use crate::components::gen_funcs::save_bytes;
@@ -57,6 +58,8 @@ pub fn notes() -> Html {
     let loading = use_state(|| true);
     let typed = use_state(String::new);
     let search = use_state(String::new);
+    // Only clips, on their own tab.
+    let clips = use_state(|| false);
     let exporting = use_state(|| false);
     // Answers to searches that have since changed are dropped.
     let latest = use_mut_ref(|| 0u32);
@@ -72,7 +75,7 @@ pub fn notes() -> Html {
 
     let fetch = {
         let (page, loading, latest) = (page.clone(), loading.clone(), latest.clone());
-        move |search: String, limit: i64, before: Option<Rc<NotesPage>>| {
+        move |search: String, clips: bool, limit: i64, before: Option<Rc<NotesPage>>| {
             let Some((server, api_key, _)) = creds() else { return };
             let (page, loading, latest) = (page.clone(), loading.clone(), latest.clone());
             let ticket = {
@@ -82,12 +85,14 @@ pub fn notes() -> Html {
             };
             spawn_local(async move {
                 let offset = before.as_ref().map_or(0, |p| p.notes.len() as i64);
-                let result = notes_req::call_get_notes(&server, &api_key, &search, limit, offset).await;
+                let result = notes_req::call_get_notes(&server, &api_key, &search, clips, limit, offset).await;
                 if *latest.borrow() != ticket {
                     return;
                 }
                 match result {
                     Ok(mut next) => {
+                        let clips = next.clips;
+                        Dispatch::<NotesState>::global().reduce_mut(|s| s.clips = clips);
                         if let Some(before) = before {
                             next.notes = before.notes.iter().cloned().chain(next.notes).collect();
                         }
@@ -104,8 +109,8 @@ pub fn notes() -> Html {
         let fetch = fetch.clone();
         // After an edit, as many as were showing.
         let shown = page.notes.len() as i64;
-        use_effect_with(((*search).clone(), *changes, (*signed_in).clone()), move |(search, _, _)| {
-            fetch(search.clone(), shown.clamp(PAGE_SIZE, 500), None);
+        use_effect_with(((*search).clone(), *clips, *changes, (*signed_in).clone()), move |(search, clips, _, _)| {
+            fetch(search.clone(), *clips, shown.clamp(PAGE_SIZE, 500), None);
             || ()
         });
     }
@@ -115,8 +120,8 @@ pub fn notes() -> Html {
         Callback::from(move |e: InputEvent| typed.set(e.target_unchecked_into::<web_sys::HtmlInputElement>().value()))
     };
     let load_more = {
-        let (fetch, search, page) = (fetch.clone(), search.clone(), page.clone());
-        Callback::from(move |_: MouseEvent| fetch((*search).clone(), PAGE_SIZE, Some((*page).clone())))
+        let (fetch, search, page, clips) = (fetch.clone(), search.clone(), page.clone(), *clips);
+        Callback::from(move |_: MouseEvent| fetch((*search).clone(), clips, PAGE_SIZE, Some((*page).clone())))
     };
     let export = |format: &'static str, fallback: &'static str| {
         let exporting = exporting.clone();
@@ -173,6 +178,22 @@ pub fn notes() -> Html {
         }
     };
 
+    let tab = |only_clips: bool, label: String, icon: &'static str| {
+        let (clips, loading, page, on) = (clips.clone(), loading.clone(), page.clone(), *clips == only_clips);
+        let onclick = Callback::from(move |_: MouseEvent| {
+            if !on {
+                loading.set(true);
+                page.set(Rc::new(NotesPage { clips: page.clips, ..Default::default() }));
+                clips.set(only_clips);
+            }
+        });
+        html! {
+            <button type="button" role="tab" class={classes!("cl-chip", on.then_some("is-on"))} aria-selected={on.to_string()} {onclick}>
+                <i class={classes!("ph", icon)}></i>{ label }
+            </button>
+        }
+    };
+
     let nothing = page.notes.is_empty();
     html! {
         <>
@@ -199,6 +220,12 @@ pub fn notes() -> Html {
                         </button>
                     </div>
                 </div>
+                if page.clips {
+                    <div class="cl-tabs" role="tablist">
+                        { tab(false, i18n.t("clips.all_notes"), "ph-note-pencil") }
+                        { tab(true, i18n.t("clips.clips"), "ph-scissors") }
+                    </div>
+                }
                 <div class="ln-search">
                     <i class="ph ph-magnifying-glass"></i>
                     <input type="search" value={(*typed).clone()} oninput={on_search}
@@ -208,15 +235,23 @@ pub fn notes() -> Html {
             if *loading {
                 <Loading />
             } else if nothing {
-                if search.is_empty() {
+                if search.is_empty() && *clips {
+                    { empty_message(&i18n.t("clips.empty_title"), &i18n.t("clips.empty_message")) }
+                } else if search.is_empty() {
                     { empty_message(&i18n.t("notes.empty_title"), &i18n.t("notes.empty_message")) }
                 } else {
                     { empty_message(&i18n.t("notes.no_matches"), &i18n.t("notes.no_matches_message")) }
                 }
             } else {
-                <div class="ln-groups">
-                    { for group_notes(&page.notes).iter().map(group_html) }
-                </div>
+                if *clips {
+                    <ul class="cl-list">
+                        { for page.notes.iter().map(|note| html! { <ClipRow key={note.note_id} note={note.clone()} /> }) }
+                    </ul>
+                } else {
+                    <div class="ln-groups">
+                        { for group_notes(&page.notes).iter().map(group_html) }
+                    </div>
+                }
                 if (page.notes.len() as i64) < page.total {
                     <div class="ln-more">
                         <button type="button" class="inbox-tool" onclick={load_more}>{ i18n.t("notes.load_more") }</button>

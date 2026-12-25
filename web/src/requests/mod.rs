@@ -6,6 +6,7 @@ pub(crate) mod episode;
 pub(crate) mod episode_details_req;
 pub(crate) mod inbox_req;
 pub(crate) mod triage_req;
+pub(crate) mod ask_req;
 pub(crate) mod notes_req;
 pub(crate) mod login_requests;
 pub(crate) mod models;

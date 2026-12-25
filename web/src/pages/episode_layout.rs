@@ -1,6 +1,7 @@
 use crate::components::app_drawer::App_drawer;
 use crate::components::audio_player_bar::AudioPlayerBar;
 use crate::components::click_events::create_on_title_click;
+use crate::components::ask::PodcastAsk;
 use crate::components::listening_notes::NotesSection;
 use crate::requests::notes_req::NoteTarget;
 use crate::components::context::{AppState, CollectionModalState, EpisodeNavigationState, EpisodeStatusState, NotificationState, PageLoadState, PodcastFeedState, SearchState, UIState};
@@ -3210,6 +3211,9 @@ pub fn episode_layout() -> Html {
                         <span class="toggle-track"><span class="toggle-thumb"></span></span>
                     </span>
                 </label>
+                if *auto_queue_status && !podcast_info.as_ref().and_then(|i| i.is_youtube).unwrap_or(false) {
+                    <crate::components::auto_queue_filter::AutoQueueFilterSettings podcast_id={*podcast_id} />
+                }
                 <crate::components::podcast_order::PodcastPrioritySelect podcast_id={*podcast_id} />
                 <label class="pm-setting">
                     <span class="pm-setting-text">
@@ -5027,6 +5031,9 @@ pub fn episode_layout() -> Html {
                                                     </div>
 
                                                     // ── People ──
+                                                    if *podcast_id > 0 && !podcast_info.is_youtube.unwrap_or(false) {
+                                                        <PodcastAsk podcast_id={*podcast_id} />
+                                                    }
                                                     if *podcast_id > 0 {
                                                         <NotesSection target={NoteTarget::Podcast(*podcast_id)} compact={true} />
                                                     }
@@ -5193,6 +5200,9 @@ pub fn episode_layout() -> Html {
                                                             <button class="toggle-desc-btn" onclick={toggle_description}>{ "" }</button>
                                                         </div>
 
+                                                        if *podcast_id > 0 && !podcast_info.is_youtube.unwrap_or(false) {
+                                                            <PodcastAsk podcast_id={*podcast_id} />
+                                                        }
                                                         if *podcast_id > 0 {
                                                             <NotesSection target={NoteTarget::Podcast(*podcast_id)} compact={true} />
                                                         }

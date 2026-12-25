@@ -15,6 +15,7 @@ public class AudioPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     private var isInitialized = false
     private let picture = VideoPictureFactory()
     private let turns = TurnWatcher()
+    private var clipPreview: ClipPreview?
 
     public static func register(with registrar: FlutterPluginRegistrar) {
         let instance = AudioPlayerPlugin()
@@ -32,7 +33,9 @@ public class AudioPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         eventChannel.setStreamHandler(instance)
 
         registerServerConnection(registrar.messenger())
+        instance.clipPreview = ClipPreview(messenger: registrar.messenger())
         registrar.register(instance.picture, withId: VideoPictureFactory.viewType)
+        registrar.register(RoutePickerFactory(), withId: RoutePickerFactory.viewType)
 
         // CRITICAL: Defer audio player initialization to avoid blocking main thread
         // during app startup. This prevents the iOS black screen issue.

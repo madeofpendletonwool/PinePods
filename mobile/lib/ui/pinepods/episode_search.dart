@@ -7,6 +7,7 @@ import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_audio_service.dart';
 import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:pinepods_mobile/services/search_history_service.dart';
+import 'package:pinepods_mobile/ui/pinepods/ask.dart';
 import 'package:pinepods_mobile/ui/widgets/episode_context_menu.dart';
 import 'package:pinepods_mobile/ui/pinepods/podcast_nav.dart';
 import 'package:pinepods_mobile/ui/widgets/paginated_episode_list.dart';
@@ -1048,6 +1049,7 @@ class _EpisodeSearchPageState extends State<EpisodeSearchPage> with TickerProvid
                 alignment: Alignment.centerLeft,
                 child: Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 4), child: _transcriptsPill()),
               ),
+            AskSearchEntry(query: _currentQuery),
             Expanded(
               child: SingleChildScrollView(
                 child: showDiscovery

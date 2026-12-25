@@ -1,0 +1,79 @@
+import json
+import threading
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import MagicMock, patch
+
+from fastapi import HTTPException
+
+import main
+
+MESSAGES = [main.ChatMessage(role="user", content="a private question")]
+
+
+def chunk(text, finish=None):
+    return {"choices": [{"delta": {"content": text}, "finish_reason": finish}]}
+
+
+class ChatTests(IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.llama = MagicMock()
+        self.llama.create_chat_completion.return_value = [chunk('{"a"'), chunk(": 1}"), chunk("", "stop")]
+        cache = main._ModelCache("llm", lambda _: self.llama)
+        for patched in (
+            patch.object(main, "_llama_models", cache),
+            patch.object(main, "_resolve_gguf_path", lambda m: m),
+        ):
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    def request(self, **extra):
+        return main.ChatRequest(messages=MESSAGES, llm=main.LlmSpec(model="m.gguf"), **extra)
+
+    async def run_chat(self, request):
+        response = main.chat(request, x_ai_token=main.AUTH_TOKEN)
+        return [json.loads(line) async for line in response.body_iterator]
+
+    async def test_streams_progress_then_the_whole_reply(self):
+        schema = {"type": "object"}
+        events = await self.run_chat(self.request(json_schema=schema, max_tokens=50))
+        self.assertEqual(events[-1], {"type": "result", "text": '{"a": 1}', "truncated": False})
+        self.assertTrue(all(e["type"] == "progress" for e in events[:-1]))
+        options = self.llama.create_chat_completion.call_args.kwargs
+        self.assertEqual(options["response_format"], {"type": "json_object", "schema": schema})
+        self.assertEqual(options["max_tokens"], 50)
+        self.assertFalse(main._llm_lock.locked())
+
+    async def test_failures_name_no_text_from_the_prompt(self):
+        self.llama.create_chat_completion.side_effect = RuntimeError("bad: a private question")
+        with self.assertLogs("pinepods-ai", level="ERROR") as logs:
+            events = await self.run_chat(self.request())
+        self.assertEqual(events[-1], {"type": "error", "error": "chat failed: RuntimeError"})
+        self.assertNotIn("private", " ".join(logs.output))
+        self.assertFalse(main._llm_lock.locked())
+
+    async def test_a_prompt_over_the_context_window_says_so(self):
+        self.llama.create_chat_completion.side_effect = ValueError("Requested tokens (9) exceed context window of 8")
+        with self.assertLogs("pinepods-ai", level="ERROR"):
+            events = await self.run_chat(self.request())
+        self.assertEqual(events[-1]["error"], "prompt too long")
+
+    async def test_waits_for_other_llm_jobs(self):
+        main._llm_lock.acquire()
+        timer = threading.Timer(2.5, main._llm_lock.release)
+        timer.start()
+        events = await self.run_chat(self.request())
+        self.assertEqual(events[0].get("status"), "queued")
+        self.assertEqual(events[-1]["type"], "result")
+
+    async def test_only_local_models_run_here(self):
+        for spec in (main.LlmSpec(backend="remote", model="x", url="http://llm/v1"), main.LlmSpec(model=None)):
+            with patch.object(main, "LLM_MODEL_DEFAULT", ""), self.assertRaises(HTTPException) as refused:
+                main.chat(main.ChatRequest(messages=MESSAGES, llm=spec), x_ai_token=main.AUTH_TOKEN)
+            self.assertEqual(refused.exception.status_code, 400)
+
+    async def test_health_says_what_chat_can_use(self):
+        with patch.object(main, "_list_local_ggufs", lambda: ["m.gguf"]):
+            health = await main.health()
+        self.assertIn("chat", health["features"])
+        self.assertEqual(health["llm_local"], ["m.gguf"])
+        self.assertEqual(health["llm_n_ctx"], main.LLM_N_CTX)

@@ -151,6 +151,9 @@ class PinepodsAudioService {
     _startHeartbeat();
   }
 
+  /// The playlist being played, if playback started from one.
+  int? get currentPlaylistId => _currentPlaylistId;
+
   void setPlaylistContext(int? playlistId) {
     _currentPlaylistId = playlistId;
     _audioPlayerService.setPlaylistContext(playlistId);

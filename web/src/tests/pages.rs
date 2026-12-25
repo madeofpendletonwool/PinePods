@@ -12,6 +12,9 @@ use yew_router::prelude::*;
 use yewdux::prelude::*;
 
 use crate::components::context::AppState;
+use crate::components::app_drawer::App_drawer;
+use crate::components::ask::{AskSearchEntry, AskState, AskWatcher, EpisodeSummary, PodcastAsk};
+use crate::components::clips::ClipOverlays;
 use crate::components::listening_notes::{open_new, NoteEditorOverlay};
 use crate::requests::notes_req::NoteTarget;
 use crate::components::setting_components::sponsorblock_settings::SponsorBlockSettings;
@@ -19,8 +22,10 @@ use crate::components::triage::{set_hidden, CompleteEpisodesModal, HiddenState};
 use crate::components::setting_components::shared_links::SharedLinks;
 use crate::components::setting_components::start_page_options::StartPageOptions;
 use crate::components::setting_components::theme_options::ThemeOptions;
+use crate::pages::ask::Ask;
 use crate::pages::discover::Discover;
 use crate::pages::downloads::Downloads;
+use crate::pages::episode::Episode;
 use crate::pages::feed::Feed;
 use crate::pages::history::PodHistory;
 use crate::pages::home::Home;
@@ -42,8 +47,11 @@ const SERVER: &str = "http://pinepods.test";
 
 #[derive(Clone, PartialEq)]
 enum Page {
+    Ask,
+    AskEntries,
     Discover,
     Downloads,
+    Episode,
     Feed,
     History,
     Home,
@@ -72,14 +80,25 @@ struct HarnessProps {
 #[function_component(Harness)]
 fn harness(props: &HarnessProps) -> Html {
     let page = match props.page {
+        Page::Ask => html! { <><AskWatcher /><Ask /></> },
+        Page::AskEntries => html! {
+            <>
+                <AskWatcher />
+                <App_drawer />
+                <AskSearchEntry query="who bakes?" />
+                <EpisodeSummary episode_id={11} on_seek={Callback::noop()} />
+                <PodcastAsk podcast_id={3} />
+            </>
+        },
         Page::Discover => html! { <Discover /> },
         Page::Downloads => html! { <Downloads /> },
+        Page::Episode => html! { <Episode /> },
         Page::Feed => html! { <Feed /> },
         Page::History => html! { <PodHistory /> },
         Page::Home => html! { <Home /> },
         Page::KeepLatest => html! { <KeepLatestDownloads podcast_id={Some(3)} /> },
         Page::Login => html! { <Login /> },
-        Page::Notes => html! { <><Notes /><NoteEditorOverlay /></> },
+        Page::Notes => html! { <><Notes /><NoteEditorOverlay /><ClipOverlays /></> },
         Page::NewPodcasts => html! { <NewPodcastSettings /> },
         Page::NotFound => html! { <NotFound /> },
         Page::Playlists => html! { <Playlists /> },
@@ -1109,6 +1128,58 @@ async fn notes_are_listed_under_their_episode_with_the_words_said() {
     assert_eq!(shown.matches("An Episode With Notes").count(), 1, "one heading for the episode: {shown}");
 }
 
+fn clip_answer(private: bool) -> serde_json::Value {
+    json!({ "/api/data/notes": { "clips": true, "total": 1, "notes": [{
+        "note_id": 1, "client_id": "c1", "item": "episode", "episode_id": 11, "podcast_id": 3,
+        "start": 65.0, "end": 95.0, "text": "", "episode_title": "A Clipped Episode", "podcast_name": "Clipped Show",
+        "artwork": null, "pub_date": null, "created_at": 1, "updated_at": 1, "available": true, "transcript": null,
+        "title": "The best bit", "share": null, "private_feed": private
+    }] } })
+}
+
+#[wasm_bindgen_test]
+async fn clips_have_a_tab_of_their_own() {
+    answer_api_with(clip_answer(false));
+    sign_in();
+    let (root, app) = render(Page::Notes).await;
+    text_once_shown(&root, &["All notes", "Clips"]).await;
+    let tab = root.query_selector(".cl-tabs .cl-chip:nth-child(2)").unwrap().expect("a clips tab");
+    tab.dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    let shown = text_once_shown(&root, &["The best bit", "A Clipped Episode · Clipped Show"]).await;
+    close(root, app);
+    sign_out();
+    assert_shows(&shown, "The best bit");
+    assert_shows(&shown, "1:05 – 1:35");
+}
+
+#[wasm_bindgen_test]
+async fn a_server_without_clips_shows_no_tab() {
+    let shown = shows_when_signed_in(
+        Page::Notes,
+        json!({ "/api/data/notes": { "notes": [], "total": 0 } }),
+        &["No notes yet"],
+    )
+    .await;
+    assert!(!shown.contains("Clips"), "{shown}");
+}
+
+#[wasm_bindgen_test]
+async fn sharing_a_clip_of_a_private_feed_has_to_be_confirmed() {
+    answer_api_with(clip_answer(true));
+    sign_in();
+    let (root, app) = render(Page::Notes).await;
+    text_once_shown(&root, &["The best bit"]).await;
+    let note: crate::requests::notes_req::Note =
+        serde_json::from_value(clip_answer(true)["/api/data/notes"]["notes"][0].clone()).unwrap();
+    crate::components::clips::share(note);
+    let shown = text_once_shown(&root, &["Create link"]).await;
+    let confirm = root.query_selector(".cl-warning input").unwrap().is_some();
+    close(root, app);
+    sign_out();
+    assert_shows(&shown, "Create link");
+    assert!(confirm, "nothing to confirm: {shown}");
+}
+
 #[wasm_bindgen_test]
 async fn a_note_on_a_whole_podcast_needs_words() {
     answer_api_with(json!({ "/api/data/notes": { "notes": [], "total": 0 } }));
@@ -1122,4 +1193,232 @@ async fn a_note_on_a_whole_podcast_needs_words() {
     close(root, app);
     sign_out();
     assert_shows(&shown, "Write something first");
+}
+
+// Asking about transcripts: there only while AI is on with a language model that answers.
+
+/// What the server says in each state the feature must be invisible in.
+fn ask_off_states() -> Vec<(&'static str, Value)> {
+    vec![
+        ("an older server", json!({ "available": true, "transcription_ready": true })),
+        ("AI turned off", json!({ "available": false, "enabled": false, "connected": true, "ask_ready": false })),
+        ("no AI container", json!({ "available": false, "enabled": true, "connected": false, "ask_ready": false })),
+        ("only transcription", json!({ "available": true, "enabled": true, "connected": true, "transcription_ready": true, "ask_ready": false })),
+    ]
+}
+
+fn ask_calls() -> Vec<String> {
+    let calls = js_sys::eval("window.__apiCalls.filter(u => u.includes('/api/data/ask')).join(' ')").unwrap().as_string().unwrap();
+    calls.split_whitespace().map(str::to_string).collect()
+}
+
+fn ask_ready(more: Value) -> Value {
+    let mut routes = json!({
+        "/api/data/ai_status": { "available": true, "enabled": true, "connected": true, "ask_ready": true, "ask_remote": true },
+        "/api/data/ask/threads": { "threads": [] },
+        "/api/data/ask/summary": { "episode_id": 11, "status": "none" },
+    });
+    routes.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    routes
+}
+
+const ASK_WORDS: [&str; 5] = ["Ask your library", "Ask about this", "Catch me up", "Summar", "external AI service"];
+
+#[wasm_bindgen_test]
+async fn without_a_language_model_nothing_hints_at_asking() {
+    for (state, status) in ask_off_states() {
+        answer_api_with(json!({ "/api/data/ai_status": status }));
+        sign_in();
+        let (root, app) = render(Page::AskEntries).await;
+        let known = Dispatch::<AskState>::global().get().known_for.is_some();
+        let shown = root.inner_html();
+        close(root, app);
+        sign_out();
+        assert!(known, "{state}: the status was read");
+        for word in ASK_WORDS {
+            assert!(!shown.contains(word), "{state}: {word:?} in {shown}");
+        }
+        assert_eq!(ask_calls(), Vec::<String>::new(), "{state}");
+    }
+}
+
+#[wasm_bindgen_test]
+async fn without_a_language_model_the_ask_address_is_unknown() {
+    for (state, status) in ask_off_states() {
+        answer_api_with(json!({ "/api/data/ai_status": status }));
+        sign_in();
+        let (root, app) = render(Page::Ask).await;
+        let shown = text_once_shown(&root, &["404"]).await;
+        close(root, app);
+        sign_out();
+        assert!(shown.contains("404"), "{state}: {shown}");
+        assert!(!shown.contains("Ask"), "{state}: {shown}");
+        assert_eq!(ask_calls(), Vec::<String>::new(), "{state}");
+    }
+}
+
+#[wasm_bindgen_test]
+async fn with_a_language_model_every_entry_shows() {
+    let shown = shows_when_signed_in(
+        Page::AskEntries,
+        ask_ready(json!({})),
+        &["Ask your library", "“who bakes?”", "Ask about this episode", "Summarise", "Ask about this podcast", "Catch me up", "external AI service"],
+    )
+    .await;
+    assert_eq!(shown.matches("Ask your library").count(), 2, "search entry and drawer: {shown}");
+}
+
+#[wasm_bindgen_test]
+async fn episodes_without_a_transcript_offer_no_summary() {
+    let routes = ask_ready(json!({ "/api/data/ask/summary": { "episode_id": 11, "status": "no_transcript" } }));
+    let shown = shows_when_signed_in(Page::AskEntries, routes, &["Ask your library"]).await;
+    assert!(!shown.contains("Summar") && !shown.contains("Ask about this episode"), "{shown}");
+}
+
+#[wasm_bindgen_test]
+async fn turning_ai_off_closes_the_open_page() {
+    answer_api_with(ask_ready(json!({})));
+    sign_in();
+    let (root, app) = render(Page::Ask).await;
+    assert_shows(&text_once_shown(&root, &["Ask your library"]).await, "Ask your library");
+    js_sys::eval("window.__api['/api/data/ai_status'] = { enabled: false, ask_ready: false }").unwrap();
+    crate::components::ask::refresh();
+    let shown = text_once_shown(&root, &["404"]).await;
+    close(root, app);
+    sign_out();
+    assert_shows(&shown, "404");
+    assert!(!shown.contains("Ask your library"), "{shown}");
+}
+
+#[wasm_bindgen_test]
+async fn a_refused_request_hides_everything_at_once() {
+    answer_api_with(ask_ready(json!({})));
+    sign_in();
+    let (root, app) = render(Page::Ask).await;
+    assert_shows(&text_once_shown(&root, &["Ask your library"]).await, "Ask your library");
+    // The status hasn't been looked up again, but the server already refuses.
+    js_sys::eval(
+        "const known = window.fetch;
+         window.fetch = async (input, init) => (typeof input === 'string' ? input : input.url).includes('/api/data/ask')
+             ? new Response('{}', { status: 503 }) : known(input, init);",
+    )
+    .unwrap();
+    let _ = crate::requests::ask_req::call_get_threads().await;
+    let shown = text_once_shown(&root, &["404"]).await;
+    close(root, app);
+    sign_out();
+    assert_shows(&shown, "404");
+}
+
+#[wasm_bindgen_test]
+async fn an_answer_is_plain_text_with_the_moments_it_rests_on() {
+    let thread = json!({ "thread_id": 5, "questions": [{
+        "ask_id": 5, "thread_id": 5, "question": "Who bakes?", "status": "done",
+        "answer": {
+            "claims": [{ "text": "Ann does <img src=x onerror=alert(1)>.", "sources": [1, 2] }],
+            "sources": [
+                { "episode_id": 11, "start": 754.0, "text": "I bake <b>bread</b>" },
+                { "episode_id": 12, "start": 5.0, "text": "" }
+            ],
+            "episodes": [{ "episode_id": 11, "podcast_id": 3, "title": "Loaves", "podcast": "Bread Show", "artwork": "", "audio_url": "https://a.test/1.mp3" }],
+            "nothing": null, "searched": 4
+        }
+    }, { "ask_id": 6, "thread_id": 5, "question": "And cakes?", "status": "done",
+        "answer": { "claims": [], "sources": [], "episodes": [], "nothing": "no_answer", "searched": 4 } }] });
+    let history = web_sys::window().unwrap().history().unwrap();
+    let before = web_sys::window().unwrap().location().href().unwrap();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/ask?thread=5")).unwrap();
+    answer_api_with(ask_ready(json!({ "/api/data/ask/threads/5": thread })));
+    sign_in();
+    let (root, app) = render(Page::Ask).await;
+    let expected = [
+        "Who bakes?", "Ann does <img src=x onerror=alert(1)>.", "12:34", "Loaves", "I bake <b>bread</b>",
+        "This episode isn't in your library anymore.", "And cakes?", "Nothing found on that", "4 transcripts",
+    ];
+    let shown = text_once_shown(&root, &expected).await;
+    let injected = root.query_selector("img[src='x']").unwrap().is_some();
+    close(root, app);
+    sign_out();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&before)).unwrap();
+    for e in expected {
+        assert_shows(&shown, e);
+    }
+    assert!(!injected);
+}
+
+/// Mount the auto-queue filter form of podcast 4 against an auto-queue status.
+async fn auto_queue_filter_form(status: Value) -> (web_sys::Element, impl FnOnce()) {
+    use crate::components::auto_queue_filter::AutoQueueFilterSettings;
+
+    #[function_component(Form)]
+    fn form() -> Html {
+        html! { <TranslationProvider><AutoQueueFilterSettings podcast_id={4} /></TranslationProvider> }
+    }
+
+    answer_api_with(json!({
+        "/api/data/get_auto_queue_status": status,
+        "/api/data/set_auto_queue_filter": { "skip_phrases": ["best of"], "min_minutes": 5, "max_minutes": null }
+    }));
+    sign_in();
+    let document = web_sys::window().unwrap().document().unwrap();
+    let root = document.create_element("div").unwrap();
+    document.body().unwrap().append_child(&root).unwrap();
+    let app = yew::Renderer::<Form>::with_root(root.clone()).render();
+    TimeoutFuture::new(300).await;
+    let mounted = root.clone();
+    (root, move || {
+        app.destroy();
+        mounted.remove();
+        sign_out();
+    })
+}
+
+#[wasm_bindgen_test]
+async fn the_auto_queue_filter_shows_what_is_stored_and_saves() {
+    let stored = json!({ "skip_phrases": ["best of", "rerun"], "min_minutes": 5, "max_minutes": null });
+    let (root, close) = auto_queue_filter_form(json!({ "auto_queue": true, "priority": 0, "filter": stored })).await;
+    let phrases = || {
+        let field = root.query_selector("#auto-queue-skip").unwrap().expect("the phrases field");
+        field.unchecked_into::<web_sys::HtmlTextAreaElement>().value()
+    };
+    let minutes = |id: &str| root.query_selector(id).unwrap().unwrap().unchecked_into::<web_sys::HtmlInputElement>().value();
+    assert_eq!(phrases(), "best of\nrerun");
+    assert_eq!((minutes("#auto-queue-min").as_str(), minutes("#auto-queue-max").as_str()), ("5", ""));
+
+    root.query_selector("button").unwrap().unwrap().unchecked_into::<web_sys::HtmlElement>().click();
+    TimeoutFuture::new(200).await;
+    let calls = js_sys::eval("window.__apiCalls.join(' ')").unwrap().as_string().unwrap();
+    assert!(calls.contains("/api/data/set_auto_queue_filter"), "{calls}");
+    assert_eq!(phrases(), "best of", "the form shows what the server kept");
+    close();
+}
+
+#[wasm_bindgen_test]
+async fn a_server_without_the_auto_queue_filter_gets_no_form() {
+    let (root, close) = auto_queue_filter_form(json!({ "auto_queue": true, "priority": 0 })).await;
+    assert_eq!(text(&root).trim(), "");
+    close();
+}
+
+/// After a reload the page is there before the sign-in is restored.
+#[wasm_bindgen_test]
+async fn a_reloaded_episode_page_waits_for_the_sign_in() {
+    let history = web_sys::window().unwrap().history().unwrap();
+    let before = web_sys::window().unwrap().location().href().unwrap();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/episode?episode_id=11")).unwrap();
+    answer_api_with(json!({
+        "/api/data/get_episode_metadata": { "episode": {
+            "episodeid": 11, "podcastid": 3, "podcastname": "Bread Weekly", "episodetitle": "Rye at last",
+            "episodedescription": "All about rye", "episodepubdate": "2026-12-01T08:00:00",
+            "episodeurl": "https://cdn.example.invalid/rye.mp3", "episodeduration": 1800
+        } }
+    }));
+    sign_out();
+    let (root, app) = render(Page::Episode).await;
+    sign_in();
+    let shown = text_once_shown(&root, &["Rye at last"]).await;
+    close(root, app);
+    sign_out();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&before)).unwrap();
+    assert_shows(&shown, "Rye at last");
 }

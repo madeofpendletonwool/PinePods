@@ -15,8 +15,7 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::console;
 use yewdux::prelude::*;
 
-use crate::components::context::{NotificationState, UIState};
-use crate::requests::notify::toast_error;
+use crate::components::context::UIState;
 
 /// Close code the server sends when a newer connection took over our device_id
 /// (see rust-api handlers/nowplaying.rs `CLOSE_REPLACED`).
@@ -53,6 +52,29 @@ pub struct NowPlayingDevice {
     /// connect parameter, so it handles `LEGACY_ACTIONS`.
     #[serde(default)]
     pub capabilities: Vec<String>,
+    /// Another user, or another app, is using this speaker or TV.
+    #[serde(default)]
+    pub in_use: bool,
+    /// 0-100, from devices that have a volume of their own.
+    #[serde(default)]
+    pub volume_level: Option<f64>,
+    #[serde(default)]
+    pub volume_muted: Option<bool>,
+    #[serde(default)]
+    pub sleep_timer: Option<SleepTimer>,
+    /// When this position was heard (`Date.now()`).
+    #[serde(skip)]
+    pub received_at: f64,
+}
+
+/// When a device stops by itself.
+#[derive(Deserialize, Serialize, Clone, PartialEq, Debug)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum SleepTimer {
+    /// Unix seconds.
+    Minutes { ends_at: i64 },
+    EndOfEpisode,
+    Episodes { left: u32 },
 }
 
 /// What every client applied before devices could list their actions.
@@ -77,6 +99,18 @@ impl NowPlayingDevice {
         } else {
             self.capabilities.iter().any(|c| c == action)
         }
+    }
+
+    /// A speaker or TV the server plays on: it has no app of its own to control it with.
+    pub fn is_speaker(&self) -> bool {
+        matches!(self.device_type.as_str(), "Speaker" | "TV")
+    }
+
+    /// Where it is now, going by the clock since it last said so.
+    pub fn position_now(&self) -> f64 {
+        let since = if self.playing && self.received_at > 0.0 { (js_sys::Date::now() - self.received_at) / 1000.0 } else { 0.0 };
+        let position = self.position_sec + since.max(0.0) * if self.speed > 0.0 { self.speed } else { 1.0 };
+        if self.duration_sec > 0.0 { position.min(self.duration_sec) } else { position }
     }
 }
 
@@ -105,6 +139,8 @@ pub struct NowPlayingState {
     /// Whether the devices drawer is open. Lives in the store (not component
     /// state) so the full-screen player can open it too.
     pub panel_open: bool,
+    /// A command that failed, for the panel to report: what the device is called, and why.
+    pub failed_command: Option<(String, Option<String>)>,
 }
 
 #[derive(Deserialize)]
@@ -128,6 +164,9 @@ enum ServerMsg {
         cmd_id: Option<String>,
         #[serde(default)]
         target_device_id: String,
+        /// Why it failed, from speakers and TVs.
+        #[serde(default)]
+        reason: Option<String>,
     },
 }
 
@@ -355,7 +394,7 @@ pub fn send_heartbeat() {
 }
 
 /// Send an advisory remote-control command to another device. If the server
-/// reports the target offline, the ack surfaces as an error toast.
+/// reports a failure, the ack surfaces as an error toast.
 /// Send an advisory command to another device. Returns the correlation id the
 /// server echoes back in its `ack`.
 pub fn send_command(target_device_id: &str, action: &str, args: Value) -> String {
@@ -407,6 +446,8 @@ pub fn send_playback_to(target_device_id: &str) -> bool {
             "episode_id": cp.episode_id,
             "is_youtube": cp.is_youtube,
             "position_sec": position,
+            // So a speaker goes on with the same playlist.
+            "playlist_id": state.current_playlist_id,
         }),
     );
     NP_PENDING_HANDOFF.with(|h| *h.borrow_mut() = Some(cmd_id));
@@ -431,9 +472,18 @@ fn handle_inbound(text: &str) {
         Ok(ServerMsg::Devices { devices }) => {
             Dispatch::<NowPlayingState>::global().reduce_mut(|s| {
                 let self_id = s.self_device_id.clone();
+                let now = js_sys::Date::now();
+                let old = std::mem::take(&mut s.devices);
                 s.devices = devices
                     .into_iter()
                     .filter(|d| d.device_id != self_id)
+                    .map(|mut d| {
+                        // The list comes again whenever any device reports; only a new report
+                        // says where this one is now.
+                        let known = old.iter().find(|o| o.device_id == d.device_id && o.updated_at == d.updated_at && o.position_sec == d.position_sec);
+                        d.received_at = known.map_or(now, |o| o.received_at);
+                        d
+                    })
                     .collect();
             });
         }
@@ -442,6 +492,7 @@ fn handle_inbound(text: &str) {
             ok: false,
             cmd_id,
             target_device_id,
+            reason,
             ..
         }) => {
             // A failed handoff leaves local playback running.
@@ -452,12 +503,8 @@ fn handle_inbound(text: &str) {
                 .iter()
                 .find(|d| d.device_id == target_device_id)
                 .map(|d| d.device_name.clone())
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| "That device".to_string());
-            toast_error(
-                &Dispatch::<NotificationState>::global(),
-                format!("{} is offline — command not delivered", name),
-            );
+                .unwrap_or_default();
+            Dispatch::<NowPlayingState>::global().reduce_mut(|s| s.failed_command = Some((name, reason)));
         }
         Ok(ServerMsg::Ack {
             ok: true, cmd_id, ..
