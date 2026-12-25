@@ -92,7 +92,7 @@ impl SkipPlan {
 }
 
 fn secs(value: f64) -> Option<Duration> {
-    (value.is_finite() && value >= 0.0).then(|| Duration::from_secs_f64(value))
+    (value.is_finite() && value >= 0.0).then(|| crate::seconds(value))
 }
 
 #[cfg(test)]
