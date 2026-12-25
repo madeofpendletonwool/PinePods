@@ -2,6 +2,7 @@
 //! transcripts can reach a prompt, that answers only cite what was sent, and the limits.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::{extract::State, routing::post, Json, Router};
 
@@ -467,6 +468,8 @@ async fn turning_ai_off_stops_what_is_running() {
     .await;
     let path = format!("/api/data/ask/{}", started["ask_id"]);
     s.app.get(&path).key(&s.user).send().await.assert_status(503);
+    // The summary is waiting its turn and looks at the switch every half second.
+    tokio::time::sleep(Duration::from_secs(3)).await;
     set_enabled(&s.app, true).await;
     assert_eq!(s.app.get(&path).key(&s.user).send().await.ok_json()["error"], "stopped");
     let stopped = eventually("the summary to stop", || async {
