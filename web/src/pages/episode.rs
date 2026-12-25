@@ -1647,8 +1647,20 @@ pub fn mobile_transcript_actions(props: &MobileTranscriptActionsProps) -> Html {
     }
 }
 
+/// The page needs to know who is signed in. After a reload that isn't restored yet when this first
+/// renders.
 #[function_component(Episode)]
-pub fn epsiode() -> Html {
+pub fn episode() -> Html {
+    let signed_in = use_selector(|state: &AppState| state.auth_details.is_some() && state.user_details.is_some());
+    if *signed_in {
+        html! { <EpisodePage /> }
+    } else {
+        html! { <Loading /> }
+    }
+}
+
+#[function_component(EpisodePage)]
+fn episode_page() -> Html {
     let (i18n, _) = use_translation();
     let (_state, dispatch) = use_store::<AppState>();
     let (episode_detail_state, _) = use_store::<EpisodeDetailState>();

@@ -22,6 +22,7 @@ use crate::components::setting_components::start_page_options::StartPageOptions;
 use crate::components::setting_components::theme_options::ThemeOptions;
 use crate::pages::discover::Discover;
 use crate::pages::downloads::Downloads;
+use crate::pages::episode::Episode;
 use crate::pages::feed::Feed;
 use crate::pages::history::PodHistory;
 use crate::pages::home::Home;
@@ -45,6 +46,7 @@ const SERVER: &str = "http://pinepods.test";
 enum Page {
     Discover,
     Downloads,
+    Episode,
     Feed,
     History,
     Home,
@@ -75,6 +77,7 @@ fn harness(props: &HarnessProps) -> Html {
     let page = match props.page {
         Page::Discover => html! { <Discover /> },
         Page::Downloads => html! { <Downloads /> },
+        Page::Episode => html! { <Episode /> },
         Page::Feed => html! { <Feed /> },
         Page::History => html! { <PodHistory /> },
         Page::Home => html! { <Home /> },
@@ -1175,4 +1178,81 @@ async fn a_note_on_a_whole_podcast_needs_words() {
     close(root, app);
     sign_out();
     assert_shows(&shown, "Write something first");
+}
+
+/// Mount the auto-queue filter form of podcast 4 against an auto-queue status.
+async fn auto_queue_filter_form(status: Value) -> (web_sys::Element, impl FnOnce()) {
+    use crate::components::auto_queue_filter::AutoQueueFilterSettings;
+
+    #[function_component(Form)]
+    fn form() -> Html {
+        html! { <TranslationProvider><AutoQueueFilterSettings podcast_id={4} /></TranslationProvider> }
+    }
+
+    answer_api_with(json!({
+        "/api/data/get_auto_queue_status": status,
+        "/api/data/set_auto_queue_filter": { "skip_phrases": ["best of"], "min_minutes": 5, "max_minutes": null }
+    }));
+    sign_in();
+    let document = web_sys::window().unwrap().document().unwrap();
+    let root = document.create_element("div").unwrap();
+    document.body().unwrap().append_child(&root).unwrap();
+    let app = yew::Renderer::<Form>::with_root(root.clone()).render();
+    TimeoutFuture::new(300).await;
+    let mounted = root.clone();
+    (root, move || {
+        app.destroy();
+        mounted.remove();
+        sign_out();
+    })
+}
+
+#[wasm_bindgen_test]
+async fn the_auto_queue_filter_shows_what_is_stored_and_saves() {
+    let stored = json!({ "skip_phrases": ["best of", "rerun"], "min_minutes": 5, "max_minutes": null });
+    let (root, close) = auto_queue_filter_form(json!({ "auto_queue": true, "priority": 0, "filter": stored })).await;
+    let phrases = || {
+        let field = root.query_selector("#auto-queue-skip").unwrap().expect("the phrases field");
+        field.unchecked_into::<web_sys::HtmlTextAreaElement>().value()
+    };
+    let minutes = |id: &str| root.query_selector(id).unwrap().unwrap().unchecked_into::<web_sys::HtmlInputElement>().value();
+    assert_eq!(phrases(), "best of\nrerun");
+    assert_eq!((minutes("#auto-queue-min").as_str(), minutes("#auto-queue-max").as_str()), ("5", ""));
+
+    root.query_selector("button").unwrap().unwrap().unchecked_into::<web_sys::HtmlElement>().click();
+    TimeoutFuture::new(200).await;
+    let calls = js_sys::eval("window.__apiCalls.join(' ')").unwrap().as_string().unwrap();
+    assert!(calls.contains("/api/data/set_auto_queue_filter"), "{calls}");
+    assert_eq!(phrases(), "best of", "the form shows what the server kept");
+    close();
+}
+
+#[wasm_bindgen_test]
+async fn a_server_without_the_auto_queue_filter_gets_no_form() {
+    let (root, close) = auto_queue_filter_form(json!({ "auto_queue": true, "priority": 0 })).await;
+    assert_eq!(text(&root).trim(), "");
+    close();
+}
+
+/// After a reload the page is there before the sign-in is restored.
+#[wasm_bindgen_test]
+async fn a_reloaded_episode_page_waits_for_the_sign_in() {
+    let history = web_sys::window().unwrap().history().unwrap();
+    let before = web_sys::window().unwrap().location().href().unwrap();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/episode?episode_id=11")).unwrap();
+    answer_api_with(json!({
+        "/api/data/get_episode_metadata": { "episode": {
+            "episodeid": 11, "podcastid": 3, "podcastname": "Bread Weekly", "episodetitle": "Rye at last",
+            "episodedescription": "All about rye", "episodepubdate": "2026-12-01T08:00:00",
+            "episodeurl": "https://cdn.example.invalid/rye.mp3", "episodeduration": 1800
+        } }
+    }));
+    sign_out();
+    let (root, app) = render(Page::Episode).await;
+    sign_in();
+    let shown = text_once_shown(&root, &["Rye at last"]).await;
+    close(root, app);
+    sign_out();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&before)).unwrap();
+    assert_shows(&shown, "Rye at last");
 }

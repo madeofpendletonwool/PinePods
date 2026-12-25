@@ -9,6 +9,7 @@ pub mod auth;
 pub mod auto_processing;
 pub mod clip_video;
 pub mod clips;
+pub mod auto_queue_filter;
 pub mod demo;
 pub mod download_metadata;
 pub mod episode_aliases;

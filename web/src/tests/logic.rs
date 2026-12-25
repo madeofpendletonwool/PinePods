@@ -669,3 +669,10 @@ fn category_addresses_round_trip() {
     assert_eq!(category_url("/podcasts", None), "/podcasts");
     assert_eq!(category_from_query("category=%20"), None);
 }
+
+#[wasm_bindgen_test]
+fn auto_queue_phrases_are_one_per_line() {
+    use crate::components::auto_queue_filter::phrases_from_text;
+    assert_eq!(phrases_from_text(" best of \n\nrerun, part 2\r\n"), ["best of", "rerun, part 2"]);
+    assert!(phrases_from_text(" \n").is_empty());
+}

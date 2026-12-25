@@ -2683,5 +2683,14 @@
     "low": "Low",
     "lowest": "Lowest",
     "save_failed": "Couldn't change the podcast's priority"
+  },
+  "auto_queue_filter": {
+    "title": "Only auto-add episodes that match",
+    "description": "Leave a field empty for no limit. Episodes left out of the queue still appear in your feed, and ones without a known length pass the length limits.",
+    "skip_phrases": "Title doesn't contain",
+    "skip_phrases_placeholder": "e.g. best of",
+    "skip_phrases_hint": "One word or phrase per line, in any case.",
+    "saved": "Auto-queue filter saved",
+    "save_failed": "Couldn't save the auto-queue filter"
   }
 }

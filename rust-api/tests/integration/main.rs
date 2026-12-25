@@ -13,6 +13,7 @@ mod all_pinepods_feeds;
 mod audio_only;
 mod auth_coverage;
 mod auto_queue_default;
+mod auto_queue_filter;
 mod backups;
 mod clips;
 mod cross_user;
