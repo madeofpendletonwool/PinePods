@@ -386,7 +386,10 @@ fn catch_up_modal(props: &CatchUpProps) -> Html {
             let (view, round, failed, i18n) = (view.clone(), round.clone(), failed.clone(), i18n.clone());
             spawn_local(async move {
                 match ask_req::call_get_catch_up(id).await {
-                    Ok(v) => view.set(Some(v)),
+                    Ok(v) => {
+                        failed.set(None);
+                        view.set(Some(v));
+                    }
                     Err(e) => failed.set(Some(error_text(&i18n, &e))),
                 }
                 round.set(*round + 1);

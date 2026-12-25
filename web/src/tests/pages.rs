@@ -1276,6 +1276,32 @@ async fn episodes_without_a_transcript_offer_no_summary() {
 }
 
 #[wasm_bindgen_test]
+async fn catching_up_forgets_a_failed_look_once_the_next_one_works() {
+    let running = json!({ "episodes": [{
+        "episode": { "episode_id": 11, "podcast_id": 3, "title": "Loaves", "podcast": "Bread Show" },
+        "summary": { "episode_id": 11, "status": "running", "progress": 0.5, "stage": "reading" }
+    }] });
+    answer_api_with(ask_ready(json!({ "/api/data/ask/catch_up": running.clone() })));
+    sign_in();
+    let (root, app) = render(Page::AskEntries).await;
+    text_once_shown(&root, &["Catch me up"]).await;
+    click(&root, "button", "Catch me up").await;
+    let body: web_sys::Element = web_sys::window().unwrap().document().unwrap().body().unwrap().into();
+    let working = text_once_shown(&body, &["Loaves"]).await;
+    js_sys::eval("delete window.__api['/api/data/ask/catch_up']").unwrap();
+    let failed = text_once_shown(&body, &["That didn't work"]).await;
+    js_sys::eval(&format!("window.__api['/api/data/ask/catch_up'] = {running}")).unwrap();
+    TimeoutFuture::new(3500).await;
+    let after = text(&body);
+    close(root, app);
+    sign_out();
+    assert_shows(&working, "Loaves");
+    assert_shows(&failed, "That didn't work");
+    assert_shows(&after, "Loaves");
+    assert!(!after.contains("That didn't work"), "{after}");
+}
+
+#[wasm_bindgen_test]
 async fn turning_ai_off_closes_the_open_page() {
     answer_api_with(ask_ready(json!({})));
     sign_in();
