@@ -101,13 +101,45 @@ Future<void> clipFromHighlight(BuildContext context, ListeningNote note) async {
   }
 }
 
+/// The sheets' buttons, readable in every theme.
+class _SheetTheme extends StatelessWidget {
+  final Widget child;
+
+  const _SheetTheme({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final background = theme.bottomSheetTheme.modalBackgroundColor ?? theme.bottomSheetTheme.backgroundColor ?? theme.colorScheme.surface;
+    return Theme(
+      data: theme.copyWith(
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: theme.primaryColor,
+            foregroundColor: onColor(theme.primaryColor),
+            iconColor: onColor(theme.primaryColor),
+          ),
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(foregroundColor: readableAccent(theme, background)),
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
+/// A [FilterPill] at its usual height.
+Widget _pill({required String label, required bool selected, required VoidCallback onTap, IconData? icon}) =>
+    SizedBox(height: 34, child: FilterPill(label: label, selected: selected, onTap: onTap, icon: icon));
+
 Future<void> _sheet(BuildContext context, Widget child) => showModalBottomSheet<void>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
-      builder: (_) => child,
+      builder: (_) => _SheetTheme(child: child),
     );
 
 Future<void> showClipEditor(BuildContext context, ListeningNote clip, {bool justAdded = false}) async {
@@ -117,7 +149,7 @@ Future<void> showClipEditor(BuildContext context, ListeningNote clip, {bool just
     isScrollControlled: true,
     useSafeArea: true,
     showDragHandle: true,
-    builder: (_) => ClipEditor(clip: clip, justAdded: justAdded),
+    builder: (_) => _SheetTheme(child: ClipEditor(clip: clip, justAdded: justAdded)),
   );
   await ClipPreview.instance.stop();
   if (share != null && context.mounted) await showClipShare(context, share);
@@ -386,7 +418,7 @@ class _ClipEditorState extends State<ClipEditor> {
                     runSpacing: 8,
                     children: [
                       for (final seconds in _lengths)
-                        FilterPill(
+                        _pill(
                           label: l.clips_seconds(seconds),
                           selected: _length == seconds,
                           onTap: () => _pickLength(seconds),
@@ -397,9 +429,13 @@ class _ClipEditorState extends State<ClipEditor> {
                 const SizedBox(height: 10),
                 Row(
                   children: [
-                    IconButton.filled(
+                    IconButton(
                       icon: Icon(at == null ? PhosphorIconsFill.play : PhosphorIconsFill.stop, size: 20),
                       tooltip: at == null ? l.clips_play : l.clips_stop,
+                      style: IconButton.styleFrom(
+                        backgroundColor: theme.primaryColor,
+                        foregroundColor: onColor(theme.primaryColor),
+                      ),
                       onPressed: () => _togglePreview(context, widget.clip, _start, _end),
                     ),
                     Expanded(
@@ -835,19 +871,19 @@ class _ClipShareSheetState extends State<ClipShareSheet> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  FilterPill(
+                  _pill(
                       label: l.clips_square, selected: _shape == 'square', onTap: () => setState(() => _shape = 'square')),
-                  FilterPill(
+                  _pill(
                       label: l.clips_vertical, selected: _shape == 'vertical', onTap: () => setState(() => _shape = 'vertical')),
                   if (_choices.transcript)
-                    FilterPill(
+                    _pill(
                       icon: PhosphorIconsRegular.closedCaptioning,
                       label: l.clips_captions,
                       selected: _captions == 'transcript',
                       onTap: () => setState(() => _captions = _captions == 'transcript' ? 'none' : 'transcript'),
                     ),
                   if (_choices.uploaded)
-                    FilterPill(
+                    _pill(
                       icon: PhosphorIconsRegular.closedCaptioning,
                       label: l.clips_captions_uploaded,
                       selected: _captions == 'uploaded',
@@ -888,6 +924,7 @@ class ClipTile extends StatelessWidget {
     final l = L.of(context)!;
     final theme = Theme.of(context);
     final small = theme.textTheme.bodySmall!.copyWith(color: theme.hintColor);
+    final accent = readableAccent(theme, theme.scaffoldBackgroundColor);
     final start = clip.start ?? 0, end = clip.end ?? 0;
     final title = clipTitle(clip);
     final under = [if (title != clip.episodeTitle) clip.episodeTitle, clip.podcastName].whereType<String>().where((s) => s.isNotEmpty);
@@ -953,13 +990,13 @@ class ClipTile extends StatelessWidget {
                             ),
                             if (clip.share?.isLive ?? false) ...[
                               const SizedBox(width: 10),
-                              Icon(PhosphorIconsRegular.link, size: 13, color: theme.primaryColor),
+                              Icon(PhosphorIconsRegular.link, size: 13, color: accent),
                               const SizedBox(width: 4),
                               Flexible(
                                 child: Text(l.clips_shared,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: small.copyWith(color: theme.primaryColor)),
+                                    style: small.copyWith(color: accent)),
                               ),
                             ],
                           ],

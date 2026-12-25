@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/l10n/app_localizations.dart';
 import 'package:pinepods_mobile/ui/pinepods/clips.dart';
+import 'package:pinepods_mobile/ui/widgets/soft_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 ListeningNote clip({ClipShare? share, bool privateFeed = false, String title = 'The best bit'}) => ListeningNote(
@@ -62,6 +63,16 @@ void main() {
     expect(find.text('1:36'), findsOneWidget);
     expect(find.text('0:32'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  test('an accent too close to the background is made readable, others stay', () {
+    const background = Color(0xff3b4252);
+    double ratio(Color c) => (c.computeLuminance() + 0.05) / (background.computeLuminance() + 0.05);
+    final dim = ThemeData.dark().copyWith(primaryColor: const Color(0xff3550af));
+    expect(ratio(dim.primaryColor), lessThan(4.5));
+    expect(ratio(readableAccent(dim, background)), greaterThanOrEqualTo(4.5));
+    final clear = ThemeData.dark().copyWith(primaryColor: const Color(0xfff9e2af));
+    expect(readableAccent(clear, background), clear.primaryColor);
   });
 
   testWidgets('a clip named after its episode shows an empty title', (tester) async {

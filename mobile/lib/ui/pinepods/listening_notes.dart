@@ -384,7 +384,7 @@ class _NoteTileState extends State<NoteTile> {
                         ? PhosphorIconsRegular.flag
                         : PhosphorIconsRegular.notePencil,
                 size: 20,
-                color: theme.primaryColor,
+                color: readableAccent(theme, theme.scaffoldBackgroundColor),
               ),
             ),
             const SizedBox(width: 12),
@@ -818,8 +818,9 @@ class _ListeningNotesPageState extends State<ListeningNotesPage> {
                 ),
                 if (_store.clips) ...[
                   const SizedBox(height: 10),
-                  Row(
-                    children: [
+                  SizedBox(
+                    height: 34,
+                    child: Row(children: [
                       FilterPill(
                         icon: PhosphorIconsRegular.notePencil,
                         label: l.clips_all_notes,
@@ -833,7 +834,7 @@ class _ListeningNotesPageState extends State<ListeningNotesPage> {
                         selected: _clipsOnly,
                         onTap: () => _show(clips: true),
                       ),
-                    ],
+                    ]),
                   ),
                 ],
               ],
