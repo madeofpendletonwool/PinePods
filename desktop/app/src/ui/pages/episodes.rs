@@ -137,11 +137,22 @@ pub struct EpisodesPage {
     _observe: Subscription,
     _search: Option<Subscription>,
     _people: Option<Task<()>>,
+    _follow: Option<Task<()>>,
 }
+
+const QUEUE_SETTLES: std::time::Duration = std::time::Duration::from_millis(1500);
 
 impl EpisodesPage {
     pub fn new(source: Source, player: Entity<Player>, cx: &mut Context<Self>) -> Self {
-        let _observe = cx.observe(&player, |_, _, cx| cx.notify());
+        let mut playing = player.read(cx).current();
+        let _observe = cx.observe(&player, move |page: &mut Self, player, cx| {
+            cx.notify();
+            let now = player.read(cx).current();
+            if now != playing {
+                playing = now;
+                page.follow_queue(cx);
+            }
+        });
         let mut page = Self {
             source,
             episodes: Loadable::Loading,
@@ -162,6 +173,7 @@ impl EpisodesPage {
             _observe,
             _search: None,
             _people: None,
+            _follow: None,
         };
         page.load(cx);
         page.load_people(cx);
@@ -192,6 +204,29 @@ impl EpisodesPage {
                 })
                 .ok();
             }
+        }));
+    }
+
+    /// Playing something else moves it up the queue and takes a finished episode out.
+    fn follow_queue(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.source, Source::Queue) {
+            return;
+        }
+        self._follow = Some(cx.spawn(async move |this, cx| {
+            // The server hears about it as the episode starts.
+            cx.background_executor().timer(QUEUE_SETTLES).await;
+            let Ok(api) = this.update(cx, |_, cx| cx.global::<Session>().api()) else {
+                return;
+            };
+            let queue = runtime::spawn(async move { api.get_queue().await }).await;
+            let Ok(Ok(queue)) = queue else {
+                return;
+            };
+            this.update(cx, |page, cx| {
+                page.episodes = Loadable::Ready(queue.into_iter().map(|q| q.episode).collect());
+                cx.notify();
+            })
+            .ok();
         }));
     }
 
