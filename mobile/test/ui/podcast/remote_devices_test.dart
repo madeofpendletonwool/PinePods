@@ -24,7 +24,13 @@ class _FakeService extends Fake implements NowPlayingService {
   String? outcome;
 
   @override
-  bool get hasLocalPlayback => false;
+  bool hasLocalPlayback = false;
+
+  @override
+  Future<String?>? sendPlaybackTo(String targetDeviceId) {
+    sent.add((targetDeviceId, 'send', const {}));
+    return Future.value(outcome);
+  }
 
   @override
   String sendCommand(String targetDeviceId, String action, [Map<String, dynamic> args = const {}]) {
@@ -113,6 +119,17 @@ void main() {
     await tester.tap(find.text('30 minutes'));
     await tester.pumpAndSettle();
     expect(service.sent.last.$3, {'mode': 'minutes', 'minutes': 30});
+  });
+
+  testWidgets('what plays here can be sent to a speaker, and a failure is said', (tester) async {
+    service.hasLocalPlayback = true;
+    service.outcome = "Kitchen couldn't be reached";
+    await open(tester, _device());
+    await tester.tap(find.text('Send to Kitchen'));
+    await tester.pumpAndSettle();
+    expect(service.sent.single, ('cast:1', 'send', const <String, dynamic>{}));
+    expect(find.text('Other devices'), findsNothing, reason: 'the sheet closes');
+    expect(find.text("Kitchen couldn't be reached"), findsOneWidget);
   });
 
   testWidgets("someone else's playback is only 'in use'", (tester) async {
