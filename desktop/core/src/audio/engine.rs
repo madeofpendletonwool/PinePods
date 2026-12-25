@@ -5,11 +5,13 @@
 //! `Send + Sync` handle. Decoding happens on each [`Track`]'s own thread, so nothing
 //! here ever waits on the network.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as std_mpsc;
 use std::sync::{Arc, Weak};
 use std::thread;
 use std::time::Duration;
 
+use rodio::cpal::ErrorKind;
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::{ChannelCount, DeviceSinkBuilder, MixerDeviceSink, Player, SampleRate};
 use thiserror::Error;
@@ -108,6 +110,7 @@ pub struct AudioEngine {
 impl AudioEngine {
     /// Opens the output device on a new thread. `device` is a name from
     /// [`output_device_names`]; `None` or an unknown name uses the system default.
+    /// Without a working device it tries again when there's something to play.
     pub fn spawn(
         device: Option<String>,
         volume: f32,
@@ -115,7 +118,6 @@ impl AudioEngine {
     ) -> Result<Self, EngineError> {
         let (commands, rx) = std_mpsc::channel();
         let (status_tx, status) = watch::channel(EngineStatus::default());
-        let (ready_tx, ready_rx) = std_mpsc::sync_channel(1);
 
         let self_tx = commands.clone();
         let alive = Arc::new(());
@@ -123,18 +125,14 @@ impl AudioEngine {
         thread::Builder::new()
             .name(format!("{}-audio", crate::identity::get().slug))
             .spawn(move || {
-                let sink = match open_sink(device.as_deref()) {
-                    Ok(sink) => {
-                        let _ = ready_tx.send(Ok(()));
-                        sink
-                    }
-                    Err(err) => {
-                        let _ = ready_tx.send(Err(err));
-                        return;
-                    }
-                };
+                let lost = Arc::new(AtomicBool::new(false));
+                let sink = open_sink(device.as_deref(), &lost)
+                    .inspect_err(|e| tracing::warn!("no sound for now: {e}"))
+                    .ok();
                 EngineThread {
                     sink,
+                    device,
+                    lost,
                     current: None,
                     volume,
                     status: status_tx,
@@ -146,7 +144,6 @@ impl AudioEngine {
             })
             .map_err(|_| EngineError::ThreadGone)?;
 
-        ready_rx.recv().map_err(|_| EngineError::ThreadGone)??;
         Ok(Self {
             commands,
             status,
@@ -223,7 +220,23 @@ pub fn output_device_names() -> Vec<String> {
         .collect()
 }
 
-fn open_sink(device: Option<&str>) -> Result<MixerDeviceSink, EngineError> {
+/// `lost` is set when the device goes away or the system switches to another.
+fn open_sink(device: Option<&str>, lost: &Arc<AtomicBool>) -> Result<MixerDeviceSink, EngineError> {
+    lost.store(false, Ordering::Relaxed);
+    let on_error = || {
+        let lost = lost.clone();
+        move |err: rodio::cpal::Error| {
+            if matches!(
+                err.kind(),
+                ErrorKind::DeviceNotAvailable
+                    | ErrorKind::StreamInvalidated
+                    | ErrorKind::HostUnavailable
+            ) {
+                lost.store(true, Ordering::Relaxed);
+            }
+            tracing::debug!("audio device: {err}");
+        }
+    };
     let named = device.filter(|name| *name != "default").and_then(|name| {
         let found = rodio::cpal::default_host()
             .output_devices()
@@ -246,11 +259,15 @@ fn open_sink(device: Option<&str>) -> Result<MixerDeviceSink, EngineError> {
     };
     // rodio asks for a fixed ~50 ms buffer, which some devices refuse (Bluetooth
     // headphones on macOS, for one). Their own default size works everywhere.
-    let mut sink = match DeviceSinkBuilder::from_device(device.clone())?.open_stream() {
+    let mut sink = match DeviceSinkBuilder::from_device(device.clone())?
+        .with_error_callback(on_error())
+        .open_stream()
+    {
         Ok(sink) => sink,
         Err(err) => {
             tracing::info!("audio device refused rodio's buffer size ({err}); using its default");
             DeviceSinkBuilder::from_device(device)?
+                .with_error_callback(on_error())
                 .with_buffer_size(rodio::cpal::BufferSize::Default)
                 .open_stream()?
         }
@@ -265,11 +282,15 @@ struct Current {
     track: Track,
     /// Created once the decoder knows the format.
     player: Option<Player>,
+    format: Option<(ChannelCount, SampleRate)>,
     paused: bool,
 }
 
 struct EngineThread {
-    sink: MixerDeviceSink,
+    /// `None` while there's no device to play on.
+    sink: Option<MixerDeviceSink>,
+    device: Option<String>,
+    lost: Arc<AtomicBool>,
     current: Option<Current>,
     volume: f32,
     status: watch::Sender<EngineStatus>,
@@ -396,6 +417,7 @@ impl EngineThread {
             id,
             track,
             player: None,
+            format: None,
             paused,
         });
     }
@@ -404,7 +426,25 @@ impl EngineThread {
         let Some(current) = self.current.as_mut().filter(|c| c.id == id) else {
             return;
         };
-        let player = Player::connect_new(self.sink.mixer());
+        current.format = Some((channels, sample_rate));
+        if self.sink.is_none() {
+            match open_sink(self.device.as_deref(), &self.lost) {
+                Ok(sink) => self.sink = Some(sink),
+                Err(err) => {
+                    let _ = self.events.send(EngineEvent::Failed {
+                        track: id,
+                        message: err.to_string(),
+                        position: current.track.position(),
+                        retryable: true,
+                    });
+                    return;
+                }
+            }
+        }
+        let Some(sink) = &self.sink else {
+            return;
+        };
+        let player = Player::connect_new(sink.mixer());
         player.set_volume(self.volume);
         if current.paused {
             player.pause();
@@ -435,7 +475,25 @@ impl EngineThread {
         }
     }
 
+    /// Moves what's playing to the device the system has now.
+    fn reopen(&mut self) {
+        tracing::info!("the audio device changed");
+        self.sink = None;
+        self.lost.store(false, Ordering::Relaxed);
+        let Some(current) = self.current.as_mut() else {
+            return;
+        };
+        current.player = None;
+        if let Some((channels, sample_rate)) = current.format {
+            let id = current.id;
+            self.start_output(id, channels, sample_rate);
+        }
+    }
+
     fn poll(&mut self) {
+        if self.lost.load(Ordering::Relaxed) {
+            self.reopen();
+        }
         let status = match &self.current {
             Some(current) if current.player.is_some() && current.track.drained() => {
                 let id = current.id;
@@ -464,5 +522,19 @@ impl EngineThread {
             *current = status;
             changed
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Computers without a sound device, such as build servers, still open the app.
+    #[test]
+    fn starts_with_or_without_a_device() {
+        let (events, _rx) = mpsc::unbounded_channel();
+        let engine = AudioEngine::spawn(Some("no such device".into()), 0.0, events).unwrap();
+        engine.set_volume(0.5);
+        assert_eq!(engine.status(), EngineStatus::default());
     }
 }
