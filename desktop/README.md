@@ -39,7 +39,7 @@ Two more variables help when checking a screen:
   `podcast` and `playlist` open the first one there is; `now-playing` starts the first
   unfinished episode muted, pauses it and opens Now Playing.
 - `PINEPODS_SEARCH=itunes:some words` searches on opening Search. Scopes: `library`,
-  `podcastindex`, `itunes`, `youtube`.
+  `transcripts`, `people`, `podcastindex`, `itunes`, `youtube`; no words shows Discover.
 - `PINEPODS_DEV_DOWNLOAD=3` downloads the first three Feed episodes to this computer
   at startup; `PINEPODS_DEV_PLAY_DOWNLOAD=1` plays the newest download, muted.
 - `PINEPODS_DOWNLOADS_TAB=server` opens Downloads on its "On the server" tab.
@@ -52,15 +52,21 @@ Two more variables help when checking a screen:
   page, so screenshots don't change how the everyday copy opens. `PINEPODS_PAGE`
   always wins over the remembered page; `podcast`, `episode` and the like open over
   their sidebar page (Podcasts, Feed, …).
-- `PINEPODS_PAGE` also takes `collections`, `collection` (the first one you made) and
+- `PINEPODS_PAGE` also takes `inbox`, `notes`, `collections`, `collection` (the first one you made) and
   `person` (id from `PINEPODS_DEV_PERSON`, else 1).
 - `PINEPODS_DEV_EPISODE=<id>` picks the episode `episode` and `now-playing` open.
 - `PINEPODS_DEV_DIALOG` opens a dialog over that page: `collections` (on `episode`),
-  `rename-collection` (on `collection`), `podcast-settings` (on `podcast`), `add-user`
-  (on `settings` with `PINEPODS_DEV_SETTINGS=users`).
+  `rename-collection` (on `collection`), `podcast-settings` and `podcast-edit` (on
+  `podcast`), `playlist`, `add-link` (`PINEPODS_DEV_LINK=<url>` fills it in), `rewind`
+  (`PINEPODS_DEV_SLIDE=<n>` picks the slide), `activity`, `add-user` (on `settings`
+  with `PINEPODS_DEV_SETTINGS=users`).
+- `PINEPODS_DEV_SELECT=1,2` opens Podcasts with those podcasts picked.
+- `PINEPODS_DEV_MINI=1` opens the mini player too.
+- `PINEPODS_DEV_BACKGROUND=1` opens the window behind the others.
 - `PINEPODS_DEV_SETTINGS` opens Settings on a section: `account`, `appearance`,
-  `playback`, `downloads`, `notifications`, `sync`, `import-export`, `about`, and for
-  admins `users`, `server`, `email`, `tasks`.
+  `playback`, `library`, `downloads`, `notifications`, `desktop`, `sharing`,
+  `connection`, `sync`, `import-export`, `about`, and for admins `users`, `server`,
+  `sign-in`, `ai`, `email`, `tasks`.
 - `PINEPODS_DEV_OPML=<file>` previews importing that OPML file when Settings opens on
   `import-export`, without the file picker.
 - `PINEPODS_DEV_TAB=transcript` opens the episode page and Now Playing on the
@@ -158,8 +164,17 @@ Two more variables help when checking a screen:
   buttons show a focus ring and take Enter and Space); in episode lists the arrows
   jump a row. Space plays and pauses when no text field has focus, Esc closes Now
   Playing, dialogs and menus. GPUI reports an AccessKit tree: buttons are named by
-  their label, icon-only ones through `ui::Labelled::labelled`. The sidebar's
-  entries aren't focusable in gpui-kit 0.11; ⌘1–9 open them.
+  their label, icon-only ones through `ui::Labelled::labelled`. ⌘1–9 open the
+  sidebar's pages.
+- **Video.** `core/src/video` reads MP4 files itself and decodes with VideoToolbox on
+  macOS (H.264, HEVC) and OpenH264 elsewhere (H.264 only, built from source, so it
+  needs a C++ compiler). Anything else plays its sound.
+- **Streams.** `core/src/audio/hls.rs` plays HLS playlists, recorded or live, with
+  MPEG-TS or fragmented MP4 segments.
+- **Connection.** `core/src/net` holds the server's second address and custom headers.
+  They're in the keychain and go only to the server's own addresses, never to feeds.
+- **Log.** `app/src/log_file.rs` also writes the log to `pinepods.log`, without keys;
+  Settings, On this computer, shows where.
 
 ## Upgrading GPUI
 
@@ -194,6 +209,18 @@ CI: `.github/workflows/desktop-ci.yml` (fmt, clippy, tests on all three platform
 and `desktop-release.yml` (packages for every platform, uploaded to a release with
 the manifest).
 
+## Tests
+
+`cargo test --workspace` needs no server. `core/tests/server.rs` checks the calls the
+app makes against a real one. It changes and restores data, so only point it at a
+throwaway server:
+
+```sh
+PINEPODS_SERVER=http://localhost:8040 PINEPODS_API_KEY=... \
+  cargo test -p pinepods-core --test server -- --ignored --test-threads=1
+```
+
 ## Not yet
 
-Video (YouTube episodes play as audio only).
+Reviewing the ads the AI found, matching podcasts to Podcast Index by hand, suggesting
+hosts and guests, and making custom themes: use the web app for those.
