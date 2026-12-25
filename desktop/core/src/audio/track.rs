@@ -30,6 +30,9 @@ const BLOCK_FRAMES: usize = 1024;
 /// How much output the decoder keeps queued ahead of the device.
 const QUEUE_AHEAD: Duration = Duration::from_millis(1200);
 
+/// A failed seek this close to the end went to the end.
+const END_SLACK: Duration = Duration::from_secs(1);
+
 /// How often an idle decoder thread checks for commands.
 const IDLE_WAIT: Duration = Duration::from_millis(50);
 
@@ -284,6 +287,7 @@ fn decode(
         shared,
         channels: usize::from(channels.get()),
         sample_rate: sample_rate.get(),
+        duration,
         speed: Speed::new(channels.get(), sample_rate.get(), options.speed),
         skips: options.skips,
         generation: 0,
@@ -342,6 +346,8 @@ struct DecodeState {
     shared: Arc<Shared>,
     channels: usize,
     sample_rate: u32,
+    /// How long the whole track is, when the file says.
+    duration: Option<Duration>,
     speed: Speed,
     skips: SkipPlan,
     generation: u64,
@@ -526,6 +532,13 @@ impl DecodeState {
                             retryable: true,
                         });
                     }
+                    // Some files can't seek to their very end; there's nothing to
+                    // play there anyway.
+                    None if self.duration.is_some_and(|d| to + END_SLACK >= d) => {
+                        self.position = to;
+                        self.finish();
+                        return true;
+                    }
                     // The format can't seek there; keep playing from where we are.
                     None => {
                         on_event(TrackEvent::SeekFailed { message });
@@ -688,17 +701,19 @@ mod tests {
     struct Harness {
         track: Track,
         source: TrackSource,
+        /// Seconds of the track that came out, silent or not.
+        heard: f32,
     }
 
     fn start(seconds: f32, options: TrackOptions) -> Harness {
+        start_media(Media::from_bytes(wav(seconds), Some("wav")), options)
+    }
+
+    fn start_media(media: Media, options: TrackOptions) -> Harness {
         let (tx, events) = mpsc::channel();
-        let track = Track::spawn(
-            Media::from_bytes(wav(seconds), Some("wav")),
-            options,
-            move |e| {
-                let _ = tx.send(e);
-            },
-        );
+        let track = Track::spawn(media, options, move |e| {
+            let _ = tx.send(e);
+        });
         let ready = events.recv_timeout(Duration::from_secs(5)).unwrap();
         let TrackEvent::Ready {
             channels,
@@ -709,7 +724,11 @@ mod tests {
             panic!("expected Ready, got {ready:?}");
         };
         let source = track.source(channels, sample_rate);
-        Harness { track, source }
+        Harness {
+            track,
+            source,
+            heard: 0.0,
+        }
     }
 
     fn options() -> TrackOptions {
@@ -728,7 +747,13 @@ mod tests {
             let mut audible = 0;
             while audible < frames && !self.track.drained() {
                 assert!(Instant::now() < deadline, "timed out");
+                let queued = self.source.index < self.source.samples.len();
                 let sample = self.source.next().unwrap();
+                if queued {
+                    let rate =
+                        self.source.sample_rate().get() * u32::from(self.source.channels().get());
+                    self.heard += 1.0 / rate as f32;
+                }
                 if sample.abs() > 0.05 {
                     audible += 1;
                 } else {
@@ -836,6 +861,34 @@ mod tests {
                 "to {end_time}: {frames}"
             );
         }
+    }
+
+    /// An MP4 can't seek to its very end the way a WAV can.
+    #[test]
+    fn a_skip_or_seek_to_the_end_of_an_mp4_finishes() {
+        let video =
+            || Media::from_bytes(include_bytes!("testdata/video.mp4").to_vec(), Some("mp4"));
+        for end_time in [2.98, 3.0, 9.0] {
+            let segments = [SkipSegment {
+                kind: "ad".into(),
+                start_time: 1.0,
+                end_time,
+                status: Some("active".into()),
+            }];
+            let skips = SkipPlan::new(&segments, false, None);
+            let mut h = start_media(video(), TrackOptions { skips, ..options() });
+            h.play_to_end();
+            assert!(
+                h.track.position() < secs(1.5) || h.track.position() > secs(2.9),
+                "to {end_time}: {:?}",
+                h.track.position()
+            );
+            assert!(h.heard < 1.3, "to {end_time}: {}s", h.heard);
+        }
+        let mut h = start_media(video(), options());
+        h.track.seek(secs(60.0));
+        h.play_to_end();
+        assert!(h.heard < 0.2, "{}s", h.heard);
     }
 
     #[test]
