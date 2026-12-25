@@ -452,6 +452,14 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
     }
   }
 
+  Future<void> _playFrom(double seconds) async {
+    try {
+      await _audioService?.playFrom(_episode!, seconds);
+    } catch (e) {
+      if (mounted) _showSnackBar(L.current.failed_to_jump_to_timestamp(e.toString()), Colors.red);
+    }
+  }
+
   // Re-supply the native player with this episode's skip segments after a
   // review/detect change — but only if it is the one currently playing, so we
   // never push a different episode's ad ranges onto the active player.
@@ -867,7 +875,7 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
                             EpisodeSummarySection(
                               episodeId: _episode!.episodeId,
                               title: _episode!.episodeTitle,
-                              onPlayFrom: (t) => _handleTimestampTap(Duration(milliseconds: (t * 1000).round())),
+                              onPlayFrom: _playFrom,
                             ),
                           if (_userId != null && _episode!.episodeId > 0)
                             NotesSection(
