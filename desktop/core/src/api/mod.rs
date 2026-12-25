@@ -4,6 +4,7 @@
 //! fake server and the playback core doesn't care how requests are made.
 
 pub mod admin;
+pub mod bulk;
 mod de;
 mod discover;
 pub mod error;

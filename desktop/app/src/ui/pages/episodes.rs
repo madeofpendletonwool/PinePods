@@ -403,6 +403,18 @@ impl EpisodesPage {
         });
     }
 
+    fn transcribe_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<i64> = self.picked().iter().map(|e| e.episode_id).collect();
+        self.stop_selecting(cx);
+        let http = crate::ui::request::http(cx);
+        crate::ui::request::ask(
+            window,
+            cx,
+            async move { http.transcribe_episodes(&ids).await },
+            |(), window, cx| crate::ui::request::notify_done("transcript.many_started", window, cx),
+        );
+    }
+
     /// The bar over the list while episodes are being picked out.
     fn selection_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let count = self.selected.as_ref()?.len();
@@ -495,6 +507,7 @@ impl EpisodesPage {
         ));
         let page = cx.entity().downgrade();
         let server = matches!(self.source, Source::Downloads);
+        let transcribe = crate::ui::episode_edit::ai(cx).transcription_ready;
         let more = Button::new("bulk-more")
             .icon(Ph::DotsThree)
             .ghost()
@@ -555,6 +568,17 @@ impl EpisodesPage {
                         "episode.download_to_server",
                         Ph::CloudArrowDown,
                         Change::Download,
+                    )
+                })
+                .when(transcribe, |menu| {
+                    let page = page.clone();
+                    menu.item(
+                        PopupMenuItem::new(t(cx, "transcript.generate"))
+                            .icon(Ph::Sparkle)
+                            .on_click(move |_, window, cx| {
+                                page.update(cx, |page, cx| page.transcribe_picked(window, cx))
+                                    .ok();
+                            }),
                     )
                 })
                 .separator()

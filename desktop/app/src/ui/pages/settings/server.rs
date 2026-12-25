@@ -5,14 +5,23 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use pinepods_core::api::bulk::DownloadExtras;
 use pinepods_core::api::{ApiError, UpdateServices};
 
 use super::networks::TrustedNetworks;
 use super::ytdlp::YtDlpRows;
-use super::{api, failed, group, load, notify_done, notify_error, row, send, spinner, when};
+use super::{api, failed, group, load, note, notify_done, notify_error, row, send, spinner, when};
 use crate::i18n::{t, tf};
 use crate::icons::Ph;
 use crate::ui::Loadable;
+use crate::ui::podcast_settings::choice;
+
+const FORMATS: [(&str, &str); 4] = [
+    ("both", "JSON + XML"),
+    ("json", "JSON"),
+    ("xml", "XML"),
+    ("ffmetadata", "FFmetadata"),
+];
 
 #[derive(Clone)]
 struct State {
@@ -21,6 +30,8 @@ struct State {
     services: UpdateServices,
     /// RSS feeds for other apps; `None` when the server doesn't say.
     feeds: Option<bool>,
+    /// Covers and details saved beside downloads.
+    extras: Option<DownloadExtras>,
 }
 
 #[derive(Clone, Copy)]
@@ -50,6 +61,7 @@ impl ServerSection {
                     self_service: api.self_service_enabled().await?,
                     services: api.get_update_services().await?,
                     feeds: api.http().feeds_enabled().await.ok(),
+                    extras: api.http().download_extras().await.ok(),
                 })
             },
             |section: &mut Self, result, _| {
@@ -106,6 +118,110 @@ impl ServerSection {
                 }
             },
         );
+    }
+
+    fn save_extras(&mut self, extras: DownloadExtras, window: &mut Window, cx: &mut Context<Self>) {
+        let Loadable::Ready(state) = &mut self.state else {
+            return;
+        };
+        let before = state.extras.replace(extras.clone());
+        cx.notify();
+        let api = api(cx);
+        send(
+            window,
+            cx,
+            async move { api.http().set_download_extras(&extras).await },
+            move |section: &mut Self, result, window, cx| {
+                if let Err(e) = result {
+                    if let Loadable::Ready(state) = &mut section.state {
+                        state.extras = before;
+                    }
+                    notify_error(e, window, cx);
+                }
+            },
+        );
+    }
+
+    /// What's saved next to each download.
+    fn extras(&self, extras: &DownloadExtras, cx: &mut Context<Self>) -> Div {
+        type Set = fn(&mut DownloadExtras, bool);
+        let toggle = |id: &'static str, on: bool, set: Set, cx: &mut Context<Self>| {
+            let extras = extras.clone();
+            Switch::new(id).checked(on).on_click(cx.listener(
+                move |section, on: &bool, window, cx| {
+                    let mut extras = extras.clone();
+                    set(&mut extras, *on);
+                    section.save_extras(extras, window, cx)
+                },
+            ))
+        };
+        let format = {
+            let view = cx.entity().downgrade();
+            let extras = extras.clone();
+            let choices = FORMATS
+                .iter()
+                .map(|(name, label)| ((*label).into(), *name == extras.metadata_format))
+                .collect();
+            choice("extras-format", choices, move |i, window, cx| {
+                let extras = DownloadExtras {
+                    metadata_format: FORMATS[i].0.into(),
+                    ..extras.clone()
+                };
+                view.update(cx, |section, cx| section.save_extras(extras, window, cx))
+                    .ok();
+            })
+        };
+        group(t(cx, "settings.extras"), cx)
+            .child(note(t(cx, "settings.extras_body"), cx))
+            .child(row(
+                t(cx, "settings.extras_folder_cover"),
+                None,
+                toggle(
+                    "extras-folder",
+                    extras.folder_cover,
+                    |e, on| e.folder_cover = on,
+                    cx,
+                ),
+                cx,
+            ))
+            .child(row(
+                t(cx, "settings.extras_episode_cover"),
+                None,
+                toggle(
+                    "extras-episode",
+                    extras.episode_cover,
+                    |e, on| e.episode_cover = on,
+                    cx,
+                ),
+                cx,
+            ))
+            .child(row(
+                t(cx, "settings.extras_sidecar"),
+                Some(t(cx, "settings.extras_sidecar_body")),
+                toggle(
+                    "extras-details",
+                    extras.metadata_sidecar,
+                    |e, on| e.metadata_sidecar = on,
+                    cx,
+                ),
+                cx,
+            ))
+            .when(extras.metadata_sidecar, |col| {
+                col.child(row(t(cx, "settings.extras_format"), None, format, cx))
+            })
+            .when(extras.metadata_sidecar || extras.episode_cover, |col| {
+                col.child(row(
+                    t(cx, "settings.extras_subfolder"),
+                    None,
+                    toggle(
+                        "extras-subfolder",
+                        extras.metadata_subfolder,
+                        |e, on| e.metadata_subfolder = on,
+                        cx,
+                    ),
+                    cx,
+                ))
+            })
     }
 
     fn refresh_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -244,6 +360,7 @@ impl Render for ServerSection {
                         cx,
                     )),
             )
+            .children(state.extras.as_ref().map(|extras| self.extras(extras, cx)))
             .child(self.ytdlp.clone())
             .child(self.networks.clone())
             .into_any_element()

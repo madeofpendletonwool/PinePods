@@ -185,7 +185,7 @@ fn copy_own_feed(podcast: Podcast, window: &mut Window, cx: &mut App) {
     );
 }
 
-fn confirm(
+pub fn confirm(
     title: SharedString,
     body: SharedString,
     ok: SharedString,

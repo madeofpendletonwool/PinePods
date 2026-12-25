@@ -397,6 +397,44 @@ impl TranscriptView {
         .detach();
     }
 
+    /// Saves the server's transcript as a file.
+    fn export(&mut self, format: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(episode) = &self.episode else {
+            return;
+        };
+        let id = episode.episode_id;
+        let title: String = episode
+            .episode_title
+            .chars()
+            .map(|c| if "/\\:*?\"<>|".contains(c) { ' ' } else { c })
+            .take(100)
+            .collect();
+        let name = format!("{}.{format}", title.trim());
+        let dir = std::env::home_dir().unwrap_or_else(|| ".".into());
+        let chosen = cx.prompt_for_new_path(&dir, Some(&name));
+        let http = http(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = chosen.await else {
+                return;
+            };
+            this.update_in(cx, |_, window, cx| {
+                crate::ui::request::ask(
+                    window,
+                    cx,
+                    async move {
+                        let file = http.transcript_file(id, format).await?;
+                        Ok(tokio::fs::write(&path, file).await?)
+                    },
+                    |(), window, cx| {
+                        crate::ui::request::notify_done("transcript.exported", window, cx)
+                    },
+                )
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn remove_upload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.episode.as_ref().map(|e| e.episode_id) else {
             return;
@@ -508,6 +546,7 @@ impl TranscriptView {
         let origins: Vec<Origin> = found.transcripts.iter().map(|(o, _)| *o).collect();
         let selected = origins.iter().position(|o| *o == self.shown).unwrap_or(0);
         let uploaded = origins.contains(&Origin::Uploaded);
+        let made = origins.contains(&Origin::Made);
         let can_make =
             found.can_transcribe && !found.generating && !origins.contains(&Origin::Made);
         let searching = !self.needle(cx).is_empty();
@@ -562,7 +601,7 @@ impl TranscriptView {
                     cx,
                 ))
             })
-            .when(found.can_upload || can_make, |row| {
+            .when(found.can_upload || can_make || made, |row| {
                 let view = cx.entity().downgrade();
                 let can_upload = found.can_upload;
                 row.child(
@@ -610,6 +649,28 @@ impl TranscriptView {
                                     Self::remove_upload,
                                     cx,
                                 ))
+                            })
+                            .when(made, |menu| {
+                                let save = Ph::DownloadSimple;
+                                menu.separator()
+                                    .item(act(
+                                        "transcript.export_srt",
+                                        save,
+                                        |v, window, cx| v.export("srt", window, cx),
+                                        cx,
+                                    ))
+                                    .item(act(
+                                        "transcript.export_vtt",
+                                        save,
+                                        |v, window, cx| v.export("vtt", window, cx),
+                                        cx,
+                                    ))
+                                    .item(act(
+                                        "transcript.export_txt",
+                                        save,
+                                        |v, window, cx| v.export("txt", window, cx),
+                                        cx,
+                                    ))
                             })
                         }),
                 )

@@ -4,6 +4,7 @@
 //! `PINEPODS_SERVER=… PINEPODS_API_KEY=… cargo test -p pinepods-core --test server -- --ignored`
 
 use pinepods_core::api::admin::{AiFeatures, AiKeys, AiSetup, AiSwitch, EpisodeEdit, OidcSetup};
+use pinepods_core::api::bulk::PodcastChanges;
 use pinepods_core::api::{
     HttpApi, LinkKind, NotesQuery, PinepodsApi, PlaylistRules, PodcastEdit, PodcastOption,
     QueueOrder,
@@ -331,4 +332,52 @@ async fn episode_details() {
             .edited
             .is_empty()
     );
+}
+
+#[tokio::test]
+#[ignore = "needs a throwaway server"]
+async fn several_podcasts() {
+    let api = api().await;
+    let mut ids: Vec<i64> = api
+        .get_podcasts()
+        .await
+        .unwrap()
+        .iter()
+        .take(2)
+        .map(|p| p.podcastid)
+        .collect();
+    ids.sort();
+    let quiet = |on| PodcastChanges {
+        inbox: Some(on),
+        ..Default::default()
+    };
+    assert_eq!(
+        api.change_podcasts(&ids, &quiet(false)).await.unwrap(),
+        ids.clone()
+    );
+    assert!(!api.shown_in_inbox(ids[1]).await.unwrap());
+    api.change_podcasts(&ids, &quiet(true)).await.unwrap();
+    assert!(api.shown_in_inbox(ids[1]).await.unwrap());
+    // Not ours, so nothing goes.
+    assert!(api.remove_podcasts(&[999_999]).await.unwrap().is_empty());
+
+    api.set_delete_after(30).await.unwrap();
+    api.set_podcast_delete_after(ids[0], Some(7)).await.unwrap();
+    let own = api.delete_after(Some(ids[0])).await.unwrap();
+    assert_eq!((own.days, own.customized), (7, true));
+    api.set_podcast_delete_after(ids[0], None).await.unwrap();
+    let account = api.delete_after(Some(ids[0])).await.unwrap();
+    assert_eq!((account.days, account.customized), (30, false));
+    api.set_delete_after(0).await.unwrap();
+
+    api.set_video_days(ids[0], 90).await.unwrap();
+    assert_eq!(api.video_days(ids[0]).await.unwrap(), 90);
+    api.set_video_days(ids[0], 0).await.unwrap();
+
+    let before = api.download_extras().await.unwrap();
+    let mut extras = before.clone();
+    extras.folder_cover = !before.folder_cover;
+    api.set_download_extras(&extras).await.unwrap();
+    assert_eq!(api.download_extras().await.unwrap(), extras);
+    api.set_download_extras(&before).await.unwrap();
 }

@@ -13,6 +13,7 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_fl
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use pinepods_core::api::admin::{AiSwitch, VideoFilter};
+use pinepods_core::api::bulk::DeleteAfter;
 use pinepods_core::api::{
     ApiError, ApiResult, AutoDelete, AutoQueue, HttpApi, KeepLatest, Podcast, SilenceTrim,
 };
@@ -88,6 +89,9 @@ struct More {
     covers: Option<bool>,
     keep: Option<KeepLatest>,
     auto_delete: Option<AutoDelete>,
+    delete_after: Option<DeleteAfter>,
+    /// Only for YouTube channels.
+    video_days: Option<i64>,
     transcribe: Option<bool>,
     find_ads: Option<bool>,
     skip_ads: Option<bool>,
@@ -107,6 +111,12 @@ const HERE_CHOICES: [u32; 6] = [0, 1, 3, 5, 10, 20];
 
 /// How many downloads there are to choose from; 0 keeps them all.
 pub const KEEP_CHOICES: [i64; 7] = [0, 1, 3, 5, 10, 20, 50];
+
+/// Days until a server download goes; 0 never.
+pub const DELETE_DAYS: [i64; 6] = [0, 1, 7, 14, 30, 90];
+
+/// How many days back a channel's videos go; 0 is all of them.
+const VIDEO_DAYS: [i64; 6] = [0, 7, 30, 90, 180, 365];
 
 const TRIM_LEVELS: [&str; 3] = [
     "podcast_settings.trim_low",
@@ -135,6 +145,8 @@ enum Save {
     /// `None` goes back to the account's.
     Keep(Option<i64>),
     AutoDelete(Option<bool>),
+    DeleteAfter(Option<i64>),
+    VideoDays(i64),
 }
 
 pub struct PodcastSettings {
@@ -200,12 +212,18 @@ impl PodcastSettings {
                 http.auto_refresh(id),
                 http.auto_queue(id),
             );
-            let (play_next, covers, keep, auto_delete) = futures::join!(
+            let (play_next, covers, keep, auto_delete, delete_after) = futures::join!(
                 http.auto_play_next(id),
                 http.uses_podcast_covers(Some(id)),
                 http.keep_latest(Some(id)),
                 http.auto_delete(Some(id)),
+                http.delete_after(Some(id)),
             );
+            let video_days = if is_youtube {
+                http.video_days(id).await.ok()
+            } else {
+                None
+            };
             // Asked only when the server has AI for it, so the rows hide themselves.
             let ask_ai = |which: AiSwitch, ready: bool| {
                 let http = http.clone();
@@ -241,6 +259,8 @@ impl PodcastSettings {
                     covers: covers.ok(),
                     keep: keep.ok(),
                     auto_delete: auto_delete.ok(),
+                    delete_after: delete_after.ok(),
+                    video_days,
                     transcribe,
                     find_ads,
                     skip_ads,
@@ -314,6 +334,13 @@ impl PodcastSettings {
                     keep.count = count.unwrap_or(keep.count);
                 }
             }
+            Save::DeleteAfter(days) => {
+                if let Some(after) = &mut more.delete_after {
+                    after.customized = days.is_some();
+                    after.days = days.unwrap_or(after.days);
+                }
+            }
+            Save::VideoDays(days) => more.video_days = Some(days),
             Save::AutoDelete(on) => {
                 if let Some(delete) = &mut more.auto_delete {
                     delete.customized = on.is_some();
@@ -343,6 +370,8 @@ impl PodcastSettings {
                 Save::Covers(on) => api.http().use_podcast_covers(Some(id), on).await,
                 Save::Keep(count) => api.http().set_podcast_keep_latest(id, count).await,
                 Save::AutoDelete(on) => api.http().set_podcast_auto_delete(id, on).await,
+                Save::DeleteAfter(days) => api.http().set_podcast_delete_after(id, days).await,
+                Save::VideoDays(days) => api.http().set_video_days(id, days).await,
             };
             // Going back to the default speed: show the speed it falls back to.
             let fallback = match (&result, save) {
@@ -454,6 +483,14 @@ pub fn choice(
                     )
                 })
         })
+}
+
+pub fn delete_label(days: i64, cx: &App) -> SharedString {
+    if days == 0 {
+        t(cx, "podcast_settings.delete_never")
+    } else {
+        tn(cx, "podcast_settings.delete_days", days)
+    }
 }
 
 pub fn keep_label(count: i64, cx: &App) -> SharedString {
@@ -785,6 +822,55 @@ impl Render for PodcastSettings {
                             cx,
                         ))
                     })
+                    .when_some(more.delete_after, |col, after| {
+                        let send = send.clone();
+                        let mut days = DELETE_DAYS.to_vec();
+                        if after.customized && !days.contains(&after.days) {
+                            days.push(after.days);
+                        }
+                        let mut choices =
+                            vec![(t(cx, "podcast_settings.account_choice"), !after.customized)];
+                        choices.extend(
+                            days.iter().map(|&n| {
+                                (delete_label(n, cx), after.customized && after.days == n)
+                            }),
+                        );
+                        col.child(row(
+                            t(cx, "podcast_settings.delete_after"),
+                            Some(t(cx, "podcast_settings.delete_after_body")),
+                            choice("delete-after", choices, move |i, window, cx| {
+                                let picked = i.checked_sub(1).map(|i| days[i]);
+                                send(Save::DeleteAfter(picked))(window, cx)
+                            }),
+                            cx,
+                        ))
+                    })
+            })
+            .when_some(more.video_days, |col, days| {
+                let send = send.clone();
+                let mut all = VIDEO_DAYS.to_vec();
+                if !all.contains(&days) {
+                    all.push(days);
+                }
+                let choices = all
+                    .iter()
+                    .map(|&n| {
+                        let label = if n == 0 {
+                            t(cx, "podcast_settings.video_days_all")
+                        } else {
+                            tn(cx, "podcast_settings.video_days_last", n)
+                        };
+                        (label, n == days)
+                    })
+                    .collect();
+                col.child(row(
+                    t(cx, "podcast_settings.video_days"),
+                    Some(t(cx, "podcast_settings.video_days_body")),
+                    choice("video-days", choices, move |i, window, cx| {
+                        send(Save::VideoDays(all[i]))(window, cx)
+                    }),
+                    cx,
+                ))
             })
             .when(more.transcribe.is_some(), |col| {
                 col.child(section(t(cx, "podcast_settings.ai"), cx))

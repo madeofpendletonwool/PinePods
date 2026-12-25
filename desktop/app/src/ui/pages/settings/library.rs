@@ -14,7 +14,7 @@ use super::{failed, group, load, note, notify_done, notify_error, row, send, spi
 use crate::i18n::{t, tn};
 use crate::ui::Loadable;
 use crate::ui::labels::ManageLabels;
-use crate::ui::podcast_settings::{KEEP_CHOICES, choice, keep_label};
+use crate::ui::podcast_settings::{DELETE_DAYS, KEEP_CHOICES, choice, delete_label, keep_label};
 use crate::ui::request::{ask, http};
 
 const INBOX_DAYS: [i64; 6] = [7, 14, 30, 60, 90, 365];
@@ -25,6 +25,7 @@ struct Values {
     defaults: Option<NewPodcastDefaults>,
     keep: Option<i64>,
     delete: Option<bool>,
+    delete_after: Option<i64>,
     covers: Option<bool>,
     inbox_days: Option<i64>,
 }
@@ -34,6 +35,7 @@ enum Save {
     Default(PodcastOption, bool),
     Keep(i64),
     Delete(bool),
+    DeleteAfter(i64),
     Covers(bool),
     InboxDays(i64),
 }
@@ -50,17 +52,19 @@ impl LibrarySection {
         let _load = load(
             cx,
             async move {
-                let (defaults, keep, delete, covers, days) = futures::join!(
+                let (defaults, keep, delete, covers, days, after) = futures::join!(
                     http.new_podcast_defaults(),
                     http.keep_latest(None),
                     http.auto_delete(None),
                     http.uses_podcast_covers(None),
                     http.inbox_days(),
+                    http.delete_after(None),
                 );
                 Ok::<_, ApiError>(Values {
                     defaults: defaults.ok(),
                     keep: keep.ok().map(|k| k.count),
                     delete: delete.ok().map(|d| d.enabled),
+                    delete_after: after.ok().map(|a| a.days),
                     covers: covers.ok(),
                     inbox_days: days.ok(),
                 })
@@ -92,6 +96,7 @@ impl LibrarySection {
             }
             Save::Keep(n) => values.keep = Some(n),
             Save::Delete(on) => values.delete = Some(on),
+            Save::DeleteAfter(n) => values.delete_after = Some(n),
             Save::Covers(on) => values.covers = Some(on),
             Save::InboxDays(n) => values.inbox_days = Some(n),
         }
@@ -108,6 +113,7 @@ impl LibrarySection {
                         .map(drop),
                     Save::Keep(n) => http.set_keep_latest(n).await,
                     Save::Delete(on) => http.set_auto_delete(on).await,
+                    Save::DeleteAfter(n) => http.set_delete_after(n).await,
                     Save::Covers(on) => http.use_podcast_covers(None, on).await,
                     Save::InboxDays(n) => http.set_inbox_days(n).await,
                 }
@@ -258,6 +264,25 @@ impl Render for LibrarySection {
                             .on_click(cx.listener(|section, on: &bool, window, cx| {
                                 section.save(Save::Delete(*on), window, cx)
                             })),
+                        cx,
+                    ))
+                })
+                .when_some(values.delete_after, |col, days| {
+                    let pick = pick.clone();
+                    let mut all = DELETE_DAYS.to_vec();
+                    if !all.contains(&days) {
+                        all.push(days);
+                    }
+                    let choices = all
+                        .iter()
+                        .map(|&n| (delete_label(n, cx), n == days))
+                        .collect();
+                    col.child(row(
+                        t(cx, "podcast_settings.delete_after"),
+                        Some(t(cx, "podcast_settings.delete_after_body")),
+                        choice("account-delete-after", choices, move |i, window, cx| {
+                            pick(Save::DeleteAfter(all[i]), window, cx)
+                        }),
                         cx,
                     ))
                 })
