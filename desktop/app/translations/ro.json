@@ -2,8 +2,22 @@
   "collections": {
     "done": "Gata"
   },
+  "connection": {
+    "check_again": "Verifică din nou"
+  },
   "downloads": {
     "offline_retry": "Încearcă din nou",
+    "retry": "Încearcă din nou"
+  },
+  "feed_problems": {
+    "kind_auth": "Serverul refuză accesul la flux.",
+    "kind_gone": "Fluxul nu mai există (serverul răspunde „negăsit”).",
+    "kind_other": "Actualizarea fluxului eșuează în continuare.",
+    "kind_server": "Serverul fluxului răspunde în continuare cu o eroare.",
+    "kind_unreachable": "Serverul fluxului nu poate fi contactat.",
+    "msg_import_failed": "Un podcast din aplicația de sincronizare nu a putut fi adăugat",
+    "msg_problem": "{name} nu se actualizează",
+    "msg_recovered": "{name} se actualizează din nou",
     "retry": "Încearcă din nou"
   },
   "now_playing": {
@@ -11,10 +25,14 @@
   },
   "podcast_settings": {
     "done": "Gata",
+    "max_minutes": "Cel mai lung (minute)",
+    "min_minutes": "Cel mai scurt (minute)",
+    "title_contains": "Titlul conține",
     "trim_silence": "Trim silence"
   },
   "settings": {
     "app_passwords": "Parole de aplicație",
+    "devices": "Dispozitive",
     "revoke": "Revocă",
     "server_search": "Serviciu de căutare",
     "sync_device": "Numele dispozitivului",

@@ -2,8 +2,22 @@
   "collections": {
     "done": "تم"
   },
+  "connection": {
+    "check_again": "تحقق مرة أخرى"
+  },
   "downloads": {
     "offline_retry": "أعد المحاولة",
+    "retry": "أعد المحاولة"
+  },
+  "feed_problems": {
+    "kind_auth": "يرفض الخادم الوصول إلى الخلاصة.",
+    "kind_gone": "الخلاصة لم تعد موجودة (يرد الخادم «غير موجود»).",
+    "kind_other": "يستمر فشل تحديث الخلاصة.",
+    "kind_server": "يستمر خادم الخلاصة في الرد بخطأ.",
+    "kind_unreachable": "تعذّر الوصول إلى خادم الخلاصة.",
+    "msg_import_failed": "تعذّرت إضافة بودكاست من تطبيق المزامنة",
+    "msg_problem": "{name} لا يُحدَّث",
+    "msg_recovered": "{name} يُحدَّث مجددًا",
     "retry": "أعد المحاولة"
   },
   "now_playing": {
@@ -11,10 +25,14 @@
   },
   "podcast_settings": {
     "done": "تم",
+    "max_minutes": "الأطول (بالدقائق)",
+    "min_minutes": "الأقصر (بالدقائق)",
+    "title_contains": "العنوان يحتوي على",
     "trim_silence": "Trim silence"
   },
   "settings": {
     "app_passwords": "كلمات مرور التطبيقات",
+    "devices": "الأجهزة",
     "revoke": "إلغاء الصلاحية",
     "server_search": "خدمة البحث",
     "sync_device": "اسم الجهاز",

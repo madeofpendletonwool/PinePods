@@ -2,8 +2,22 @@
   "collections": {
     "done": "Xong"
   },
+  "connection": {
+    "check_again": "Kiểm tra lại"
+  },
   "downloads": {
     "offline_retry": "Thử lại",
+    "retry": "Thử lại"
+  },
+  "feed_problems": {
+    "kind_auth": "Máy chủ từ chối quyền truy cập nguồn cấp.",
+    "kind_gone": "Nguồn cấp không còn tồn tại (máy chủ trả lời \"không tìm thấy\").",
+    "kind_other": "Việc cập nhật nguồn cấp liên tục thất bại.",
+    "kind_server": "Máy chủ của nguồn cấp liên tục trả về lỗi.",
+    "kind_unreachable": "Không thể kết nối tới máy chủ của nguồn cấp.",
+    "msg_import_failed": "Không thể thêm một podcast từ ứng dụng đồng bộ của bạn",
+    "msg_problem": "{name} không cập nhật",
+    "msg_recovered": "{name} đã cập nhật trở lại",
     "retry": "Thử lại"
   },
   "now_playing": {
@@ -11,10 +25,14 @@
   },
   "podcast_settings": {
     "done": "Xong",
+    "max_minutes": "Dài nhất (phút)",
+    "min_minutes": "Ngắn nhất (phút)",
+    "title_contains": "Tiêu đề chứa",
     "trim_silence": "Trim silence"
   },
   "settings": {
     "app_passwords": "Mật khẩu ứng dụng",
+    "devices": "Thiết bị",
     "revoke": "Thu hồi",
     "server_search": "Dịch vụ tìm kiếm",
     "sync_device": "Tên thiết bị",

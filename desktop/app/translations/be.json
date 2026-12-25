@@ -2,8 +2,22 @@
   "collections": {
     "done": "Гатова"
   },
+  "connection": {
+    "check_again": "Праверыць зноў"
+  },
   "downloads": {
     "offline_retry": "Паўтарыць",
+    "retry": "Паўтарыць"
+  },
+  "feed_problems": {
+    "kind_auth": "Сервер адмаўляе ў доступе да стужкі.",
+    "kind_gone": "Стужкі больш няма (сервер адказвае «не знойдзена»).",
+    "kind_other": "Абнаўленне стужкі працягвае завяршацца памылкай.",
+    "kind_server": "Сервер стужкі працягвае адказваць памылкай.",
+    "kind_unreachable": "Сервер стужкі недаступны.",
+    "msg_import_failed": "Не ўдалося дадаць падкаст з праграмы сінхранізацыі",
+    "msg_problem": "«{name}» не абнаўляецца",
+    "msg_recovered": "«{name}» зноў абнаўляецца",
     "retry": "Паўтарыць"
   },
   "now_playing": {
@@ -11,10 +25,14 @@
   },
   "podcast_settings": {
     "done": "Гатова",
+    "max_minutes": "Найдаўжэйшае (хвіліны)",
+    "min_minutes": "Найкарацейшае (хвіліны)",
+    "title_contains": "Назва змяшчае",
     "trim_silence": "Trim silence"
   },
   "settings": {
     "app_passwords": "Паролі праграм",
+    "devices": "Прылады",
     "revoke": "Адклікаць",
     "server_search": "Служба пошуку",
     "sync_device": "Назва прылады",

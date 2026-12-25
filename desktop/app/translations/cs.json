@@ -2,8 +2,22 @@
   "collections": {
     "done": "Hotovo"
   },
+  "connection": {
+    "check_again": "Zkontrolovat znovu"
+  },
   "downloads": {
     "offline_retry": "Zkusit znovu",
+    "retry": "Zkusit znovu"
+  },
+  "feed_problems": {
+    "kind_auth": "Server odepírá přístup ke kanálu.",
+    "kind_gone": "Kanál už neexistuje (server odpovídá „nenalezeno“).",
+    "kind_other": "Aktualizace kanálu opakovaně selhává.",
+    "kind_server": "Server kanálu opakovaně odpovídá chybou.",
+    "kind_unreachable": "Server kanálu není dostupný.",
+    "msg_import_failed": "Podcast ze synchronizační aplikace se nepodařilo přidat",
+    "msg_problem": "{name} se neaktualizuje",
+    "msg_recovered": "{name} se znovu aktualizuje",
     "retry": "Zkusit znovu"
   },
   "now_playing": {
@@ -11,10 +25,14 @@
   },
   "podcast_settings": {
     "done": "Hotovo",
+    "max_minutes": "Nejdelší (minuty)",
+    "min_minutes": "Nejkratší (minuty)",
+    "title_contains": "Název obsahuje",
     "trim_silence": "Trim silence"
   },
   "settings": {
     "app_passwords": "Hesla aplikací",
+    "devices": "Zařízení",
     "revoke": "Zrušit platnost",
     "server_search": "Vyhledávací služba",
     "sync_device": "Název zařízení",

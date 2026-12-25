@@ -2,8 +2,22 @@
   "collections": {
     "done": "Eginda"
   },
+  "connection": {
+    "check_again": "Egiaztatu berriro"
+  },
   "downloads": {
     "offline_retry": "Saiatu berriro",
+    "retry": "Saiatu berriro"
+  },
+  "feed_problems": {
+    "kind_auth": "Zerbitzariak jariorako sarbidea ukatzen du.",
+    "kind_gone": "Jarioa ez dago jada (zerbitzariak «ez da aurkitu» erantzuten du).",
+    "kind_other": "Jarioaren eguneratzeak huts egiten jarraitzen du.",
+    "kind_server": "Jarioaren zerbitzariak errore batekin erantzuten jarraitzen du.",
+    "kind_unreachable": "Ezin da jarioaren zerbitzarira iritsi.",
+    "msg_import_failed": "Ezin izan da sinkronizazio-aplikazioko podcast bat gehitu",
+    "msg_problem": "{name} ez da eguneratzen",
+    "msg_recovered": "{name} berriro eguneratzen da",
     "retry": "Saiatu berriro"
   },
   "now_playing": {
@@ -11,10 +25,14 @@
   },
   "podcast_settings": {
     "done": "Eginda",
+    "max_minutes": "Luzeena (minutuak)",
+    "min_minutes": "Laburrena (minutuak)",
+    "title_contains": "Izenburuak hau dauka",
     "trim_silence": "Trim silence"
   },
   "settings": {
     "app_passwords": "Aplikazio-pasahitzak",
+    "devices": "Gailuak",
     "revoke": "Baliogabetu",
     "server_search": "Bilaketa-zerbitzua",
     "sync_device": "Gailuaren izena",

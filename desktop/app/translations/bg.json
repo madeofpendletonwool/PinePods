@@ -2,8 +2,22 @@
   "collections": {
     "done": "Готово"
   },
+  "connection": {
+    "check_again": "Провери отново"
+  },
   "downloads": {
     "offline_retry": "Опитай отново",
+    "retry": "Опитай отново"
+  },
+  "feed_problems": {
+    "kind_auth": "Сървърът отказва достъп до емисията.",
+    "kind_gone": "Емисията вече не съществува (сървърът отговаря „не е намерено“).",
+    "kind_other": "Обновяването на емисията продължава да се проваля.",
+    "kind_server": "Сървърът на емисията продължава да отговаря с грешка.",
+    "kind_unreachable": "Сървърът на емисията е недостъпен.",
+    "msg_import_failed": "Подкаст от приложението ви за синхронизация не можа да бъде добавен",
+    "msg_problem": "{name} не се обновява",
+    "msg_recovered": "{name} отново се обновява",
     "retry": "Опитай отново"
   },
   "now_playing": {
@@ -11,10 +25,14 @@
   },
   "podcast_settings": {
     "done": "Готово",
+    "max_minutes": "Най-дълго (минути)",
+    "min_minutes": "Най-кратко (минути)",
+    "title_contains": "Заглавието съдържа",
     "trim_silence": "Trim silence"
   },
   "settings": {
     "app_passwords": "Пароли за приложения",
+    "devices": "Устройства",
     "revoke": "Отмени",
     "server_search": "Услуга за търсене",
     "sync_device": "Име на устройството",

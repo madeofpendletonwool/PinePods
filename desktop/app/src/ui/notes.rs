@@ -415,7 +415,7 @@ pub fn save_as(
 /// One note: when, what was said, what was written, and its actions.
 pub fn note_row(note: &Note, cx: &App) -> AnyElement {
     let theme = cx.theme().clone();
-    let accent = crate::theme::accent(cx);
+    let accent = cx.theme().link;
     let id = note.note_id as u64;
     let when: Option<SharedString> = note.start.map(|start| match note.end {
         Some(end) => format!("{} – {}", clock(start as u64), clock(end as u64)).into(),

@@ -2,8 +2,22 @@
   "collections": {
     "done": "Gotovo"
   },
+  "connection": {
+    "check_again": "Provjeri ponovno"
+  },
   "downloads": {
     "offline_retry": "Pokušaj ponovno",
+    "retry": "Pokušaj ponovno"
+  },
+  "feed_problems": {
+    "kind_auth": "Poslužitelj odbija pristup izvoru.",
+    "kind_gone": "Izvor više ne postoji (poslužitelj odgovara „nije pronađeno”).",
+    "kind_other": "Ažuriranje izvora stalno ne uspijeva.",
+    "kind_server": "Poslužitelj izvora stalno odgovara pogreškom.",
+    "kind_unreachable": "Poslužitelj izvora nije dostupan.",
+    "msg_import_failed": "Podcast iz aplikacije za sinkronizaciju nije bilo moguće dodati",
+    "msg_problem": "{name} se ne ažurira",
+    "msg_recovered": "{name} se ponovno ažurira",
     "retry": "Pokušaj ponovno"
   },
   "now_playing": {
@@ -11,10 +25,14 @@
   },
   "podcast_settings": {
     "done": "Gotovo",
+    "max_minutes": "Najduži (minute)",
+    "min_minutes": "Najkraći (minute)",
+    "title_contains": "Naslov sadrži",
     "trim_silence": "Trim silence"
   },
   "settings": {
     "app_passwords": "Lozinke aplikacija",
+    "devices": "Uređaji",
     "revoke": "Opozovi",
     "server_search": "Usluga pretraživanja",
     "sync_device": "Naziv uređaja",

@@ -918,6 +918,7 @@
     "kind_night_owl": "A night owl",
     "less_than": "{pct}% less than {period}",
     "minutes": "minutes",
+    "minutes_one": "minute",
     "more_than": "{pct}% more than {period}",
     "n_episodes": "{n} episodes",
     "n_finished": "{n} finished",

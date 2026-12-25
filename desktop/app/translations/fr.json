@@ -4,6 +4,14 @@
     "email": "Email",
     "password": "Mot de passe"
   },
+  "add_link": {
+    "password": "Mot de passe",
+    "username": "Nom d'utilisateur"
+  },
+  "backups": {
+    "every_12_hours": "Toutes les 12 heures",
+    "every_6_hours": "Toutes les 6 heures"
+  },
   "collections": {
     "description": "Description",
     "done": "Terminé",
@@ -11,7 +19,12 @@
   },
   "common": {
     "back": "Retour",
-    "cancel": "Annuler"
+    "cancel": "Annuler",
+    "copy": "Copier",
+    "show_more": "Afficher plus"
+  },
+  "connection": {
+    "check_again": "Vérifier à nouveau"
   },
   "downloads": {
     "in_progress": "Téléchargement en cours",
@@ -23,10 +36,22 @@
     "chapters": "Chapitres",
     "saved": "Enregistrés"
   },
+  "feed_problems": {
+    "kind_auth": "L'hôte refuse l'accès au flux.",
+    "kind_gone": "Le flux n'existe plus (l'hôte répond « introuvable »).",
+    "kind_other": "La mise à jour du flux échoue sans cesse.",
+    "kind_server": "L'hôte du flux répond sans cesse par une erreur.",
+    "kind_unreachable": "L'hôte du flux est injoignable.",
+    "msg_import_failed": "Un podcast de votre application de synchronisation n'a pas pu être ajouté",
+    "msg_problem": "{name} ne se met plus à jour",
+    "msg_recovered": "{name} se met de nouveau à jour",
+    "retry": "Réessayer"
+  },
   "home": {
     "playlists": "Listes de lecture"
   },
   "login": {
+    "email": "Email",
     "password": "Mot de passe",
     "server": "Serveur",
     "sso_cancel": "Annuler",
@@ -54,23 +79,70 @@
     "close": "Close",
     "title": "Lecture en cours"
   },
+  "oidc": {
+    "add_oidc_provider": "Ajouter un fournisseur OIDC",
+    "admin_role": "Rôle Adminisateur",
+    "authorization_url": "URL d'autorisation",
+    "button_color": "Couleur du bouton",
+    "button_text": "Texte du bouton",
+    "button_text_color": "Couleur du texte du bouton",
+    "client_id": "ID du client",
+    "client_secret": "Secret du client",
+    "edit_oidc_provider": "Éditer le fournisseur OIDC",
+    "email_claim": "Requête par email",
+    "name_claim": "Requête par nom",
+    "no_oidc_providers_configured": "Aucun fournisseur OIDC configuré. Ajoutez en un pour activer l'authentification unique.",
+    "oidc_redirect_url": "URL de redirection OIDC",
+    "provider_name": "Nom du fournisseur",
+    "roles_claim": "Requête des rôles",
+    "scopes": "Permissions",
+    "token_url": "URL du jeton",
+    "use_this_url_when_configuring": "Utilisez cette URL lors de la configuration de la redirection de votre fournisseur OIDC.",
+    "user_info_url": "URL des infos utilisateur",
+    "user_role": "Rôle de l'utilisateur",
+    "username_claim": "Requête du nom d'utilisateur"
+  },
+  "playlist_edit": {
+    "arrange": "Podcasts",
+    "icon": "Icône",
+    "name": "Nom"
+  },
   "podcast": {
+    "author": "Auteur",
+    "category_new": "Nouvelle catégorie",
+    "name": "Nom",
+    "unmerge": "Dé-fusionner",
     "unsubscribe": "Se désabonner"
   },
   "podcast_settings": {
     "done": "Terminé",
+    "max_minutes": "Plus longue (minutes)",
+    "min_minutes": "Plus courte (minutes)",
     "open": "Paramètres",
+    "title_contains": "Le titre contient",
     "trim_silence": "Trim silence"
+  },
+  "podcasts": {
+    "bulk_settings": "Paramètres",
+    "unsubscribe": "Se désabonner"
+  },
+  "rewind": {
+    "next": "Suivant",
+    "previous": "Précédent"
   },
   "search": {
     "podcast_index": "Podcast Index",
     "search": "Rechercher",
     "youtube": "YouTube"
   },
+  "select": {
+    "start": "Sélectionner"
+  },
   "settings": {
     "app_passwords": "Mots de passe d'application",
     "appearance": "Thème",
     "copy": "Copier",
+    "devices": "Appareils",
     "email_encryption": "Chiffrement",
     "email_password": "Mot de passe",
     "email_port": "Port",

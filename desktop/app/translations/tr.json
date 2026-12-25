@@ -2,8 +2,22 @@
   "collections": {
     "done": "Tamam"
   },
+  "connection": {
+    "check_again": "Yeniden denetle"
+  },
   "downloads": {
     "offline_retry": "Yeniden dene",
+    "retry": "Yeniden dene"
+  },
+  "feed_problems": {
+    "kind_auth": "Sunucu akışa erişimi reddediyor.",
+    "kind_gone": "Akış artık yok (sunucu \"bulunamadı\" yanıtı veriyor).",
+    "kind_other": "Akışın güncellenmesi başarısız olmaya devam ediyor.",
+    "kind_server": "Akışın sunucusu hata vermeye devam ediyor.",
+    "kind_unreachable": "Akışın sunucusuna ulaşılamıyor.",
+    "msg_import_failed": "Eşitleme uygulamanızdaki bir podcast eklenemedi",
+    "msg_problem": "{name} güncellenmiyor",
+    "msg_recovered": "{name} yeniden güncelleniyor",
     "retry": "Yeniden dene"
   },
   "now_playing": {
@@ -11,10 +25,14 @@
   },
   "podcast_settings": {
     "done": "Tamam",
+    "max_minutes": "En uzun (dakika)",
+    "min_minutes": "En kısa (dakika)",
+    "title_contains": "Başlık şunu içerir",
     "trim_silence": "Trim silence"
   },
   "settings": {
     "app_passwords": "Uygulama parolaları",
+    "devices": "Cihazlar",
     "revoke": "İptal et",
     "server_search": "Arama hizmeti",
     "sync_device": "Cihaz adı",

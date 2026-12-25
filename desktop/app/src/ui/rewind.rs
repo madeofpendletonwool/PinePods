@@ -514,7 +514,13 @@ fn big_time(seconds: i64, cx: &App) -> AnyElement {
         };
         big(value, t(cx, "rewind.hours"))
     } else {
-        big((seconds / 60).max(1).to_string(), t(cx, "rewind.minutes"))
+        let minutes = (seconds / 60).max(1);
+        let unit = if minutes == 1 {
+            "rewind.minutes_one"
+        } else {
+            "rewind.minutes"
+        };
+        big(minutes.to_string(), t(cx, unit))
     }
 }
 

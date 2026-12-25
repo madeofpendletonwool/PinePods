@@ -2,8 +2,22 @@
   "collections": {
     "done": "Valmis"
   },
+  "connection": {
+    "check_again": "Tarkista uudelleen"
+  },
   "downloads": {
     "offline_retry": "Yritä uudelleen",
+    "retry": "Yritä uudelleen"
+  },
+  "feed_problems": {
+    "kind_auth": "Palvelin estää pääsyn syötteeseen.",
+    "kind_gone": "Syötettä ei enää ole (palvelin vastaa ”ei löydy”).",
+    "kind_other": "Syötteen päivitys epäonnistuu jatkuvasti.",
+    "kind_server": "Syötteen palvelin vastaa jatkuvasti virheellä.",
+    "kind_unreachable": "Syötteen palvelimeen ei saada yhteyttä.",
+    "msg_import_failed": "Synkronointisovelluksesi podcastia ei voitu lisätä",
+    "msg_problem": "{name} ei päivity",
+    "msg_recovered": "{name} päivittyy taas",
     "retry": "Yritä uudelleen"
   },
   "now_playing": {
@@ -11,10 +25,14 @@
   },
   "podcast_settings": {
     "done": "Valmis",
+    "max_minutes": "Pisin (minuuttia)",
+    "min_minutes": "Lyhin (minuuttia)",
+    "title_contains": "Otsikko sisältää",
     "trim_silence": "Trim silence"
   },
   "settings": {
     "app_passwords": "Sovellussalasanat",
+    "devices": "Laitteet",
     "revoke": "Peru",
     "server_search": "Hakupalvelu",
     "sync_device": "Laitteen nimi",

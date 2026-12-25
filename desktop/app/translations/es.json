@@ -3,11 +3,22 @@
     "email": "Email",
     "password": "Contraseña"
   },
+  "add_link": {
+    "password": "Contraseña",
+    "username": "Nombre de Usuario"
+  },
+  "backups": {
+    "every_12_hours": "Cada 12 horas",
+    "every_6_hours": "Cada 6 horas"
+  },
   "collections": {
     "done": "Listo"
   },
   "common": {
     "cancel": "Cancelar"
+  },
+  "connection": {
+    "check_again": "Comprobar de nuevo"
   },
   "downloads": {
     "offline_retry": "Reintentar",
@@ -18,7 +29,19 @@
     "chapters": "Capítulos",
     "saved": "Guardado"
   },
+  "feed_problems": {
+    "kind_auth": "El servidor niega el acceso al feed.",
+    "kind_gone": "El feed ya no existe (el servidor responde «no encontrado»).",
+    "kind_other": "La actualización del feed sigue fallando.",
+    "kind_server": "El servidor del feed sigue respondiendo con un error.",
+    "kind_unreachable": "No se puede contactar con el servidor del feed.",
+    "msg_import_failed": "No se pudo añadir un pódcast de tu aplicación de sincronización",
+    "msg_problem": "{name} no se actualiza",
+    "msg_recovered": "{name} se vuelve a actualizar",
+    "retry": "Reintentar"
+  },
   "login": {
+    "email": "Email",
     "password": "Contraseña",
     "sso_cancel": "Cancelar",
     "username": "Nombre de Usuario"
@@ -38,13 +61,23 @@
     "close": "Close",
     "title": "Reproduciendo"
   },
+  "playlist_edit": {
+    "arrange": "Podcasts"
+  },
   "podcast_settings": {
     "done": "Listo",
+    "max_minutes": "Más largo (minutos)",
+    "min_minutes": "Más corto (minutos)",
     "open": "Configuración",
+    "title_contains": "El título contiene",
     "trim_silence": "Trim silence"
+  },
+  "podcasts": {
+    "bulk_settings": "Configuración"
   },
   "settings": {
     "app_passwords": "Contraseñas de aplicación",
+    "devices": "Dispositivos",
     "email_password": "Contraseña",
     "email_username": "Nombre de Usuario",
     "revoke": "Revocar",

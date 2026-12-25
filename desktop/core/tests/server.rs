@@ -7,7 +7,7 @@ use pinepods_core::api::admin::{AiFeatures, AiKeys, AiSetup, AiSwitch, EpisodeEd
 use pinepods_core::api::bulk::PodcastChanges;
 use pinepods_core::api::{
     HttpApi, LinkKind, NotesQuery, PinepodsApi, PlaylistRules, PodcastEdit, PodcastOption,
-    QueueOrder,
+    QueueOrder, SettingsApi as _,
 };
 use pinepods_core::net::{Client, Connection};
 
@@ -380,4 +380,35 @@ async fn several_podcasts() {
     api.set_download_extras(&extras).await.unwrap();
     assert_eq!(api.download_extras().await.unwrap(), extras);
     api.set_download_extras(&before).await.unwrap();
+}
+
+/// Backs the server up to a file, changes something, and puts the file back.
+#[tokio::test]
+#[ignore = "needs a throwaway server"]
+async fn restore_a_backup() {
+    let api = api().await;
+    let file = std::env::temp_dir().join(format!("pinepods-restore-{}.sql", std::process::id()));
+    let password = std::env::var("PINEPODS_TEST_DB_PASSWORD").unwrap_or_default();
+    let before = api.inbox_days().await.unwrap();
+    let size = api.backup_server(&password, &file).await.unwrap();
+    assert!(size > 0);
+    let other = if before == 14 { 60 } else { 14 };
+    api.set_inbox_days(other).await.unwrap();
+    assert_eq!(api.inbox_days().await.unwrap(), other);
+
+    let restored = api.restore_from_file(&file, &password).await;
+    std::fs::remove_file(&file).unwrap();
+    restored.unwrap();
+    // The server turns requests away for a moment while it swaps the data.
+    let mut now = None;
+    for _ in 0..120 {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        if matches!(api.restoring().await, Ok(false)) {
+            now = api.inbox_days().await.ok();
+            if now == Some(before) {
+                break;
+            }
+        }
+    }
+    assert_eq!(now, Some(before));
 }

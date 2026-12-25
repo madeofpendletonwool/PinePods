@@ -2,8 +2,22 @@
   "collections": {
     "done": "Fet"
   },
+  "connection": {
+    "check_again": "Torna-ho a comprovar"
+  },
   "downloads": {
     "offline_retry": "Torna-ho a provar",
+    "retry": "Torna-ho a provar"
+  },
+  "feed_problems": {
+    "kind_auth": "El servidor denega l'accés al canal.",
+    "kind_gone": "El canal ja no existeix (el servidor respon «no trobat»).",
+    "kind_other": "L'actualització del canal continua fallant.",
+    "kind_server": "El servidor del canal continua responent amb un error.",
+    "kind_unreachable": "No es pot contactar amb el servidor del canal.",
+    "msg_import_failed": "No s'ha pogut afegir un pòdcast de la teva aplicació de sincronització",
+    "msg_problem": "{name} no s'actualitza",
+    "msg_recovered": "{name} torna a actualitzar-se",
     "retry": "Torna-ho a provar"
   },
   "now_playing": {
@@ -11,10 +25,14 @@
   },
   "podcast_settings": {
     "done": "Fet",
+    "max_minutes": "Més llarg (minuts)",
+    "min_minutes": "Més curt (minuts)",
+    "title_contains": "El títol conté",
     "trim_silence": "Trim silence"
   },
   "settings": {
     "app_passwords": "Contrasenyes d'aplicació",
+    "devices": "Dispositius",
     "revoke": "Revoca",
     "server_search": "Servei de cerca",
     "sync_device": "Nom del dispositiu",

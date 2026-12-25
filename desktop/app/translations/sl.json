@@ -2,8 +2,22 @@
   "collections": {
     "done": "Končano"
   },
+  "connection": {
+    "check_again": "Preveri znova"
+  },
   "downloads": {
     "offline_retry": "Poskusi znova",
+    "retry": "Poskusi znova"
+  },
+  "feed_problems": {
+    "kind_auth": "Strežnik zavrača dostop do vira.",
+    "kind_gone": "Vira ni več (strežnik odgovarja »ni najdeno«).",
+    "kind_other": "Posodabljanje vira vedno znova spodleti.",
+    "kind_server": "Strežnik vira vedno znova odgovarja z napako.",
+    "kind_unreachable": "Strežnik vira ni dosegljiv.",
+    "msg_import_failed": "Podcasta iz aplikacije za sinhronizacijo ni bilo mogoče dodati",
+    "msg_problem": "{name} se ne posodablja",
+    "msg_recovered": "{name} se spet posodablja",
     "retry": "Poskusi znova"
   },
   "now_playing": {
@@ -11,10 +25,14 @@
   },
   "podcast_settings": {
     "done": "Končano",
+    "max_minutes": "Najdaljši (minute)",
+    "min_minutes": "Najkrajši (minute)",
+    "title_contains": "Naslov vsebuje",
     "trim_silence": "Trim silence"
   },
   "settings": {
     "app_passwords": "Gesla aplikacij",
+    "devices": "Naprave",
     "revoke": "Prekliči geslo",
     "server_search": "Iskalna storitev",
     "sync_device": "Ime naprave",

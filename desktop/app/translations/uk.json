@@ -2,8 +2,22 @@
   "collections": {
     "done": "Готово"
   },
+  "connection": {
+    "check_again": "Перевірити знову"
+  },
   "downloads": {
     "offline_retry": "Повторити",
+    "retry": "Повторити"
+  },
+  "feed_problems": {
+    "kind_auth": "Сервер відмовляє в доступі до стрічки.",
+    "kind_gone": "Стрічки більше немає (сервер відповідає «не знайдено»).",
+    "kind_other": "Оновлення стрічки й далі завершується помилкою.",
+    "kind_server": "Сервер стрічки й далі відповідає помилкою.",
+    "kind_unreachable": "Сервер стрічки недоступний.",
+    "msg_import_failed": "Не вдалося додати подкаст із застосунку синхронізації",
+    "msg_problem": "«{name}» не оновлюється",
+    "msg_recovered": "«{name}» знову оновлюється",
     "retry": "Повторити"
   },
   "now_playing": {
@@ -11,10 +25,14 @@
   },
   "podcast_settings": {
     "done": "Готово",
+    "max_minutes": "Найдовше (хвилини)",
+    "min_minutes": "Найкоротше (хвилини)",
+    "title_contains": "Назва містить",
     "trim_silence": "Trim silence"
   },
   "settings": {
     "app_passwords": "Паролі застосунків",
+    "devices": "Пристрої",
     "revoke": "Відкликати",
     "server_search": "Служба пошуку",
     "sync_device": "Назва пристрою",

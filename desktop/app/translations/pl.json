@@ -3,14 +3,33 @@
     "email": "E-mail",
     "password": "Hasło"
   },
+  "add_link": {
+    "password": "Hasło",
+    "username": "Użytkownik"
+  },
   "collections": {
     "done": "Gotowe"
+  },
+  "connection": {
+    "check_again": "Sprawdź ponownie"
   },
   "downloads": {
     "offline_retry": "Spróbuj ponownie",
     "retry": "Spróbuj ponownie"
   },
+  "feed_problems": {
+    "kind_auth": "Serwer odmawia dostępu do kanału.",
+    "kind_gone": "Kanał już nie istnieje (serwer odpowiada „nie znaleziono”).",
+    "kind_other": "Aktualizacja kanału wciąż się nie udaje.",
+    "kind_server": "Serwer kanału wciąż odpowiada błędem.",
+    "kind_unreachable": "Nie można połączyć się z serwerem kanału.",
+    "msg_import_failed": "Nie udało się dodać podcastu z aplikacji synchronizującej",
+    "msg_problem": "{name} się nie aktualizuje",
+    "msg_recovered": "{name} znów się aktualizuje",
+    "retry": "Spróbuj ponownie"
+  },
   "login": {
+    "email": "E-mail",
     "password": "Hasło",
     "username": "Użytkownik"
   },
@@ -19,10 +38,14 @@
   },
   "podcast_settings": {
     "done": "Gotowe",
+    "max_minutes": "Najdłuższy (minuty)",
+    "min_minutes": "Najkrótszy (minuty)",
+    "title_contains": "Tytuł zawiera",
     "trim_silence": "Trim silence"
   },
   "settings": {
     "app_passwords": "Hasła aplikacji",
+    "devices": "Urządzenia",
     "email_password": "Hasło",
     "email_username": "Użytkownik",
     "revoke": "Unieważnij",

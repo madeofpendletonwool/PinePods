@@ -2,8 +2,22 @@
   "collections": {
     "done": "Fatto"
   },
+  "connection": {
+    "check_again": "Controlla di nuovo"
+  },
   "downloads": {
     "offline_retry": "Riprova",
+    "retry": "Riprova"
+  },
+  "feed_problems": {
+    "kind_auth": "Il server nega l'accesso al feed.",
+    "kind_gone": "Il feed non esiste più (il server risponde «non trovato»).",
+    "kind_other": "L'aggiornamento del feed continua a non riuscire.",
+    "kind_server": "Il server del feed continua a rispondere con un errore.",
+    "kind_unreachable": "Il server del feed non è raggiungibile.",
+    "msg_import_failed": "Non è stato possibile aggiungere un podcast dalla tua app di sincronizzazione",
+    "msg_problem": "{name} non si aggiorna",
+    "msg_recovered": "{name} si aggiorna di nuovo",
     "retry": "Riprova"
   },
   "now_playing": {
@@ -11,10 +25,14 @@
   },
   "podcast_settings": {
     "done": "Fatto",
+    "max_minutes": "Più lungo (minuti)",
+    "min_minutes": "Più breve (minuti)",
+    "title_contains": "Il titolo contiene",
     "trim_silence": "Trim silence"
   },
   "settings": {
     "app_passwords": "Password per app",
+    "devices": "Dispositivi",
     "revoke": "Revoca",
     "server_search": "Servizio di ricerca",
     "sync_device": "Nome del dispositivo",

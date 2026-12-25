@@ -2,8 +2,22 @@
   "collections": {
     "done": "Atlikta"
   },
+  "connection": {
+    "check_again": "Tikrinti dar kartą"
+  },
   "downloads": {
     "offline_retry": "Bandyti dar kartą",
+    "retry": "Bandyti dar kartą"
+  },
+  "feed_problems": {
+    "kind_auth": "Serveris neleidžia pasiekti sklaidos kanalo.",
+    "kind_gone": "Sklaidos kanalo nebėra (serveris atsako „nerasta“).",
+    "kind_other": "Sklaidos kanalo atnaujinimas vis nepavyksta.",
+    "kind_server": "Sklaidos kanalo serveris vis atsako klaida.",
+    "kind_unreachable": "Sklaidos kanalo serveris nepasiekiamas.",
+    "msg_import_failed": "Nepavyko pridėti tinklalaidės iš sinchronizavimo programėlės",
+    "msg_problem": "{name} neatnaujinama",
+    "msg_recovered": "{name} vėl atnaujinama",
     "retry": "Bandyti dar kartą"
   },
   "now_playing": {
@@ -11,10 +25,14 @@
   },
   "podcast_settings": {
     "done": "Atlikta",
+    "max_minutes": "Ilgiausias (minutės)",
+    "min_minutes": "Trumpiausias (minutės)",
+    "title_contains": "Pavadinime yra",
     "trim_silence": "Trim silence"
   },
   "settings": {
     "app_passwords": "Programėlių slaptažodžiai",
+    "devices": "Įrenginiai",
     "revoke": "Atšaukti slaptažodį",
     "server_search": "Paieškos paslauga",
     "sync_device": "Įrenginio pavadinimas",

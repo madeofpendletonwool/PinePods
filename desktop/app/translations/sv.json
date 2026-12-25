@@ -4,12 +4,24 @@
     "email": "E-post",
     "password": "Lösenord"
   },
+  "add_link": {
+    "password": "Lösenord",
+    "username": "Användarnamn"
+  },
+  "backups": {
+    "every_12_hours": "Var 12:e timme",
+    "every_6_hours": "Var 6:e timme"
+  },
   "collections": {
     "description": "Beskrivning",
     "done": "Klar"
   },
   "common": {
-    "back": "Tillbaka"
+    "back": "Tillbaka",
+    "copy": "Kopiera"
+  },
+  "connection": {
+    "check_again": "Kontrollera igen"
   },
   "downloads": {
     "in_progress": "Laddar ner",
@@ -21,10 +33,22 @@
     "chapters": "Kapitel",
     "saved": "Sparat"
   },
+  "feed_problems": {
+    "kind_auth": "Värden nekar åtkomst till flödet.",
+    "kind_gone": "Flödet finns inte längre (värden svarar ”hittades inte”).",
+    "kind_other": "Uppdateringen av flödet misslyckas hela tiden.",
+    "kind_server": "Flödets värd svarar hela tiden med ett fel.",
+    "kind_unreachable": "Flödets värd går inte att nå.",
+    "msg_import_failed": "En podd från din synkapp kunde inte läggas till",
+    "msg_problem": "{name} uppdateras inte",
+    "msg_recovered": "{name} uppdateras igen",
+    "retry": "Försök igen"
+  },
   "home": {
     "playlists": "Spellistor"
   },
   "login": {
+    "email": "E-post",
     "password": "Lösenord",
     "server": "Server",
     "username": "Användarnamn"
@@ -50,22 +74,42 @@
   "now_playing": {
     "close": "Close"
   },
+  "playlist_edit": {
+    "arrange": "Poddar"
+  },
   "podcast": {
+    "author": "Författare",
+    "category_new": "Ny kategori",
     "unsubscribe": "Avprenumerera"
   },
   "podcast_settings": {
     "done": "Klar",
+    "max_minutes": "Längsta (minuter)",
+    "min_minutes": "Kortaste (minuter)",
     "open": "Inställningar",
+    "title_contains": "Titeln innehåller",
     "trim_silence": "Trim silence"
+  },
+  "podcasts": {
+    "bulk_settings": "Inställningar",
+    "unsubscribe": "Avprenumerera"
+  },
+  "rewind": {
+    "next": "Nästa",
+    "previous": "Föregående"
   },
   "search": {
     "podcast_index": "Podcast Index",
     "search": "Sök",
     "youtube": "YouTube"
   },
+  "select": {
+    "start": "Välj"
+  },
   "settings": {
     "app_passwords": "Applösenord",
     "copy": "Kopiera",
+    "devices": "Enheter",
     "email_encryption": "Kryptering",
     "email_password": "Lösenord",
     "email_port": "Port",

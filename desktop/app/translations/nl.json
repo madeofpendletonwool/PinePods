@@ -2,8 +2,22 @@
   "collections": {
     "done": "Klaar"
   },
+  "connection": {
+    "check_again": "Opnieuw controleren"
+  },
   "downloads": {
     "offline_retry": "Opnieuw proberen",
+    "retry": "Opnieuw proberen"
+  },
+  "feed_problems": {
+    "kind_auth": "De host weigert toegang tot de feed.",
+    "kind_gone": "De feed bestaat niet meer (de host meldt 'niet gevonden').",
+    "kind_other": "Het bijwerken van de feed blijft mislukken.",
+    "kind_server": "De host van de feed blijft met een fout antwoorden.",
+    "kind_unreachable": "De host van de feed is niet bereikbaar.",
+    "msg_import_failed": "Een podcast uit je sync-app kon niet worden toegevoegd",
+    "msg_problem": "{name} wordt niet bijgewerkt",
+    "msg_recovered": "{name} wordt weer bijgewerkt",
     "retry": "Opnieuw proberen"
   },
   "now_playing": {
@@ -11,10 +25,14 @@
   },
   "podcast_settings": {
     "done": "Klaar",
+    "max_minutes": "Langste (minuten)",
+    "min_minutes": "Kortste (minuten)",
+    "title_contains": "Titel bevat",
     "trim_silence": "Trim silence"
   },
   "settings": {
     "app_passwords": "App-wachtwoorden",
+    "devices": "Apparaten",
     "revoke": "Intrekken",
     "server_search": "Zoekdienst",
     "sync_device": "Apparaatnaam",

@@ -238,6 +238,7 @@ impl Render for MiniPlayer {
         root.child(
             h_flex()
                 .px_4()
+                .pt_3()
                 .gap_3()
                 .child(cover("mini-art", &episode.episode_artwork, px(64.), cx))
                 .child(

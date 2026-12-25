@@ -3,8 +3,15 @@
     "email": "Email",
     "password": "Пароль"
   },
+  "add_link": {
+    "password": "Пароль",
+    "username": "Имя пользователя"
+  },
   "collections": {
     "done": "Готово"
+  },
+  "connection": {
+    "check_again": "Проверить снова"
   },
   "downloads": {
     "offline_retry": "Повторить",
@@ -15,7 +22,19 @@
     "chapters": "Главы",
     "saved": "Сохранённое"
   },
+  "feed_problems": {
+    "kind_auth": "Сервер отказывает в доступе к ленте.",
+    "kind_gone": "Ленты больше нет (сервер отвечает «не найдено»).",
+    "kind_other": "Обновление ленты продолжает завершаться ошибкой.",
+    "kind_server": "Сервер ленты продолжает отвечать ошибкой.",
+    "kind_unreachable": "Сервер ленты недоступен.",
+    "msg_import_failed": "Не удалось добавить подкаст из приложения синхронизации",
+    "msg_problem": "«{name}» не обновляется",
+    "msg_recovered": "«{name}» снова обновляется",
+    "retry": "Повторить"
+  },
   "login": {
+    "email": "Email",
     "password": "Пароль",
     "username": "Имя пользователя"
   },
@@ -33,13 +52,23 @@
   "now_playing": {
     "close": "Close"
   },
+  "playlist_edit": {
+    "arrange": "Подкасты"
+  },
   "podcast_settings": {
     "done": "Готово",
+    "max_minutes": "Самое длинное (минуты)",
+    "min_minutes": "Самое короткое (минуты)",
     "open": "Настройки",
+    "title_contains": "Название содержит",
     "trim_silence": "Trim silence"
+  },
+  "podcasts": {
+    "bulk_settings": "Настройки"
   },
   "settings": {
     "app_passwords": "Пароли приложений",
+    "devices": "Устройства",
     "email_password": "Пароль",
     "email_username": "Имя пользователя",
     "revoke": "Отозвать",
