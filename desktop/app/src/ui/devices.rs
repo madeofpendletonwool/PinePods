@@ -92,18 +92,28 @@ impl Devices {
         let busy = device.episode().is_some();
         let settings = cx.global::<Settings>();
         let (back, forward) = (settings.skip_back(), settings.skip_forward());
+        // Only what the device says it takes.
         let control = |name: &'static str, icon: Ph, label: SharedString, action: Command| {
+            let needs = match &action {
+                Command::Play => "play",
+                Command::Pause => "pause",
+                Command::SkipBack(_) => "skip_back",
+                Command::SkipForward(_) => "skip_forward",
+                _ => "",
+            };
             let target = device.device_id.clone();
-            Button::new((name, index))
-                .icon(icon)
-                .ghost()
-                .small()
-                .labelled(label)
-                .on_click(move |_, _, cx| {
-                    cx.global::<Session>()
-                        .remote()
-                        .command(&target, action.clone())
-                })
+            (needs.is_empty() || device.supports(needs)).then(|| {
+                Button::new((name, index))
+                    .icon(icon)
+                    .ghost()
+                    .small()
+                    .labelled(label)
+                    .on_click(move |_, _, cx| {
+                        cx.global::<Session>()
+                            .remote()
+                            .command(&target, action.clone())
+                    })
+            })
         };
         let position = self.state.live_position(device, Instant::now()).as_secs();
         let icon = icon(&device.device_type);
@@ -167,13 +177,13 @@ impl Devices {
                 .child(
                     h_flex()
                         .gap_1()
-                        .child(control(
+                        .children(control(
                             "device-back",
                             Ph::ArrowCounterClockwise,
                             tf(cx, "player.skip_back", &[("seconds", &back.as_secs())]),
                             Command::SkipBack(back),
                         ))
-                        .child(if device.playing {
+                        .children(if device.playing {
                             control(
                                 "device-play",
                                 Ph::Pause,
@@ -183,7 +193,7 @@ impl Devices {
                         } else {
                             control("device-play", Ph::Play, t(cx, "player.play"), Command::Play)
                         })
-                        .child(control(
+                        .children(control(
                             "device-forward",
                             Ph::ArrowClockwise,
                             tf(
