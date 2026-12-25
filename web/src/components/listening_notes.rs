@@ -507,6 +507,7 @@ pub fn note_row(props: &NoteRowProps) -> Html {
             None => crate::components::clips::from_highlight(note.clone()),
         })
     };
+    let shared = note.share.as_ref().is_some_and(|s| s.is_live((js_sys::Date::now() / 1000.0) as i64));
     let share_label = i18n.t(if note.title.is_some() { "clips.share" } else { "clips.make_from_highlight" });
     let close_confirm = {
         let confirming = confirming.clone();
@@ -539,7 +540,7 @@ pub fn note_row(props: &NoteRowProps) -> Html {
                 }
             </div>
             <div class="ln-row-actions">
-                if *clips && is_highlight && note.available {
+                if *clips && is_highlight && (note.available || shared) {
                     <button type="button" class="ln-icon-btn" onclick={on_share} title={share_label.clone()} aria-label={share_label}>
                         <i class={classes!("ph", if note.title.is_some() { "ph-share-network" } else { "ph-scissors" })}></i>
                     </button>

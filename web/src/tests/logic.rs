@@ -574,11 +574,21 @@ fn auto_transcribe_without_a_mode_means_new_episodes() {
 
 mod clips {
     use super::*;
-    use crate::components::clips::{to_line_start, with_line};
+    use crate::components::clips::{to_line_start, with_end, with_line, with_start};
     use crate::requests::notes_req::{ClipShare, NotesPage, TranscriptLine};
 
     fn line(start: f64, end: f64) -> TranscriptLine {
         TranscriptLine { start, end, text: String::new() }
+    }
+
+    #[wasm_bindgen_test]
+    fn typed_times_past_the_other_end_move_the_clip() {
+        let clip = (20.0, 50.0);
+        assert_eq!(with_start(clip, 30.0), (30.0, 50.0));
+        assert_eq!(with_start(clip, 300.0), (300.0, 330.0));
+        assert_eq!(with_end(clip, 40.0), (20.0, 40.0));
+        assert_eq!(with_end(clip, 15.0), (0.0, 15.0));
+        assert_eq!(with_end((300.0, 330.0), 100.0), (70.0, 100.0));
     }
 
     #[wasm_bindgen_test]

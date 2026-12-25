@@ -340,6 +340,8 @@ pub async fn update_note(
         if changed.share.is_some() {
             super::clips::prepare(&state, user_id, &changed);
         }
+    } else if note.title.is_some() && changed.title != note.title {
+        clips::renamed(&changed).await;
     }
     Ok(Json(changed))
 }

@@ -166,6 +166,7 @@ mod preview {
             }
             let Ok(audio) = HtmlAudioElement::new() else { return };
             hls::set_src(&audio, &src);
+            audio.set_volume((Dispatch::<UIState>::global().get().effective_volume() / 100.0).clamp(0.0, 1.0));
             audio.set_current_time(from);
             let resume = Dispatch::<UIState>::global().get().audio_playing == Some(true);
             if resume {
@@ -278,6 +279,16 @@ pub fn with_line((start, end): (f64, f64), line: &TranscriptLine) -> (f64, f64) 
     }
 }
 
+/// The clip after a new start is typed. One past its end moves the whole clip there.
+pub fn with_start((start, end): (f64, f64), to: f64) -> (f64, f64) {
+    if end - to >= MIN_SECONDS { (to, end) } else { (to, to + end - start) }
+}
+
+/// The clip after a new end is typed. One before its start moves the whole clip there.
+pub fn with_end((start, end): (f64, f64), to: f64) -> (f64, f64) {
+    if to - start >= MIN_SECONDS { (start, to) } else { ((to - (end - start)).max(0.0), to) }
+}
+
 /// `start` moved back to the beginning of the line being said then.
 pub fn to_line_start(start: f64, lines: &[TranscriptLine]) -> f64 {
     lines.iter().find(|l| l.start <= start && start < l.end).map_or(start, |l| l.start)
@@ -345,6 +356,8 @@ fn clip_editor(props: &ClipProps) -> Html {
         Callback::from(move |(start, end): (f64, f64)| {
             let (start, end) = (millis(start.max(0.0)), millis(end));
             if end - start < MIN_SECONDS {
+                // Drawn again, so that the field or handle goes back to where the clip is.
+                problem.set(None);
                 return;
             }
             if end - start > MAX_SECONDS {
@@ -409,17 +422,16 @@ fn clip_editor(props: &ClipProps) -> Html {
     };
     let percent = |seconds: f64| ((seconds - window.0) / (window.1 - window.0) * 100.0).clamp(0.0, 100.0);
 
-    let edge = |label: String, value: f64, set: Callback<f64>| {
+    let edge = |label: String, value: f64, set: Callback<f64>, typed: Callback<f64>| {
         let nudge = |by: f64| {
             let set = set.clone();
             Callback::from(move |_: MouseEvent| set.emit(value + by))
         };
         let onchange = {
-            let set = set.clone();
             Callback::from(move |e: Event| {
                 let input = e.target_unchecked_into::<HtmlInputElement>();
                 match parse_time(&input.value()) {
-                    Some(seconds) => set.emit(seconds),
+                    Some(seconds) => typed.emit(seconds),
                     None => input.set_value(&time_text(value)),
                 }
             })
@@ -438,6 +450,11 @@ fn clip_editor(props: &ClipProps) -> Html {
     };
     let set_start = { let set_span = set_span.clone(); Callback::from(move |v: f64| set_span.emit((v, end))) };
     let set_end = { let set_span = set_span.clone(); Callback::from(move |v: f64| set_span.emit((start, v))) };
+
+    let drag_start = set_start.reform(move |v: f64| v.min(end - MIN_SECONDS));
+    let drag_end = set_end.reform(move |v: f64| v.max(start + MIN_SECONDS));
+    let type_start = set_span.reform(move |v: f64| with_start((start, end), v));
+    let type_end = set_span.reform(move |v: f64| with_end((start, end), v));
 
     let length_chip = |seconds: u32| {
         let (length, set_span, lines) = (length.clone(), set_span.clone(), lines.clone());
@@ -502,14 +519,14 @@ fn clip_editor(props: &ClipProps) -> Html {
                     if let Some(at) = at {
                         <span class="cl-strip-head" style={format!("left:{:.3}%", percent(at))}></span>
                     }
-                    { slider(i18n.t("notes.start"), start, set_start.clone()) }
-                    { slider(i18n.t("notes.end"), end, set_end.clone()) }
+                    { slider(i18n.t("notes.start"), start, drag_start) }
+                    { slider(i18n.t("notes.end"), end, drag_end) }
                 </div>
                 <span class="cl-length">{ time_text(tenths(end - start)) }</span>
             </div>
             <div class="cl-edges">
-                { edge(i18n.t("notes.start"), start, set_start) }
-                { edge(i18n.t("notes.end"), end, set_end) }
+                { edge(i18n.t("notes.start"), start, set_start, type_start) }
+                { edge(i18n.t("notes.end"), end, set_end, type_end) }
             </div>
             if !lines.is_empty() {
                 <div class="pm-field">
@@ -847,6 +864,15 @@ pub fn clip_row(props: &NoteOnly) -> Html {
     let note = &props.note;
     let deleting = use_state(|| false);
     let at = use_preview(note.note_id);
+    // Leaving the page would leave nothing to stop it with.
+    use_effect_with(note.note_id, |id| {
+        let id = *id;
+        move || {
+            if store().get().preview.is_some_and(|(playing, _)| playing == id) {
+                preview::stop();
+            }
+        }
+    });
     let (start, end) = (note.start.unwrap_or_default(), note.end.unwrap_or_default());
     let toggle = {
         let note = note.clone();
@@ -891,8 +917,11 @@ pub fn clip_row(props: &NoteOnly) -> Html {
                 }
             </div>
             <div class="ln-row-actions">
-                if note.available {
+                // A link outlives the podcast, and has to be removable.
+                if note.available || shared {
                     <button type="button" class="ln-icon-btn" onclick={on_share} title={i18n.t("clips.share")} aria-label={i18n.t("clips.share")}><i class="ph ph-share-network"></i></button>
+                }
+                if note.available {
                     <button type="button" class="ln-icon-btn" onclick={on_edit} title={i18n.t("common.edit")} aria-label={i18n.t("common.edit")}><i class="ph ph-pencil-simple"></i></button>
                 }
                 <button type="button" class="ln-icon-btn" onclick={ask_delete} title={i18n.t("common.delete")} aria-label={i18n.t("common.delete")}><i class="ph ph-trash"></i></button>

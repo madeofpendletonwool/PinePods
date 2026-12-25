@@ -84,6 +84,10 @@ fn kept(note: &Value) -> Vec<PathBuf> {
     dir.into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with(&prefix)).collect()
 }
 
+fn contains(bytes: &[u8], word: &[u8]) -> bool {
+    bytes.windows(word.len()).any(|w| w == word)
+}
+
 async fn video(s: &Setup, user: &TestUser, note: &Value, body: Value) -> TestResponse {
     s.app.post(&format!("{NOTES}/video/{}", id(note))).key(user).json(&body).send().await
 }
@@ -202,6 +206,13 @@ async fn a_shared_page_shows_the_clip_and_nothing_else() {
     assert!(s.app.get(&path).send().await.text().contains("<h1>Longer</h1>"));
     let longer = s.app.get(&format!("{path}/audio.mp3")).send().await;
     assert!((90_000..110_000).contains(&longer.body.len()), "{} bytes", longer.body.len());
+
+    // A new title replaces the old one in the audio's tags too.
+    assert!(contains(&longer.body, b"Longer"));
+    s.app.put(&format!("{NOTES}/{}", id(&made))).key(&s.user).json(&json!({ "start": 1, "end": 7, "title": "Renamed" })).send().await.assert_ok();
+    let renamed = s.app.get(&format!("{path}/audio.mp3")).send().await;
+    assert!(contains(&renamed.body, b"Renamed") && !contains(&renamed.body, b"Longer"), "the old title is still in the audio");
+    assert!(renamed.body.len().abs_diff(longer.body.len()) < 100, "{} and {} bytes", renamed.body.len(), longer.body.len());
 
     // The feed's owner is told nothing by the exported notes either.
     let exported = s.app.get(&format!("{NOTES}/export")).query("format", "json").key(&s.user).send().await;

@@ -78,9 +78,11 @@ Future<void> createClip(BuildContext context, NoteTarget target, double start, d
   try {
     final clip = await _store.addClip(draft, snap: justAdded);
     if (context.mounted) await showClipEditor(context, clip, justAdded: justAdded);
-  } on NotesException catch (e) {
-    noteSnack(messenger, L.current.listening_notes_not_saved('$e'), error: true);
-  } catch (_) {
+  } catch (e) {
+    // A proxy whose server is down answers too; only a refusal means no.
+    if (e is NotesException && e.statusCode < 500) {
+      return noteSnack(messenger, L.current.listening_notes_not_saved('$e'), error: true);
+    }
     try {
       await _store.add(draft);
       noteSnack(messenger, L.current.clips_saved_offline);
@@ -994,9 +996,13 @@ class ClipTile extends StatelessWidget {
                       else
                         Row(
                           children: [
-                            Text(
-                              clip.available ? '${formatNoteTime(start)} – ${formatNoteTime(end)}' : l.listening_notes_gone,
-                              style: small.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                            Flexible(
+                              child: Text(
+                                clip.available ? '${formatNoteTime(start)} – ${formatNoteTime(end)}' : l.listening_notes_gone,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: small.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                              ),
                             ),
                             if (clip.share?.isLive ?? false) ...[
                               const SizedBox(width: 10),
@@ -1014,7 +1020,7 @@ class ClipTile extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (clip.available)
+                if (clip.available || (clip.share?.isLive ?? false))
                   IconButton(
                     icon: const Icon(PhosphorIconsRegular.shareNetwork, size: 20),
                     tooltip: l.clips_share,

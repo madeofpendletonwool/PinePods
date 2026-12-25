@@ -70,8 +70,8 @@ class ClipPreview(messenger: BinaryMessenger, private val newPlayer: () -> ExoPl
             override fun onPlayerError(error: PlaybackException) = finish("failed")
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                // A call, or another app starting to play.
-                if (!playWhenReady) finish("ended")
+                // Headphones pulled out, or another app starting to play.
+                if (!playWhenReady) finish("interrupted")
             }
 
             private fun finish(event: String) {

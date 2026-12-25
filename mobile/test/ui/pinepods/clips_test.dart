@@ -8,9 +8,9 @@ import 'package:pinepods_mobile/ui/pinepods/clips.dart';
 import 'package:pinepods_mobile/ui/widgets/soft_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-ListeningNote clip({ClipShare? share, bool privateFeed = false, String title = 'The best bit'}) => ListeningNote(
+ListeningNote clip({ClipShare? share, bool privateFeed = false, bool available = true, String title = 'The best bit'}) => ListeningNote(
     id: 1, clientId: 'a', item: NoteItem.episode, episodeId: 3, start: 65, end: 95,
-    title: title, episodeTitle: 'An Episode', share: share, privateFeed: privateFeed);
+    title: title, episodeTitle: 'An Episode', share: share, privateFeed: privateFeed, available: available);
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({'clip_length': 60}));
@@ -104,5 +104,13 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await open(tester, ClipShareSheet(clip: clip(share: ClipShare(path: '/clip/abc', expiresAt: DateTime(2020)))));
     expect(find.text('Create link'), findsOneWidget);
+  });
+
+  testWidgets('the link of a clip whose podcast is gone can still be removed', (tester) async {
+    await open(tester, ClipTile(clip: clip(available: false, share: const ClipShare(path: '/clip/abc'))));
+    expect(find.byTooltip('Share clip'), findsOneWidget);
+
+    await open(tester, ClipTile(clip: clip(available: false)));
+    expect(find.byTooltip('Share clip'), findsNothing);
   });
 }
