@@ -881,76 +881,79 @@ class _ActionRow extends StatelessWidget {
     final audioBloc = Provider.of<AudioBloc>(context, listen: false);
     final l = L.of(context)!;
 
+    final actions = [
+      StreamBuilder<double>(
+        stream: audioBloc.currentSpeed,
+        initialData: audioBloc.currentSpeed?.valueOrNull ?? 1.0,
+        builder: (context, snapshot) {
+          final speed = snapshot.data ?? 1.0;
+          final text = speed == speed.roundToDouble() ? '${speed.toInt()}×' : '${speed.toStringAsFixed(1)}×';
+          return _Action(
+            label: l.playback_speed_label,
+            semanticLabel: '${l.playback_speed_label} $text',
+            active: speed != 1.0,
+            accent: accent,
+            icon: Text(text, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            onTap: () => _showSheet(context, const SpeedSlider()),
+          );
+        },
+      ),
+      StreamBuilder<Sleep>(
+        stream: audioBloc.sleepStream,
+        initialData: Sleep(type: SleepType.none),
+        builder: (context, snapshot) {
+          final active = (snapshot.data?.type ?? SleepType.none) != SleepType.none;
+          return _Action(
+            label: l.sleep_timer_label,
+            active: active,
+            accent: accent,
+            icon: Icon(active ? PhosphorIconsFill.moon : PhosphorIconsRegular.moon, size: 22),
+            onTap: () => _showSheet(context, const SleepSlider(), scrollControlled: true),
+          );
+        },
+      ),
+      if (_tocChapters(episode).isNotEmpty)
+        _Action(
+          label: l.chapters_label,
+          accent: accent,
+          icon: const Icon(PhosphorIconsRegular.listNumbers, size: 22),
+          onTap: () => _showChaptersSheet(context),
+        ),
+      ValueListenableBuilder<List<TranscriptCue>>(
+        valueListenable: _transcriptCues,
+        builder: (context, cues, _) => cues.isEmpty && !episode.hasTranscripts
+            ? const SizedBox.shrink()
+            : _Action(
+                label: l.transcript_label,
+                accent: accent,
+                icon: const Icon(PhosphorIconsRegular.article, size: 22),
+                onTap: () => _showTranscriptSheet(context, episode),
+              ),
+      ),
+      ListenableBuilder(
+        listenable: ListeningNotesStore.instance,
+        builder: (context, _) => !ListeningNotesStore.instance.clips || playingNoteTarget() == null
+            ? const SizedBox.shrink()
+            : _Action(
+                label: l.clips_clip,
+                semanticLabel: l.clips_clip_now,
+                accent: accent,
+                icon: const Icon(PhosphorIconsRegular.scissors, size: 22),
+                onTap: () => clipCurrentMoment(context),
+              ),
+      ),
+      _Action(
+        label: l.up_next_queue_label,
+        accent: accent,
+        icon: const Icon(PhosphorIconsRegular.queue, size: 22),
+        onTap: () => _showUpNextSheet(context),
+      ),
+    ];
+    // A phone is too narrow for all the labels side by side.
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-      children: [
-        StreamBuilder<double>(
-          stream: audioBloc.currentSpeed,
-          initialData: audioBloc.currentSpeed?.valueOrNull ?? 1.0,
-          builder: (context, snapshot) {
-            final speed = snapshot.data ?? 1.0;
-            final text = speed == speed.roundToDouble() ? '${speed.toInt()}×' : '${speed.toStringAsFixed(1)}×';
-            return _Action(
-              label: l.playback_speed_label,
-              semanticLabel: '${l.playback_speed_label} $text',
-              active: speed != 1.0,
-              accent: accent,
-              icon: Text(text, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-              onTap: () => _showSheet(context, const SpeedSlider()),
-            );
-          },
-        ),
-        StreamBuilder<Sleep>(
-          stream: audioBloc.sleepStream,
-          initialData: Sleep(type: SleepType.none),
-          builder: (context, snapshot) {
-            final active = (snapshot.data?.type ?? SleepType.none) != SleepType.none;
-            return _Action(
-              label: l.sleep_timer_label,
-              active: active,
-              accent: accent,
-              icon: Icon(active ? PhosphorIconsFill.moon : PhosphorIconsRegular.moon, size: 22),
-              onTap: () => _showSheet(context, const SleepSlider(), scrollControlled: true),
-            );
-          },
-        ),
-        if (_tocChapters(episode).isNotEmpty)
-          _Action(
-            label: l.chapters_label,
-            accent: accent,
-            icon: const Icon(PhosphorIconsRegular.listNumbers, size: 22),
-            onTap: () => _showChaptersSheet(context),
-          ),
-        ValueListenableBuilder<List<TranscriptCue>>(
-          valueListenable: _transcriptCues,
-          builder: (context, cues, _) => cues.isEmpty && !episode.hasTranscripts
-              ? const SizedBox.shrink()
-              : _Action(
-                  label: l.transcript_label,
-                  accent: accent,
-                  icon: const Icon(PhosphorIconsRegular.article, size: 22),
-                  onTap: () => _showTranscriptSheet(context, episode),
-                ),
-        ),
-        ListenableBuilder(
-          listenable: ListeningNotesStore.instance,
-          builder: (context, _) => !ListeningNotesStore.instance.clips || playingNoteTarget() == null
-              ? const SizedBox.shrink()
-              : _Action(
-                  label: l.clips_clip,
-                  semanticLabel: l.clips_clip_now,
-                  accent: accent,
-                  icon: const Icon(PhosphorIconsRegular.scissors, size: 22),
-                  onTap: () => clipCurrentMoment(context),
-                ),
-        ),
-        _Action(
-          label: l.up_next_queue_label,
-          accent: accent,
-          icon: const Icon(PhosphorIconsRegular.queue, size: 22),
-          onTap: () => _showUpNextSheet(context),
-        ),
-      ],
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [for (final action in actions) Flexible(child: action)],
     );
   }
 }
@@ -985,7 +988,7 @@ class _Action extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
           child: IconTheme.merge(
             data: IconThemeData(color: color),
             child: DefaultTextStyle.merge(
@@ -995,7 +998,13 @@ class _Action extends StatelessWidget {
                 children: [
                   SizedBox(height: 26, child: Center(child: icon)),
                   const SizedBox(height: 4),
-                  Text(label, style: theme.textTheme.labelSmall!.copyWith(color: color, letterSpacing: 0.2)),
+                  Text(
+                    label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.labelSmall!.copyWith(color: color, letterSpacing: 0.2, height: 1.15),
+                  ),
                 ],
               ),
             ),
