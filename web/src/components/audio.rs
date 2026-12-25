@@ -2141,18 +2141,22 @@ fn play_episode(
                         .await
                         {
                             Ok((playback_speed, start_skip, end_skip, _playback_speed_customized)) => {
-                                // Where the user left off, on whichever device that was.
-                                let resume = crate::components::progress::resume_position(
-                                    &server_name_for_player,
-                                    &api_key_for_player,
-                                    user_id,
-                                    episode.episodeid,
-                                    episode.is_youtube,
-                                    episode.listenduration as f64,
-                                    final_duration_sec,
-                                )
-                                .await;
-                                let start_pos_sec = if hls::is_live(&src) { 0.0 } else { resume.max(start_skip as f64) };
+                                let start = match crate::components::progress::take_start(episode.episodeid, episode.is_youtube) {
+                                    Some(asked) => asked,
+                                    // Where the user left off, on whichever device that was.
+                                    None => crate::components::progress::resume_position(
+                                        &server_name_for_player,
+                                        &api_key_for_player,
+                                        user_id,
+                                        episode.episodeid,
+                                        episode.is_youtube,
+                                        episode.listenduration as f64,
+                                        final_duration_sec,
+                                    )
+                                    .await
+                                    .max(start_skip as f64),
+                                };
+                                let start_pos_sec = if hls::is_live(&src) { 0.0 } else { start };
                                 let end_pos_sec = end_skip as f64;
 
                                 let dispatch_for_media = audio_dispatch_for_duration.clone();

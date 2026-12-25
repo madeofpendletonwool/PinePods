@@ -186,6 +186,18 @@ mod progress {
     }
 
     #[wasm_bindgen_test]
+    fn a_chosen_start_counts_once_and_for_that_episode_only() {
+        start_at(7, false, 435.7);
+        assert_eq!(take_start(7, false), Some(435.7));
+        assert_eq!(take_start(7, false), None, "playing it later resumes where it was left");
+        start_at(7, false, 435.7);
+        assert_eq!(take_start(8, false), None);
+        assert_eq!(take_start(7, false), None, "something else was started since");
+        start_at(7, false, 0.0);
+        assert_eq!(take_start(7, true), None);
+    }
+
+    #[wasm_bindgen_test]
     fn time_saved_by_speed_and_skips_is_reported() {
         let mut t = Tracker::default();
         let fast = |position: f64| Sample { rate: 1.5, ..playing(position) };
