@@ -18287,7 +18287,8 @@
           "artwork",
           "audio_url",
           "duration",
-          "published"
+          "published",
+          "downloaded"
         ],
         "properties": {
           "episode_id": {
@@ -18318,6 +18319,10 @@
           "published": {
             "type": "string",
             "description": "`YYYY-MM-DDTHH:MM:SS`, empty when unknown."
+          },
+          "downloaded": {
+            "type": "boolean",
+            "description": "The server has a copy for you to play; a transcript made here fits that one."
           }
         }
       },

@@ -187,6 +187,11 @@ void main() {
     expect(server.seen.length, asked);
   });
 
+  testAsk('times play the copy a transcript was made from', (tester) async {
+    expect(AskEpisode.fromJson({..._episode, 'downloaded': true}).toEpisode().downloaded, isTrue);
+    expect(AskEpisode.fromJson(_episode).toEpisode().downloaded, isFalse);
+  });
+
   testAsk('no answer from the server keeps what is known', (tester) async {
     await show(tester, entries);
     server.status = 500;

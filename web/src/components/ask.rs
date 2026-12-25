@@ -143,6 +143,7 @@ pub fn playable(e: &AskEpisode) -> Episode {
         episodeurl: e.audio_url.clone(),
         episodeduration: e.duration as i32,
         episodepubdate: e.published.clone(),
+        downloaded: e.downloaded,
         ..Default::default()
     }
 }

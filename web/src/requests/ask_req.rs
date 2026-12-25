@@ -44,6 +44,7 @@ pub struct AskEpisode {
     pub audio_url: String,
     pub duration: i64,
     pub published: String,
+    pub downloaded: bool,
 }
 
 #[derive(Deserialize, Debug, Clone, PartialEq, Default)]

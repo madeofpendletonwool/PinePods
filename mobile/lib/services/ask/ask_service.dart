@@ -46,6 +46,9 @@ class AskEpisode {
   final String title, podcast, artwork, audioUrl, published;
   final int duration;
 
+  /// The server has a copy, which is what a transcript made there fits.
+  final bool downloaded;
+
   AskEpisode.fromJson(Map<String, dynamic> json)
       : id = json['episode_id'] as int,
         podcastId = json['podcast_id'] as int? ?? 0,
@@ -54,7 +57,8 @@ class AskEpisode {
         artwork = json['artwork'] as String? ?? '',
         audioUrl = json['audio_url'] as String? ?? '',
         published = json['published'] as String? ?? '',
-        duration = json['duration'] as int? ?? 0;
+        duration = json['duration'] as int? ?? 0,
+        downloaded = json['downloaded'] == true;
 
   PinepodsEpisode toEpisode() => PinepodsEpisode(
         podcastName: podcast,
@@ -69,7 +73,7 @@ class AskEpisode {
         completed: false,
         saved: false,
         queued: false,
-        downloaded: false,
+        downloaded: downloaded,
         isYoutube: false,
       );
 }
