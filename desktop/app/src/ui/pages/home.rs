@@ -263,7 +263,7 @@ impl HomePage {
     /// The episode in progress, big, tinted with its cover.
     fn hero(&self, episode: &Episode, cx: &mut Context<Self>) -> AnyElement {
         let player = self.player.read(cx);
-        let current = player.current_id() == Some(episode.episode_id);
+        let current = player.current() == Some(episode.key());
         let playing = current && player.is_playing();
         let art = episode.episode_artwork.clone();
         let wash = crate::art_colors::wash(&art, cx);
@@ -275,7 +275,7 @@ impl HomePage {
         let left = (episode.episode_duration - episode.listen_duration.unwrap_or(0)).max(0);
         let (open, play) = (episode.clone(), episode.clone());
         let podcast_id = episode.podcast_id;
-        let id = episode.episode_id as u64;
+        let id = crate::ui::episode_ui_id(episode.key());
 
         let resume = h_flex()
             .id("hero-resume")
@@ -510,7 +510,7 @@ fn episode_tile(
     accent: Option<Hsla>,
     cx: &App,
 ) -> AnyElement {
-    let id = episode.episode_id as u64;
+    let id = crate::ui::episode_ui_id(episode.key());
     let theme = cx.theme();
     let accent = accent.unwrap_or_else(|| crate::theme::accent(cx));
     let on_accent = crate::art_colors::text_on(accent);
@@ -694,7 +694,7 @@ impl Render for HomePage {
             window.request_animation_frame();
         }
         let player = self.player.read(cx);
-        let (current, playing) = (player.current_id(), player.is_playing());
+        let (current, playing) = (player.current(), player.is_playing());
 
         let nothing = overview.in_progress_episodes.is_empty()
             && overview.recent_episodes.is_empty()
@@ -717,7 +717,7 @@ impl Render for HomePage {
                 .iter()
                 .map(|e| {
                     let accent = crate::art_colors::accent(&e.episode_artwork, cx);
-                    episode_tile(e, current == Some(e.episode_id), playing, accent, cx)
+                    episode_tile(e, current == Some(e.key()), playing, accent, cx)
                 })
                 .collect()
         };

@@ -7,7 +7,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use pinepods_core::api::{PersonPodcast, PersonProfile};
+use pinepods_core::api::{EpisodeKey, PersonPodcast, PersonProfile};
 
 use crate::i18n::{t, tn};
 use crate::icons::Ph;
@@ -89,9 +89,14 @@ impl PersonPage {
         );
     }
 
-    fn changed(&mut self, id: i64, change: crate::ui::actions::Change, cx: &mut Context<Self>) {
+    fn changed(
+        &mut self,
+        key: EpisodeKey,
+        change: crate::ui::actions::Change,
+        cx: &mut Context<Self>,
+    ) {
         if let Loadable::Ready(profile) = &mut self.profile
-            && let Some(episode) = profile.episodes.iter_mut().find(|e| e.episode_id == id)
+            && let Some(episode) = profile.episodes.iter_mut().find(|e| e.key() == key)
         {
             episode_row::apply_change(episode, change);
             cx.notify();
@@ -213,8 +218,8 @@ impl Render for PersonPage {
             )
         } else {
             let page = cx.entity().downgrade();
-            let on_changed: episode_row::OnChanged = Rc::new(move |id, change, _, cx| {
-                page.update(cx, |page, cx| page.changed(id, change, cx))
+            let on_changed: episode_row::OnChanged = Rc::new(move |key, change, _, cx| {
+                page.update(cx, |page, cx| page.changed(key, change, cx))
                     .ok();
             });
             uniform_list(
@@ -225,12 +230,12 @@ impl Render for PersonPage {
                         return Vec::new();
                     };
                     let player = page.player.read(cx);
-                    let (current, playing) = (player.current_id(), player.is_playing());
+                    let (current, playing) = (player.current(), player.is_playing());
                     range
                         .filter_map(|i| profile.episodes.get(i))
                         .map(|episode| {
                             EpisodeRow::new(episode.clone())
-                                .current(current == Some(episode.episode_id), playing)
+                                .current(current == Some(episode.key()), playing)
                                 .on_changed(on_changed.clone())
                                 .into_any_element()
                         })

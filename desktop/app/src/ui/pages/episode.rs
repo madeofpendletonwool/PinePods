@@ -1,7 +1,6 @@
 //! One episode: cover, title, actions, chapters, the show notes and the transcript.
 
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::DropdownMenu as _;
@@ -158,10 +157,13 @@ impl EpisodePage {
                 .child(self.transcript.clone())
                 .into_any_element()
         } else {
-            TextView::html(("notes", self.episode.episode_id as u64), notes)
-                .selectable(true)
-                .text_color(cx.theme().foreground)
-                .into_any_element()
+            TextView::html(
+                ("notes", crate::ui::episode_ui_id(self.episode.key())),
+                notes,
+            )
+            .selectable(true)
+            .text_color(cx.theme().foreground)
+            .into_any_element()
         };
         Some(
             v_flex()
@@ -220,7 +222,7 @@ impl EpisodePage {
 
     fn chapters(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let player = self.player.read(cx);
-        let is_current = player.current_id() == Some(self.episode.episode_id);
+        let is_current = player.current() == Some(self.episode.key());
         let position = player.state().current_position.as_secs_f64();
         let playing_index = is_current
             .then(|| self.chapters.iter().rposition(|c| c.start <= position))
@@ -232,7 +234,7 @@ impl EpisodePage {
             .child(section_title(t(cx, "episode.chapters"), cx))
             .children(self.chapters.iter().enumerate().map(|(i, chapter)| {
                 let active = playing_index == Some(i);
-                let start = Duration::from_secs_f64(chapter.start.max(0.0));
+                let start = pinepods_core::seconds(chapter.start);
                 let episode = self.episode.clone();
                 h_flex()
                     .id(("chapter", i))
@@ -285,7 +287,7 @@ impl Render for EpisodePage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let episode = self.episode.clone();
         let player = self.player.read(cx);
-        let current = player.current_id() == Some(episode.episode_id);
+        let current = player.current() == Some(episode.key());
         let playing = current && player.is_playing();
         let art = episode.episode_artwork.clone();
         let wash = crate::art_colors::wash(&art, cx);
@@ -422,7 +424,7 @@ impl Render for EpisodePage {
             .items_start()
             .gap_6()
             .child(cover(
-                ("episode-hero", episode.episode_id as u64),
+                ("episode-hero", crate::ui::episode_ui_id(episode.key())),
                 &episode.episode_artwork,
                 px(200.),
                 cx,

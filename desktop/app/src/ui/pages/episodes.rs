@@ -15,7 +15,7 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_fl
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use pinepods_core::api::library::QueueOrder;
-use pinepods_core::api::{Collection, CreditedPerson, Episode, Playlist, Podcast};
+use pinepods_core::api::{Collection, CreditedPerson, Episode, EpisodeKey, Playlist, Podcast};
 
 use crate::i18n::{t, tf, tn};
 use crate::icons::Ph;
@@ -119,9 +119,9 @@ pub struct EpisodesPage {
     filter: Filter,
     sort: Sort,
     /// Ticked episodes, while some are being picked out.
-    selected: Option<HashSet<i64>>,
+    selected: Option<HashSet<EpisodeKey>>,
     /// Where a Shift-click's run starts.
-    anchor: Option<i64>,
+    anchor: Option<EpisodeKey>,
     /// The podcast's hidden episodes, which its normal list leaves out.
     hidden: Vec<Episode>,
     /// Sort the queue with each podcast's episodes together.
@@ -276,19 +276,19 @@ impl EpisodesPage {
         }));
     }
 
-    fn changed(&mut self, id: i64, change: Change, cx: &mut Context<Self>) {
+    fn changed(&mut self, key: EpisodeKey, change: Change, cx: &mut Context<Self>) {
         if matches!(self.source, Source::Podcast(_)) {
-            self.move_hidden(&[id], change);
+            self.move_hidden(&[key], change);
         }
         if let Loadable::Ready(episodes) = &mut self.episodes {
             if matches!(self.source, Source::Queue) && change == Change::QueueTop {
-                if let Some(from) = episodes.iter().position(|e| e.episode_id == id) {
+                if let Some(from) = episodes.iter().position(|e| e.key() == key) {
                     let episode = episodes.remove(from);
                     episodes.insert(0, episode);
                 }
             } else if self.source.drops(change) {
-                episodes.retain(|e| e.episode_id != id);
-            } else if let Some(episode) = episodes.iter_mut().find(|e| e.episode_id == id) {
+                episodes.retain(|e| e.key() != key);
+            } else if let Some(episode) = episodes.iter_mut().find(|e| e.key() == key) {
                 episode_row::apply_change(episode, change);
             }
             cx.notify();
@@ -296,7 +296,7 @@ impl EpisodesPage {
     }
 
     /// Hiding moves an episode to the Hidden filter; bringing it back undoes that.
-    fn move_hidden(&mut self, ids: &[i64], change: Change) {
+    fn move_hidden(&mut self, keys: &[EpisodeKey], change: Change) {
         let Loadable::Ready(episodes) = &mut self.episodes else {
             return;
         };
@@ -304,11 +304,7 @@ impl EpisodesPage {
             Change::Hide => (episodes, &mut self.hidden),
             Change::Unhide => (&mut self.hidden, episodes),
             _ => {
-                for e in self
-                    .hidden
-                    .iter_mut()
-                    .filter(|e| ids.contains(&e.episode_id))
-                {
+                for e in self.hidden.iter_mut().filter(|e| keys.contains(&e.key())) {
                     episode_row::apply_change(e, change);
                 }
                 return;
@@ -316,7 +312,7 @@ impl EpisodesPage {
         };
         let mut i = 0;
         while i < from.len() {
-            if ids.contains(&from[i].episode_id) {
+            if keys.contains(&from[i].key()) {
                 let mut episode = from.remove(i);
                 episode_row::apply_change(&mut episode, change);
                 to.push(episode);
@@ -338,20 +334,20 @@ impl EpisodesPage {
         }
     }
 
-    fn select(&mut self, id: i64, run: bool, cx: &mut Context<Self>) {
-        let order: Vec<i64> = self
+    fn select(&mut self, key: EpisodeKey, run: bool, cx: &mut Context<Self>) {
+        let order: Vec<EpisodeKey> = self
             .shown
             .iter()
-            .filter_map(|i| self.listed().get(*i).map(|e| e.episode_id))
+            .filter_map(|i| self.listed().get(*i).map(|e| e.key()))
             .collect();
         let anchor = self.anchor;
         let selected = self.selected.get_or_insert_with(HashSet::new);
         if run {
-            selected.extend(run_between(&order, anchor.unwrap_or(id), id));
-        } else if !selected.remove(&id) {
-            selected.insert(id);
+            selected.extend(run_between(&order, anchor.unwrap_or(key), key));
+        } else if !selected.remove(&key) {
+            selected.insert(key);
         }
-        self.anchor = Some(id);
+        self.anchor = Some(key);
         cx.notify();
     }
 
@@ -362,10 +358,10 @@ impl EpisodesPage {
     }
 
     fn select_all(&mut self, cx: &mut Context<Self>) {
-        let ids: HashSet<i64> = self
+        let ids: HashSet<EpisodeKey> = self
             .shown
             .iter()
-            .filter_map(|i| self.listed().get(*i).map(|e| e.episode_id))
+            .filter_map(|i| self.listed().get(*i).map(|e| e.key()))
             .collect();
         let all = self.selected.as_ref().is_some_and(|s| s.len() == ids.len());
         self.selected = Some(if all { HashSet::new() } else { ids });
@@ -380,7 +376,7 @@ impl EpisodesPage {
         self.shown
             .iter()
             .filter_map(|i| self.listed().get(*i))
-            .filter(|e| selected.contains(&e.episode_id))
+            .filter(|e| selected.contains(&e.key()))
             .cloned()
             .collect()
     }
@@ -390,12 +386,12 @@ impl EpisodesPage {
         if episodes.is_empty() {
             return;
         }
-        let ids: Vec<i64> = episodes.iter().map(|e| e.episode_id).collect();
+        let keys: Vec<EpisodeKey> = episodes.iter().map(|e| e.key()).collect();
         let page = cx.entity().downgrade();
         actions::apply_many(change, episodes, window, cx, move |_, cx| {
             page.update(cx, |page, cx| {
-                for id in ids {
-                    page.changed(id, change, cx);
+                for key in keys {
+                    page.changed(key, change, cx);
                 }
                 page.stop_selecting(cx);
             })
@@ -404,7 +400,12 @@ impl EpisodesPage {
     }
 
     fn transcribe_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ids: Vec<i64> = self.picked().iter().map(|e| e.episode_id).collect();
+        let ids: Vec<i64> = self
+            .picked()
+            .iter()
+            .filter(|e| !e.is_youtube)
+            .map(|e| e.episode_id)
+            .collect();
         self.stop_selecting(cx);
         let http = crate::ui::request::http(cx);
         crate::ui::request::ask(
@@ -1110,7 +1111,7 @@ fn seconds_left(episodes: &[Episode]) -> i64 {
 }
 
 /// The ids from `a` to `b` in a list's order, whichever comes first.
-fn run_between(order: &[i64], a: i64, b: i64) -> Vec<i64> {
+fn run_between<T: Copy + PartialEq>(order: &[T], a: T, b: T) -> Vec<T> {
     let at = |id| order.iter().position(|x| *x == id);
     match (at(a), at(b)) {
         (Some(a), Some(b)) => order[a.min(b)..=a.max(b)].to_vec(),
@@ -1383,13 +1384,13 @@ impl Render for EpisodesPage {
             ),
             Loadable::Ready(_) => {
                 let page = cx.entity().downgrade();
-                let on_changed: episode_row::OnChanged = Rc::new(move |id, change, _, cx| {
-                    page.update(cx, |page, cx| page.changed(id, change, cx))
+                let on_changed: episode_row::OnChanged = Rc::new(move |key, change, _, cx| {
+                    page.update(cx, |page, cx| page.changed(key, change, cx))
                         .ok();
                 });
                 let page = cx.entity().downgrade();
-                let on_select: episode_row::OnSelect = Rc::new(move |id, run, _, cx| {
-                    page.update(cx, |page, cx| page.select(id, run, cx)).ok();
+                let on_select: episode_row::OnSelect = Rc::new(move |key, run, _, cx| {
+                    page.update(cx, |page, cx| page.select(key, run, cx)).ok();
                 });
                 let in_podcast = matches!(self.source, Source::Podcast(_));
                 let in_inbox = matches!(self.source, Source::Inbox);
@@ -1406,7 +1407,7 @@ impl Render for EpisodesPage {
                     cx.processor(move |page, range: std::ops::Range<usize>, _, cx| {
                         let episodes = page.listed();
                         let player = page.player.read(cx);
-                        let (current, playing) = (player.current_id(), player.is_playing());
+                        let (current, playing) = (player.current(), player.is_playing());
                         let fresh = page
                             .arrived
                             .is_some_and(|t| t.elapsed() < motion::STAGGER_WINDOW);
@@ -1416,7 +1417,7 @@ impl Render for EpisodesPage {
                                 episodes.get(index).map(|e| (index, e))
                             })
                             .map(|(i, episode)| {
-                                let is_current = current == Some(episode.episode_id);
+                                let is_current = current == Some(episode.key());
                                 let note = in_history
                                     .then(|| played_note(episode, today, cx))
                                     .flatten();
@@ -1425,9 +1426,7 @@ impl Render for EpisodesPage {
                                     .when(in_podcast, |row| row.hide_podcast())
                                     .when(in_inbox, |row| row.in_inbox())
                                     .selectable(
-                                        page.selected
-                                            .as_ref()
-                                            .map(|s| s.contains(&episode.episode_id)),
+                                        page.selected.as_ref().map(|s| s.contains(&episode.key())),
                                         on_select.clone(),
                                     )
                                     .playlist(playlist)

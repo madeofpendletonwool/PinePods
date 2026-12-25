@@ -285,7 +285,7 @@ impl NowPlaying {
             .gap_0p5()
             .children(self.chapters.iter().enumerate().map(|(i, chapter)| {
                 let active = current == Some(i);
-                let start = Duration::from_secs_f64(chapter.start.max(0.0));
+                let start = pinepods_core::seconds(chapter.start);
                 h_flex()
                     .id(("np-chapter", i))
                     .gap_4()
@@ -619,9 +619,12 @@ impl Render for NowPlaying {
                             .child(t(cx, "now_playing.no_notes")),
                     ),
                     _ => d.child(
-                        TextView::html(("np-notes", episode.episode_id as u64), notes.clone())
-                            .selectable(true)
-                            .text_color(theme.foreground),
+                        TextView::html(
+                            ("np-notes", crate::ui::episode_ui_id(episode.key())),
+                            notes.clone(),
+                        )
+                        .selectable(true)
+                        .text_color(theme.foreground),
                     ),
                 })
                 .into_any_element()

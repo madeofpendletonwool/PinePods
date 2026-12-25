@@ -271,7 +271,7 @@ pub fn progress_ring(
 /// a warning to retry a failure, a mark once it's here. Nothing otherwise.
 pub fn row_indicator(episode: &Episode, cx: &App) -> Option<AnyElement> {
     let key = episode.key();
-    let id = episode.episode_id as u64;
+    let id = crate::ui::episode_ui_id(key);
     match state(key, cx) {
         LocalState::None => None,
         LocalState::Done => {

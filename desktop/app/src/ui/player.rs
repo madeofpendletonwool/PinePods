@@ -2,6 +2,7 @@
 //! thread whenever it changes.
 
 use gpui_kit::*;
+use pinepods_core::api::EpisodeKey;
 use pinepods_core::playback::{PlaybackState, PlayerState};
 
 use crate::session::Session;
@@ -44,8 +45,8 @@ impl Player {
         matches!(self.state.playback_state, PlaybackState::Loading) || self.state.buffering
     }
 
-    /// The episode playing or paused, by id.
-    pub fn current_id(&self) -> Option<i64> {
-        self.state.current_episode.as_ref().map(|e| e.episode_id)
+    /// The episode playing or paused.
+    pub fn current(&self) -> Option<EpisodeKey> {
+        self.state.current_episode.as_ref().map(|e| e.key())
     }
 }

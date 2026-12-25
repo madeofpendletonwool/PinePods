@@ -229,7 +229,7 @@ impl TranscriptView {
         };
         let player = self.player.read(cx);
         let episode = self.episode.as_ref()?;
-        if player.current_id() != Some(episode.episode_id) {
+        if player.current() != Some(episode.key()) {
             return None;
         }
         transcript::current(cues, player.state().current_position.as_secs_f64())
@@ -733,8 +733,7 @@ impl TranscriptView {
         let current = self.current_line(cx);
         let picked = self.picked;
         let episode = self.episode.clone();
-        let playing_this =
-            episode.as_ref().map(|e| e.episode_id) == self.player.read(cx).current_id();
+        let playing_this = episode.as_ref().map(|e| e.key()) == self.player.read(cx).current();
         let accent = crate::theme::accent(cx);
         list(self.list.clone(), move |i, _, cx| {
             let theme = cx.theme().clone();
@@ -774,7 +773,7 @@ impl TranscriptView {
                 (Lines::Timed(cues), 1..) => cues[i - 1].speaker.as_ref() != Some(s),
                 _ => true,
             });
-            let start = Duration::from_secs_f64(cue.start.max(0.0));
+            let start = pinepods_core::seconds(cue.start);
             let episode = episode.clone();
             let view = view.clone();
             h_flex()

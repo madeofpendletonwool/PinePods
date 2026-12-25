@@ -837,11 +837,11 @@ impl SearchPage {
             ),
             Loadable::Ready(Results::Episodes(episodes)) => {
                 let page = cx.entity().downgrade();
-                let on_changed: episode_row::OnChanged = Rc::new(move |id, change, _, cx| {
+                let on_changed: episode_row::OnChanged = Rc::new(move |key, change, _, cx| {
                     page.update(cx, |page, cx| {
                         if let Some((_, Loadable::Ready(Results::Episodes(list)))) =
                             page.results.get_mut(&Scope::Library)
-                            && let Some(e) = list.iter_mut().find(|e| e.episode_id == id)
+                            && let Some(e) = list.iter_mut().find(|e| e.key() == key)
                         {
                             episode_row::apply_change(e, change);
                             cx.notify();
@@ -958,7 +958,7 @@ fn follow(id: i64, on: bool, page: WeakEntity<SearchPage>, window: &mut Window, 
 /// An episode and the moments the words were said; a moment plays from there.
 fn transcript_hit(hit: &TranscriptHit, cx: &App) -> AnyElement {
     let theme = cx.theme().clone();
-    let id = hit.episode.episode_id;
+    let id = crate::ui::episode_ui_id(hit.episode.key());
     v_flex()
         .p_2()
         .rounded(theme.radius_lg)
@@ -985,7 +985,7 @@ fn transcript_hit(hit: &TranscriptHit, cx: &App) -> AnyElement {
                                 .on_click(move |_, _, cx| {
                                     let _ = cx.global::<Session>().playback().play_episode_from(
                                         episode.clone(),
-                                        std::time::Duration::from_secs_f64(start),
+                                        pinepods_core::seconds(start),
                                     );
                                 })
                         })

@@ -98,7 +98,7 @@ impl DownloadsPage {
         }
         let muted = cx.theme().muted_foreground;
         let player = self.player.read(cx);
-        let (current, playing) = (player.current_id(), player.is_playing());
+        let (current, playing) = (player.current(), player.is_playing());
 
         let summary = h_flex()
             .w_full()
@@ -156,7 +156,7 @@ impl DownloadsPage {
             .children(active)
             .children(snapshot.done.iter().map(|entry| {
                 let episode = entry.episode.clone();
-                let is_current = current == Some(episode.episode_id);
+                let is_current = current == Some(episode.key());
                 EpisodeRow::new(episode).current(is_current, playing)
             }))
             .into_any_element()
@@ -168,7 +168,7 @@ impl DownloadsPage {
 fn active_row(active: &Active, cx: &App) -> AnyElement {
     let episode = &active.episode;
     let key = episode.key();
-    let id = episode.episode_id as u64;
+    let id = crate::ui::episode_ui_id(key);
     let theme = cx.theme();
     let accent = crate::theme::accent(cx);
     let failed = matches!(active.status, Status::Failed(_));

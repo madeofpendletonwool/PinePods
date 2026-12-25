@@ -2,7 +2,6 @@
 //! whole episode or podcast.
 
 use std::future::Future;
-use std::time::Duration;
 
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -358,7 +357,7 @@ fn play(note: &Note, cx: &mut App) {
         return;
     };
     let session = cx.global::<Session>();
-    let at = Duration::from_secs_f64(start.max(0.0));
+    let at = pinepods_core::seconds(start);
     let state = session.playback().get_state();
     if state.current_episode.as_ref().map(|e| e.key()) == Some(key) {
         let _ = session.playback().seek(at);

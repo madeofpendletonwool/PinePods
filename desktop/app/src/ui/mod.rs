@@ -43,8 +43,14 @@ use gpui_kit::component::h_flex;
 use gpui_kit::component::v_flex;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::*;
+use pinepods_core::api::EpisodeKey;
 
 use crate::i18n::t;
+
+/// A number for an episode's elements. Videos and podcast episodes can share an id.
+pub fn episode_ui_id(key: EpisodeKey) -> u64 {
+    (key.episode_id as u64) << 1 | u64::from(key.is_youtube)
+}
 
 /// An icon-only button's name: shown as its tooltip and read out by screen readers.
 pub trait Labelled {

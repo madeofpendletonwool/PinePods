@@ -8,7 +8,7 @@ use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMen
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use pinepods_core::api::Episode;
+use pinepods_core::api::{Episode, EpisodeKey};
 
 use crate::i18n::{t, tf};
 use crate::icons::Ph;
@@ -18,10 +18,10 @@ use crate::ui::shell::Route;
 pub const ROW_HEIGHT: Pixels = px(84.);
 
 /// Called after an action changes an episode, to update the list.
-pub type OnChanged = Rc<dyn Fn(i64, Change, &mut Window, &mut App)>;
+pub type OnChanged = Rc<dyn Fn(EpisodeKey, Change, &mut Window, &mut App)>;
 
 /// Ticks an episode, or with `true` everything between the last one ticked and it.
-pub type OnSelect = Rc<dyn Fn(i64, bool, &mut Window, &mut App)>;
+pub type OnSelect = Rc<dyn Fn(EpisodeKey, bool, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub struct EpisodeRow {
@@ -110,7 +110,8 @@ impl RenderOnce for EpisodeRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let narrow = window.viewport_size().width < crate::ui::shell::NARROW_WINDOW;
         let episode = self.episode;
-        let id = episode.episode_id;
+        let key = episode.key();
+        let id = super::episode_ui_id(key);
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let accent = crate::theme::accent(cx);
@@ -132,7 +133,7 @@ impl RenderOnce for EpisodeRow {
         let progress = progress(&episode);
 
         let play_icon = crate::ui::motion::PlayIcon::new(
-            ("episode-play-icon", id as u64),
+            ("episode-play-icon", id),
             self.current && self.playing,
             px(16.),
             theme.primary_foreground,
@@ -155,7 +156,7 @@ impl RenderOnce for EpisodeRow {
 
         let title = episode.episode_title.clone();
         let row = h_flex()
-            .id(("episode", id as u64))
+            .id(("episode", id))
             .key_context("EpisodeRow")
             .h(ROW_HEIGHT)
             .w_full()
@@ -166,14 +167,14 @@ impl RenderOnce for EpisodeRow {
             .when(selected == Some(true), |row| row.bg(accent.opacity(0.12)))
             .hover(|row| row.bg(theme.list_hover))
             .child(super::cover(
-                ("episode-art", id as u64),
+                ("episode-art", id),
                 &episode.episode_artwork,
                 px(60.),
                 cx,
             ))
             .child(
                 v_flex()
-                    .id(("episode-info", id as u64))
+                    .id(("episode-info", id))
                     .flex_1()
                     .min_w_0()
                     .gap_0p5()
@@ -189,7 +190,7 @@ impl RenderOnce for EpisodeRow {
                         if let Some(select) = &on_select
                             && (selected.is_some() || keys.secondary(cx) || keys.shift)
                         {
-                            select(id, keys.shift, window, cx);
+                            select(key, keys.shift, window, cx);
                             return;
                         }
                         let route = Route::Episode(Box::new(open_episode.clone()));
@@ -197,7 +198,7 @@ impl RenderOnce for EpisodeRow {
                     })
                     .child(
                         super::title_tooltip(
-                            div().id(("episode-title", id as u64)),
+                            div().id(("episode-title", id)),
                             &episode.episode_title,
                         )
                         .text_base()
@@ -246,12 +247,12 @@ impl RenderOnce for EpisodeRow {
             })
             .children(crate::downloads::row_indicator(&episode, cx))
             .child(match (selected, tick) {
-                (Some(ticked), Some(tick)) => Checkbox::new(("tick", id as u64))
+                (Some(ticked), Some(tick)) => Checkbox::new(("tick", id))
                     .checked(ticked)
                     .accessibility_label(title.clone())
-                    .on_click(move |_, window, cx| tick(id, false, window, cx))
+                    .on_click(move |_, window, cx| tick(key, false, window, cx))
                     .into_any_element(),
-                _ => Button::new(("play", id as u64))
+                _ => Button::new(("play", id))
                     .child(play_icon)
                     .size(px(40.))
                     .flex_shrink_0()
@@ -271,7 +272,7 @@ impl RenderOnce for EpisodeRow {
                     .into_any_element(),
             })
             .child(
-                Button::new(("menu", id as u64))
+                Button::new(("menu", id))
                     .icon(Ph::DotsThree)
                     .accessibility_label(format!("{} · {title}", t(cx, "episode.more_actions")))
                     .ghost()
@@ -279,7 +280,7 @@ impl RenderOnce for EpisodeRow {
                     .dropdown_menu(move |m, _, cx| menu.build(m, cx)),
             )
             .context_menu(move |m, _, cx| context_menu.build(m, cx));
-        crate::ui::motion::lift(("episode-lift", id as u64), theme.radius_lg, row).subtle()
+        crate::ui::motion::lift(("episode-lift", id), theme.radius_lg, row).subtle()
     }
 }
 
@@ -302,7 +303,7 @@ impl RowMenu {
                 let on_changed = on_changed.clone();
                 actions::apply(change, key, window, cx, move |ok, window, cx| {
                     if ok && let Some(f) = on_changed {
-                        f(key.episode_id, change, window, cx);
+                        f(key, change, window, cx);
                     }
                 });
             })
@@ -363,7 +364,7 @@ impl RowMenu {
                         Rc::new(move |saved, window, cx| {
                             let change = if saved { Change::Save } else { Change::Unsave };
                             if let Some(f) = &on_changed {
-                                f(id, change, window, cx);
+                                f(key, change, window, cx);
                             }
                         });
                     crate::ui::collections::pick(key, Some(on_saved), window, cx)
@@ -417,7 +418,7 @@ impl RowMenu {
             menu.item(
                 PopupMenuItem::new(t(cx, "select.start"))
                     .icon(Ph::CheckSquare)
-                    .on_click(move |_, window, cx| select(id, false, window, cx)),
+                    .on_click(move |_, window, cx| select(key, false, window, cx)),
             )
         })
         .separator()

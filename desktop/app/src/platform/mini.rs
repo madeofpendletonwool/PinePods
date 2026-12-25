@@ -152,7 +152,7 @@ impl MiniPlayer {
 
     fn next_row(&self, episode: &Episode, cx: &App) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let id = episode.episode_id as u64;
+        let id = crate::ui::episode_ui_id(episode.key());
         let target = episode.clone();
         h_flex()
             .id(("mini-next", id))
