@@ -6,6 +6,7 @@ mod downloads;
 mod i18n;
 mod icons;
 mod images;
+mod log_file;
 mod offline;
 mod platform;
 mod runtime;
@@ -26,12 +27,7 @@ fn main() {
         device_type: "Desktop",
         version: env!("CARGO_PKG_VERSION"),
     });
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "warn,pinepods=info,pinepods_core=info".into()),
-        )
-        .init();
+    log_file::init();
 
     let link = platform::deep_link::from_args();
     let launches = match single_instance::claim(link.as_deref()) {

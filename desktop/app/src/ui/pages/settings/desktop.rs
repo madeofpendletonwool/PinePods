@@ -99,5 +99,18 @@ impl Render for DesktopSection {
                         cx,
                     )),
             )
+            .children(crate::log_file::path().map(|path| {
+                group(t(cx, "desktop.log"), cx).child(row(
+                    t(cx, "desktop.log_file"),
+                    Some(t(cx, "desktop.log_body")),
+                    Button::new("show-log")
+                        .icon(Ph::FolderOpen)
+                        .label(t(cx, "downloads.open_folder"))
+                        .small()
+                        .outline()
+                        .on_click(move |_, _, cx| cx.reveal_path(&path)),
+                    cx,
+                ))
+            }))
     }
 }
