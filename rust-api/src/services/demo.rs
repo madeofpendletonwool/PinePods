@@ -56,6 +56,10 @@ const BLOCKED_ANY_METHOD: &[&str] = &[
     "cast",
     // Fetches a whole episode and runs ffmpeg.
     "notes/audio",
+    "notes/share",
+    "notes/video",
+    // Runs a language model.
+    "ask",
 ];
 
 /// `/api/data/...` operations refused on a demo when they change something (any method but GET).

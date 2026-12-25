@@ -556,3 +556,47 @@ async fn a_guidless_episode_with_a_reused_title_stays_separate() {
     urls.sort();
     assert_eq!(urls, ["https://example.invalid/one.mp3", "https://example.invalid/two.mp3"]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stream_episodes_have_an_address() {
+    let app = TestApp::new().await;
+    let user = app.user("listener").await;
+    let stream = |n: u32| format!("https://example.invalid/{n}/index.m3u8");
+    let mut feed = Feed::new("Streams");
+    for (n, mime) in [(1, "application/x-mpegURL"), (2, "application/vnd.apple.mpegurl")] {
+        feed = feed.episode(Episode::new(n).enclosure(&stream(n)).enclosure_type(mime));
+    }
+    // An audio file is preferred to a stream of the same episode, whichever comes first.
+    let file = "https://example.invalid/3.mp3";
+    let both = format!(r#"<enclosure url="{file}" length="1" type="audio/mpeg"/>"#);
+    feed = feed.episode(Episode::new(3).enclosure(&stream(3)).enclosure_type("application/x-mpegURL").extra(&both));
+    let url = app.feed("streams.xml", &feed);
+    let pod = app.subscribe(&user, &url, 3).await;
+
+    let expected = vec![stream(1), stream(2), file.to_string()];
+    let stored = || async {
+        let mut urls = guidless_episodes(&app, &user, pod).await;
+        urls.sort();
+        urls
+    };
+    assert_eq!(stored().await, expected);
+
+    // Stored without one by older versions: the next full read of the feed fills it in.
+    exec(&app, &format!(r#"UPDATE "Episodes" SET EpisodeURL = '' WHERE PodcastID = {pod}"#)).await;
+    for table in ["Feeds", "Podcasts"] {
+        exec(&app, &format!(r#"UPDATE "{table}" SET FeedETag = NULL, FeedLastModified = NULL, FeedContentHash = NULL"#)).await;
+    }
+    app.refresh().await;
+    assert_eq!(stored().await, expected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_feed_preview_has_the_address_of_streams() {
+    let app = TestApp::new().await;
+    let user = app.user("listener").await;
+    let stream = "https://example.invalid/live.m3u8";
+    let feed = Feed::new("Streams").episode(Episode::new(1).enclosure(stream).enclosure_type("application/x-mpegURL"));
+    let url = app.feed("preview.xml", &feed);
+    let shown = app.get("/api/data/fetch_podcast_feed").key(&user).query("podcast_feed", &url).send().await.ok_json();
+    assert!(shown.to_string().contains(stream), "{shown}");
+}

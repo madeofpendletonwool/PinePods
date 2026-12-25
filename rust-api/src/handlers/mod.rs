@@ -1,4 +1,5 @@
 mod media_stream;
+pub mod ask;
 pub mod auth;
 pub mod demo;
 pub mod health;
@@ -7,6 +8,8 @@ pub mod progress;
 pub mod episodes;
 pub mod playlists;
 pub mod cast;
+pub mod clip_page;
+pub mod clips;
 pub mod collections;
 pub mod websocket;
 pub mod notifications;

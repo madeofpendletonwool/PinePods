@@ -15,10 +15,36 @@ const EXCERPT_CHARS: usize = 1200;
 #[derive(Debug, Clone, Deserialize)]
 pub struct Line {
     #[serde(default)]
-    start: f64,
-    end: Option<f64>,
+    pub start: f64,
+    pub end: Option<f64>,
     #[serde(default)]
-    text: String,
+    pub text: String,
+}
+
+/// How far a clip's start and end may move to meet the transcript.
+const SNAP: f64 = 6.0;
+
+/// `start` and `end` moved to where a line starts and one ends, so no sentence is cut in half.
+/// Each stays put when no line begins or ends near it.
+pub fn snap(lines: &[Line], start: f64, end: f64) -> (f64, f64) {
+    let nearest = |times: &mut dyn Iterator<Item = f64>, to: f64| {
+        times.filter(|t| (t - to).abs() <= SNAP).min_by(|a, b| (a - to).abs().total_cmp(&(b - to).abs()))
+    };
+    // The line being said at `start` counts from its beginning, the one at `end` to its end.
+    let from = lines
+        .iter()
+        .find(|l| l.start <= start && l.end.is_some_and(|e| e > start))
+        .map(|l| l.start).filter(|s| start - s <= SNAP).or_else(|| nearest(&mut lines.iter().map(|l| l.start), start));
+    let to = lines
+        .iter()
+        .find(|l| l.start < end && l.end.is_some_and(|e| e > end))
+        .and_then(|l| l.end)
+        .filter(|e| e - end <= SNAP)
+        .or_else(|| nearest(&mut lines.iter().filter_map(|l| l.end), end));
+    match (from.unwrap_or(start), to.unwrap_or(end)) {
+        (s, e) if e - s >= 1.0 => (s, e),
+        _ => (start, end),
+    }
 }
 
 /// The lines of a transcript's stored segments, empty when they can't be read.
@@ -67,6 +93,21 @@ pub fn clock(seconds: f64) -> String {
     }
 }
 
+/// The lines said between `start` and `end`, with times counted from `start`. A line's times may
+/// lie outside the stretch; every line has an end.
+pub fn within(lines: &[Line], start: f64, end: f64) -> Vec<Line> {
+    lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, line)| {
+            let line_end = line.end.filter(|e| *e > line.start).or(lines.get(i + 1).map(|l| l.start)).unwrap_or(line.start + 5.0);
+            let text = one_line(&line.text);
+            (line_end > start && line.start < end && !text.is_empty())
+                .then(|| Line { start: line.start - start, end: Some(line_end - start), text })
+        })
+        .collect()
+}
+
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -96,6 +137,10 @@ pub fn markdown(notes: &[ListeningNote]) -> String {
             _ => None,
         };
         // Continuation lines are indented so they stay in the list item.
+        let time = match note.title.as_ref().filter(|t| note.episode_title.as_ref() != Some(*t)) {
+            Some(title) => Some([time.unwrap_or_default(), one_line(title)].join(" ").trim().to_string()),
+            None => time,
+        };
         let text = note.text.trim().lines().map(str::trim_end).collect::<Vec<_>>().join("\n  ");
         out.push_str("- ");
         out.push_str(&[time.unwrap_or_default(), text].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" "));
@@ -122,6 +167,16 @@ mod tests {
         assert_eq!(excerpt(&lines, 41.0, Some(42.0)).unwrap(), "Four.");
         assert_eq!(excerpt(&lines, 500.0, None), None);
         assert_eq!(excerpt(&super::lines("not json"), 0.0, None), None);
+    }
+
+    #[test]
+    fn clips_snap_to_whole_lines() {
+        let l = lines(r#"[{"start":0,"end":4,"text":"A"},{"start":4,"end":9,"text":"B"},{"start":9,"end":15,"text":"C"},{"start":60,"end":120,"text":"D"}]"#);
+        assert_eq!(snap(&l, 5.0, 12.0), (4.0, 15.0));
+        assert_eq!(snap(&l, 4.0, 9.0), (4.0, 9.0), "already on whole lines");
+        assert_eq!(snap(&l, 90.0, 100.0), (90.0, 100.0), "a long line leaves the times alone");
+        assert_eq!(snap(&l, 30.0, 40.0), (30.0, 40.0));
+        assert_eq!(snap(&[], 1.0, 2.0), (1.0, 2.0));
     }
 
     #[test]
@@ -157,6 +212,9 @@ mod tests {
             updated_at: 0,
             available: true,
             transcript: None,
+            title: None,
+            share: None,
+            private_feed: false,
         };
         let mut highlight = note(Some(60.0), Some(90.0), "");
         highlight.transcript = Some("Said words.".into());

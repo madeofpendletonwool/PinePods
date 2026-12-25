@@ -101,8 +101,9 @@ FROM alpine
 LABEL maintainer="Collin Pendleton <collinp@collinpendleton.com>"
 
 # Install runtime dependencies
+# font-opensans, font-droid-nonlatin: text in clip videos (the second covers Arabic, Hebrew, Hindi, Thai, CJK...).
 # su-exec: drop privileges to PUID:PGID at startup. shadow: usermod/groupmod to remap the runtime user's IDs.
-RUN apk add --no-cache tzdata nginx openssl bash mariadb-client postgresql-client curl ffmpeg wget jq mariadb-connector-c-dev su-exec shadow quickjs
+RUN apk add --no-cache tzdata nginx openssl bash mariadb-client postgresql-client curl ffmpeg font-opensans font-droid-nonlatin wget jq mariadb-connector-c-dev su-exec shadow quickjs
 
 # Create a fixed runtime user/group (default 911); startup.sh remaps these to PUID/PGID at runtime
 RUN addgroup -g 911 pinepods && \

@@ -3032,6 +3032,41 @@ pub async fn call_set_podcast_priority(
     Ok(())
 }
 
+/// Which new episodes auto-queue leaves out. `None` and no phrases mean no limit.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct AutoQueueFilter {
+    #[serde(default)]
+    pub skip_phrases: Vec<String>,
+    pub min_minutes: Option<i32>,
+    pub max_minutes: Option<i32>,
+}
+
+/// Saves the filter and returns it as the server stored it.
+pub async fn call_set_auto_queue_filter(
+    server_name: &str,
+    api_key: &str,
+    user_id: i32,
+    podcast_id: i32,
+    filter: &AutoQueueFilter,
+) -> Result<AutoQueueFilter, Error> {
+    let response = Request::post(&format!("{}/api/data/set_auto_queue_filter", server_name))
+        .header("Api-Key", api_key)
+        .json(&serde_json::json!({
+            "podcast_id": podcast_id,
+            "user_id": user_id,
+            "skip_phrases": filter.skip_phrases,
+            "min_minutes": filter.min_minutes,
+            "max_minutes": filter.max_minutes,
+        }))?
+        .send()
+        .await?;
+    if !response.ok() {
+        let text = response.text().await.unwrap_or_default();
+        return Err(anyhow::Error::msg(crate::components::gen_funcs::format_error_message(&text)));
+    }
+    Ok(response.json().await?)
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct AutoQueueStatusRequest {
     pub podcast_id: i32,
@@ -3044,6 +3079,9 @@ pub struct AutoQueueStatusResponse {
     /// From -2 (lowest) to 2 (highest).
     #[serde(default)]
     pub priority: i32,
+    /// `None` on servers without the filter.
+    #[serde(default)]
+    pub filter: Option<AutoQueueFilter>,
 }
 
 #[allow(dead_code)]
@@ -4148,6 +4186,12 @@ pub struct AiStatus {
     /// Admin switch: every podcast auto-detects ads once transcribed.
     #[serde(default)]
     pub auto_detect_ads_all: bool,
+    /// Questions about transcripts, and summaries, can be asked for. Off on older servers.
+    #[serde(default)]
+    pub ask_ready: bool,
+    /// The model answering them runs on a server the admin set up.
+    #[serde(default)]
+    pub ask_remote: bool,
     /// The two switches above only cover episodes in a queue. None on older servers.
     #[serde(default)]
     pub auto_queued_only: Option<bool>,

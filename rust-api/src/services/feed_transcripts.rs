@@ -367,6 +367,35 @@ async fn fetch_transcript(episode_id: i32, transcripts_json: &str) -> (Option<St
     }
 }
 
+/// Fetch and store one episode's feed transcript now, unless that has been tried or it has none.
+pub async fn store_now(db: &DatabasePool, episode_id: i32) -> AppResult<()> {
+    let links = dialect_match!(db, {
+        pg(pool) => {
+            q::query_scalar::<Option<String>>(r#"
+                SELECT e.transcriptsjson FROM "Episodes" e WHERE e.episodeid = $1 AND NOT EXISTS (
+                    SELECT 1 FROM "EpisodeTranscripts" t WHERE t.episodeid = e.episodeid AND t.source = 'feed')
+            "#)
+            .bind(episode_id)
+            .fetch_optional(pool)
+            .await?
+        },
+        mysql(pool) => {
+            sqlx::query_scalar::<_, Option<String>>("
+                SELECT e.TranscriptsJSON FROM Episodes e WHERE e.EpisodeID = ? AND NOT EXISTS (
+                    SELECT 1 FROM EpisodeTranscripts t WHERE t.EpisodeID = e.EpisodeID AND t.Source = 'feed')
+            ")
+            .bind(episode_id)
+            .fetch_optional(pool)
+            .await?
+        },
+    });
+    if let Some(links) = links.flatten() {
+        let (language, parsed) = fetch_transcript(episode_id, &links).await;
+        store(db, episode_id, language.as_deref(), parsed.as_ref()).await?;
+    }
+    Ok(())
+}
+
 /// The scheduled run: store the next batch of feed transcripts. Fetches run in parallel; the
 /// writes one at a time, so concurrent replace-by-episode deletes don't deadlock on MariaDB.
 pub async fn run_due(db: &DatabasePool) -> AppResult<()> {

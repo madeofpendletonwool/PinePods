@@ -14,6 +14,18 @@ Color softFill(ThemeData theme) => softNeutral(theme).withOpacity(0.07);
 Color onColor(Color color) =>
     ThemeData.estimateBrightnessForColor(color) == Brightness.dark ? Colors.white : Colors.black;
 
+/// The theme's accent, moved towards the text colour until it reads well as text on [background].
+Color readableAccent(ThemeData theme, Color background) {
+  double light(Color c) => c.computeLuminance() + 0.05;
+  var color = theme.primaryColor;
+  for (var i = 1; i <= 10; i++) {
+    final (a, b) = (light(color), light(background));
+    if ((a > b ? a / b : b / a) >= 4.5) break;
+    color = Color.lerp(theme.primaryColor, softNeutral(theme), i / 10)!;
+  }
+  return color;
+}
+
 /// Single-select filter pill; filled with [accent] when selected.
 class FilterPill extends StatelessWidget {
   final String label;
