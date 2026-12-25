@@ -171,8 +171,8 @@ _transcribe_slots = threading.Semaphore(MAX_TRANSCRIBE_JOBS)
 _llm_lock = threading.Lock()
 
 
-def _queued_line() -> str:
-    return json.dumps({"type": "progress", "progress": 0.0, "status": "queued"}) + "\n"
+def _queued_line(progress: float = 0.0) -> str:
+    return json.dumps({"type": "progress", "progress": progress, "status": "queued"}) + "\n"
 
 
 class _JobStream(StreamingResponse):
@@ -563,20 +563,7 @@ def detect_ads(req: DetectAdsRequest, x_ai_token: Optional[str] = Header(default
     _check_auth(x_ai_token)
     segments = [{"start": s.start, "end": s.end, "text": s.text} for s in req.segments]
 
-    # Local models run one detection at a time (see _llm_lock); remote endpoints don't need to.
-    local = req.llm.backend not in ("remote", "anthropic")
-
-    def stream():
-        if local and not _llm_lock.acquire(blocking=False):
-            yield _queued_line()
-            _llm_lock.acquire()
-        try:
-            yield from _detect(req, segments)
-        finally:
-            if local:
-                _llm_lock.release()
-
-    return _JobStream(stream())
+    return _JobStream(_detect(req, segments))
 
 
 def _detect(req: DetectAdsRequest, segments: list[dict]):
@@ -588,11 +575,21 @@ def _detect(req: DetectAdsRequest, segments: list[dict]):
         # Remote endpoints have large context windows, so use bigger chunks — far fewer
         # requests, which is gentler on provider rate limits. Local GGUFs keep small chunks
         # to fit their context.
-        max_chars = 16000 if req.llm.backend in ("remote", "anthropic") else 6000
+        local = req.llm.backend not in ("remote", "anthropic")
+        max_chars = 6000 if local else 16000
         windows = _chunk_segments(segments, max_chars=max_chars)
         all_spans = []
+        progress = 0.0
         for wi, (lo, hi) in enumerate(windows):
-            all_spans.extend(_detect_window(req.llm, segments, lo, hi))
+            # A local model does one thing at a time (see _llm_lock), window by window, so a chat
+            # gets its turn during a long episode.
+            while local and not _llm_lock.acquire(timeout=2):
+                yield _queued_line(round(progress, 4))
+            try:
+                all_spans.extend(_detect_window(req.llm, segments, lo, hi))
+            finally:
+                if local:
+                    _llm_lock.release()
             progress = (wi + 1) / len(windows)
             yield json.dumps({"type": "progress", "progress": round(progress, 4)}) + "\n"
         merged = _merge_spans(all_spans)

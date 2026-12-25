@@ -91,6 +91,32 @@ class ChatTests(IsolatedAsyncioTestCase):
         await asyncio.wait_for(response({"type": "http", "asgi": {"spec_version": "2.0"}}, receive, send), 10)
         self.assertFalse(main._llm_lock.locked())
 
+    async def test_ad_detection_lets_a_chat_in_between_windows(self):
+        order = []
+
+        def window(*_):
+            order.append("ads")
+            time.sleep(0.3)
+            return []
+
+        self.llama.create_chat_completion.side_effect = lambda **_: order.append("chat") or [chunk("hi", "stop")]
+        words = [main.Segment(start=i, end=i + 1, text="word " * 200) for i in range(24)]
+        with patch.object(main, "_detect_window", window):
+            detection = main.detect_ads(main.DetectAdsRequest(segments=words, llm=main.LlmSpec(model="m.gguf")), x_ai_token=main.AUTH_TOKEN)
+
+            async def detect():
+                return [json.loads(line) async for line in detection.body_iterator]
+
+            running = asyncio.create_task(detect())
+            await asyncio.sleep(0.1)
+            await self.run_chat(self.request())
+            events = await running
+        self.assertGreater(order.count("ads"), 5)
+        self.assertLess(order.index("chat"), len(order) - 1, order)
+        progress = [e["progress"] for e in events if e["type"] == "progress"]
+        self.assertEqual(progress, sorted(progress))
+        self.assertFalse(main._llm_lock.locked())
+
     async def test_only_local_models_run_here(self):
         for spec in (main.LlmSpec(backend="remote", model="x", url="http://llm/v1"), main.LlmSpec(model=None)):
             with patch.object(main, "LLM_MODEL_DEFAULT", ""), self.assertRaises(HTTPException) as refused:
