@@ -678,7 +678,7 @@ async fn hostile_devices_get_nowhere() {
     // An answer that points at somebody else.
     bad.advertise("http://169.254.169.254/latest/meta-data");
     assert_eq!(search().await, 0);
-    bad.advertise("http://localhost/desc.xml");
+    bad.advertise("http://localhost/description.xml");
     assert_eq!(search().await, 0);
 
     // An honest-looking one with a name full of control characters and markup.

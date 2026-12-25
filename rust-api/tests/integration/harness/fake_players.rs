@@ -420,7 +420,7 @@ pub async fn renderer(name: &str) -> FakeRenderer {
     let serving = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let search = udp.local_addr().unwrap();
-    let address = format!("http://127.0.0.1:{port}/desc.xml");
+    let address = format!("http://127.0.0.1:{port}/description.xml");
     let location = Arc::new(Mutex::new(address.clone()));
     let (searched, at) = (player.clone(), location.clone());
     let answering = tokio::spawn(async move {
@@ -456,7 +456,7 @@ async fn upnp_request(AxumState(s): AxumState<Renderer>, uri: axum::http::Uri, h
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
     }
     let path = uri.path();
-    if path == "/desc.xml" {
+    if path == "/description.xml" {
         let (status, extra, body) = s.description.lock().unwrap().clone();
         let mut r = (StatusCode::from_u16(status).unwrap(), body).into_response();
         if let Some((k, v)) = extra {
