@@ -1,6 +1,8 @@
 import asyncio
 import gc
 import json
+import os
+import tempfile
 import threading
 import time
 from unittest import IsolatedAsyncioTestCase
@@ -129,3 +131,25 @@ class ChatTests(IsolatedAsyncioTestCase):
         self.assertIn("chat", health["features"])
         self.assertEqual(health["llm_local"], ["m.gguf"])
         self.assertEqual(health["llm_n_ctx"], main.LLM_N_CTX)
+
+
+class SetupTests(IsolatedAsyncioTestCase):
+    def test_models_in_subfolders_are_found_by_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = os.path.realpath(folder)
+            path = os.path.join(folder, "qwen", "m.gguf")
+            os.makedirs(os.path.dirname(path))
+            open(path, "w").close()
+            with patch.object(main, "MODELS_DIR", folder):
+                self.assertEqual(main._list_local_ggufs(), ["m.gguf"])
+                self.assertEqual(main._resolve_gguf_path("m.gguf"), path)
+                with self.assertRaises(HTTPException):
+                    main._resolve_gguf_path("other.gguf")
+
+    async def test_chat_is_offered_only_with_the_right_token(self):
+        with patch.object(main, "AUTH_TOKEN", "secret"):
+            self.assertEqual((await main.health("wrong"))["features"], [])
+            self.assertEqual((await main.health(None))["features"], [])
+            self.assertEqual((await main.health("secret"))["features"], ["chat"])
+        with patch.object(main, "AUTH_TOKEN", ""):
+            self.assertEqual((await main.health(None))["features"], ["chat"])

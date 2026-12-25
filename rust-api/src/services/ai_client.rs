@@ -285,7 +285,11 @@ pub async fn check_health() -> Option<SidecarChat> {
         llm_n_ctx: Option<usize>,
     }
     let base = ai_base_url()?;
-    match client().get(format!("{}/health", base)).timeout(Duration::from_secs(5)).send().await {
+    let mut request = client().get(format!("{}/health", base)).timeout(Duration::from_secs(5));
+    if let Some(token) = ai_token() {
+        request = request.header("X-AI-Token", token);
+    }
+    match request.send().await {
         Ok(resp) if resp.status().is_success() => {
             let health: Health = resp.json().await.unwrap_or_default();
             Some(SidecarChat {

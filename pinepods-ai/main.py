@@ -148,7 +148,11 @@ def _resolve_gguf_path(model: str) -> str:
     if not (real == MODELS_DIR or real.startswith(MODELS_DIR + os.sep)):
         raise HTTPException(status_code=400, detail="model path outside allowed models directory")
     if not os.path.isfile(real):
-        raise HTTPException(status_code=404, detail=f"local model not found: {model}")
+        # Models in subfolders are listed by their file name alone.
+        found = sorted(p for p in _local_ggufs() if os.path.basename(p) == model)
+        if not found:
+            raise HTTPException(status_code=404, detail=f"local model not found: {model}")
+        return _resolve_gguf_path(found[0])
     return real
 
 
@@ -276,7 +280,7 @@ def _resolve_media_path(file_path: str) -> str:
 
 # Async so it runs on the event loop: queued jobs can tie up the worker threads.
 @app.get("/health")
-async def health():
+async def health(x_ai_token: Optional[str] = Header(default=None)):
     return {
         "status": "ok",
         "model": MODEL_NAME,
@@ -286,8 +290,8 @@ async def health():
         "whisper_loaded": [n for (n, _, _) in _whisper_models.loaded()],
         "llm_loaded": _llama_models.loaded(),
         "idle_unload_secs": IDLE_UNLOAD_SECS,
-        # What the API needs to know before offering features built on /chat.
-        "features": ["chat"],
+        # What the API needs to know before offering features built on /chat, which needs the token.
+        "features": ["chat"] if not AUTH_TOKEN or x_ai_token == AUTH_TOKEN else [],
         "llm_local": _list_local_ggufs(),
         "llm_default": LLM_MODEL_DEFAULT,
         "llm_n_ctx": LLM_N_CTX,
@@ -667,8 +671,12 @@ def _chat(req: ChatRequest, model: str):
 
 # --- Model management ------------------------------------------------------------
 
+def _local_ggufs():
+    return glob.glob(os.path.join(MODELS_DIR, "**", "*.gguf"), recursive=True)
+
+
 def _list_local_ggufs():
-    return sorted(os.path.basename(p) for p in glob.glob(os.path.join(MODELS_DIR, "**", "*.gguf"), recursive=True))
+    return sorted(os.path.basename(p) for p in _local_ggufs())
 
 
 def _remote_models(url: str):
