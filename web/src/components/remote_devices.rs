@@ -367,14 +367,15 @@ fn device_row(props: &DeviceRowProps) -> Html {
 #[function_component(SpeakerBar)]
 fn speaker_bar(DeviceProps { device }: &DeviceProps) -> Html {
     let (i18n, _) = use_translation();
+    // Not the player's own class: when one bar replaces the other, it would be taken off again.
     use_effect_with((), |_| {
         let body = || web_sys::window().and_then(|w| w.document()).and_then(|d| d.body());
         if let Some(body) = body() {
-            body.class_list().add_1("audio-player-active").ok();
+            body.class_list().add_1("speaker-bar-active").ok();
         }
         move || {
             if let Some(body) = body() {
-                body.class_list().remove_1("audio-player-active").ok();
+                body.class_list().remove_1("speaker-bar-active").ok();
             }
         }
     });

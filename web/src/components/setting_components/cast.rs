@@ -52,20 +52,22 @@ pub fn cast_section() -> Html {
     let settings = use_state(|| None::<CastSettings>);
     let searching = use_state(|| false);
     let busy = use_state(|| false);
+    // Counts changes, so a look that began before one can't undo it on the page.
+    let changes = use_mut_ref(|| 0u32);
     let address = use_state(String::new);
     let add_error = use_state(|| None::<(String, Vec<TrustSuggestion>)>);
     let server_url = use_state(|| None::<String>);
 
     // Devices come and go, so the page follows along.
     {
-        let (settings, auth, busy) = (settings.clone(), auth.clone(), busy.clone());
+        let (settings, auth, changes) = (settings.clone(), auth.clone(), changes.clone());
         use_effect_with(auth.clone(), move |_| {
             let load = move |quiet: bool| {
                 let Some((server, key)) = auth.clone() else { return };
-                let (settings, busy) = (settings.clone(), busy.clone());
+                let (settings, changes, before) = (settings.clone(), changes.clone(), *changes.borrow());
                 spawn_local(async move {
                     match call_get_cast(&server, &key).await {
-                        Ok(s) if !*busy => settings.set(Some(s)),
+                        Ok(s) if *changes.borrow() == before => settings.set(Some(s)),
                         Ok(_) => {}
                         Err(e) if !quiet => failed(e),
                         Err(_) => {}
@@ -80,14 +82,16 @@ pub fn cast_section() -> Html {
 
     // Any change the server answers with the new settings.
     let update = {
-        let (settings, auth, busy) = (settings.clone(), auth.clone(), busy.clone());
+        let (settings, auth, busy, changes) = (settings.clone(), auth.clone(), busy.clone(), changes.clone());
         Callback::from(move |(path, change, message): (String, Value, Option<String>)| {
             let Some((server, key)) = auth.clone() else { return };
-            let (settings, busy) = (settings.clone(), busy.clone());
+            let (settings, busy, changes) = (settings.clone(), busy.clone(), changes.clone());
             busy.set(true);
+            *changes.borrow_mut() += 1;
             spawn_local(async move {
                 match call_update_cast(&server, &key, &path, &change).await {
                     Ok(s) => {
+                        *changes.borrow_mut() += 1;
                         settings.set(Some(s));
                         if let Some(message) = message {
                             done(message);
