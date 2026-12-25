@@ -582,7 +582,7 @@ async fn catching_up_covers_the_unplayed_episodes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_claim_its_lines_do_not_back_is_dropped() {
+async fn a_claim_the_check_turns_down_is_dropped() {
     let s = setup().await;
     add_transcript(&s.app, s.episodes[2], "feed", &["sourdough with rye"]).await;
     let q = answer(&s.app, &s.user, json!({ "question": "sourdough?" })).await;

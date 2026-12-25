@@ -125,7 +125,7 @@ async fn chat(log: Log, headers: HeaderMap, Json(body): Json<Value>) -> Response
 
 /// What the stub model says. Asked for search terms, it offers "levain". Asked a question, it
 /// cites every line with "sourdough" or "levain", plus a line that doesn't exist. Asked for a
-/// summary, it uses the first line. Asked to check statements, it turns down those about rye.
+/// summary, it uses the first line. Asked to check answers, it turns down those about rye.
 pub fn chat_reply(system: &str, user: &str) -> String {
     let numbered: Vec<(i64, &str)> = user
         .lines()
@@ -145,10 +145,10 @@ pub fn chat_reply(system: &str, user: &str) -> String {
             claims.push(json!({ "text": "Everybody knows this.", "sources": [999] }));
         }
         json!({ "answer": claims })
-    } else if system.contains("compare statements") {
-        // Whatever is said about rye isn't backed by its lines.
+    } else if system.contains("may be shown") {
+        // Whatever is said about rye is off.
         let matches: Vec<&str> =
-            user.lines().filter(|l| l.starts_with("Statement ")).map(|l| if l.contains("rye") { "unrelated" } else { "same" }).collect();
+            user.lines().filter(|l| l.starts_with("Answer ")).map(|l| if l.contains("rye") { "off" } else { "good" }).collect();
         json!({ "matches": matches })
     } else {
         let (n, text) = numbered.first().copied().unwrap_or((1, "nothing"));

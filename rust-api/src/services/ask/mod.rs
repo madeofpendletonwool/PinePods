@@ -457,13 +457,13 @@ async fn answer(
         return Ok(StoredAnswer::nothing(NothingFound::NoAnswer, searched));
     }
     // Small models like to make something of lines that merely share a word with the question.
-    let prompt = prompts::check_prompt(&claims, &cited);
+    let prompt = prompts::check_prompt(&standalone, &claims, &cited, &excerpts);
     let check = chat(state, prompts::CHECK_SYSTEM, &prompt, &prompts::check_schema(claims.len()), wanted, |s| {
         on_stage(if s == Stage::Waiting { s } else { Stage::Checking })
     })
     .await;
     let (claims, cited) = match check {
-        Ok(reply) => prompts::drop_unrelated(&reply, claims, cited),
+        Ok(reply) => prompts::drop_off(&reply, claims, cited),
         Err(ModelFailure::Fatal(f)) => return Err(f),
         Err(_) => (claims, cited),
     };

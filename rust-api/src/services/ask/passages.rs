@@ -1,7 +1,7 @@
 //! Finding the parts of transcripts a question is about, and laying them out for the model with a
 //! number on every line, so each thing it says can be traced to what was said and when.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 
@@ -376,6 +376,8 @@ pub struct CitedLine {
 pub struct Excerpts {
     pub prompt: String,
     pub lines: Vec<CitedLine>,
+    /// Title, podcast and date by episode, as in the prompt.
+    pub headings: HashMap<i32, String>,
 }
 
 /// Outside text for the prompt: nothing in it can look like our own line numbers or markers.
@@ -407,7 +409,9 @@ impl Excerpts {
             let source = &sources[p.source];
             if last.map(|(s, _)| s) != Some(p.source) {
                 let date = if source.date.is_empty() { String::new() } else { format!(", {}", source.date) };
-                out.prompt.push_str(&format!("\n## {} ({}{date})\n", quoted(&source.title), quoted(&source.podcast)));
+                let heading = format!("{} ({}{date})", quoted(&source.title), quoted(&source.podcast));
+                out.prompt.push_str(&format!("\n## {heading}\n"));
+                out.headings.insert(source.episode_id, heading);
             } else if last.is_some_and(|(_, to)| to != p.from) {
                 out.prompt.push_str("...\n");
             }
