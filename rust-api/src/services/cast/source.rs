@@ -42,7 +42,9 @@ pub struct Item {
     /// For the device: only from a public feed.
     pub device_artwork: Option<String>,
     pub duration: f64,
-    /// Where the user left off, never within the start they skip.
+    /// Where the user left off.
+    pub left_off: f64,
+    /// Where to start: there, but never within the start they skip.
     pub resume: f64,
     pub start_skip: f64,
     pub end_skip: f64,
@@ -154,6 +156,7 @@ pub async fn resolve(state: &AppState, user_id: i32, episode_id: i32, is_youtube
         device_artwork: (public_feed && artwork.starts_with("http")).then(|| artwork.clone()),
         artwork,
         duration,
+        left_off,
         resume: if at_end { 0.0 } else { left_off }.max(start_skip),
         start_skip,
         end_skip: f64::from(end_skip.max(0)),

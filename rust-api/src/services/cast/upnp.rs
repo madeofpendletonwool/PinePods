@@ -392,7 +392,7 @@ fn volume_maximum(scpd: &Node) -> Option<f64> {
 #[async_trait::async_trait]
 impl Driver for Renderer {
     async fn status(&mut self) -> DriverResult<Status> {
-        let (state, failed) = self.state().await?;
+        let (mut state, mut failed) = self.state().await?;
         self.read_volume().await;
         let (volume, muted) = (self.volume, self.muted);
         let status = |doing, position, duration| Ok(Status { doing, position, duration, volume, muted });
@@ -409,6 +409,11 @@ impl Driver for Renderer {
             if foreign(set.text_of("CurrentURI")) || set.text_of("CurrentURI").is_empty() {
                 return status(if busy { Doing::Other } else { Doing::Ours(Play::Stopped) }, None, None);
             }
+        }
+        // Back at 0: it may have stopped since it was asked for its state.
+        let at_start = parse_clock(info.text_of("RelTime")).is_some_and(|p| p < 1.0);
+        if at_start && state == "PLAYING" && self.loaded.as_ref().is_some_and(|l| l.position > SEEK_SLACK) {
+            (state, failed) = self.state().await?;
         }
         let loaded = self.loaded.as_mut().unwrap();
         if let Some(d) = parse_clock(info.text_of("TrackDuration")).filter(|d| *d > 0.0) {

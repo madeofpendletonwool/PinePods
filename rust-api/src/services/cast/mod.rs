@@ -30,7 +30,7 @@ pub mod upnp;
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -117,6 +117,7 @@ pub struct BlockedDevice {
 struct Inner {
     config: CastConfig,
     changed: Notify,
+    stopping: AtomicBool,
     handles: tokio::sync::Mutex<BTreeMap<i32, Handle>>,
     blocked: Mutex<Vec<BlockedDevice>>,
     /// One search or addition at a time, so a device isn't stored twice.
@@ -128,7 +129,7 @@ pub struct CastHub(Arc<Inner>);
 
 impl CastHub {
     pub fn new(config: CastConfig) -> Self {
-        Self(Arc::new(Inner { config, changed: Notify::new(), handles: Default::default(), blocked: Default::default(), looking: Default::default() }))
+        Self(Arc::new(Inner { config, changed: Notify::new(), stopping: AtomicBool::new(false), handles: Default::default(), blocked: Default::default(), looking: Default::default() }))
     }
 
     pub fn config(&self) -> &CastConfig {
@@ -164,6 +165,20 @@ impl CastHub {
         self.close_all(Msg::Detach).await;
     }
 
+    /// The process is stopping: leave the devices to the next one, right away.
+    pub async fn stop(&self, state: &AppState) {
+        self.0.stopping.store(true, Ordering::Relaxed);
+        self.detach().await;
+        let (redis, key) = (&state.redis_client, &self.config().lease_key);
+        if redis.is_shared() && redis.get::<String>(key).await.ok().flatten() == Some(state.instance_id.to_string()) {
+            let _ = redis.delete(key).await;
+        }
+    }
+
+    fn stopping(&self) -> bool {
+        self.0.stopping.load(Ordering::Relaxed)
+    }
+
     async fn close_all(&self, msg: fn(oneshot::Sender<()>) -> Msg) {
         let handles = std::mem::take(&mut *self.0.handles.lock().await);
         futures::future::join_all(handles.into_values().map(|h| close(h, msg))).await;
@@ -186,7 +201,7 @@ pub fn spawn(state: AppState) {
     tokio::spawn(async move {
         let hub = state.cast.clone();
         let mut searched: Option<Instant> = None;
-        loop {
+        while !hub.stopping() {
             match reconcile(&hub, &state).await {
                 Ok(true) if searched.is_none_or(|at| at.elapsed() >= SEARCH_EVERY) => {
                     searched = Some(Instant::now());
@@ -238,6 +253,9 @@ async fn reconcile(hub: &CastHub, state: &AppState) -> AppResult<bool> {
     let users: Vec<i32> = db::users(&state.db_pool).await?.into_iter().filter(|u| u.allowed).map(|u| u.user_id).collect();
     let devices: Vec<Device> = db::devices(&state.db_pool).await?.into_iter().filter(|d| d.enabled).collect();
     let mut handles = hub.0.handles.lock().await;
+    if hub.stopping() {
+        return Ok(false);
+    }
     let mut closing = Vec::new();
     let gone: Vec<i32> = handles.keys().copied().filter(|id| !devices.iter().any(|d| d.id == *id)).collect();
     for id in gone {

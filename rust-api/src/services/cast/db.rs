@@ -128,7 +128,10 @@ pub async fn save_found(db: &DatabasePool, found: &Found, manual: bool) -> AppRe
         .iter()
         .find(|d| d.key == found.key)
         // Added by address before a search knew its id.
-        .or_else(|| known.iter().find(|d| d.kind == found.kind && d.address == found.address));
+        .or_else(|| {
+            let by_address = |d: &&Device| d.kind == found.kind && d.address == found.address && (d.key.contains('@') || found.key.contains('@'));
+            known.iter().find(by_address)
+        });
     match existing {
         Some(d) => {
             // An id of its own is better than one made from an address.

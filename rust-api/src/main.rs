@@ -179,7 +179,7 @@ async fn main() -> AppResult<()> {
         .with_graceful_shutdown(async move {
             shutdown_signal().await;
             // Speakers play on; the next process picks them up where this one left them.
-            app_state.cast.detach().await;
+            app_state.cast.stop(&app_state).await;
         })
         .await?;
 
