@@ -382,7 +382,8 @@ async fn videos_are_made_with_the_captions_asked_for() {
     video(&s, &s.user, &made, json!({ "captions": "none" })).await.assert_status(429);
     s.app.delete(&format!("{NOTES}/{}", id(&doomed))).key(&s.user).send().await.assert_ok();
     assert_eq!(finished_video(&s, &made, json!({ "captions": "none" })).await["status"], "ready", "the slot is free again");
-    assert!(kept(&doomed).is_empty(), "{:?}", kept(&doomed));
+    // Audio that was being cut at that moment goes once it's done.
+    eventually("the deleted clip's files to go", || async { kept(&doomed).is_empty().then_some(()) }).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
