@@ -312,6 +312,15 @@ impl Downloads {
         self.inner.lock().delete_after_playing = on;
     }
 
+    /// Stops fetching. What's unfinished carries on at the next start.
+    pub fn stop(&self) {
+        for job in &self.inner.lock().jobs {
+            if let Some(task) = &job.task {
+                task.abort();
+            }
+        }
+    }
+
     /// Writes positions not yet on disk. Call before quitting.
     pub fn flush(&self) {
         let mut state = self.inner.lock();
@@ -333,6 +342,7 @@ impl LocalAudio for Downloads {
             return;
         };
         entry.episode.listen_duration = Some(seconds.max(0.0) as i64);
+        entry.episode.completed = false;
         state.positions_dirty = true;
         let due = state
             .last_position_save

@@ -135,6 +135,7 @@ impl Services {
     /// Saves the position and closes the socket so other devices drop this one now.
     pub async fn shutdown(&self) {
         tokio::join!(self.remote.shutdown(), self.playback.shutdown());
+        self.downloads.stop();
         self.downloads.flush();
         self.upkeep.abort();
     }

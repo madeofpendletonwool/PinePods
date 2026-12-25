@@ -158,6 +158,11 @@ pub fn audio_file_name(episode: &Episode, extension: &str) -> String {
         .join(" ")
         .chars()
         .take(80)
+        .scan(0, |bytes, c| {
+            // Most systems count a name's bytes, and stop at 255.
+            *bytes += c.len_utf8();
+            (*bytes <= 200).then_some(c)
+        })
         .collect();
     // Windows ignores trailing dots and spaces, which would break the name we saved.
     let title = title.trim_end_matches(['.', ' ']);

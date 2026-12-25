@@ -95,6 +95,18 @@ pub async fn fetch(
         ));
     }
 
+    // A playlist names the audio's pieces; saving it saves no audio.
+    let kind = mime_type
+        .as_deref()
+        .and_then(|m| m.split(';').next())
+        .map(|m| m.trim().to_ascii_lowercase());
+    if crate::audio::is_hls(url_extension(url).as_deref(), kind.as_deref()) {
+        return Err(FetchError::new(
+            "this episode is a stream, which can't be downloaded",
+            false,
+        ));
+    }
+
     let resuming = status == StatusCode::PARTIAL_CONTENT && have > 0;
     let start = if resuming { have } else { 0 };
     let total = response.content_length().map(|len| start + len);
@@ -140,6 +152,11 @@ pub async fn fetch(
         bytes: received,
         mime_type,
     })
+}
+
+fn url_extension(url: &str) -> Option<String> {
+    let path = url.split(['?', '#']).next()?;
+    Some(path.rsplit_once('.')?.1.to_ascii_lowercase())
 }
 
 fn network_message(e: crate::net::NetError) -> String {

@@ -378,3 +378,67 @@ fn account_folders_are_safe_names() {
         "localhost_18050-1"
     );
 }
+
+#[tokio::test]
+async fn playing_a_finished_download_again_keeps_its_new_position() {
+    let server = serve(Ranged {
+        body: body(10_000),
+        delay: Duration::ZERO,
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let downloads = start(dir.path());
+    downloads.download(episode(1, &format!("{}/ep1.mp3", server.uri())));
+    until(&downloads, |s| s.done.len() == 1).await;
+    downloads.finished(key(1));
+    downloads.position_saved(key(1), 200.0);
+    downloads.flush();
+    let entry = Index::load(dir.path());
+    let entry = entry.get(key(1)).unwrap();
+    assert_eq!(entry.episode.listen_duration, Some(200));
+    assert!(!entry.episode.completed);
+}
+
+#[tokio::test]
+async fn stopping_keeps_unfinished_downloads_for_next_time() {
+    let server = serve(Ranged {
+        body: body(10_000),
+        delay: Duration::from_millis(500),
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let downloads = start(dir.path());
+    downloads.download(episode(1, &format!("{}/ep1.mp3", server.uri())));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    downloads.stop();
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    let index = Index::load(dir.path());
+    assert!(index.done.is_empty());
+    assert_eq!(index.pending.len(), 1);
+}
+
+#[tokio::test]
+async fn a_streams_playlist_is_not_an_episode() {
+    let server = serve(
+        ResponseTemplate::new(200).set_body_raw("#EXTM3U\n", "application/vnd.apple.mpegurl"),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let downloads = start(dir.path());
+    downloads.download(episode(1, &format!("{}/live", server.uri())));
+    let snapshot = until(&downloads, |s| {
+        count(s, |status| matches!(status, Status::Failed(_))) == 1
+    })
+    .await;
+    assert!(snapshot.done.is_empty());
+}
+
+#[test]
+fn long_titles_in_any_script_fit_a_file_name() {
+    for letter in ["a", "語", "🎙"] {
+        let mut episode = episode(1_234_567, "");
+        episode.episode_title = letter.repeat(300);
+        let name = super::index::audio_file_name(&episode, "mp3");
+        assert!(name.len() <= 255, "{}", name.len());
+    }
+}

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::Downloads;
+use super::{Downloads, Status};
 use crate::api::{Episode, EpisodeKey, PinepodsApi};
 
 /// What to fetch and what to let go of for one podcast: its newest `keep` unplayed
@@ -69,13 +69,20 @@ impl Downloads {
                     keep,
                     |key| {
                         state.index.get(key).is_some()
-                            || state.jobs.iter().any(|j| j.episode.key() == key)
+                            || state.jobs.iter().any(|j| {
+                                j.episode.key() == key && !matches!(j.status, Status::Failed(_))
+                            })
                     },
                     |key| state.index.automatic.contains(&key),
                 )
             };
             for episode in fetch {
-                self.inner.lock().index.automatic.push(episode.key());
+                {
+                    let automatic = &mut self.inner.lock().index.automatic;
+                    if !automatic.contains(&episode.key()) {
+                        automatic.push(episode.key());
+                    }
+                }
                 self.download(episode);
             }
             for key in remove {
