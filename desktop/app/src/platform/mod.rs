@@ -138,6 +138,12 @@ pub fn init(
                 .update(cx, |_, window, cx| window_state::save_bounds(window, cx))
                 .ok();
         }
+        if let Some(session) = cx.try_global::<Session>() {
+            // Waited for here: the app is gone moments after this returns. Each part
+            // gives up by itself when the server doesn't answer.
+            let services = session.services.clone();
+            crate::runtime::RUNTIME.block_on(async move { services.shutdown().await });
+        }
         async {}
     })
     .detach();
