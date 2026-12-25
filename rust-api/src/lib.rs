@@ -493,6 +493,7 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::settings::enable_auto_download))
         .routes(routes!(handlers::settings::enable_auto_queue))
         .routes(routes!(handlers::settings::set_podcast_priority))
+        .routes(routes!(handlers::settings::set_auto_queue_filter))
         .routes(routes!(handlers::settings::enable_auto_play_next))
         .routes(routes!(handlers::settings::adjust_skip_times))
         .routes(routes!(handlers::settings::ai_status))

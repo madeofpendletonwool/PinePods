@@ -8,6 +8,10 @@ impl DatabasePool {
     pub(super) fn extract_raw_itunes_durations(content: &str) -> std::collections::HashMap<String, String> {
         use regex::Regex;
         let mut raw_durations = std::collections::HashMap::new();
+
+        // One item at a time: an item without a duration must not take the next one's.
+        let item_regex = Regex::new(r"(?s)<item\b[^>]*>.*?</item>").unwrap();
+        let items: Vec<&str> = item_regex.find_iter(content).map(|m| m.as_str()).collect();
         
         // Professional-grade regex that handles real-world RSS feeds robustly
         // Uses DOTALL flag (?s) to match across newlines, handles CDATA, whitespace variations
@@ -16,7 +20,7 @@ impl DatabasePool {
             r"(?s)<item[^>]*>.*?<title(?:[^>]*)>(?:\s*<!\[CDATA\[)?\s*([^<\]]+?)(?:\]\]>)?\s*</title>.*?<(?:itunes:)?duration(?:[^>]*)>\s*(?:<!\[CDATA\[)?\s*([^<\]]+?)(?:\]\]>)?\s*</(?:itunes:)?duration>"
         ).unwrap();
         
-        for caps in duration_regex.captures_iter(content) {
+        for caps in items.iter().filter_map(|item| duration_regex.captures(item)) {
             if let (Some(title_match), Some(duration_match)) = (caps.get(1), caps.get(2)) {
                 let title_str = title_match.as_str().trim();
                 let duration_str = duration_match.as_str().trim();
@@ -40,7 +44,7 @@ impl DatabasePool {
             r"(?s)<item[^>]*>.*?<(?:itunes:)?duration(?:[^>]*)>\s*(?:<!\[CDATA\[)?\s*([^<\]]+?)(?:\]\]>)?\s*</(?:itunes:)?duration>.*?<title(?:[^>]*)>(?:\s*<!\[CDATA\[)?\s*([^<\]]+?)(?:\]\]>)?\s*</title>"
         ).unwrap();
         
-        for caps in reverse_regex.captures_iter(content) {
+        for caps in items.iter().filter_map(|item| reverse_regex.captures(item)) {
             if let (Some(duration_match), Some(title_match)) = (caps.get(1), caps.get(2)) {
                 let title_str = title_match.as_str().trim();
                 let duration_str = duration_match.as_str().trim();

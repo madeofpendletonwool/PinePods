@@ -3210,6 +3210,9 @@ pub fn episode_layout() -> Html {
                         <span class="toggle-track"><span class="toggle-thumb"></span></span>
                     </span>
                 </label>
+                if *auto_queue_status && !podcast_info.as_ref().and_then(|i| i.is_youtube).unwrap_or(false) {
+                    <crate::components::auto_queue_filter::AutoQueueFilterSettings podcast_id={*podcast_id} />
+                }
                 <crate::components::podcast_order::PodcastPrioritySelect podcast_id={*podcast_id} />
                 <label class="pm-setting">
                     <span class="pm-setting-text">

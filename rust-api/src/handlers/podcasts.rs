@@ -1996,6 +1996,8 @@ pub struct AutoQueueStatusResponse {
     pub auto_queue: bool,
     /// Where new episodes go in the queue, from -2 (lowest) to 2 (highest). 0 is normal.
     pub priority: i32,
+    /// Which new episodes are left out.
+    pub filter: crate::services::auto_queue_filter::AutoQueueFilter,
 }
 
 // Get auto-queue status for a podcast (#648)
@@ -2036,9 +2038,12 @@ pub async fn get_auto_queue_status(
 
     let priority = state.db_pool.get_podcast_priority(request.podcast_id, request.user_id).await?.unwrap_or(0);
 
+    let filter = state.db_pool.auto_queue_filter(request.podcast_id, request.user_id).await?.unwrap_or_default();
+
     Ok(Json(AutoQueueStatusResponse {
         auto_queue: status.unwrap(),
         priority,
+        filter,
     }))
 }
 
