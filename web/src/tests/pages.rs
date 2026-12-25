@@ -14,6 +14,7 @@ use yewdux::prelude::*;
 use crate::components::context::AppState;
 use crate::components::app_drawer::App_drawer;
 use crate::components::ask::{AskSearchEntry, AskState, AskWatcher, EpisodeSummary, PodcastAsk};
+use crate::components::clips::ClipOverlays;
 use crate::components::listening_notes::{open_new, NoteEditorOverlay};
 use crate::requests::notes_req::NoteTarget;
 use crate::components::setting_components::sponsorblock_settings::SponsorBlockSettings;
@@ -24,6 +25,7 @@ use crate::components::setting_components::theme_options::ThemeOptions;
 use crate::pages::ask::Ask;
 use crate::pages::discover::Discover;
 use crate::pages::downloads::Downloads;
+use crate::pages::episode::Episode;
 use crate::pages::feed::Feed;
 use crate::pages::history::PodHistory;
 use crate::pages::home::Home;
@@ -49,6 +51,7 @@ enum Page {
     AskEntries,
     Discover,
     Downloads,
+    Episode,
     Feed,
     History,
     Home,
@@ -89,12 +92,13 @@ fn harness(props: &HarnessProps) -> Html {
         },
         Page::Discover => html! { <Discover /> },
         Page::Downloads => html! { <Downloads /> },
+        Page::Episode => html! { <Episode /> },
         Page::Feed => html! { <Feed /> },
         Page::History => html! { <PodHistory /> },
         Page::Home => html! { <Home /> },
         Page::KeepLatest => html! { <KeepLatestDownloads podcast_id={Some(3)} /> },
         Page::Login => html! { <Login /> },
-        Page::Notes => html! { <><Notes /><NoteEditorOverlay /></> },
+        Page::Notes => html! { <><Notes /><NoteEditorOverlay /><ClipOverlays /></> },
         Page::NewPodcasts => html! { <NewPodcastSettings /> },
         Page::NotFound => html! { <NotFound /> },
         Page::Playlists => html! { <Playlists /> },
@@ -1124,6 +1128,58 @@ async fn notes_are_listed_under_their_episode_with_the_words_said() {
     assert_eq!(shown.matches("An Episode With Notes").count(), 1, "one heading for the episode: {shown}");
 }
 
+fn clip_answer(private: bool) -> serde_json::Value {
+    json!({ "/api/data/notes": { "clips": true, "total": 1, "notes": [{
+        "note_id": 1, "client_id": "c1", "item": "episode", "episode_id": 11, "podcast_id": 3,
+        "start": 65.0, "end": 95.0, "text": "", "episode_title": "A Clipped Episode", "podcast_name": "Clipped Show",
+        "artwork": null, "pub_date": null, "created_at": 1, "updated_at": 1, "available": true, "transcript": null,
+        "title": "The best bit", "share": null, "private_feed": private
+    }] } })
+}
+
+#[wasm_bindgen_test]
+async fn clips_have_a_tab_of_their_own() {
+    answer_api_with(clip_answer(false));
+    sign_in();
+    let (root, app) = render(Page::Notes).await;
+    text_once_shown(&root, &["All notes", "Clips"]).await;
+    let tab = root.query_selector(".cl-tabs .cl-chip:nth-child(2)").unwrap().expect("a clips tab");
+    tab.dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    let shown = text_once_shown(&root, &["The best bit", "A Clipped Episode · Clipped Show"]).await;
+    close(root, app);
+    sign_out();
+    assert_shows(&shown, "The best bit");
+    assert_shows(&shown, "1:05 – 1:35");
+}
+
+#[wasm_bindgen_test]
+async fn a_server_without_clips_shows_no_tab() {
+    let shown = shows_when_signed_in(
+        Page::Notes,
+        json!({ "/api/data/notes": { "notes": [], "total": 0 } }),
+        &["No notes yet"],
+    )
+    .await;
+    assert!(!shown.contains("Clips"), "{shown}");
+}
+
+#[wasm_bindgen_test]
+async fn sharing_a_clip_of_a_private_feed_has_to_be_confirmed() {
+    answer_api_with(clip_answer(true));
+    sign_in();
+    let (root, app) = render(Page::Notes).await;
+    text_once_shown(&root, &["The best bit"]).await;
+    let note: crate::requests::notes_req::Note =
+        serde_json::from_value(clip_answer(true)["/api/data/notes"]["notes"][0].clone()).unwrap();
+    crate::components::clips::share(note);
+    let shown = text_once_shown(&root, &["Create link"]).await;
+    let confirm = root.query_selector(".cl-warning input").unwrap().is_some();
+    close(root, app);
+    sign_out();
+    assert_shows(&shown, "Create link");
+    assert!(confirm, "nothing to confirm: {shown}");
+}
+
 #[wasm_bindgen_test]
 async fn a_note_on_a_whole_podcast_needs_words() {
     answer_api_with(json!({ "/api/data/notes": { "notes": [], "total": 0 } }));
@@ -1288,4 +1344,81 @@ async fn an_answer_is_plain_text_with_the_moments_it_rests_on() {
         assert_shows(&shown, e);
     }
     assert!(!injected);
+}
+
+/// Mount the auto-queue filter form of podcast 4 against an auto-queue status.
+async fn auto_queue_filter_form(status: Value) -> (web_sys::Element, impl FnOnce()) {
+    use crate::components::auto_queue_filter::AutoQueueFilterSettings;
+
+    #[function_component(Form)]
+    fn form() -> Html {
+        html! { <TranslationProvider><AutoQueueFilterSettings podcast_id={4} /></TranslationProvider> }
+    }
+
+    answer_api_with(json!({
+        "/api/data/get_auto_queue_status": status,
+        "/api/data/set_auto_queue_filter": { "skip_phrases": ["best of"], "min_minutes": 5, "max_minutes": null }
+    }));
+    sign_in();
+    let document = web_sys::window().unwrap().document().unwrap();
+    let root = document.create_element("div").unwrap();
+    document.body().unwrap().append_child(&root).unwrap();
+    let app = yew::Renderer::<Form>::with_root(root.clone()).render();
+    TimeoutFuture::new(300).await;
+    let mounted = root.clone();
+    (root, move || {
+        app.destroy();
+        mounted.remove();
+        sign_out();
+    })
+}
+
+#[wasm_bindgen_test]
+async fn the_auto_queue_filter_shows_what_is_stored_and_saves() {
+    let stored = json!({ "skip_phrases": ["best of", "rerun"], "min_minutes": 5, "max_minutes": null });
+    let (root, close) = auto_queue_filter_form(json!({ "auto_queue": true, "priority": 0, "filter": stored })).await;
+    let phrases = || {
+        let field = root.query_selector("#auto-queue-skip").unwrap().expect("the phrases field");
+        field.unchecked_into::<web_sys::HtmlTextAreaElement>().value()
+    };
+    let minutes = |id: &str| root.query_selector(id).unwrap().unwrap().unchecked_into::<web_sys::HtmlInputElement>().value();
+    assert_eq!(phrases(), "best of\nrerun");
+    assert_eq!((minutes("#auto-queue-min").as_str(), minutes("#auto-queue-max").as_str()), ("5", ""));
+
+    root.query_selector("button").unwrap().unwrap().unchecked_into::<web_sys::HtmlElement>().click();
+    TimeoutFuture::new(200).await;
+    let calls = js_sys::eval("window.__apiCalls.join(' ')").unwrap().as_string().unwrap();
+    assert!(calls.contains("/api/data/set_auto_queue_filter"), "{calls}");
+    assert_eq!(phrases(), "best of", "the form shows what the server kept");
+    close();
+}
+
+#[wasm_bindgen_test]
+async fn a_server_without_the_auto_queue_filter_gets_no_form() {
+    let (root, close) = auto_queue_filter_form(json!({ "auto_queue": true, "priority": 0 })).await;
+    assert_eq!(text(&root).trim(), "");
+    close();
+}
+
+/// After a reload the page is there before the sign-in is restored.
+#[wasm_bindgen_test]
+async fn a_reloaded_episode_page_waits_for_the_sign_in() {
+    let history = web_sys::window().unwrap().history().unwrap();
+    let before = web_sys::window().unwrap().location().href().unwrap();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/episode?episode_id=11")).unwrap();
+    answer_api_with(json!({
+        "/api/data/get_episode_metadata": { "episode": {
+            "episodeid": 11, "podcastid": 3, "podcastname": "Bread Weekly", "episodetitle": "Rye at last",
+            "episodedescription": "All about rye", "episodepubdate": "2026-12-01T08:00:00",
+            "episodeurl": "https://cdn.example.invalid/rye.mp3", "episodeduration": 1800
+        } }
+    }));
+    sign_out();
+    let (root, app) = render(Page::Episode).await;
+    sign_in();
+    let shown = text_once_shown(&root, &["Rye at last"]).await;
+    close(root, app);
+    sign_out();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&before)).unwrap();
+    assert_shows(&shown, "Rye at last");
 }

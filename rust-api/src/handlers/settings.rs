@@ -8,6 +8,7 @@ use crate::{
     error::AppError,
     handlers::{extract_api_key, require_valid_api_key, check_user_access},
     models::{AvailableLanguage, LanguageUpdateRequest, UserLanguageResponse, AvailableLanguagesResponse},
+    services::auto_queue_filter::AutoQueueFilter,
     services::sync::engine::{self, RunMode},
     services::sync::targets::gpodder::GpodderTarget,
     AppState,
@@ -3868,6 +3869,62 @@ pub async fn set_podcast_priority(
     state.db_pool.set_podcast_priority(request.podcast_id, request.user_id, request.priority).await?;
 
     Ok(Json(serde_json::json!({ "detail": "Podcast priority updated." })))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct AutoQueueFilterRequest {
+    pub podcast_id: i32,
+    pub user_id: i32,
+    /// Leave out episodes whose title contains any of these (any case). 50 at most, of 100
+    /// characters each.
+    #[serde(default)]
+    pub skip_phrases: Vec<String>,
+    /// Shortest episode to queue, in minutes; empty or 0 for no limit.
+    pub min_minutes: Option<i32>,
+    /// Longest episode to queue, in minutes; empty or 0 for no limit.
+    pub max_minutes: Option<i32>,
+}
+
+/// Set which new episodes of a podcast auto-queue leaves out. Read it with `get_auto_queue_status`.
+#[utoipa::path(
+    post,
+    path = "/set_auto_queue_filter",
+    tag = "settings",
+    summary = "Set a podcast's auto queue filter",
+    request_body = AutoQueueFilterRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "The filter as stored", body = AutoQueueFilter),
+        (status = 400, description = "Invalid lengths, or too many or too long phrases"),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Another user's podcast"),
+        (status = 404, description = "Podcast not found"),
+    ),
+)]
+pub async fn set_auto_queue_filter(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<AutoQueueFilterRequest>,
+) -> Result<Json<AutoQueueFilter>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+
+    let key_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    if key_id != request.user_id {
+        return Err(AppError::forbidden("You can only modify your own podcasts."));
+    }
+    let filter = AutoQueueFilter {
+        skip_phrases: request.skip_phrases,
+        min_minutes: request.min_minutes,
+        max_minutes: request.max_minutes,
+    }
+    .normalized()?;
+    if state.db_pool.auto_queue_filter(request.podcast_id, request.user_id).await?.is_none() {
+        return Err(AppError::not_found("Podcast not found"));
+    }
+    state.db_pool.set_auto_queue_filter(request.podcast_id, request.user_id, &filter).await?;
+
+    Ok(Json(filter))
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]

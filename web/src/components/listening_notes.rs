@@ -34,6 +34,8 @@ pub struct NotesState {
     by_item: HashMap<NoteTarget, Rc<Vec<Note>>>,
     /// The server is too old for notes (the desktop app can be newer than its server).
     unsupported: bool,
+    /// The server can make clips.
+    pub clips: bool,
     editing: Option<Editing>,
     /// Goes up with every change, for the page that lists everything.
     pub changes: u32,
@@ -49,7 +51,7 @@ fn store() -> Dispatch<NotesState> {
     Dispatch::<NotesState>::global()
 }
 
-fn error(message: String) {
+pub fn error(message: String) {
     toast_error(&Dispatch::<NotificationState>::global(), message);
 }
 
@@ -68,14 +70,15 @@ fn load(target: NoteTarget) {
                 *s = NotesState { owner, changes: s.changes, ..Default::default() };
             }
             s.unsupported = notes.is_none();
-            if let Some(notes) = notes {
-                s.by_item.insert(target, Rc::new(notes));
+            if let Some(page) = notes {
+                s.clips = page.clips;
+                s.by_item.insert(target, Rc::new(page.notes));
             }
         });
     });
 }
 
-fn changed(target: Option<NoteTarget>) {
+pub fn changed(target: Option<NoteTarget>) {
     store().reduce_mut(|s| s.changes += 1);
     if let Some(target) = target {
         load(target);
@@ -102,7 +105,7 @@ pub fn use_item_notes(target: Option<NoteTarget>) -> Option<Rc<Vec<Note>>> {
 }
 
 /// What's in the player, and where it is.
-fn now_playing() -> Option<(NoteTarget, f64)> {
+pub fn now_playing() -> Option<(NoteTarget, f64)> {
     let ui = Dispatch::<UIState>::global().get();
     let current = ui.currently_playing.as_ref().filter(|c| c.episode_id > 0)?;
     let (position, _, _) = position_and_rate()?;
@@ -110,7 +113,7 @@ fn now_playing() -> Option<(NoteTarget, f64)> {
 }
 
 /// To the tenth of a second, which is finer than anyone can press a button.
-fn tenths(seconds: f64) -> f64 {
+pub fn tenths(seconds: f64) -> f64 {
     (seconds * 10.0).round() / 10.0
 }
 
@@ -142,6 +145,9 @@ pub fn open_new(target: NoteTarget, start: Option<f64>, end: Option<f64>) {
 }
 
 pub fn open_stored(note: Note) {
+    if note.title.is_some() {
+        return crate::components::clips::edit(note, false);
+    }
     store().reduce_mut(|s| s.editing = Some(Editing::Stored { note, just_added: false }));
 }
 
@@ -432,7 +438,9 @@ pub fn note_row(props: &NoteRowProps) -> Html {
     let cutting = use_state(|| false);
     let note = &props.note;
     let is_highlight = note.end.is_some();
+    let clips = use_selector(|s: &NotesState| s.clips);
     let icon = match (note.start, note.end) {
+        _ if note.title.is_some() => "ph-scissors",
         (Some(_), Some(_)) => "ph-highlighter",
         (Some(_), None) => "ph-flag",
         _ => "ph-note-pencil",
@@ -491,6 +499,15 @@ pub fn note_row(props: &NoteRowProps) -> Html {
             });
         })
     };
+    // Sharing a highlight makes it a clip.
+    let on_share = {
+        let note = note.clone();
+        Callback::from(move |_: MouseEvent| match note.title {
+            Some(_) => crate::components::clips::share(note.clone()),
+            None => crate::components::clips::from_highlight(note.clone()),
+        })
+    };
+    let share_label = i18n.t(if note.title.is_some() { "clips.share" } else { "clips.make_from_highlight" });
     let close_confirm = {
         let confirming = confirming.clone();
         Callback::from(move |_: ()| confirming.set(false))
@@ -511,6 +528,9 @@ pub fn note_row(props: &NoteRowProps) -> Html {
                 } else {
                     <span class="ln-row-whole">{ whole }</span>
                 }
+                if let Some(title) = note.title.as_ref().filter(|t| Some(*t) != note.episode_title.as_ref()) {
+                    <p class="ln-row-title">{ title.clone() }</p>
+                }
                 if !note.text.is_empty() {
                     <p class="ln-row-text">{ note.text.clone() }</p>
                 }
@@ -519,6 +539,11 @@ pub fn note_row(props: &NoteRowProps) -> Html {
                 }
             </div>
             <div class="ln-row-actions">
+                if *clips && is_highlight && note.available {
+                    <button type="button" class="ln-icon-btn" onclick={on_share} title={share_label.clone()} aria-label={share_label}>
+                        <i class={classes!("ph", if note.title.is_some() { "ph-share-network" } else { "ph-scissors" })}></i>
+                    </button>
+                }
                 if is_highlight && note.available {
                     <button type="button" class="ln-icon-btn" onclick={on_audio} disabled={*cutting}
                         title={i18n.t("notes.download_audio")} aria-label={i18n.t("notes.download_audio")}>

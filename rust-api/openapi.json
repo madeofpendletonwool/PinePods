@@ -8232,6 +8232,15 @@
             }
           },
           {
+            "name": "clips",
+            "in": "query",
+            "description": "Only clips (highlights with a title), the newest first.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "search",
             "in": "query",
             "description": "Only notes with this in their text, the episode's title or the podcast's name.",
@@ -8349,7 +8358,7 @@
           "notes"
         ],
         "summary": "Download a highlight as an MP3",
-        "description": "Cut when asked for and not kept. Uses the server's download of the episode when there is one; otherwise the episode is fetched from its feed, and ads inserted on the fly can shift the times. Highlights up to 10 minutes; two are cut at a time.",
+        "description": "Cut when asked for; a clip's is kept for a while and can be read in ranges. Uses the server's download of the episode when there is one; otherwise the episode is fetched from its feed, and ads inserted on the fly can shift the times. Highlights up to 10 minutes; two are cut at a time.",
         "operationId": "highlight_audio",
         "parameters": [
           {
@@ -8383,6 +8392,49 @@
           },
           "503": {
             "description": "The audio couldn't be fetched in time"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/notes/captions/{note_id}": {
+      "get": {
+        "tags": [
+          "notes"
+        ],
+        "summary": "Which captions a clip's video can have",
+        "operationId": "clip_captions",
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClipCaptions"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such clip"
           }
         },
         "security": [
@@ -8445,6 +8497,309 @@
           },
           "401": {
             "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/notes/lines": {
+      "get": {
+        "tags": [
+          "notes"
+        ],
+        "summary": "The transcript's lines around a clip",
+        "description": "For choosing where a clip starts and ends. Empty without a transcript with times. A transcript the user uploaded counts, somebody else's doesn't.",
+        "operationId": "clip_lines",
+        "parameters": [
+          {
+            "name": "episode_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "is_youtube",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Seconds into the episode.",
+            "required": true,
+            "schema": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "At most an hour after `from`.",
+            "required": true,
+            "schema": {
+              "type": "number",
+              "format": "double"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscriptLines"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad times"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "The episode isn't in the user's library"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/notes/share/{note_id}": {
+      "put": {
+        "tags": [
+          "notes"
+        ],
+        "summary": "Give a clip a public link",
+        "description": "Anyone with the link can open a page with the clip's title, artwork, podcast, episode and audio. Nothing else is shown: not whose it is, no note, no transcript. A clip that has a working link keeps it and only gets the new end date.",
+        "operationId": "share_clip",
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareClipRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The clip with its link in `share`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListeningNote"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad number of days, or too many links"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "The podcast's feed is private and `allow_private` isn't set"
+          },
+          "404": {
+            "description": "No such clip, or its episode is no longer in the library"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "notes"
+        ],
+        "summary": "Remove a clip's public link",
+        "description": "The link stops working at once and never comes back: sharing the clip again makes a new one.",
+        "operationId": "unshare_clip",
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The clip without a link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListeningNote"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such clip"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/notes/video/{note_id}": {
+      "get": {
+        "tags": [
+          "notes"
+        ],
+        "summary": "Download a clip's video",
+        "description": "An MP4 made earlier with POST. Videos are kept for about a week.",
+        "operationId": "get_clip_video",
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "shape",
+            "in": "query",
+            "description": "`square` (default) or `vertical`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "square",
+                "vertical"
+              ]
+            }
+          },
+          {
+            "name": "captions",
+            "in": "query",
+            "description": "`transcript` (default), `uploaded` or `none`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Which words a video shows.",
+              "enum": [
+                "transcript",
+                "uploaded",
+                "none"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The video",
+            "content": {
+              "video/mp4": {}
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such clip, or the video isn't made yet"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "notes"
+        ],
+        "summary": "Make a video of a clip",
+        "description": "Starts making the video and returns at once. Send the same request again to see how far it is; once it's `ready`, get it with GET. After `failed`, the next request starts over. One video per user is made at a time, of clips up to 3 minutes.",
+        "operationId": "make_clip_video",
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClipVideoRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The clip is too long"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such clip"
+          },
+          "429": {
+            "description": "Another video is being made, or too many were"
           }
         },
         "security": [
@@ -12618,6 +12973,54 @@
           },
           "401": {
             "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/set_auto_queue_filter": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Set a podcast's auto queue filter",
+        "operationId": "set_auto_queue_filter",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutoQueueFilterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The filter as stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoQueueFilter"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid lengths, or too many or too long phrases"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Another user's podcast"
+          },
+          "404": {
+            "description": "Podcast not found"
           }
         },
         "security": [
@@ -18309,6 +18712,75 @@
           }
         }
       },
+      "AutoQueueFilter": {
+        "type": "object",
+        "description": "Per-podcast limits on what auto-queue adds. An empty filter lets every episode through.",
+        "properties": {
+          "skip_phrases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Leave out episodes whose title contains any of these (any case)."
+          },
+          "min_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Shortest episode, in minutes."
+          },
+          "max_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Longest episode, in minutes."
+          }
+        }
+      },
+      "AutoQueueFilterRequest": {
+        "type": "object",
+        "required": [
+          "podcast_id",
+          "user_id"
+        ],
+        "properties": {
+          "podcast_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "user_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "skip_phrases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Leave out episodes whose title contains any of these (any case). 50 at most, of 100\ncharacters each."
+          },
+          "min_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Shortest episode to queue, in minutes; empty or 0 for no limit."
+          },
+          "max_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Longest episode to queue, in minutes; empty or 0 for no limit."
+          }
+        }
+      },
       "AutoQueueNewPodcastsSetting": {
         "type": "object",
         "description": "Whether a podcast the user subscribes to starts with auto-queue on (#648).",
@@ -18368,7 +18840,8 @@
         "type": "object",
         "required": [
           "auto_queue",
-          "priority"
+          "priority",
+          "filter"
         ],
         "properties": {
           "auto_queue": {
@@ -18378,6 +18851,10 @@
             "type": "integer",
             "format": "int32",
             "description": "Where new episodes go in the queue, from -2 (lowest) to 2 (highest). 0 is normal."
+          },
+          "filter": {
+            "$ref": "#/components/schemas/AutoQueueFilter",
+            "description": "Which new episodes are left out."
           }
         }
       },
@@ -18686,6 +19163,15 @@
           }
         }
       },
+      "Captions": {
+        "type": "string",
+        "description": "Which words a video shows.",
+        "enum": [
+          "transcript",
+          "uploaded",
+          "none"
+        ]
+      },
       "CatchUp": {
         "type": "object",
         "required": [
@@ -18984,6 +19470,71 @@
               "null"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "ClipCaptions": {
+        "type": "object",
+        "required": [
+          "transcript",
+          "uploaded"
+        ],
+        "properties": {
+          "transcript": {
+            "type": "boolean",
+            "description": "The podcast's own or the server's transcript has words with times during the clip."
+          },
+          "uploaded": {
+            "type": "boolean",
+            "description": "So does the transcript the user uploaded, which is only used when asked for."
+          }
+        }
+      },
+      "ClipShare": {
+        "type": "object",
+        "description": "A clip's public link.",
+        "required": [
+          "key",
+          "path"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The secret part of the link."
+          },
+          "path": {
+            "type": "string",
+            "description": "Where the link points on this server: `/clip/<key>`."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The full address, when the server is told its own (`SERVER_URL`); otherwise put `path`\nafter the address the server was reached at."
+          },
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds; null when the link doesn't expire."
+          }
+        }
+      },
+      "ClipVideoRequest": {
+        "type": "object",
+        "properties": {
+          "shape": {
+            "$ref": "#/components/schemas/Shape",
+            "description": "`square` (default) or `vertical`.",
+            "default": "square"
+          },
+          "captions": {
+            "$ref": "#/components/schemas/Captions",
+            "description": "`transcript` (default), `uploaded` or `none`.",
+            "default": "transcript"
           }
         }
       },
@@ -19539,6 +20090,21 @@
               "string",
               "null"
             ]
+          },
+          "clip": {
+            "type": "boolean",
+            "description": "Make it a clip: a highlight with a title that can be shared."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The clip's title; the episode's when left out."
+          },
+          "snap": {
+            "type": "boolean",
+            "description": "Move the clip's start and end a few seconds to whole lines of the transcript, where there\nis one with times."
           },
           "created_at": {
             "type": [
@@ -21627,7 +22193,8 @@
           "podcast_name",
           "created_at",
           "updated_at",
-          "available"
+          "available",
+          "private_feed"
         ],
         "properties": {
           "note_id": {
@@ -21718,6 +22285,28 @@
               "null"
             ],
             "description": "The words of the transcript around the mark or in the highlight, when asked for."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when this highlight is a clip."
+          },
+          "share": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClipShare",
+                "description": "The clip's public link, when it has one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "private_feed": {
+            "type": "boolean",
+            "description": "The podcast's feed looks private or paid, or is a folder on the server. Sharing a clip of\nit has to be confirmed."
           }
         }
       },
@@ -22221,7 +22810,8 @@
         "type": "object",
         "required": [
           "notes",
-          "total"
+          "total",
+          "clips"
         ],
         "properties": {
           "notes": {
@@ -22234,6 +22824,10 @@
             "type": "integer",
             "format": "int64",
             "description": "How many match in all."
+          },
+          "clips": {
+            "type": "boolean",
+            "description": "True: this server can make clips. Older ones leave it out."
           }
         }
       },
@@ -25513,6 +26107,34 @@
           }
         }
       },
+      "Shape": {
+        "type": "string",
+        "enum": [
+          "square",
+          "vertical"
+        ]
+      },
+      "ShareClipRequest": {
+        "type": "object",
+        "properties": {
+          "expires_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Days until the link stops working, 1 to 3650 (default 60)."
+          },
+          "never_expires": {
+            "type": "boolean",
+            "description": "Keep the link working until it's removed."
+          },
+          "allow_private": {
+            "type": "boolean",
+            "description": "Needed when the clip has `private_feed`: anyone with the link can hear it."
+          }
+        }
+      },
       "SilenceTrimRequest": {
         "type": "object",
         "required": [
@@ -26457,6 +27079,42 @@
           }
         }
       },
+      "TranscriptLine": {
+        "type": "object",
+        "required": [
+          "start",
+          "end",
+          "text"
+        ],
+        "properties": {
+          "start": {
+            "type": "number",
+            "format": "double",
+            "description": "Seconds into the episode."
+          },
+          "end": {
+            "type": "number",
+            "format": "double"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "TranscriptLines": {
+        "type": "object",
+        "required": [
+          "lines"
+        ],
+        "properties": {
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TranscriptLine"
+            }
+          }
+        }
+      },
       "TranscriptSearchEpisode": {
         "type": "object",
         "description": "An episode whose transcript matched, in the shape the episode lists use.",
@@ -26900,6 +27558,20 @@
               "null"
             ],
             "description": "Replaces the text; leave out to remove it."
+          },
+          "clip": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Turn a highlight into a clip, or a clip back into a highlight, which ends its link. Left\nout, a clip stays one as long as it has an end."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Replaces a clip's title; an empty one becomes the episode's. Left out, it stays."
           }
         }
       },
@@ -27573,6 +28245,32 @@
           },
           "mfa_code": {
             "type": "string"
+          }
+        }
+      },
+      "VideoState": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "rendering",
+          "failed"
+        ]
+      },
+      "VideoStatus": {
+        "type": "object",
+        "required": [
+          "status",
+          "progress"
+        ],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/VideoState"
+          },
+          "progress": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Percent done.",
+            "minimum": 0
           }
         }
       },

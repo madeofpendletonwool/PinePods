@@ -3,6 +3,7 @@ use crate::components::context::{AppState, EpisodeDetailState, EpisodeNavigation
 use crate::components::context::NotificationState;
 use crate::components::gen_components::{EpisodeModal, FallbackImage};
 use crate::components::gen_funcs::format_time_rm_hour;
+use crate::components::clips::ClipButton;
 use crate::components::listening_notes::{spans, use_item_notes, MarkButton};
 use crate::components::people::{PeopleLayout, PeopleStrip};
 use crate::requests::notes_req::NoteTarget;
@@ -57,6 +58,25 @@ pub struct AudioPlayerProps {
     pub offline: bool,
     pub is_youtube: bool,
     pub is_video: bool,
+}
+
+/// Where an episode's sound comes from: the server's copy when there is one, else the feed's host.
+pub fn source_url(server_name: &str, api_key: &str, user_id: i32, episode: &Episode, is_local: bool) -> String {
+    let is_server_download = episode.downloaded
+        || Dispatch::<EpisodeStatusState>::global()
+            .get()
+            .downloaded_episodes
+            .is_server_download(episode.episodeid);
+    let id = episode.episodeid;
+    if episode.episodeurl.contains("youtube.com") {
+        format!("{server_name}/api/data/stream/{id}?api_key={api_key}&user_id={user_id}&type=youtube")
+    } else if is_local || is_server_download || episode.episodeurl.starts_with("local://") {
+        // Server-downloaded episodes and local-media episodes both stream through the
+        // backend (a browser can't load a local:// URL directly).
+        format!("{server_name}/api/data/stream/{id}?api_key={api_key}&user_id={user_id}")
+    } else {
+        episode.episodeurl.clone()
+    }
 }
 
 /// The queue after skipping `current` (id, is_youtube), with the episode to play first. The
@@ -1539,6 +1559,7 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                                     html! {
                                         <>
                                         <MarkButton />
+                                        <ClipButton />
                                         <button onclick={Callback::from(move |e: MouseEvent| {
                                             on_shownotes_click.emit(e);
                                         })} class="player-btn" title="Show notes">
@@ -1612,7 +1633,7 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                             class={classes!("pp-hover-only", "pp-bar-volume")}
                         />
                         if episode_in_db {
-                            <span class="ln-bar-mark"><MarkButton /></span>
+                            <span class="ln-bar-mark"><MarkButton /><ClipButton /></span>
                         }
                         <button onclick={toggle_playback.clone()} class="player-btn pp-play pp-play--sm pp-phone-only" title={play_label.clone()} aria-label={play_label.clone()}>
                             { play_icon(playing) }
@@ -2045,26 +2066,7 @@ fn play_episode(
         // Determine the source URL. Prefer the server download endpoint whenever the
         // episode is downloaded to the server — regardless of which UI context started
         // playback — so we never stream the original feed URL for a downloaded episode.
-        let is_server_download = episode.downloaded
-            || Dispatch::<EpisodeStatusState>::global()
-                .get()
-                .downloaded_episodes
-                .is_server_download(episode.episodeid);
-        let src = if episode.episodeurl.contains("youtube.com") {
-            format!(
-                "{}/api/data/stream/{}?api_key={}&user_id={}&type=youtube",
-                server_name, episode.episodeid, api_key, user_id
-            )
-        } else if is_local || is_server_download || episode.episodeurl.starts_with("local://") {
-            // Server-downloaded episodes and local-media episodes both stream through the
-            // backend (a browser can't load a local:// URL directly).
-            format!(
-                "{}/api/data/stream/{}?api_key={}&user_id={}",
-                server_name, episode.episodeid, api_key, user_id
-            )
-        } else {
-            episode.episodeurl.clone()
-        };
+        let src = source_url(&server_name, &api_key, user_id, &episode, is_local);
 
         // NEW CODE: Analyze the actual audio duration before playing
         let audio_dispatch_for_duration = audio_dispatch.clone();

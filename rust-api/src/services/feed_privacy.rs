@@ -38,6 +38,20 @@ pub fn is_private_feed(url: &str, username: Option<&str>, password: Option<&str>
     })
 }
 
+/// Whether a web page's address can be shown to strangers: no login or token in it.
+pub fn is_plain_link(url: &str) -> bool {
+    const SECRET_KEYS: &[&str] = &["token", "auth", "key", "secret", "password", "signature", "sig", "session"];
+    let Ok(u) = url::Url::parse(url) else { return false };
+    matches!(u.scheme(), "http" | "https")
+        && u.username().is_empty()
+        && u.password().is_none()
+        && !u.query_pairs().any(|(k, v)| {
+            let k = k.to_ascii_lowercase();
+            SECRET_KEYS.iter().any(|s| k.contains(s)) || looks_like_token(&v)
+        })
+        && !u.path_segments().into_iter().flatten().any(looks_like_token)
+}
+
 /// A long run of letters and digits with no separators: a key, not a name or a UUID.
 fn looks_like_token(s: &str) -> bool {
     s.len() >= 24
@@ -48,7 +62,7 @@ fn looks_like_token(s: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_private_feed;
+    use super::{is_plain_link, is_private_feed};
 
     fn private(url: &str) -> bool {
         is_private_feed(url, None, None)
@@ -84,6 +98,23 @@ mod tests {
             "ftp://example.com/feed.xml",
         ] {
             assert!(private(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn links_with_secrets_are_not_plain() {
+        for url in ["https://show.example/episodes/12-the-one", "https://show.example/?p=123", "http://show.example/a"] {
+            assert!(is_plain_link(url), "{url}");
+        }
+        for url in [
+            "https://me:pw@show.example/12",
+            "https://show.example/12?access_token=abc",
+            "https://show.example/12?u=aB3dE5gH7jK9mN1pQ3sT5vX7",
+            "https://show.example/aB3dE5gH7jK9mN1pQ3sT5vX7/12",
+            "javascript:alert(1)",
+            "/12",
+        ] {
+            assert!(!is_plain_link(url), "{url}");
         }
     }
 

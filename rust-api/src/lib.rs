@@ -116,6 +116,8 @@ pub fn create_app(state: AppState) -> Router {
         // Routes/services that intentionally stay out of the API spec
         .route("/api/placeholder/{width}/{height}", get(handlers::proxy::placeholder_image))
         .merge(gpodder::router())
+        // Shared clips: web pages for people without an account.
+        .merge(handlers::clip_page::router())
         // Artwork only: images can't send a key, but audio goes through the authenticated stream.
         .nest_service("/api/local-media/_artwork", ServeDir::new(format!("{}/_artwork", paths::local_media_dir())))
         // Raw spec for tooling/docs builds, plus the interactive Scalar UI at /api/docs
@@ -160,6 +162,9 @@ async fn contain_api_responses(request: axum::extract::Request, next: axum::midd
     // The only two routes that are pages with their own scripts.
     let path = request.uri().path();
     let is_page = path.starts_with("/api/docs") || path == "/api/auth/callback";
+    // Shared clips' pages set a stricter policy of their own.
+    let is_clip_page = path.starts_with("/clip/") && path.matches('/').count() == 2;
+    let is_page = is_page || is_clip_page;
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
@@ -286,6 +291,11 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::listening_notes::list_notes, handlers::listening_notes::create_note))
         .routes(routes!(handlers::listening_notes::export_notes))
         .routes(routes!(handlers::listening_notes::highlight_audio))
+        // Clips: highlights with a title, a public link and videos
+        .routes(routes!(handlers::clips::share_clip, handlers::clips::unshare_clip))
+        .routes(routes!(handlers::clips::make_clip_video, handlers::clips::get_clip_video))
+        .routes(routes!(handlers::clips::clip_captions))
+        .routes(routes!(handlers::clips::clip_lines))
         .routes(routes!(handlers::listening_notes::update_note, handlers::listening_notes::delete_note))
         .routes(routes!(handlers::podcasts::merge_podcasts))
         .routes(routes!(handlers::podcasts::unmerge_podcast))
@@ -495,6 +505,7 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::settings::enable_auto_download))
         .routes(routes!(handlers::settings::enable_auto_queue))
         .routes(routes!(handlers::settings::set_podcast_priority))
+        .routes(routes!(handlers::settings::set_auto_queue_filter))
         .routes(routes!(handlers::settings::enable_auto_play_next))
         .routes(routes!(handlers::settings::adjust_skip_times))
         .routes(routes!(handlers::settings::ai_status))

@@ -10,7 +10,7 @@ use crate::components::gen_funcs::{
     format_datetime, format_time, match_date_format, parse_date, save_bytes, sanitize_html_with_blank_target,
 };
 use crate::components::ask::EpisodeSummary;
-use crate::components::listening_notes::{open_new, use_item_notes, NotesSection};
+use crate::components::listening_notes::{open_new, use_item_notes, NotesSection, NotesState};
 use crate::components::loading::Loading;
 use crate::components::people::{AddPeopleSheet, PeopleLayout, PeopleStrip};
 use crate::components::safehtml::SafeHtml;
@@ -229,6 +229,9 @@ pub struct TranscriptInlineProps {
     /// Makes a highlight of the lines from one time to another; without it lines can't be picked.
     #[prop_or_default]
     pub on_highlight: Option<Callback<(f64, f64)>>,
+    /// The same to make a clip of them.
+    #[prop_or_default]
+    pub on_clip: Option<Callback<(f64, f64)>>,
 }
 
 /// One timed transcript cue parsed from SRT/VTT.
@@ -558,6 +561,14 @@ pub fn transcript_inline(props: &TranscriptInlineProps) -> Html {
                     on_highlight.emit((start, end));
                 })
             };
+            let clip = props.on_clip.clone().map(|on_clip| {
+                let picked = picked.clone();
+                let (start, end) = (cues[first].start, cues[last].end);
+                Callback::from(move |_: MouseEvent| {
+                    picked.set(None);
+                    on_clip.emit((start, end));
+                })
+            });
             let cancel = {
                 let picked = picked.clone();
                 Callback::from(move |_: MouseEvent| picked.set(None))
@@ -567,6 +578,9 @@ pub fn transcript_inline(props: &TranscriptInlineProps) -> Html {
                     <span>{ i18n.t("notes.lines_picked").replace("{count}", &(last - first + 1).to_string()) }</span>
                     <button type="button" class="inbox-tool" onclick={cancel}>{ i18n.t("common.cancel") }</button>
                     <button type="button" class="inbox-tool" onclick={save}><i class="ph ph-highlighter"></i>{ i18n.t("notes.make_highlight") }</button>
+                    if let Some(onclick) = clip {
+                        <button type="button" class="inbox-tool" {onclick}><i class="ph ph-scissors"></i>{ i18n.t("clips.make") }</button>
+                    }
                 </div>
             }
         }
@@ -1001,6 +1015,7 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
     let ai_transcript = use_state(|| Option::<StoredTranscript>::None);
     let uploaded = use_state(|| Option::<StoredTranscript>::None);
     let upload_supported = use_state(|| false);
+    let clips = use_selector(|s: &NotesState| s.clips);
     // How often the upload changed here: reloads it, and shows it over a search hit's source.
     let upload_changes = use_state(|| 0u32);
     // None until the listener picks a source.
@@ -1158,6 +1173,9 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
                 initial_query={props.initial_query.clone()}
                 on_highlight={props.notes_target.map(|target| Callback::from(move |(start, end): (f64, f64)| {
                     open_new(target, Some(start), Some(end));
+                }))}
+                on_clip={props.notes_target.filter(|_| *clips).map(|target| Callback::from(move |(start, end): (f64, f64)| {
+                    crate::components::clips::create(target, start, end, false);
                 }))}
             />
         }
@@ -1630,8 +1648,20 @@ pub fn mobile_transcript_actions(props: &MobileTranscriptActionsProps) -> Html {
     }
 }
 
+/// The page needs to know who is signed in. After a reload that isn't restored yet when this first
+/// renders.
 #[function_component(Episode)]
-pub fn epsiode() -> Html {
+pub fn episode() -> Html {
+    let signed_in = use_selector(|state: &AppState| state.auth_details.is_some() && state.user_details.is_some());
+    if *signed_in {
+        html! { <EpisodePage /> }
+    } else {
+        html! { <Loading /> }
+    }
+}
+
+#[function_component(EpisodePage)]
+fn episode_page() -> Html {
     let (i18n, _) = use_translation();
     let (_state, dispatch) = use_store::<AppState>();
     let (episode_detail_state, _) = use_store::<EpisodeDetailState>();

@@ -250,6 +250,19 @@ class PinepodsMediaService : MediaLibraryService() {
         USER_AGENT,
     )
 
+    /** The player's sources, which know the server's address and keep what was streamed. */
+    private var mediaSources: DefaultMediaSourceFactory? = null
+
+    /** A second player for hearing a clip: no session, no notification. */
+    @androidx.annotation.OptIn(UnstableApi::class)
+    fun newPreviewPlayer(): ExoPlayer? = mediaSources?.let {
+        ExoPlayer.Builder(this)
+            .setMediaSourceFactory(it)
+            .setAudioAttributes(audioAttributes(true), true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+    }
+
     @androidx.annotation.OptIn(UnstableApi::class)
     private fun initializePlayer() {
         // Keep about ten minutes of a stream buffered so playback rides out a dead zone.
@@ -283,6 +296,7 @@ class PinepodsMediaService : MediaLibraryService() {
         val mediaSourceFactory = DefaultMediaSourceFactory(
             DefaultDataSource.Factory(this, cachedHttpFactory)
         ).setLoadErrorHandlingPolicy(ServerRetryPolicy())
+        mediaSources = mediaSourceFactory
 
         // The playback loop only wakes when there is work to do (Media3's dynamic
         // scheduling, on by default). Two of its checks for a stuck player would

@@ -21,6 +21,7 @@ import io.flutter.view.TextureRegistry
 
 class AudioPlayerPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
     private lateinit var methodChannel: MethodChannel
+    private var clipPreview: ClipPreview? = null
     private lateinit var eventChannel: EventChannel
     private lateinit var nativeLogChannel: MethodChannel
     private lateinit var eventStreamHandler: AudioEventStreamHandler
@@ -87,6 +88,7 @@ class AudioPlayerPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
         eventChannel.setStreamHandler(eventStreamHandler)
 
         ServerConnection.attach(binding.binaryMessenger)
+        clipPreview = ClipPreview(binding.binaryMessenger) { mediaService?.newPreviewPlayer() }
 
         // Set up native log channel for forwarding Android logs to Flutter
         nativeLogChannel = MethodChannel(binding.binaryMessenger, NATIVE_LOG_CHANNEL)
@@ -103,6 +105,8 @@ class AudioPlayerPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        clipPreview?.dispose()
+        clipPreview = null
         detachVideo()
         textures = null
         if (serviceBound) {

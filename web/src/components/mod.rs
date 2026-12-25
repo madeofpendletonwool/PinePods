@@ -1,7 +1,9 @@
 // In components/mod.rs
 pub(crate) mod audio_player_bar;
 pub(crate) mod app_drawer;
+pub(crate) mod auto_queue_filter;
 pub(crate) mod context_menu_button;
+pub(crate) mod clips;
 pub(crate) mod collection_picker_modal;
 pub(crate) mod inbox_actions;
 pub(crate) mod ask;

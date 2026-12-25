@@ -49,6 +49,13 @@ class ListeningNote {
   /// The words of the transcript around the note, when there is one.
   final String? transcript;
 
+  /// Set when the highlight is a clip.
+  final String? title;
+  final ClipShare? share;
+
+  /// Sharing it has to be confirmed.
+  final bool privateFeed;
+
   const ListeningNote({
     this.id,
     required this.clientId,
@@ -63,11 +70,15 @@ class ListeningNote {
     this.artwork,
     this.available = true,
     this.transcript,
+    this.title,
+    this.share,
+    this.privateFeed = false,
   });
 
   bool get pending => id == null;
   bool get isTimed => start != null;
   bool get isHighlight => start != null && end != null;
+  bool get isClip => title != null;
 
   NoteTarget? get target {
     final id = item == NoteItem.podcast ? podcastId : episodeId;
@@ -90,21 +101,70 @@ class ListeningNote {
       artwork: json['artwork'] as String?,
       available: json['available'] as bool? ?? true,
       transcript: json['transcript'] as String?,
+      title: json['title'] as String?,
+      share: json['share'] is Map ? ClipShare.fromJson((json['share'] as Map).cast<String, dynamic>()) : null,
+      privateFeed: json['private_feed'] as bool? ?? false,
     );
   }
 
   bool matches(String search) {
     final needle = search.trim().toLowerCase();
     return needle.isEmpty ||
-        [text, episodeTitle, podcastName].any((s) => (s ?? '').toLowerCase().contains(needle));
+        [text, title, episodeTitle, podcastName].any((s) => (s ?? '').toLowerCase().contains(needle));
   }
+}
+
+/// A clip's public link.
+@immutable
+class ClipShare {
+  final String path;
+
+  /// The full address, when the server knows its own.
+  final String? url;
+  final DateTime? expiresAt;
+
+  const ClipShare({required this.path, this.url, this.expiresAt});
+
+  factory ClipShare.fromJson(Map<String, dynamic> json) {
+    final expires = (json['expires_at'] as num?)?.toInt();
+    return ClipShare(
+      path: json['path'] as String? ?? '',
+      url: json['url'] as String?,
+      expiresAt: expires == null ? null : DateTime.fromMillisecondsSinceEpoch(expires * 1000),
+    );
+  }
+
+  bool get isLive => expiresAt == null || expiresAt!.isAfter(DateTime.now());
+
+  String address(String server) => url ?? '${server.replaceAll(RegExp(r'/+$'), '')}$path';
+}
+
+/// One line of a transcript, in seconds of the episode.
+typedef ClipLine = ({double start, double end, String text});
+
+/// The clip after a line is tapped: it grows to a line outside, or its nearer end moves in.
+({double start, double end}) clipWithLine(double start, double end, ClipLine line) {
+  if (line.start < start) return (start: line.start, end: end);
+  if (line.end > end || line.start - start >= end - line.end) return (start: start, end: line.end);
+  return (start: line.start, end: end);
+}
+
+/// [start] moved back to the beginning of the line being said then.
+double toLineStart(double start, List<ClipLine> lines) {
+  for (final line in lines) {
+    if (line.start <= start && start < line.end) return line.start;
+  }
+  return start;
 }
 
 class NotesPage {
   final List<ListeningNote> notes;
   final int total;
 
-  const NotesPage({required this.notes, required this.total});
+  /// The server can make clips; older ones don't say.
+  final bool clips;
+
+  const NotesPage({required this.notes, required this.total, this.clips = false});
 }
 
 /// `M:SS`, or `H:MM:SS` from an hour on.

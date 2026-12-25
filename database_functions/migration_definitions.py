@@ -9678,6 +9678,43 @@ def migration_149_podcast_audio_only(conn, db_type: str) -> None:
 
 
 @register_migration(
+    "150",
+    "auto_queue_filter",
+    "Podcasts.AutoQueueSkipPhrases/AutoQueueMinMinutes/AutoQueueMaxMinutes: new episodes auto-queue leaves out",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_150_auto_queue_filter(conn, db_type: str) -> None:
+    """AutoQueueSkipPhrases is a JSON list of texts; an episode with one in its title isn't queued.
+    NULLs mean no limit."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Podcasts")')
+            existing = {row[1].lower() for row in cursor.fetchall()}
+        table = "Podcasts" if db_type == "mysql" else '"Podcasts"'
+        for column, kind in (
+            ("AutoQueueSkipPhrases", "TEXT"),
+            ("AutoQueueMinMinutes", "INTEGER"),
+            ("AutoQueueMaxMinutes", "INTEGER"),
+        ):
+            if db_type == "sqlite":
+                # SQLite reports a column by its declared name, and its schema is all lowercase.
+                column = column.lower()
+                exists = column in existing
+            else:
+                exists = _column_exists(cursor, db_type, "Podcasts", column)
+            if not exists:
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind} NULL")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
     "151",
     "youtube_waiting_videos",
     "YouTubeWaitingVideos: live streams and premieres to add once their recording is up",
@@ -9717,6 +9754,92 @@ def migration_151_youtube_waiting_videos(conn, db_type: str) -> None:
                     FOREIGN KEY (FeedID) REFERENCES Feeds(FeedID) ON DELETE CASCADE
                 )
             """)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "152",
+    "clips",
+    "ListeningNotes: a title and a public link, which make a highlight a clip",
+    requires=["145"],
+    sqlite=True,
+)
+def migration_152_clips(conn, db_type: str) -> None:
+    """ClipTitle is set for clips only. ShareKey is the secret in the clip's public link, NULL
+    when it has none; ShareExpires is UTC, NULL when the link doesn't expire."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("ListeningNotes")')
+            present = {row[1].lower() for row in cursor.fetchall()}
+        else:
+            present = {
+                name.lower()
+                for name in ("ClipTitle", "ShareKey", "ShareExpires")
+                if _column_exists(cursor, db_type, "ListeningNotes", name)
+            }
+        table = '"ListeningNotes"' if db_type in ("postgresql", "sqlite") else "ListeningNotes"
+        for name, kind in (
+            ("ClipTitle", "TEXT"),
+            ("ShareKey", "TEXT" if db_type == "sqlite" else "VARCHAR(64)"),
+            ("ShareExpires", "DATETIME NULL" if db_type not in ("postgresql", "sqlite") else "TIMESTAMP"),
+        ):
+            if name.lower() not in present:
+                column = name.lower() if db_type == "sqlite" else name
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+        index = "idx_listeningnotes_sharekey"
+        if db_type in ("postgresql", "sqlite"):
+            cursor.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS {index} ON {table}(sharekey)")
+        else:
+            cursor.execute(
+                "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() "
+                "AND TABLE_NAME = 'ListeningNotes' AND INDEX_NAME = %s",
+                (index,),
+            )
+            if cursor.fetchone()[0] == 0:
+                cursor.execute(f"CREATE UNIQUE INDEX {index} ON {table}(ShareKey)")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "153",
+    "episode_link",
+    "Episodes.EpisodeLink: the episode's own web page, from the feed",
+    requires=["001", "082"],
+    sqlite=True,
+)
+def migration_153_episode_link(conn, db_type: str) -> None:
+    """Refreshes skip feeds that haven't changed, so what is remembered of each feed's last
+    response is cleared: the next refresh reads it in full once and fills in the links."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Episodes")')
+            exists = any(row[1].lower() == "episodelink" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "Episodes", "EpisodeLink")
+        if not exists:
+            table, column = {
+                "postgresql": ('"Episodes"', "EpisodeLink"),
+                "sqlite": ('"Episodes"', "episodelink"),
+            }.get(db_type, ("Episodes", "EpisodeLink"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+        for name in ("Feeds", "Podcasts"):
+            table = name if db_type not in ("postgresql", "sqlite") else f'"{name}"'
+            cursor.execute(
+                f"UPDATE {table} SET FeedETag = NULL, FeedLastModified = NULL, FeedContentHash = NULL "
+                "WHERE COALESCE(IsYouTubeChannel, FALSE) = FALSE"
+            )
         conn.commit()
     except Exception:
         conn.rollback()
