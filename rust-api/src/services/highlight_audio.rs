@@ -212,15 +212,41 @@ async fn fetch(db: &DatabasePool, user_id: i32, episode_id: i32, url: &str) -> A
 }
 
 async fn run_ffmpeg(path: &Path, start: f64, seconds: f64, title: &str, show: &str) -> AppResult<Vec<u8>> {
-    let mut child = tokio::process::Command::new("ffmpeg")
-        .args(["-hide_banner", "-nostats", "-nostdin", "-loglevel", "error"])
-        .args(super::ffmpeg::EPISODE_FILE)
+    let mut command = ffmpeg();
+    command
         .args(["-ss", &format!("{start:.3}"), "-t", &format!("{seconds:.3}"), "-i"])
         .arg(super::ffmpeg::input(path))
         .args(["-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1"])
         .args(["-metadata", &format!("title={title}"), "-metadata", &format!("artist={show}")])
         // A constant bit rate without the Xing header, which can't be filled in on a pipe.
-        .args(["-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", "-ac", "2", "-write_xing", "0", "-f", "mp3", "pipe:1"])
+        .args(["-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", "-ac", "2", "-write_xing", "0", "-f", "mp3", "pipe:1"]);
+    let audio = output_of(command).await?;
+    if audio.len() < 1024 {
+        return Err(AppError::bad_request("The highlight is past the end of the episode's audio"));
+    }
+    Ok(audio)
+}
+
+/// An MP3 cut earlier with another title in its tags.
+pub async fn retitled(path: &Path, title: &str, show: &str) -> AppResult<Vec<u8>> {
+    let mut command = ffmpeg();
+    command
+        .arg("-i")
+        .arg(super::ffmpeg::input(path))
+        .args(["-map", "0:a:0", "-map_metadata", "-1", "-c", "copy"])
+        .args(["-metadata", &format!("title={title}"), "-metadata", &format!("artist={show}")])
+        .args(["-write_xing", "0", "-f", "mp3", "pipe:1"]);
+    output_of(command).await
+}
+
+fn ffmpeg() -> tokio::process::Command {
+    let mut command = tokio::process::Command::new("ffmpeg");
+    command.args(["-hide_banner", "-nostats", "-nostdin", "-loglevel", "error"]).args(super::ffmpeg::EPISODE_FILE);
+    command
+}
+
+async fn output_of(mut command: tokio::process::Command) -> AppResult<Vec<u8>> {
+    let mut child = command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -239,9 +265,6 @@ async fn run_ffmpeg(path: &Path, start: f64, seconds: f64, title: &str, show: &s
     if !status.success() {
         warn!("ffmpeg could not cut a highlight ({}): {}", status, String::from_utf8_lossy(&errors).lines().last().unwrap_or(""));
         return Err(AppError::internal("The highlight couldn't be cut from the episode's audio"));
-    }
-    if audio.len() < 1024 {
-        return Err(AppError::bad_request("The highlight is past the end of the episode's audio"));
     }
     Ok(audio)
 }

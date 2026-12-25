@@ -20,7 +20,8 @@ final class ClipPreview {
                     result(FlutterError(code: "INVALID_ARGUMENT", message: "url, start and end are needed", details: nil))
                     return
                 }
-                self?.play(address, isLocal: args["isLocal"] as? Bool ?? false, start: start, end: end)
+                self?.play(address, isLocal: args["isLocal"] as? Bool ?? false, mimeType: args["mimeType"] as? String,
+                           start: start, end: end)
                 result(nil)
             case "stop":
                 self?.stop()
@@ -31,7 +32,7 @@ final class ClipPreview {
         }
     }
 
-    private func play(_ address: String, isLocal: Bool, start: Double, end: Double) {
+    private func play(_ address: String, isLocal: Bool, mimeType: String?, start: Double, end: Double) {
         stop()
         let url: URL? = isLocal ? URL(fileURLWithPath: address) : URL(string: address)
         guard let url = url else {
@@ -41,14 +42,25 @@ final class ClipPreview {
         let userAgent = "PinePods/1.0 (iOS; Podcast Client)"
         let asset: AVURLAsset
         if !isLocal && ServerConnection.shared.handles(url) {
-            let loader = ServerStreamLoader(url: url, userAgent: userAgent, mimeType: nil)
+            let loader = ServerStreamLoader(url: url, userAgent: userAgent, mimeType: mimeType)
             self.loader = loader
             asset = loader.makeAsset()
         } else {
-            asset = AVURLAsset(url: url, options: isLocal ? nil : ["AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": userAgent]])
+            var options: [String: Any] = isLocal ? [:] : ["AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": userAgent]]
+            // The server calls every download an MP3, and AVPlayer believes it.
+            if let mimeType = mimeType {
+                if #available(iOS 17.0, *) {
+                    options[AVURLAssetOverrideMIMETypeKey] = mimeType
+                } else {
+                    options["AVURLAssetOutOfBandMIMETypeKey"] = mimeType
+                }
+            }
+            asset = AVURLAsset(url: url, options: options.isEmpty ? nil : options)
         }
-        try? AVAudioSession.sharedInstance().setCategory(.playback)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        let session = AVAudioSession.sharedInstance()
+        // Setting it again would undo the player's own options.
+        if session.category != .playback { try? session.setCategory(.playback) }
+        try? session.setActive(true)
 
         let item = AVPlayerItem(asset: asset)
         item.forwardPlaybackEndTime = CMTime(seconds: end, preferredTimescale: 600)
@@ -63,6 +75,14 @@ final class ClipPreview {
             },
             NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self] _ in
                 self?.finish("failed")
+            },
+            NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+                let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                if type == AVAudioSession.InterruptionType.began.rawValue { self?.finish("interrupted") }
+            },
+            NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+                let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+                if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { self?.finish("interrupted") }
             },
             item.observe(\.status) { [weak self] item, _ in
                 if item.status == .failed { DispatchQueue.main.async { self?.finish("failed") } }

@@ -84,6 +84,8 @@ pub struct AskEpisode {
     pub duration: i64,
     /// `YYYY-MM-DDTHH:MM:SS`, empty when unknown.
     pub published: String,
+    /// The server has a copy for you to play; a transcript made here fits that one.
+    pub downloaded: bool,
 }
 
 const QUESTION_COLUMNS: &str = "askid, threadid, podcastid, episodeid, question, status, errorcode, answer, createdat";
@@ -182,10 +184,12 @@ impl DatabasePool {
             DatabasePool::Sqlite(_) => {
                 for w in &term.words {
                     let plain = format!("instr(lower(t.transcripttext), {}) > 0", next(w.clone()));
-                    if w.is_ascii() || term.unspaced() {
+                    // SQLite's lower() leaves letters outside ASCII alone.
+                    if let (Some(rest), true) = (w.strip_prefix('i'), w.is_ascii()) {
+                        conditions.push(format!("({plain} OR instr(t.transcripttext, {}) > 0)", next(format!("İ{rest}"))));
+                    } else if w.is_ascii() || term.unspaced() {
                         conditions.push(plain);
                     } else {
-                        // SQLite's lower() leaves letters outside ASCII alone.
                         let mut chars = w.chars();
                         let capital: String = chars.next().into_iter().flat_map(char::to_uppercase).chain(chars).collect();
                         conditions.push(format!("({plain} OR instr(t.transcripttext, {}) > 0)", next(capital)));
@@ -236,7 +240,8 @@ impl DatabasePool {
             format!(
                 r#"SELECT e.episodeid AS episodeid, p.podcastid AS podcastid, e.episodetitle AS episodetitle,
                           p.podcastname AS podcastname, COALESCE(NULLIF(e.episodeartwork, ''), p.artworkurl) AS artwork,
-                          e.episodeurl AS episodeurl, e.episodeduration AS episodeduration, e.episodepubdate AS episodepubdate
+                          e.episodeurl AS episodeurl, e.episodeduration AS episodeduration, e.episodepubdate AS episodepubdate,
+                          (SELECT COUNT(*) FROM "DownloadedEpisodes" d WHERE d.episodeid = e.episodeid AND d.userid = p.userid) AS downloads
                    FROM "Episodes" e JOIN "Podcasts" p ON p.feedid = e.feedid
                    WHERE p.userid = $1 AND e.episodeid IN ({})"#,
                 id_list(ids)
@@ -251,6 +256,7 @@ impl DatabasePool {
                 audio_url: r.str("episodeurl")?,
                 duration: r.opt_int("episodeduration")?.unwrap_or(0),
                 published: r.ts("episodepubdate")?.map(|d| d.format("%Y-%m-%dT%H:%M:%S").to_string()).unwrap_or_default(),
+                downloaded: r.int("downloads")? > 0,
             }
         ))
     }

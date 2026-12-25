@@ -80,8 +80,7 @@ pub fn play_from(episode: Episode, seconds: f64, e: MouseEvent) {
     let app = Dispatch::<AppState>::global().get();
     let (Some(auth), Some(user)) = (app.auth_details.as_ref(), app.user_details.as_ref()) else { return };
     let Some(api_key) = auth.api_key.clone() else { return };
-    let mut episode = episode;
-    episode.listenduration = seconds.max(0.0) as i32;
+    crate::components::progress::start_at(episode.episodeid, episode.is_youtube, seconds);
     on_play_click(episode, api_key, user.UserID, auth.server_name.clone(), ui.clone(), ui.get(), false, false, None).emit(e);
 }
 

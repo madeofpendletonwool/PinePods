@@ -195,6 +195,12 @@ async fn a_remote_model_must_be_complete_and_answering() {
     assert_gone(&app, &user, pod, episode).await;
     save_settings(&app, json!({ "llm_backend": "remote", "llm_url": "http://127.0.0.1:1/v1", "llm_model": "stub" })).await;
     assert_gone(&app, &user, pod, episode).await;
+    // A proxy still answers for a server that's gone.
+    let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dead = format!("http://{}/v1", proxy.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(proxy, Router::new().fallback(|| async { axum::http::StatusCode::BAD_GATEWAY })).await });
+    save_settings(&app, json!({ "llm_backend": "remote", "llm_url": dead, "llm_model": "stub" })).await;
+    assert_gone(&app, &user, pod, episode).await;
     save_settings(&app, json!({ "llm_backend": "remote", "llm_url": url, "llm_model": "stub" })).await;
     let s = status(&app, &user).await;
     assert_eq!((&s["ask_ready"], &s["ask_remote"]), (&json!(true), &json!(true)));
@@ -234,6 +240,14 @@ async fn an_answer_cites_what_was_said_and_when() {
     assert_eq!(a["episodes"][0]["title"], "Episode 1");
     assert_eq!(a["episodes"][0]["podcast_id"], s.pod);
     assert_eq!(a["searched"], 2);
+    assert_eq!(a["episodes"][0]["downloaded"], false);
+    exec(&s.app, &format!(
+        r#"INSERT INTO "DownloadedEpisodes" (UserID, EpisodeID, DownloadedSize, DownloadedLocation) VALUES ({}, {}, 1, '/x.mp3')"#,
+        s.user.id, s.episodes[0]
+    ))
+    .await;
+    let now = s.app.get(&format!("/api/data/ask/{}", q["ask_id"])).key(&s.user).send().await.ok_json();
+    assert_eq!(now["answer"]["episodes"][0]["downloaded"], true);
     let prompts = s.prompts.lock().unwrap();
     assert!(prompts.iter().all(|p| !p.contains("engines")), "only what the question is about is sent");
     assert!(prompts.iter().all(|p| !p.contains("alice")));
@@ -245,6 +259,26 @@ async fn other_words_for_it_are_looked_up_too() {
     add_transcript(&s.app, s.episodes[2], "feed", &["bakers feed their levain daily"]).await;
     let q = answer(&s.app, &s.user, json!({ "question": "What raises dough naturally?" })).await;
     assert_eq!(q["answer"]["sources"][0]["episode_id"], s.episodes[2], "{q:#}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_languages_are_searched_too() {
+    let s = setup().await;
+    let said = [
+        ("स्टार्टर क्या है?", "मेरे स्टार्टर का नाम sourdough है"),
+        ("Кто говорил про закваску?", "Закваску sourdough я кормлю"),
+        ("İstanbul?", "Dün İstanbul'da sourdough yedik"),
+        ("谁谈到了酸面团", "今天谈酸面团 sourdough"),
+        ("Was ist mit Öl?", "Ins sourdough kommt Öl"),
+        ("من تحدث عن الخميرة؟", "هذه الخميرة sourdough"),
+    ];
+    for (question, line) in said {
+        exec(&s.app, &format!(r#"DELETE FROM "EpisodeTranscripts" WHERE EpisodeID = {}"#, s.episodes[0])).await;
+        add_transcript(&s.app, s.episodes[0], "feed", &["hello", line]).await;
+        let q = answer(&s.app, &s.user, json!({ "question": question })).await;
+        assert_eq!(q["answer"]["sources"][0]["episode_id"], s.episodes[0], "{question}: {q:#}");
+        assert!(q["answer"]["sources"][0]["text"].as_str().unwrap().starts_with(line), "{q:#}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

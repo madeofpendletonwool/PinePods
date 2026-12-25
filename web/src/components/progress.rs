@@ -569,6 +569,20 @@ async fn send_to_old_server(creds: &Credentials, updates: &[Update]) -> bool {
     true
 }
 
+thread_local! {
+    static ASKED_START: std::cell::Cell<Option<(i32, bool, f64)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Make the next start of an episode be at `seconds`, wherever it was left.
+pub fn start_at(episode_id: i32, is_youtube: bool, seconds: f64) {
+    ASKED_START.set(Some((episode_id, is_youtube, seconds.max(0.0))));
+}
+
+/// The place [`start_at`] asked for, once. Starting anything else forgets it.
+pub fn take_start(episode_id: i32, is_youtube: bool) -> Option<f64> {
+    ASKED_START.take().filter(|(id, video, _)| (*id, *video) == (episode_id, is_youtube)).map(|(_, _, seconds)| seconds)
+}
+
 /// Where to start an episode that plays from this device alone (no server to ask).
 pub fn local_resume(episode_id: i32, is_youtube: bool, listed_position: f64, duration: f64) -> f64 {
     let position = load().get(episode_id, is_youtube).map_or(listed_position, |u| if u.finished { 0.0 } else { u.position });

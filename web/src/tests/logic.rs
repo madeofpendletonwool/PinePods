@@ -186,6 +186,18 @@ mod progress {
     }
 
     #[wasm_bindgen_test]
+    fn a_chosen_start_counts_once_and_for_that_episode_only() {
+        start_at(7, false, 435.7);
+        assert_eq!(take_start(7, false), Some(435.7));
+        assert_eq!(take_start(7, false), None, "playing it later resumes where it was left");
+        start_at(7, false, 435.7);
+        assert_eq!(take_start(8, false), None);
+        assert_eq!(take_start(7, false), None, "something else was started since");
+        start_at(7, false, 0.0);
+        assert_eq!(take_start(7, true), None);
+    }
+
+    #[wasm_bindgen_test]
     fn time_saved_by_speed_and_skips_is_reported() {
         let mut t = Tracker::default();
         let fast = |position: f64| Sample { rate: 1.5, ..playing(position) };
@@ -562,11 +574,21 @@ fn auto_transcribe_without_a_mode_means_new_episodes() {
 
 mod clips {
     use super::*;
-    use crate::components::clips::{to_line_start, with_line};
+    use crate::components::clips::{to_line_start, with_end, with_line, with_start};
     use crate::requests::notes_req::{ClipShare, NotesPage, TranscriptLine};
 
     fn line(start: f64, end: f64) -> TranscriptLine {
         TranscriptLine { start, end, text: String::new() }
+    }
+
+    #[wasm_bindgen_test]
+    fn typed_times_past_the_other_end_move_the_clip() {
+        let clip = (20.0, 50.0);
+        assert_eq!(with_start(clip, 30.0), (30.0, 50.0));
+        assert_eq!(with_start(clip, 300.0), (300.0, 330.0));
+        assert_eq!(with_end(clip, 40.0), (20.0, 40.0));
+        assert_eq!(with_end(clip, 15.0), (0.0, 15.0));
+        assert_eq!(with_end((300.0, 330.0), 100.0), (70.0, 100.0));
     }
 
     #[wasm_bindgen_test]
