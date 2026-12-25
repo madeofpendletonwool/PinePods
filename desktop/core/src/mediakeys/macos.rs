@@ -145,7 +145,9 @@ fn register(controls: UnboundedSender<Control>, forward_by: Duration, back_by: D
             &center.changePlaybackPositionCommand(),
             |event| {
                 let event = event.cast::<MPChangePlaybackPositionCommandEvent>();
-                secs(event.as_ref().positionTime()).map(Control::SetPosition)
+                Some(Control::SetPosition(crate::seconds(
+                    event.as_ref().positionTime(),
+                )))
             },
             controls,
         );
@@ -153,7 +155,7 @@ fn register(controls: UnboundedSender<Control>, forward_by: Duration, back_by: D
 }
 
 fn secs(value: f64) -> Option<Duration> {
-    (value.is_finite() && value > 0.0).then(|| Duration::from_secs_f64(value))
+    (value.is_finite() && value > 0.0).then(|| crate::seconds(value))
 }
 
 /// # Safety
