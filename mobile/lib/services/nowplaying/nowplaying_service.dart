@@ -583,6 +583,19 @@ class NowPlayingService {
     }));
   }
 
+  /// Go on from [seconds] on the speaker or TV that has this episode. False
+  /// when none does.
+  bool speakerPlaysFrom(int episodeId, bool isYoutube, double seconds) {
+    final having = devices.value
+        .where((d) => d.isSpeaker && d.episodeId != 0 && d.episodeId == episodeId && d.isYoutube == isYoutube)
+        .toList();
+    if (having.isEmpty) return false;
+    final device = having.firstWhere((d) => d.playing, orElse: () => having.first);
+    sendCommand(device.deviceId, 'seek', {'position_sec': seconds < 0 ? 0 : seconds});
+    if (!device.playing) sendCommand(device.deviceId, 'play');
+    return true;
+  }
+
   Future<String?> _outcome(String cmdId) {
     final completer = _waiting[cmdId] = Completer<String?>();
     // A speaker may take a while to start; one that says nothing isn't an error.
@@ -660,7 +673,9 @@ class NowPlayingService {
         final handoff = cmdId != null && cmdId == _pendingHandoffCmdId;
         if (handoff) _pendingHandoffCmdId = null;
         if (msg['ok'] == true && handoff) {
-          unawaited(_applyCommand('pause', const {}));
+          final speaker = devices.value.any((d) => d.deviceId == msg['target_device_id'] && d.isSpeaker);
+          // The mini player is the speaker's now; the episode isn't in two places.
+          unawaited(speaker ? _audioPlayerService.stop() : _applyCommand('pause', const {}));
         }
         String? error;
         if (msg['ok'] == false) {

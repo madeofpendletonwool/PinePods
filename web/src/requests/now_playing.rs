@@ -416,6 +416,26 @@ pub fn send_command(target_device_id: &str, action: &str, args: Value) -> String
     cmd_id
 }
 
+/// The speaker or TV that has this episode, a playing one first.
+pub fn speaker_with(devices: &[NowPlayingDevice], episode_id: i32, is_youtube: bool) -> Option<&NowPlayingDevice> {
+    let has = |d: &&NowPlayingDevice| d.is_speaker() && d.episode_id != 0 && (d.episode_id, d.is_youtube) == (episode_id, is_youtube);
+    devices.iter().filter(has).max_by_key(|d| d.playing)
+}
+
+/// Go on from `seconds` on the speaker or TV that has this episode, rather than playing it here
+/// as well. False when it isn't on one, or plays in this tab.
+pub fn speaker_plays_from(episode_id: i32, is_youtube: bool, seconds: f64) -> bool {
+    let ui = Dispatch::<UIState>::global().get();
+    let here = ui.audio_playing == Some(true) && ui.currently_playing.as_ref().is_some_and(|c| (c.episode_id, c.is_youtube) == (episode_id, is_youtube));
+    let np = Dispatch::<NowPlayingState>::global().get();
+    let Some(device) = speaker_with(&np.devices, episode_id, is_youtube).filter(|_| !here) else { return false };
+    send_command(&device.device_id, "seek", json!({ "position_sec": seconds.max(0.0) }));
+    if !device.playing {
+        send_command(&device.device_id, "play", json!({}));
+    }
+    true
+}
+
 /// "Play on ▸": start an episode on another device. With no position the target
 /// resumes from the server-stored listen position.
 pub fn play_on_device(target_device_id: &str, episode_id: i32, is_youtube: bool) {
@@ -507,10 +527,15 @@ fn handle_inbound(text: &str) {
             Dispatch::<NowPlayingState>::global().reduce_mut(|s| s.failed_command = Some((name, reason)));
         }
         Ok(ServerMsg::Ack {
-            ok: true, cmd_id, ..
+            ok: true, cmd_id, target_device_id, ..
         }) => {
             if take_handoff(&cmd_id) {
                 apply_command("pause", &Value::Null);
+                // The player bar is the speaker's now; the episode isn't in two places.
+                let np = Dispatch::<NowPlayingState>::global().get();
+                if np.devices.iter().any(|d| d.device_id == target_device_id && d.is_speaker()) {
+                    Dispatch::<UIState>::global().reduce_mut(|s| (s.currently_playing, s.is_expanded) = (None, false));
+                }
             }
         }
         Err(_) => {}

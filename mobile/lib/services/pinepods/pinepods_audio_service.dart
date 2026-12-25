@@ -214,9 +214,17 @@ class PinepodsAudioService {
   /// playback settings before starting from what it already knows.
   static const startWait = Duration(milliseconds: 1500);
 
+  /// Go on from [seconds] on the speaker or TV that has this episode, rather
+  /// than playing it here as well. False when none does, or it plays here.
+  bool speakerPlaysFrom(int episodeId, bool isYoutube, double seconds) {
+    if (_isPlaying && _currentEpisodeId == episodeId && _isYoutube == isYoutube) return false;
+    return _nowPlayingService?.speakerPlaysFrom(episodeId, isYoutube, seconds) ?? false;
+  }
+
   /// Play [episode] from [seconds] (a transcript search hit): a seek when it's
   /// the episode loaded now, otherwise a start at that point.
   Future<void> playFrom(PinepodsEpisode episode, double seconds) async {
+    if (speakerPlaysFrom(episode.episodeId, episode.isYoutube, seconds)) return;
     if (_currentEpisodeId == episode.episodeId &&
         _isYoutube == episode.isYoutube &&
         _audioPlayerService.nowPlaying != null) {

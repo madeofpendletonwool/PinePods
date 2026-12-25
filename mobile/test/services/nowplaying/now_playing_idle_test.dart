@@ -14,6 +14,7 @@ import 'package:pinepods_mobile/services/nowplaying/nowplaying_service.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_audio_service.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 
+import '../../support/factories.dart';
 import '../../support/fakes.dart';
 
 class _MockApi extends Mock implements PinepodsService {}
@@ -25,6 +26,7 @@ void main() {
 
   late HttpServer server;
   late NowPlayingService service;
+  late MockAudioPlayerService audio;
   final sockets = <WebSocket>[];
   final received = <Map<String, dynamic>>[];
   final ids = <String?>[];
@@ -42,8 +44,9 @@ void main() {
       sockets.add(socket);
       socket.listen((m) => received.add(jsonDecode(m as String) as Map<String, dynamic>));
     });
+    audio = MockAudioPlayerService();
     service = NowPlayingService(
-      audioPlayerService: MockAudioPlayerService(),
+      audioPlayerService: audio,
       pinepodsService: _MockApi(),
       pinepodsAudioService: _MockAudioService(),
       idleAfter: const Duration(milliseconds: 200),
@@ -105,6 +108,52 @@ void main() {
     await _until(() => received.isNotEmpty);
     expect(sockets, hasLength(2));
     expect(received.first['playing'], isTrue);
+  });
+
+  test('a time in an episode a speaker has goes to the speaker', () async {
+    Map<String, dynamic> device(String id, String type, {int episode = 0}) =>
+        {'device_id': id, 'device_name': id, 'device_type': type, 'episode_id': episode, 'is_youtube': false};
+    sockets.first.add(jsonEncode({
+      'type': 'devices',
+      'devices': [device('web', 'Web', episode: 7), device('cast:1', 'Speaker', episode: 5), device('cast:2', 'TV')],
+    }));
+    await _until(() => service.devices.value.length == 3);
+    received.clear();
+    expect(service.speakerPlaysFrom(7, false, 90), isFalse, reason: 'another app, not a speaker');
+    expect(service.speakerPlaysFrom(5, true, 90), isFalse, reason: 'a video with the same number');
+    expect(service.speakerPlaysFrom(5, false, 90), isTrue);
+    await _until(() => received.length == 2);
+    expect(received.map((c) => (c['target_device_id'], c['action'])), [('cast:1', 'seek'), ('cast:1', 'play')]);
+    expect(received.first['args']['position_sec'], 90);
+  });
+
+  test('what is sent to a speaker is stopped here, what is sent to an app is paused', () async {
+    when(() => audio.nowPlaying).thenReturn(buildEpisode());
+    when(() => audio.stop()).thenAnswer((_) async {});
+    when(() => audio.pause()).thenAnswer((_) async {});
+    report(playing: true);
+    sockets.first.add(jsonEncode({
+      'type': 'devices',
+      'devices': [
+        {'device_id': 'web', 'device_type': 'Web'},
+        {'device_id': 'cast:1', 'device_type': 'Speaker'},
+      ],
+    }));
+    await _until(() => service.devices.value.length == 2);
+    Future<void> send(String target) async {
+      received.clear();
+      final outcome = service.sendPlaybackTo(target)!;
+      await _until(() => received.any((m) => m['type'] == 'command'));
+      final id = received.firstWhere((m) => m['type'] == 'command')['cmd_id'];
+      sockets.first.add(jsonEncode({'type': 'ack', 'ok': true, 'cmd_id': id, 'target_device_id': target}));
+      expect(await outcome, isNull);
+    }
+
+    await send('web');
+    verify(() => audio.pause()).called(1);
+    verifyNever(() => audio.stop());
+    await send('cast:1');
+    verify(() => audio.stop()).called(1);
   });
 
   test('it stays open while the app is on screen', () async {

@@ -80,6 +80,7 @@ Future<void> _play(BuildContext context, ListeningNote note, double seconds) asy
   final audio = GlobalServices.pinepodsAudioService;
   final target = note.target;
   if (audio == null || target == null || target.isPodcast) return;
+  if (audio.speakerPlaysFrom(target.id, target.isYoutube, seconds)) return;
   if (target == playingNoteTarget() && player.nowPlaying != null) {
     await player.seek(position: seconds.floor());
     await player.play();

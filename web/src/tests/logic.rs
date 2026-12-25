@@ -676,3 +676,20 @@ fn auto_queue_phrases_are_one_per_line() {
     assert_eq!(phrases_from_text(" best of \n\nrerun, part 2\r\n"), ["best of", "rerun, part 2"]);
     assert!(phrases_from_text(" \n").is_empty());
 }
+
+#[wasm_bindgen_test]
+fn a_time_goes_to_the_speaker_that_has_the_episode() {
+    use crate::requests::now_playing::{speaker_with, NowPlayingDevice};
+    let device = |id: &str, kind: &str, episode_id: i32, playing: bool| NowPlayingDevice {
+        device_id: id.into(),
+        device_type: kind.into(),
+        episode_id,
+        playing,
+        ..Default::default()
+    };
+    let devices = [device("phone", "iOS", 5, true), device("a", "Speaker", 5, false), device("b", "TV", 5, true), device("c", "Speaker", 0, false)];
+    let id = |episode, youtube| speaker_with(&devices, episode, youtube).map(|d| d.device_id.as_str());
+    assert_eq!(id(5, false), Some("b"));
+    assert_eq!(id(5, true), None, "a video with the same number");
+    assert_eq!((id(6, false), id(0, false)), (None, None));
+}
