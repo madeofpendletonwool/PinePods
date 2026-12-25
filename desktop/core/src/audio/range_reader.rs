@@ -29,11 +29,15 @@ const STALL_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Waits before reconnecting after a dropped connection. When these run out the
 /// reader reports the failure, and the player decides what to do.
-const RECONNECT_DELAYS: [Duration; 3] = [
-    Duration::from_millis(500),
-    Duration::from_secs(2),
-    Duration::from_secs(5),
-];
+const RECONNECT_DELAYS: [Duration; 3] = if cfg!(test) {
+    [Duration::from_millis(20); 3]
+} else {
+    [
+        Duration::from_millis(500),
+        Duration::from_secs(2),
+        Duration::from_secs(5),
+    ]
+};
 
 /// How long a blocked read sleeps between checks of whether it's been cancelled.
 const READ_WAIT: Duration = Duration::from_millis(200);
@@ -203,8 +207,9 @@ impl Read for RangeReader {
                 return Err(io::Error::other(message.clone()));
             }
             if state.closed {
+                // Not `Interrupted`: readers answer that by trying again.
                 return Err(io::Error::new(
-                    io::ErrorKind::Interrupted,
+                    io::ErrorKind::ConnectionAborted,
                     "download cancelled",
                 ));
             }
@@ -694,6 +699,38 @@ mod tests {
             .expect("the read should wake up")
             .unwrap();
         assert!(result.is_err());
+    }
+
+    /// Readers try an interrupted read again, so a cancelled one must not look like
+    /// that: the decoder would spin on it for good.
+    #[tokio::test]
+    async fn cancelling_ends_a_read_that_tries_again_when_interrupted() {
+        let (_server, url) = serve(Ranged(body(100))).await;
+        let opened = open(crate::api::http::build_media_client().unwrap(), url)
+            .await
+            .unwrap();
+        let mut reader = opened.reader;
+        reader.shared.lock().len = Some(10_000);
+        opened.handle.cancel();
+        let read = tokio::task::spawn_blocking(move || {
+            reader.seek(SeekFrom::Start(5_000)).unwrap();
+            let started = std::time::Instant::now();
+            let mut reader = StopAfter(reader, started);
+            reader.read_exact(&mut [0u8; 8]).unwrap_err().to_string()
+        });
+        assert_eq!(read.await.unwrap(), "download cancelled");
+    }
+
+    /// Fails a test that would otherwise never end.
+    struct StopAfter(RangeReader, std::time::Instant);
+
+    impl Read for StopAfter {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.1.elapsed() > Duration::from_secs(1) {
+                return Err(io::Error::other("still trying"));
+            }
+            self.0.read(buf)
+        }
     }
 
     #[test]

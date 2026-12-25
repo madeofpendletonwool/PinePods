@@ -815,6 +815,30 @@ mod tests {
     }
 
     #[test]
+    fn a_skip_to_the_very_end_finishes() {
+        for end_time in [3.0, 3.4, 9.0] {
+            let segments = [SkipSegment {
+                kind: "ad".into(),
+                start_time: 1.0,
+                end_time,
+                status: Some("active".into()),
+            }];
+            let mut h = start(
+                3.0,
+                TrackOptions {
+                    skips: SkipPlan::new(&segments, false, None),
+                    ..options()
+                },
+            );
+            let frames = h.play_to_end();
+            assert!(
+                frames.abs_diff(RATE as usize) < 2 * BLOCK_FRAMES,
+                "to {end_time}: {frames}"
+            );
+        }
+    }
+
+    #[test]
     fn outro_skip_ends_early() {
         let mut h = start(
             3.0,

@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use rodio::cpal::ErrorKind;
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
+use rodio::mixer::Mixer;
 use rodio::{ChannelCount, DeviceSinkBuilder, MixerDeviceSink, Player, SampleRate};
 use thiserror::Error;
 use tokio::sync::{mpsc, watch};
@@ -50,6 +51,8 @@ enum Command {
         track: TrackId,
         channels: ChannelCount,
         sample_rate: SampleRate,
+        duration: Option<Duration>,
+        live: bool,
     },
     Play,
     Pause,
@@ -62,7 +65,7 @@ enum Command {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum EngineEvent {
-    /// Decoding started. `duration` comes from the file when the format records it.
+    /// It's decoding and a device plays it. `duration` comes from the file when the format records it.
     Loaded {
         track: TrackId,
         duration: Option<Duration>,
@@ -220,9 +223,19 @@ pub fn output_device_names() -> Vec<String> {
         .collect()
 }
 
+/// An open output device, and the mixer it plays.
+struct Sink {
+    mixer: Mixer,
+    _device: Option<MixerDeviceSink>,
+}
+
 /// `lost` is set when the device goes away or the system switches to another.
-fn open_sink(device: Option<&str>, lost: &Arc<AtomicBool>) -> Result<MixerDeviceSink, EngineError> {
+fn open_sink(device: Option<&str>, lost: &Arc<AtomicBool>) -> Result<Sink, EngineError> {
     lost.store(false, Ordering::Relaxed);
+    #[cfg(test)]
+    if let Some(sink) = device.and_then(test_device::open) {
+        return sink;
+    }
     let on_error = || {
         let lost = lost.clone();
         move |err: rodio::cpal::Error| {
@@ -274,7 +287,45 @@ fn open_sink(device: Option<&str>, lost: &Arc<AtomicBool>) -> Result<MixerDevice
     };
     // rodio prints to stderr when the sink drops, which would land on the TUI.
     sink.log_on_drop(false);
-    Ok(sink)
+    Ok(Sink {
+        mixer: sink.mixer().clone(),
+        _device: Some(sink),
+    })
+}
+
+/// Devices for tests: they make no sound and need no hardware.
+#[cfg(test)]
+pub(crate) mod test_device {
+    use super::{EngineError, Sink};
+    use rodio::{ChannelCount, SampleRate};
+    use std::time::Duration;
+
+    /// Plays 20 times faster than a real one.
+    pub const FAST: &str = "test: fast";
+    /// Never opens.
+    pub const MISSING: &str = "test: missing";
+
+    pub(super) fn open(name: &str) -> Option<Result<Sink, EngineError>> {
+        match name {
+            MISSING => return Some(Err(rodio::DeviceSinkError::NoDevice.into())),
+            FAST => {}
+            _ => return None,
+        }
+        let (channels, rate) = (ChannelCount::MIN, SampleRate::new(8_000).unwrap());
+        let (mixer, mut output) = rodio::mixer::mixer(channels, rate);
+        std::thread::spawn(move || {
+            loop {
+                for _ in 0..320 {
+                    let _ = output.next();
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        });
+        Some(Ok(Sink {
+            mixer,
+            _device: None,
+        }))
+    }
 }
 
 struct Current {
@@ -288,7 +339,7 @@ struct Current {
 
 struct EngineThread {
     /// `None` while there's no device to play on.
-    sink: Option<MixerDeviceSink>,
+    sink: Option<Sink>,
     device: Option<String>,
     lost: Arc<AtomicBool>,
     current: Option<Current>,
@@ -330,7 +381,17 @@ impl EngineThread {
                 track,
                 channels,
                 sample_rate,
-            } => self.start_output(track, channels, sample_rate),
+                duration,
+                live,
+            } => {
+                if self.start_output(track, channels, sample_rate) {
+                    let _ = self.events.send(EngineEvent::Loaded {
+                        track,
+                        duration,
+                        live,
+                    });
+                }
+            }
             Command::Play => self.set_paused(false),
             Command::Pause => self.set_paused(true),
             Command::Stop => self.stop(),
@@ -389,12 +450,10 @@ impl EngineThread {
                             track: id,
                             channels,
                             sample_rate,
-                        });
-                        EngineEvent::Loaded {
-                            track: id,
                             duration,
                             live,
-                        }
+                        });
+                        return;
                     }
                     TrackEvent::SeekFailed { message } => {
                         EngineEvent::SeekFailed { track: id, message }
@@ -422,9 +481,15 @@ impl EngineThread {
         });
     }
 
-    fn start_output(&mut self, id: TrackId, channels: ChannelCount, sample_rate: SampleRate) {
+    /// Returns whether the track is playing on a device.
+    fn start_output(
+        &mut self,
+        id: TrackId,
+        channels: ChannelCount,
+        sample_rate: SampleRate,
+    ) -> bool {
         let Some(current) = self.current.as_mut().filter(|c| c.id == id) else {
-            return;
+            return false;
         };
         current.format = Some((channels, sample_rate));
         if self.sink.is_none() {
@@ -437,20 +502,21 @@ impl EngineThread {
                         position: current.track.position(),
                         retryable: true,
                     });
-                    return;
+                    return false;
                 }
             }
         }
         let Some(sink) = &self.sink else {
-            return;
+            return false;
         };
-        let player = Player::connect_new(sink.mixer());
+        let player = Player::connect_new(&sink.mixer);
         player.set_volume(self.volume);
         if current.paused {
             player.pause();
         }
         player.append(current.track.source(channels, sample_rate));
         current.player = Some(player);
+        true
     }
 
     fn set_paused(&mut self, paused: bool) {

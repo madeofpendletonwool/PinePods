@@ -6,6 +6,7 @@
 
 pub mod sync;
 
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -44,16 +45,30 @@ const SHUTDOWN_SYNC_TIMEOUT: Duration = Duration::from_secs(3);
 /// they apply from the first second; a slow answer isn't worth a slower start.
 const DETAILS_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// How long the engine may still say where it was after being told to seek.
+const SEEK_SETTLES: Duration = Duration::from_millis(300);
+
 /// The sound fades over the last seconds of the sleep timer.
 const SLEEP_FADE: Duration = Duration::from_secs(10);
 
 /// Waits before each attempt to reopen audio that failed to load or dropped out.
-const RETRY_DELAYS: [Duration; 4] = [
-    Duration::from_secs(1),
-    Duration::from_secs(3),
-    Duration::from_secs(10),
-    Duration::from_secs(30),
-];
+const RETRY_DELAYS: [Duration; 4] = if cfg!(test) {
+    [Duration::from_millis(20); 4]
+} else {
+    [
+        Duration::from_secs(1),
+        Duration::from_secs(3),
+        Duration::from_secs(10),
+        Duration::from_secs(30),
+    ]
+};
+
+/// Audio that plays this long after being reopened has recovered: the next drop
+/// starts counting attempts again.
+const RECOVERED: Duration = Duration::from_secs(10);
+
+/// The most a tick counts for. Longer than this and the computer was asleep.
+const MAX_TICK: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PlaybackState {
@@ -207,6 +222,8 @@ impl Playback {
             next_track: 0,
             current: None,
             opening: None,
+            heard: HashMap::new(),
+            sought: None,
             internal_tx,
         };
         tokio::spawn(controller.run(command_rx, engine_rx, internal_rx));
@@ -332,6 +349,8 @@ impl Playback {
 struct Current {
     episode: Episode,
     track: TrackId,
+    /// Stays the same when dropped audio is reopened as a new track.
+    play: TrackId,
     /// False until the engine reports the track decoded and in place.
     started: bool,
     /// Whether the user wants sound. Separate from the engine's state so a pause while
@@ -339,28 +358,53 @@ struct Current {
     paused: bool,
     /// Where to begin once loaded; follows seeks made while loading.
     start_at: Duration,
+    /// `start_at` was asked for, so the server's saved position doesn't replace it.
+    start_chosen: bool,
     /// History, play count and the queue bump happen once per play, not per reconnect.
     announced: bool,
     /// A speed picked while loading wins over the podcast's saved one.
     speed_chosen: bool,
     details: PlayDetails,
+    details_known: bool,
     segments: Vec<SkipSegment>,
+    skips_known: bool,
     trim: Option<SilenceTrim>,
     retries: u32,
+    /// How long it has played since it was last opened.
+    steady: Duration,
     playlist: Option<i64>,
 }
 
-/// Results from background work, tagged with the track they were for so late answers
-/// about a replaced episode are dropped.
+/// Where this computer last left an episode. Lists hold on to episodes as they were
+/// when the page opened, and the server may not have the last save yet.
+#[derive(Default)]
+struct Heard {
+    position: Duration,
+    finished: bool,
+    /// Every position known to be older than `position`. Anything else came from
+    /// another device since.
+    older: HashSet<i64>,
+}
+
+/// What the server knows about an episode when it's opened.
+struct Known {
+    details: Option<PlayDetails>,
+    /// The episode with its current position.
+    episode: Option<Episode>,
+}
+
+/// Results from background work, tagged with the track or play they were for so late
+/// answers about a replaced episode are dropped.
 enum Internal {
     Opened {
         track: TrackId,
         result: Result<Media, OpenError>,
-        details: Option<PlayDetails>,
+        known: Known,
     },
     Skips {
-        track: TrackId,
-        segments: Vec<SkipSegment>,
+        play: TrackId,
+        /// `None` when the server couldn't be asked.
+        segments: Option<Vec<SkipSegment>>,
         trim: Option<SilenceTrim>,
     },
     Retry {
@@ -368,7 +412,7 @@ enum Internal {
     },
     /// The podcast's settings, fetched again after they changed.
     Settings {
-        track: TrackId,
+        play: TrackId,
         details: Option<PlayDetails>,
         trim: Option<SilenceTrim>,
     },
@@ -391,6 +435,9 @@ struct Controller {
     next_track: TrackId,
     current: Option<Current>,
     opening: Option<JoinHandle<()>>,
+    heard: HashMap<EpisodeKey, Heard>,
+    /// The last seek, until the engine has caught up with it.
+    sought: Option<(TrackId, Duration, Instant)>,
     internal_tx: mpsc::UnboundedSender<Internal>,
 }
 
@@ -424,7 +471,7 @@ impl Controller {
                 Some(message) = internal.recv() => self.on_internal(message),
                 _ = tick.tick() => {
                     let now = Instant::now();
-                    self.on_tick(now - last_tick);
+                    self.on_tick((now - last_tick).min(MAX_TICK));
                     last_tick = now;
                 }
             }
@@ -471,7 +518,7 @@ impl Controller {
         self.cancel_loading();
 
         let track = self.new_track();
-        let start_at = start.unwrap_or_else(|| resume_position(&episode));
+        let start_at = start.unwrap_or_else(|| self.resume_at(&episode));
         tracing::info!(
             episode_id = episode.episode_id,
             start = start_at.as_secs(),
@@ -491,22 +538,51 @@ impl Controller {
             s.video = None;
         });
         self.tracker.reset_episode();
-        self.open(track, &episode, true);
+        self.open(track, &episode, true, start.is_none());
         self.fetch_skips(track, &episode);
         self.current = Some(Current {
             episode,
             track,
+            play: track,
             started: false,
             paused: false,
             start_at,
+            start_chosen: start.is_some(),
             announced: false,
             speed_chosen: false,
             details: PlayDetails::default(),
+            details_known: false,
             segments: Vec::new(),
+            skips_known: false,
             trim: None,
             retries: 0,
+            steady: Duration::ZERO,
             playlist,
         });
+    }
+
+    /// Where to start an episode seen as `episode`: where it was left here, unless
+    /// it has been played somewhere else since.
+    fn resume_at(&self, episode: &Episode) -> Duration {
+        let Some(heard) = self.heard.get(&episode.key()) else {
+            return resume_position(episode);
+        };
+        if !heard.older.contains(&episode.listen_duration.unwrap_or(0)) {
+            return resume_position(episode);
+        }
+        resume_position(&Episode {
+            listen_duration: Some(heard.position.as_secs() as i64),
+            episode_duration: episode.episode_duration,
+            completed: heard.finished,
+            ..Default::default()
+        })
+    }
+
+    fn remember(&mut self, key: EpisodeKey, position: Duration, finished: bool) {
+        let heard = self.heard.entry(key).or_default();
+        heard.position = position;
+        heard.finished = finished;
+        heard.older.insert(position.as_secs() as i64);
     }
 
     fn new_track(&mut self) -> TrackId {
@@ -524,8 +600,8 @@ impl Controller {
     }
 
     /// Opens the audio in the background; with `with_details`, also the podcast's
-    /// speed and intro skip.
-    fn open(&mut self, track: TrackId, episode: &Episode, with_details: bool) {
+    /// speed and intro skip, and with `with_position`, the saved position.
+    fn open(&mut self, track: TrackId, episode: &Episode, with_details: bool, with_position: bool) {
         let url = playback_url(self.api.as_ref(), episode);
         let file = self
             .local
@@ -535,6 +611,8 @@ impl Controller {
             .then_some(episode.podcast_id)
             .flatten()
             .map(|podcast_id| (podcast_id, episode.is_youtube));
+        let position_for = with_position.then(|| episode.key());
+        let outbox = self.outbox.clone();
         let api = self.api.clone();
         let http = self.http.clone();
         let tx = self.internal_tx.clone();
@@ -554,6 +632,25 @@ impl Controller {
                     }
                 }
             };
+            let saved = async {
+                let key = position_for?;
+                let fetch = async {
+                    // The server is only worth asking once it has what's waiting here.
+                    if outbox.flush().await != outbox::Flushed::Done {
+                        return None;
+                    }
+                    api.get_episode_metadata(key)
+                        .await
+                        .inspect_err(|err| {
+                            tracing::debug!("couldn't check the saved position: {err}")
+                        })
+                        .ok()
+                };
+                tokio::time::timeout(DETAILS_TIMEOUT, fetch)
+                    .await
+                    .ok()
+                    .flatten()
+            };
             let media = async {
                 if let Some(path) = file {
                     match Media::open_file(&path) {
@@ -572,18 +669,18 @@ impl Controller {
                 }
                 Media::open_http(&http, &url).await
             };
-            let (result, details) = tokio::join!(media, details);
+            let (result, details, episode) = tokio::join!(media, details, saved);
             let _ = tx.send(Internal::Opened {
                 track,
                 result,
-                details,
+                known: Known { details, episode },
             });
         }));
     }
 
     /// Fetches the server-detected skip ranges and the podcast's trim-silence setting.
     /// Both arrive after playback starts and apply from then on.
-    fn fetch_skips(&self, track: TrackId, episode: &Episode) {
+    fn fetch_skips(&self, play: TrackId, episode: &Episode) {
         // Detection only runs on podcast episodes, and YouTube ids would collide with
         // podcast episode ids on this endpoint.
         if episode.is_youtube {
@@ -596,12 +693,12 @@ impl Controller {
         tokio::spawn(async move {
             let segments = async {
                 match api.get_skip_segments(episode_id).await {
-                    Ok(segments) => segments,
+                    Ok(segments) => Some(segments),
                     // Servers from before skip detection don't have the endpoint.
-                    Err(ApiError::Status { status: 404, .. }) => Vec::new(),
+                    Err(ApiError::Status { status: 404, .. }) => Some(Vec::new()),
                     Err(err) => {
                         tracing::warn!("couldn't get the episode's skip segments: {err}");
-                        Vec::new()
+                        None
                     }
                 }
             };
@@ -617,7 +714,7 @@ impl Controller {
             };
             let (segments, trim) = tokio::join!(segments, trim);
             let _ = tx.send(Internal::Skips {
-                track,
+                play,
                 segments,
                 trim,
             });
@@ -629,35 +726,44 @@ impl Controller {
             Internal::Opened {
                 track,
                 result,
-                details,
-            } => self.on_opened(track, result, details),
+                known,
+            } => self.on_opened(track, result, known),
             Internal::Skips {
-                track,
+                play,
                 segments,
                 trim,
             } => {
-                let Some(current) = self.current.as_mut().filter(|c| c.track == track) else {
+                let Some(current) = self.current.as_mut().filter(|c| c.play == play) else {
                     return;
                 };
-                current.segments = segments;
-                current.trim = trim;
+                if let Some(segments) = segments {
+                    current.segments = segments;
+                    current.skips_known = true;
+                }
+                current.trim = trim.or(current.trim);
                 self.apply_skips();
             }
             Internal::Settings {
-                track,
+                play,
                 details,
                 trim,
-            } => self.on_settings(track, details, trim),
+            } => self.on_settings(play, details, trim),
             Internal::Retry { track } => {
                 let Some(current) = self.current.as_ref().filter(|c| c.track == track) else {
                     return;
                 };
                 let episode = current.episode.clone();
+                let play = current.play;
+                let with_details = !current.details_known;
+                let with_position = !current.start_chosen && !current.announced;
+                if !current.skips_known {
+                    self.fetch_skips(play, &episode);
+                }
                 let next = self.new_track();
                 if let Some(current) = self.current.as_mut() {
                     current.track = next;
                 }
-                self.open(next, &episode, false);
+                self.open(next, &episode, with_details, with_position);
             }
             Internal::Next {
                 after,
@@ -684,17 +790,36 @@ impl Controller {
         }
     }
 
-    fn on_opened(
-        &mut self,
-        track: TrackId,
-        result: Result<Media, OpenError>,
-        details: Option<PlayDetails>,
-    ) {
-        let Some(current) = self.current.as_mut().filter(|c| c.track == track) else {
+    fn on_opened(&mut self, track: TrackId, result: Result<Media, OpenError>, known: Known) {
+        if self.current.as_ref().is_none_or(|c| c.track != track) {
+            return;
+        }
+        let saved_at = known.episode.map(|saved| {
+            let at = self.resume_at(&saved);
+            (at, saved.listen_duration.unwrap_or(0))
+        });
+        let Some(current) = self.current.as_mut() else {
             return;
         };
         self.opening = None;
-        if let Some(details) = details {
+        if let Some((at, _)) = saved_at.filter(|_| !current.start_chosen) {
+            current.start_at = at;
+            self.state.send_modify(|s| s.current_position = at);
+        }
+        let (key, start_at) = (current.episode.key(), current.start_at);
+        let listed = current.episode.listen_duration.unwrap_or(0);
+        self.remember(key, start_at, false);
+        if let Some(heard) = self.heard.get_mut(&key) {
+            heard.older.insert(listed);
+            heard
+                .older
+                .extend(saved_at.map(|(_, listen_duration)| listen_duration));
+        }
+        let Some(current) = self.current.as_mut() else {
+            return;
+        };
+        if let Some(details) = known.details {
+            current.details_known = true;
             current.details = details;
             // Same as the web player: the intro skip only moves the start forward.
             let intro = Duration::from_secs(details.start_skip.max(0) as u64);
@@ -732,7 +857,7 @@ impl Controller {
                     return;
                 };
                 current.started = true;
-                current.retries = 0;
+                current.steady = Duration::ZERO;
                 let paused = current.paused;
                 let start_at = current.start_at;
                 let key = current.episode.key();
@@ -781,6 +906,7 @@ impl Controller {
                 let end = self.state.borrow().total_duration;
                 let listened = self.tracker.on_checkpoint(end).map_or(0.0, |s| s.listened);
                 tracing::info!(episode_id = key.episode_id, "episode finished");
+                self.remember(key, end, true);
                 if let Some(local) = &self.local {
                     local.finished(key);
                 }
@@ -952,14 +1078,23 @@ impl Controller {
     }
 
     fn on_tick(&mut self, elapsed: Duration) {
-        let Some(current) = self.current.as_ref().filter(|c| c.started) else {
+        let Some(current) = self.current.as_mut().filter(|c| c.started) else {
             return;
         };
-        let status = self.engine.status();
+        let mut status = self.engine.status();
         if status.track != Some(current.track) {
             return;
         }
-        let paused = current.paused;
+        let (track, paused) = (current.track, current.paused);
+        if !paused && !status.buffering {
+            current.steady += elapsed;
+            if current.steady >= RECOVERED {
+                current.retries = 0;
+            }
+        }
+        if let Some(position) = self.engine_position(track) {
+            status.position = position;
+        }
         self.state.send_modify(|s| {
             s.current_position = status.position;
             s.buffering = status.buffering;
@@ -1013,27 +1148,20 @@ impl Controller {
 
     fn resume(&mut self) {
         match self.current.as_ref() {
-            Some(c) if c.started || self.opening.is_some() || c.retries > 0 => {
+            Some(c)
+                if c.started || self.state.borrow().playback_state == PlaybackState::Loading =>
+            {
                 self.set_paused(false)
             }
             // Finished, stopped or failed: start the same episode again.
             Some(c) => {
-                let mut episode = c.episode.clone();
+                let episode = c.episode.clone();
                 let position = self.position();
-                let finished = position
-                    >= self
-                        .state
-                        .borrow()
-                        .total_duration
-                        .saturating_sub(RESTART_THRESHOLD);
-                episode.listen_duration = Some(if finished {
-                    0
-                } else {
-                    position.as_secs() as i64
-                });
-                episode.completed = false;
+                let total = self.state.borrow().total_duration;
+                let finished = !total.is_zero() && position + RESTART_THRESHOLD >= total;
+                let start = if finished { Duration::ZERO } else { position };
                 let playlist = c.playlist;
-                self.play(episode, None, playlist);
+                self.play(episode, Some(start), playlist);
             }
             None => {}
         }
@@ -1069,6 +1197,7 @@ impl Controller {
             current.started = false;
             // A retry timer still running shouldn't restart what the user stopped.
             current.track = TrackId::MAX;
+            current.play = TrackId::MAX;
             current.retries = 0;
         }
         self.state.send_modify(|s| {
@@ -1091,13 +1220,16 @@ impl Controller {
         let Some(current) = self.current.as_mut() else {
             return;
         };
-        if current.started {
+        let started = current.started;
+        if started {
             self.engine.seek(target);
+            self.sought = Some((current.track, target, Instant::now()));
         } else {
             current.start_at = target;
+            current.start_chosen = true;
         }
         self.state.send_modify(|s| s.current_position = target);
-        if self.current.as_ref().is_some_and(|c| c.started) {
+        if started {
             self.checkpoint();
         }
     }
@@ -1121,7 +1253,7 @@ impl Controller {
         else {
             return;
         };
-        let (track, is_youtube) = (current.track, current.episode.is_youtube);
+        let (play, is_youtube) = (current.play, current.episode.is_youtube);
         let api = self.api.clone();
         let tx = self.internal_tx.clone();
         tokio::spawn(async move {
@@ -1136,7 +1268,7 @@ impl Controller {
                 .inspect_err(|err| tracing::warn!("couldn't get the podcast's settings: {err}"))
                 .ok();
             let _ = tx.send(Internal::Settings {
-                track,
+                play,
                 details,
                 trim,
             });
@@ -1147,11 +1279,11 @@ impl Controller {
     /// from here on. The intro skip only matters at the start, so it waits.
     fn on_settings(
         &mut self,
-        track: TrackId,
+        play: TrackId,
         details: Option<PlayDetails>,
         trim: Option<SilenceTrim>,
     ) {
-        let Some(current) = self.current.as_mut().filter(|c| c.track == track) else {
+        let Some(current) = self.current.as_mut().filter(|c| c.play == play) else {
             return;
         };
         if let Some(trim) = trim {
@@ -1249,10 +1381,11 @@ impl Controller {
         self.cancel_loading();
     }
 
-    fn sync(&self, save: Save) {
+    fn sync(&mut self, save: Save) {
         let Some(key) = self.current.as_ref().map(|c| c.episode.key()) else {
             return;
         };
+        self.remember(key, Duration::from_secs_f64(save.position), false);
         tracing::debug!(secs = save.position, "saving position");
         if let Some(local) = &self.local {
             local.position_saved(key, save.position);
@@ -1295,6 +1428,12 @@ impl Controller {
     }
 
     fn engine_position(&self, track: TrackId) -> Option<Duration> {
+        if let Some((sought, target, at)) = self.sought
+            && sought == track
+            && at.elapsed() < SEEK_SETTLES
+        {
+            return Some(target);
+        }
         let status = self.engine.status();
         (status.track == Some(track)).then_some(status.position)
     }
@@ -1394,6 +1533,9 @@ fn next_in_queue(queue: Vec<QueueItem>, finished: EpisodeKey) -> Option<Episode>
         .min_by_key(|item| item.queue_position.unwrap_or(i64::MAX))
         .map(|item| item.episode)
 }
+
+#[cfg(test)]
+mod controller_tests;
 
 #[cfg(test)]
 mod tests {
