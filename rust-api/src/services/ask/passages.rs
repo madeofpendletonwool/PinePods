@@ -16,7 +16,9 @@ const PER_EPISODE: usize = 4;
 /// Passages scoring under this share of the best one are noise.
 const MIN_SHARE: f64 = 0.25;
 /// Terms looked up per question.
-pub const MAX_TERMS: usize = 14;
+pub const MAX_TERMS: usize = 18;
+/// Passages kept while looking through transcripts; many more than fit in a prompt.
+const KEEP_PASSAGES: usize = 200;
 
 /// A word or phrase to look for.
 #[derive(Debug, Clone, PartialEq)]
@@ -92,6 +94,13 @@ pub fn terms(question: &str, suggested: &[String]) -> Vec<Term> {
         }
     };
     let useful = |w: &String| !STOPWORDS.contains(&w.as_str()) && (w.chars().count() > 1 || w.chars().any(is_unspaced));
+    // "m-pesa" is written "mpesa" just as well.
+    for word in question.split_whitespace().filter(|w| w.contains('-')) {
+        let joined: String = word.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+        if joined.chars().count() > 4 {
+            add(vec![stem(&joined)], 1.0);
+        }
+    }
     for word in words(question).into_iter().filter(useful).take(8) {
         let chars: Vec<char> = word.chars().collect();
         if chars.len() > 4 && chars.iter().all(|c| is_unspaced(*c)) {
@@ -284,6 +293,14 @@ impl Finder {
         found.truncate(24);
         self.passages.extend(found);
         self.sources.push(source);
+        if self.passages.len() > KEEP_PASSAGES * 2 {
+            self.passages.sort_by(|a, b| b.score.total_cmp(&a.score));
+            self.passages.truncate(KEEP_PASSAGES);
+            let used: HashSet<usize> = self.passages.iter().map(|p| p.source).collect();
+            for (_, source) in self.sources.iter_mut().enumerate().filter(|(i, _)| !used.contains(i)) {
+                source.lines = Vec::new();
+            }
+        }
     }
 
     /// The best passages that fit in `budget` tokens, numbered.
@@ -437,6 +454,24 @@ mod tests {
         assert!(unspaced.iter().any(|t| t.words == ["酸面团"] && t.unspaced()), "{unspaced:?}");
         // Short names stay whole.
         assert_eq!(terms("AI in the UK", &[]).iter().map(|t| t.words[0].clone()).collect::<Vec<_>>(), ["ai", "uk"]);
+    }
+
+    #[test]
+    fn hyphenated_words_are_looked_for_joined_too() {
+        let t = terms("Why M-Pesa?", &[]);
+        assert_eq!(count_terms("People pay with MPESA there", &t).iter().sum::<usize>(), 1);
+        assert_eq!(count_terms("People pay with M-Pesa there", &t).iter().sum::<usize>(), 1);
+    }
+
+    #[test]
+    fn passages_let_go_of_still_leave_the_best_ones() {
+        let mut finder = Finder::new(single(&["yeast"]), vec![1.0]);
+        for id in 0..500 {
+            finder.add(source(id, "x", &["yeast"]));
+        }
+        finder.add(source(900, "x", &["yeast yeast yeast yeast"]));
+        assert_eq!(finder.best(500, false).lines[0].episode_id, 900);
+        assert!(finder.sources.iter().filter(|s| !s.lines.is_empty()).count() <= KEEP_PASSAGES * 2 + 1);
     }
 
     #[test]

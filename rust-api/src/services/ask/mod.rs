@@ -31,7 +31,7 @@ pub const MAX_QUESTION_CHARS: usize = 500;
 /// Earlier questions of a conversation the model hears about.
 const TURNS: usize = 3;
 /// Transcripts looked through for passages, most promising first.
-const MAX_TRANSCRIPTS: usize = 30;
+const MAX_TRANSCRIPTS: usize = 200;
 const QUESTION_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const HOUR: Duration = Duration::from_secs(3600);
 /// Questions and summaries one user can start in an hour (`ASK_LIMIT_PER_HOUR`, 0 for no limit).
@@ -79,6 +79,8 @@ pub enum Stage {
     Reading,
     /// The model is writing the answer.
     Writing,
+    /// The model is comparing its answer with what was said.
+    Checking,
 }
 
 impl Stage {
@@ -451,6 +453,20 @@ async fn answer(
         other => other,
     }?;
     let (claims, cited) = prompts::read_answer(&reply, &excerpts).ok_or(Failure::Failed)?;
+    if claims.is_empty() {
+        return Ok(StoredAnswer::nothing(NothingFound::NoAnswer, searched));
+    }
+    // Small models like to make something of lines that merely share a word with the question.
+    let prompt = prompts::check_prompt(&claims, &cited);
+    let check = chat(state, prompts::CHECK_SYSTEM, &prompt, &prompts::check_schema(claims.len()), wanted, |s| {
+        on_stage(if s == Stage::Waiting { s } else { Stage::Checking })
+    })
+    .await;
+    let (claims, cited) = match check {
+        Ok(reply) => prompts::drop_unrelated(&reply, claims, cited),
+        Err(ModelFailure::Fatal(f)) => return Err(f),
+        Err(_) => (claims, cited),
+    };
     if claims.is_empty() {
         return Ok(StoredAnswer::nothing(NothingFound::NoAnswer, searched));
     }
