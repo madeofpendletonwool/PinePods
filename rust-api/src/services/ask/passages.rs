@@ -2,13 +2,17 @@
 //! number on every line, so each thing it says can be traced to what was said and when.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
+use regex::Regex;
 use serde::Deserialize;
 
 use crate::services::language_model::estimate_tokens;
 
 /// Characters per numbered line: a sentence or two, so a citation lands close to the words.
 const LINE_CHARS: usize = 240;
+/// A line doesn't take in what's said more than this many seconds after it starts.
+const LINE_SECONDS: f64 = 30.0;
 /// Lines per passage.
 const PASSAGE_LINES: usize = 3;
 /// Passages from one episode when the question covers more than one.
@@ -59,9 +63,13 @@ const STOPWORDS: &[&str] = &[
     "pero", "por", "porque", "qué", "quien", "quién", "se", "ser", "sobre", "son", "su", "una", "y",
 ];
 
-/// Lowercased words of `text`, split like the full-text parsers split them.
+/// Lowercased words of `text`. Vowel signs and accents that are characters of their own (in Hindi
+/// or Arabic, say) belong to the word.
 fn words(text: &str) -> Vec<String> {
-    text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
+    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{Alphabetic}\p{N}\p{M}]+").expect("a valid pattern"));
+    // A Turkish capital I with a dot becomes an "i" with one more dot, which nobody writes.
+    let lower = text.to_lowercase().replace("i\u{307}", "i");
+    WORD.find_iter(&lower).map(|w| w.as_str().to_string()).collect()
 }
 
 /// A word without its English ending, to be matched as the start of a word. Other languages lose
@@ -139,6 +147,8 @@ struct Segment {
     #[serde(default)]
     start: f64,
     #[serde(default)]
+    end: f64,
+    #[serde(default)]
     text: String,
 }
 
@@ -151,7 +161,16 @@ pub fn lines(segments_json: Option<&str>, text: Option<&str>) -> Vec<Line> {
     } else {
         for s in segments {
             // Some feeds publish a whole minute, or everything, as one segment.
-            pieces.extend(split_long(&s.text).into_iter().map(|t| (Some(s.start), t)));
+            let total = s.text.chars().count() as f64;
+            // Nobody speaks slower than a few characters a second: the rest is silence.
+            let length = (s.end - s.start).clamp(0.0, total / 4.0);
+            let mut before = 0;
+            for t in split_long(&s.text) {
+                // Rather a little early than after the words.
+                let into = (length * before as f64 / total - 3.0).max(0.0);
+                before += t.chars().count();
+                pieces.push((Some(s.start + into), t));
+            }
         }
     }
     let mut out: Vec<Line> = Vec::new();
@@ -161,7 +180,10 @@ pub fn lines(segments_json: Option<&str>, text: Option<&str>) -> Vec<Line> {
             continue;
         }
         match out.last_mut() {
-            Some(last) if last.text.chars().count() + piece.chars().count() < LINE_CHARS => {
+            Some(last)
+                if last.text.chars().count() + piece.chars().count() < LINE_CHARS
+                    && last.start.zip(start).is_none_or(|(from, to)| to - from <= LINE_SECONDS) =>
+            {
                 last.text.push(' ');
                 last.text.push_str(&piece);
             }
@@ -193,7 +215,7 @@ fn split_long(text: &str) -> Vec<String> {
 /// How often each term occurs in `text`.
 pub fn count_terms(text: &str, terms: &[Term]) -> Vec<usize> {
     let lower = text.to_lowercase();
-    let tokens: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let tokens = words(text);
     // A stem may be followed by an ending, not by another word.
     let is_form = |token: &str, stem: &str| token.strip_prefix(stem).is_some_and(|rest| rest.chars().count() <= 4);
     terms
@@ -488,6 +510,37 @@ mod tests {
         assert_eq!(count_terms("wild yeasts and wild boars, yeast", &phrase), [1]);
         assert_eq!(count_terms("I said it again", &single(&["ai"])), [0]);
         assert_eq!(count_terms("今天谈酸面团和酸面团", &single(&["酸面团"])), [2]);
+    }
+
+    #[test]
+    fn a_long_segment_is_timed_by_how_far_into_it_a_line_is() {
+        let text = "This goes on. ".repeat(100);
+        let segments = serde_json::json!([{ "start": 100.0, "end": 200.0, "text": text }]).to_string();
+        let l = lines(Some(&segments), None);
+        assert_eq!(l[0].start, Some(100.0));
+        let last = l.last().unwrap().start.unwrap();
+        assert!((170.0..195.0).contains(&last), "{last}");
+        assert!(l.windows(2).all(|w| w[0].start < w[1].start));
+        // Most of this one is silence.
+        let segments = serde_json::json!([{ "start": 0.0, "end": 9000.0, "text": text }]).to_string();
+        assert!(lines(Some(&segments), None).last().unwrap().start.unwrap() < 400.0);
+    }
+
+    #[test]
+    fn words_after_a_long_pause_start_a_line_of_their_own() {
+        let segments = r#"[{"start": 5.0, "end": 6, "text": "Welcome."}, {"start": 7.0, "end": 8, "text": "Hi."}, {"start": 1900.0, "end": 1901, "text": "Bye."}]"#;
+        let l = lines(Some(segments), None);
+        assert_eq!(l, [Line { start: Some(5.0), text: "Welcome. Hi.".into() }, Line { start: Some(1900.0), text: "Bye.".into() }]);
+    }
+
+    #[test]
+    fn words_of_other_scripts_stay_whole() {
+        let t = terms("स्टार्टर का नाम क्या है?", &[]);
+        assert_eq!(t[0].words, ["स्टार्टर"]);
+        assert_eq!(count_terms("मेरे स्टार्टर का नाम", &t)[0], 1);
+        let t = terms("İstanbul hakkında ne dediler?", &[]);
+        assert_eq!(t[0].words, ["istanbul"]);
+        assert_eq!(count_terms("Dün İstanbul'daydım", &t)[0], 1);
     }
 
     #[test]
