@@ -40,6 +40,7 @@ from contextlib import contextmanager
 from typing import Optional
 from urllib.parse import urlsplit
 
+import anyio
 import requests
 from fastapi import FastAPI, HTTPException, Header
 from fastapi.responses import StreamingResponse
@@ -174,6 +175,22 @@ def _queued_line() -> str:
     return json.dumps({"type": "progress", "progress": 0.0, "status": "queued"}) + "\n"
 
 
+class _JobStream(StreamingResponse):
+    """A job's NDJSON lines. A caller that hangs up ends the job at once, so it lets go of its slot
+    or the LLM; left to garbage collection, that can take forever on an idle server."""
+
+    def __init__(self, job):
+        super().__init__(job, media_type="application/x-ndjson")
+        self._job = job
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(self._job.close)
+
+
 def _idle_unloader():
     while True:
         time.sleep(30)
@@ -302,7 +319,7 @@ def transcribe(req: TranscribeRequest, x_ai_token: Optional[str] = Header(defaul
         finally:
             _transcribe_slots.release()
 
-    return StreamingResponse(stream(), media_type="application/x-ndjson")
+    return _JobStream(stream())
 
 
 def _transcribe(model, model_name: str, path: str, language: Optional[str]):
@@ -559,7 +576,7 @@ def detect_ads(req: DetectAdsRequest, x_ai_token: Optional[str] = Header(default
             if local:
                 _llm_lock.release()
 
-    return StreamingResponse(stream(), media_type="application/x-ndjson")
+    return _JobStream(stream())
 
 
 def _detect(req: DetectAdsRequest, segments: list[dict]):
@@ -614,7 +631,7 @@ def chat(req: ChatRequest, x_ai_token: Optional[str] = Header(default=None)):
         finally:
             _llm_lock.release()
 
-    return StreamingResponse(stream(), media_type="application/x-ndjson")
+    return _JobStream(stream())
 
 
 def _chat(req: ChatRequest, model: str):
@@ -770,4 +787,4 @@ def pull_model(req: PullRequest, x_ai_token: Optional[str] = Header(default=None
             log.exception("Model pull failed (%s %s)", req.kind, req.model)
             yield json.dumps({"type": "error", "error": f"model pull failed: {type(e).__name__}: {e}"}) + "\n"
 
-    return StreamingResponse(stream(), media_type="application/x-ndjson")
+    return _JobStream(stream())

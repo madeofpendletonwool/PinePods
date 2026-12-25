@@ -1,5 +1,8 @@
+import asyncio
+import gc
 import json
 import threading
+import time
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import MagicMock, patch
 
@@ -64,6 +67,29 @@ class ChatTests(IsolatedAsyncioTestCase):
         events = await self.run_chat(self.request())
         self.assertEqual(events[0].get("status"), "queued")
         self.assertEqual(events[-1]["type"], "result")
+
+    async def test_a_caller_that_hangs_up_frees_the_model(self):
+        def endless():
+            while True:
+                time.sleep(0.01)
+                yield chunk("word ")
+
+        self.llama.create_chat_completion.side_effect = lambda **_: endless()
+        response = main.chat(self.request(), x_ai_token=main.AUTH_TOKEN)
+        writing = asyncio.Event()
+
+        async def receive():
+            await writing.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            if b"writing" in message.get("body", b""):
+                writing.set()
+
+        gc.disable()
+        self.addCleanup(gc.enable)
+        await asyncio.wait_for(response({"type": "http", "asgi": {"spec_version": "2.0"}}, receive, send), 10)
+        self.assertFalse(main._llm_lock.locked())
 
     async def test_only_local_models_run_here(self):
         for spec in (main.LlmSpec(backend="remote", model="x", url="http://llm/v1"), main.LlmSpec(model=None)):
