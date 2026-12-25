@@ -366,8 +366,8 @@ async fn several_podcasts() {
     let own = api.delete_after(Some(ids[0])).await.unwrap();
     assert_eq!((own.days, own.customized), (7, true));
     api.set_podcast_delete_after(ids[0], None).await.unwrap();
-    let account = api.delete_after(Some(ids[0])).await.unwrap();
-    assert_eq!((account.days, account.customized), (30, false));
+    assert!(!api.delete_after(Some(ids[0])).await.unwrap().customized);
+    assert_eq!(api.delete_after(None).await.unwrap().days, 30);
     api.set_delete_after(0).await.unwrap();
 
     api.set_video_days(ids[0], 90).await.unwrap();

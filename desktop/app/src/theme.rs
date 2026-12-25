@@ -117,9 +117,10 @@ pub fn apply(name: &str, tokens: &Tokens, cx: &mut App) {
         k.ring = c(t.link);
         k.caret = c(t.text);
         k.selection = c(t.link).opacity(0.35);
-        k.link = c(t.link);
-        k.link_hover = c(t.link).opacity(0.8);
-        k.link_active = c(t.link);
+        let link = c(link_of(&t));
+        k.link = link;
+        k.link_hover = link.opacity(0.8);
+        k.link_active = link;
 
         let (primary, primary_text) = primary_of(&t);
         k.primary = c(primary);
@@ -233,9 +234,25 @@ fn accent_of(t: &Tokens) -> u32 {
     }
 }
 
+/// The theme's link colour, moved toward the text colour until it reads as text.
+fn link_of(t: &Tokens) -> u32 {
+    (0..=10)
+        .map(|step| blend(t.link, t.text, step as f32 / 10.))
+        .find(|color| contrast(*color, t.background) >= 4.5)
+        .unwrap_or(t.text)
+}
+
+/// `from` with `amount` of `to` mixed in, both `0xRRGGBB`.
+fn blend(from: u32, to: u32, amount: f32) -> u32 {
+    [16, 8, 0].into_iter().fold(0, |color, shift| {
+        let (a, b) = ((from >> shift & 0xff) as f32, (to >> shift & 0xff) as f32);
+        color | (((a + (b - a) * amount).round() as u32) << shift)
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{accent_of, contrast, primary_of};
+    use super::{accent_of, blend, contrast, link_of, primary_of};
     use pinepods_core::theme::BUILTIN;
 
     #[test]
@@ -257,6 +274,19 @@ mod tests {
         for t in BUILTIN {
             let (fill, text) = primary_of(t);
             assert!(contrast(text, fill) >= 3.0, "{}: text on primary", t.name);
+        }
+    }
+
+    #[test]
+    fn links_are_readable_in_every_theme() {
+        assert_eq!(blend(0x000000, 0xff8000, 0.5), 0x804000);
+        for t in BUILTIN {
+            let link = link_of(t);
+            assert!(
+                link == t.text || contrast(link, t.background) >= 4.5,
+                "{}",
+                t.name
+            );
         }
     }
 
