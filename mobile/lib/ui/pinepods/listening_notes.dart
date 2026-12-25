@@ -820,7 +820,7 @@ class _ListeningNotesPageState extends State<ListeningNotesPage> {
                   const SizedBox(height: 10),
                   SizedBox(
                     height: 34,
-                    child: Row(children: [
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       FilterPill(
                         icon: PhosphorIconsRegular.notePencil,
                         label: l.clips_all_notes,

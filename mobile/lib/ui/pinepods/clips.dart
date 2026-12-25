@@ -429,14 +429,24 @@ class _ClipEditorState extends State<ClipEditor> {
                 const SizedBox(height: 10),
                 Row(
                   children: [
-                    IconButton(
-                      icon: Icon(at == null ? PhosphorIconsFill.play : PhosphorIconsFill.stop, size: 20),
-                      tooltip: at == null ? l.clips_play : l.clips_stop,
-                      style: IconButton.styleFrom(
-                        backgroundColor: theme.primaryColor,
-                        foregroundColor: onColor(theme.primaryColor),
+                    Tooltip(
+                      message: at == null ? l.clips_play : l.clips_stop,
+                      child: Material(
+                        color: theme.primaryColor,
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () => _togglePreview(context, widget.clip, _start, _end),
+                          child: SizedBox.square(
+                            dimension: 46,
+                            child: Icon(
+                              at == null ? PhosphorIconsFill.play : PhosphorIconsFill.stop,
+                              size: 20,
+                              color: onColor(theme.primaryColor),
+                            ),
+                          ),
+                        ),
                       ),
-                      onPressed: () => _togglePreview(context, widget.clip, _start, _end),
                     ),
                     Expanded(
                       child: ClipStrip(from: _window.$1, to: _window.$2, start: _start, end: _end, at: at, onChanged: _set),
