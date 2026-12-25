@@ -67,7 +67,7 @@ impl Device {
                 }
             }
         };
-        tokio::time::timeout(Duration::from_secs(10), wait)
+        tokio::time::timeout(Duration::from_secs(25), wait)
             .await
             .unwrap_or_else(|_| panic!("{}: timed out waiting for {kind}", self.id))
     }

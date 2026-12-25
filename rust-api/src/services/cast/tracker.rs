@@ -49,6 +49,11 @@ impl Tracker {
         (moved || paused || (playing && now - self.reported_at >= REPORT_EVERY)).then(|| self.report())
     }
 
+    /// The device waits for data: that time isn't listening.
+    pub fn waited(&mut self, now: f64) {
+        self.at = now;
+    }
+
     /// A part was jumped over.
     pub fn skipped(&mut self, to: f64, ad: bool) {
         let seconds = (to - self.position).max(0.0);
@@ -78,6 +83,15 @@ mod tests {
         assert_eq!(reports.len(), 2);
         assert_eq!((reports[0].position, reports[0].listened, reports[0].speed_saved), (145.0, 30.0, 15.0));
         assert_eq!(reports[1].listened, 30.0);
+    }
+
+    #[test]
+    fn waiting_for_data_is_not_listening() {
+        let mut t = Tracker::new(100.0, true, 0.0);
+        assert_eq!(t.observe(5.0, 105.0, true, 1.0), None);
+        (6..=13).for_each(|s| t.waited(f64::from(s)));
+        assert_eq!(t.observe(14.0, 106.0, true, 1.0), None, "not a seek either");
+        assert_eq!(t.report().listened, 6.0);
     }
 
     #[test]

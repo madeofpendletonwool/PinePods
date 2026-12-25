@@ -122,6 +122,8 @@ pub async fn resolve(state: &AppState, user_id: i32, episode_id: i32, is_youtube
             Err(_) => return Ok(Err("unplayable")),
         },
         (None, None) if is_youtube => return Ok(Err("not_downloaded")),
+        // Some feeds have posts without audio.
+        (None, None) if !url.starts_with("http") => return Ok(Err("unplayable")),
         (None, None) => {
             let login = http::feed_credentials_for(&url, &feed_url, username.as_deref(), password.as_deref()).map(|(u, p)| (u.to_string(), p.to_string()));
             Origin::Remote { url: url.clone(), login }

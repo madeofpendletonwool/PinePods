@@ -434,14 +434,16 @@ impl Driver for Renderer {
                 if loaded.duration > 0.0 && reached + END_SLACK >= loaded.duration { Play::Finished } else { Play::Stopped }
             }
         };
+        // Not every renderer says where it is.
+        let told = parse_clock(info.text_of("RelTime"));
         if matches!(play, Play::Playing | Play::Paused) {
             loaded.started = true;
-            if let Some(p) = parse_clock(info.text_of("RelTime")) {
+            if let Some(p) = told {
                 loaded.position = p;
                 loaded.seen = Instant::now();
             }
         }
-        let position = (loaded.started && matches!(play, Play::Playing | Play::Paused)).then_some(loaded.position);
+        let position = told.filter(|_| matches!(play, Play::Playing | Play::Paused));
         status(Doing::Ours(play), position, duration)
     }
 

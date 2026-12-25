@@ -35,6 +35,9 @@ const START_TIMEOUT: Duration = Duration::from_secs(15);
 /// much left, not one with more.
 const NEAR_END: f64 = 120.0;
 
+/// A device that says it plays but hasn't moved for this long is waiting for data.
+const WAITING: Duration = Duration::from_secs(5);
+
 /// How long a device may go on reporting the place it was moved from.
 const SETTLE: Duration = Duration::from_secs(3);
 
@@ -72,6 +75,8 @@ struct Now {
     duration: f64,
     tracker: Tracker,
     paused_since: Option<Instant>,
+    /// When it last got anywhere.
+    advanced: Instant,
     /// Just moved here; the device may still report the old place for a moment.
     moved: Option<(f64, Instant)>,
     /// Carried over from before this process, or from before the device went away; nothing was
@@ -85,7 +90,8 @@ struct Now {
 
 impl Now {
     fn move_to(&mut self, position: f64) {
-        (self.position, self.at, self.moved) = (position, Instant::now(), Some((position, Instant::now())));
+        let now = Instant::now();
+        (self.position, self.at, self.advanced, self.moved) = (position, now, now, Some((position, now)));
     }
 
     /// Whether a reported position is still the one from before the last move.
@@ -390,14 +396,29 @@ impl Actor {
         if status.position.is_some_and(|p| now.is_stale(p)) {
             return;
         }
+        if play != Play::Playing || status.position.is_none_or(|p| (p - now.position).abs() >= 0.5) {
+            now.advanced = Instant::now();
+        }
         if let Some(position) = status.position {
             now.position = position;
             now.at = Instant::now();
         }
+        let waited = now.advanced.elapsed();
+        if waited >= self.hub.config().stuck_after {
+            info!("{} got stuck; letting it go", self.device.name);
+            return self.end(true).await;
+        }
+        let play = if waited >= WAITING { Play::Buffering } else { play };
+        now.play = play;
         let (playing, speed) = (play == Play::Playing, now.session.speed);
         let position = now.position;
         // While it buffers there's no telling where it is.
-        let report = if play == Play::Buffering { None } else { now.tracker.observe(unix_now(), position, playing, speed) };
+        let report = if play == Play::Buffering {
+            now.tracker.waited(unix_now());
+            None
+        } else {
+            now.tracker.observe(unix_now(), position, playing, speed)
+        };
         if playing {
             now.paused_since = None;
         } else if play == Play::Paused {
@@ -525,7 +546,7 @@ impl Actor {
             "play" => {
                 self.act(action, |d| Box::pin(async move { d.play().await })).await?;
                 if let Some(now) = self.now.as_mut() {
-                    (now.play, now.at, now.paused_since) = (Play::Playing, Instant::now(), None);
+                    (now.play, now.at, now.advanced, now.paused_since) = (Play::Playing, Instant::now(), Instant::now(), None);
                     // One that ran out while it was paused has nothing left to stop.
                     if matches!(now.session.sleep, Some(SleepTimer::Minutes { ends_at }) if unix_now() >= ends_at as f64) {
                         now.session.sleep = None;
@@ -688,7 +709,7 @@ impl Actor {
             Err(code) => return Err(code),
         }
         self.loading = Some((content.clone(), self.driver.as_ref().and_then(|d| d.app_session())));
-        let started = self.await_start().await;
+        let started = self.await_start(through_us.then_some(content.token_hash.as_str())).await;
         self.loading = None;
         let status = match started {
             Ok(status) => status,
@@ -709,6 +730,7 @@ impl Actor {
             duration: status.duration.unwrap_or(item.duration),
             tracker: Tracker::new(position, playing, unix_now()),
             paused_since: None,
+            advanced: Instant::now(),
             moved: None,
             restored: false,
             silent: false,
@@ -719,13 +741,25 @@ impl Actor {
         Ok(())
     }
 
-    /// Wait until the device plays what it was given.
-    async fn await_start(&mut self) -> Result<Status, &'static str> {
+    /// Wait until the device plays what it was given. Some say so before they have any of it, so
+    /// one that plays from this server must have asked for the link with the key hashed as `link`.
+    async fn await_start(&mut self, link: Option<&str>) -> Result<Status, &'static str> {
         let deadline = Instant::now() + START_TIMEOUT;
         loop {
             match self.look().await {
                 Ok(s) => match s.doing {
-                    Doing::Ours(Play::Playing | Play::Paused) => return Ok(s),
+                    Doing::Ours(Play::Playing | Play::Paused) => {
+                        let fetched = match link {
+                            Some(hash) => self.hub.was_fetched(&self.state, hash).await,
+                            None => true,
+                        };
+                        if fetched {
+                            return Ok(s);
+                        }
+                        if Instant::now() > deadline {
+                            return Err("unplayable");
+                        }
+                    }
                     Doing::Ours(Play::Buffering) if Instant::now() < deadline => {}
                     _ => return Err("unplayable"),
                 },
@@ -763,6 +797,7 @@ impl Actor {
             duration: f64::from(session.duration),
             tracker: Tracker::new(position, true, session.updated_at as f64),
             paused_since: None,
+            advanced: Instant::now(),
             moved: None,
             restored: true,
             silent: false,

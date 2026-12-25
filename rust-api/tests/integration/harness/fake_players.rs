@@ -58,6 +58,10 @@ pub struct Player {
     pub busy_loads: u32,
     /// Reaches the end between being asked for its state and for its position.
     pub ends_mid_look: bool,
+    /// Says it plays before it has fetched anything, and goes on saying so.
+    pub claims_to_play: bool,
+    /// Gets no more data, but goes on saying it plays.
+    pub stuck: bool,
     busy: u32,
     base: f64,
     since: Option<Instant>,
@@ -65,7 +69,7 @@ pub struct Player {
 
 impl Player {
     pub fn position(&self) -> f64 {
-        let moved = if self.state == State::Playing { self.since.map_or(0.0, |s| s.elapsed().as_secs_f64() * self.speed) } else { 0.0 };
+        let moved = if self.state == State::Playing && !self.stuck { self.since.map_or(0.0, |s| s.elapsed().as_secs_f64() * self.speed) } else { 0.0 };
         self.base + moved
     }
 
@@ -503,7 +507,7 @@ async fn upnp_request(AxumState(s): AxumState<Renderer>, uri: axum::http::Uri, h
             }
         };
         if let Some(url) = url {
-            if !fetch(&s.player, &url).await {
+            if !fetch(&s.player, &url).await && !s.player.lock().unwrap().claims_to_play {
                 return fault(716, "Resource not found");
             }
             let mut p = s.player.lock().unwrap();
