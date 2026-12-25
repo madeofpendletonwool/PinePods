@@ -25631,7 +25631,8 @@
           "waiting",
           "searching",
           "reading",
-          "writing"
+          "writing",
+          "checking"
         ]
       },
       "StoreStateRequest": {
