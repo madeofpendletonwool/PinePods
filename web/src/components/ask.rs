@@ -114,6 +114,7 @@ pub fn stage_text(i18n: &I18n, stage: Option<&str>) -> String {
         Some("waiting") => "ask.stage_waiting",
         Some("searching") => "ask.stage_searching",
         Some("writing") => "ask.stage_writing",
+        Some("checking") => "ask.stage_checking",
         _ => "ask.stage_reading",
     })
 }

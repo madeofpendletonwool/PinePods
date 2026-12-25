@@ -162,6 +162,7 @@
     "stage_searching": "Searching transcripts",
     "stage_reading": "Reading what was said",
     "stage_writing": "Writing",
+    "stage_checking": "Checking it against the transcripts",
     "failed": "That didn't work. Ask again.",
     "failed_unreachable": "The AI didn't answer.",
     "failed_refused": "The AI service refused the request. An admin can check its settings.",

@@ -93,6 +93,7 @@ String _stage(AppLocalizations l, String? stage) => switch (stage) {
       'waiting' => l.ask_stage_waiting,
       'searching' => l.ask_stage_searching,
       'writing' => l.ask_stage_writing,
+      'checking' => l.ask_stage_checking,
       _ => l.ask_stage_reading,
     };
 

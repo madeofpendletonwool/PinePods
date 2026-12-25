@@ -14493,7 +14493,7 @@ button.ask-send:disabled { opacity: .35; cursor: default; }
 
 /* Search page entry */
 .ask-entry {
-    display: flex; align-items: center; gap: 14px; width: 100%; margin: 0 0 18px; padding: 12px 16px 12px 12px;
+    display: flex; align-items: center; gap: 14px; width: 100%; max-width: 640px; margin: 0 auto 18px; padding: 12px 16px 12px 12px;
     border: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent); border-radius: var(--radius-lg);
     background: var(--container-background); color: var(--text-color); text-align: left; cursor: pointer;
     transition: border-color var(--dur-fast);

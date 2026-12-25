@@ -3277,6 +3277,7 @@
   "ask_stage_searching": "Searching transcripts",
   "ask_stage_reading": "Reading what was said",
   "ask_stage_writing": "Writing",
+  "ask_stage_checking": "Checking it against the transcripts",
   "ask_failed": "That didn't work. Ask again.",
   "ask_failed_unreachable": "The AI didn't answer.",
   "ask_failed_refused": "The AI service refused the request. An admin can check its settings.",
