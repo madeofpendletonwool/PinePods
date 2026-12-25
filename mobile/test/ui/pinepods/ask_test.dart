@@ -174,6 +174,19 @@ void main() {
     expect(find.byType(Text), findsNothing);
   });
 
+  testAsk('the check of what is showing asks only while something is', (tester) async {
+    await show(tester, const AskSearchEntry());
+    server.switchOff();
+    _ask.checkIfShowing();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(Text), findsNothing);
+    final asked = server.seen.length;
+    _ask.checkIfShowing();
+    await tester.pump();
+    expect(server.seen.length, asked);
+  });
+
   testAsk('no answer from the server keeps what is known', (tester) async {
     await show(tester, entries);
     server.status = 500;

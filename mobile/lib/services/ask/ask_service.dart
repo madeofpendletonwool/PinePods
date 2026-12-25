@@ -236,6 +236,11 @@ class AskService {
     }
   }
 
+  /// AI can be turned off at any time, and what's on screen should go with it.
+  void checkIfShowing() {
+    if (feature.value.ready) unawaited(refresh());
+  }
+
   Future<Map<String, dynamic>> _send(String method, String path, [Map<String, Object?>? body]) async {
     final server = _server, key = _apiKey;
     if (server == null || key == null) throw const AskException();

@@ -400,6 +400,9 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
     final audioBloc = Provider.of<AudioBloc>(context, listen: false);
 
     WidgetsBinding.instance.addObserver(this);
+    _askCheck = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) AskService.instance.checkIfShowing();
+    });
 
     audioBloc.transitionLifecycleState(LifecycleState.resume);
 
@@ -416,6 +419,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
   }
 
   bool _askedToConfirmServer = false;
+  Timer? _askCheck;
 
   /// Neither server address could be confirmed as the user's own, so nothing loads
   /// until they decide. Say so once rather than looking merely offline.
@@ -681,6 +685,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
 
     deepLinkSubscription?.cancel();
     _pageSub?.cancel();
+    _askCheck?.cancel();
     _tabDepth.atRoot.dispose();
 
     ServerConnection.instance.removeListener(_onServerConnectionChanged);
