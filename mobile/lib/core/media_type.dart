@@ -25,10 +25,14 @@ String? _extensionOf(String? url) {
 ///
 /// The server keeps every download as `.mp3` and serves it as such. ExoPlayer looks at the
 /// contents, but AVPlayer believes it: it can't play an M4A then, nor find an MP4's video.
-String? serverStreamType(Episode episode) {
-  final url = Uri.tryParse(episode.contentUrl ?? '');
+String? serverStreamType(Episode episode) =>
+    streamTypeAt(episode.contentUrl, feedUrl: episode.link, isVideo: episode.isVideo);
+
+/// The same for an episode streamed from [address], which is at [feedUrl] in its feed.
+String? streamTypeAt(String? address, {required String? feedUrl, required bool isVideo}) {
+  final url = Uri.tryParse(address ?? '');
   if (url == null || !url.path.contains('/api/data/stream/') || url.queryParameters['type'] == 'youtube') return null;
-  final extension = _extensionOf(episode.link) ?? (episode.isVideo ? '.mp4' : null);
+  final extension = _extensionOf(feedUrl) ?? (isVideo ? '.mp4' : null);
   return extension == '.mp3' ? null : _typesByExtension[extension];
 }
 
