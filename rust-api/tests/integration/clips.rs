@@ -336,6 +336,11 @@ async fn visitors_can_not_make_the_server_fetch_again_and_again() {
     s.app.get(&path).header("x-forwarded-for", "203.0.113.250").send().await.assert_ok();
 }
 
+fn ffmpeg_draws_text() -> bool {
+    let filters = std::process::Command::new("ffmpeg").args(["-hide_banner", "-filters"]).output().unwrap();
+    String::from_utf8_lossy(&filters.stdout).contains(" ass ")
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn videos_are_made_with_the_captions_asked_for() {
     let s = setup("filmer").await;
@@ -354,6 +359,10 @@ async fn videos_are_made_with_the_captions_asked_for() {
     feed_transcript(&s.app, s.ep).await;
     assert_eq!(options().await, json!({ "transcript": true, "uploaded": true }));
 
+    if !ffmpeg_draws_text() {
+        eprintln!("not rendered: this ffmpeg is built without libass");
+        return;
+    }
     let started = video(&s, &s.user, &made, json!({ "shape": "square" })).await.ok_json();
     assert_eq!(started["status"], "rendering");
     let file = |query: &'static [(&str, &str)]| {
