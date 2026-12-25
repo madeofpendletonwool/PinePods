@@ -102,7 +102,8 @@ impl AiAvailability {
             return up;
         }
         let up = match reqwest::Client::builder().timeout(Duration::from_secs(4)).build() {
-            Ok(client) => client.get(url).send().await.is_ok(),
+            // A proxy in front of it says so when it's gone.
+            Ok(client) => client.get(url).send().await.is_ok_and(|r| !matches!(r.status().as_u16(), 502..=504)),
             Err(_) => false,
         };
         self.set_remote_llm_up(url, up);

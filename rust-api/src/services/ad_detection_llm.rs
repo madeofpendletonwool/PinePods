@@ -267,6 +267,8 @@ async fn llm_chat(client: &reqwest::Client, llm: &LlmSpec, system: &str, user: &
 pub enum ChatFailure {
     /// The endpoint can't be reached.
     Unreachable,
+    /// It's still busy with its answer.
+    Timeout,
     /// It answered with this status.
     Status(u16),
     /// Its answer couldn't be read.
@@ -287,6 +289,7 @@ pub async fn private_chat(llm: &LlmSpec, system: &str, user: &str, max_tokens: u
         LlmError::Rejected { status, .. } => ChatFailure::Status(status),
         LlmError::Busy { status, .. } => ChatFailure::Status(status),
         LlmError::Unreachable(_) => ChatFailure::Unreachable,
+        LlmError::Timeout(_) => ChatFailure::Timeout,
         LlmError::Failed(_) => ChatFailure::BadReply,
     })?;
     match reply_text(&llm.backend, &data) {
@@ -342,6 +345,8 @@ enum LlmError {
     /// It kept answering 429 or 5xx.
     Busy { status: u16, message: String },
     Unreachable(String),
+    /// It took the request and didn't answer in time.
+    Timeout(String),
     Failed(String),
 }
 
@@ -351,6 +356,7 @@ impl LlmError {
             LlmError::Rejected { message, .. }
             | LlmError::Busy { message, .. }
             | LlmError::Unreachable(message)
+            | LlmError::Timeout(message)
             | LlmError::Failed(message) => message,
         }
     }
@@ -376,7 +382,10 @@ async fn post_with_retry(req: reqwest::RequestBuilder, url: &str, private: bool)
         let resp = req
             .send()
             .await
-            .map_err(|e| LlmError::Unreachable(format!("LLM endpoint unreachable at {} ({})", url, e)))?;
+            .map_err(|e| {
+                let kind = if e.is_timeout() && !e.is_connect() { LlmError::Timeout } else { LlmError::Unreachable };
+                kind(format!("LLM endpoint unreachable at {} ({})", url, e))
+            })?;
         let status = resp.status();
         let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(str::to_string);
         let body = resp

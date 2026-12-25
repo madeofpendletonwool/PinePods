@@ -32,7 +32,8 @@ pub const MAX_QUESTION_CHARS: usize = 500;
 const TURNS: usize = 3;
 /// Transcripts looked through for passages, most promising first.
 const MAX_TRANSCRIPTS: usize = 200;
-const QUESTION_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+/// For one chat, from its turn on. Waiting for others doesn't count.
+const CHAT_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const HOUR: Duration = Duration::from_secs(3600);
 /// Questions and summaries one user can start in an hour (`ASK_LIMIT_PER_HOUR`, 0 for no limit).
 const DEFAULT_PER_HOUR: usize = 40;
@@ -220,8 +221,11 @@ async fn chat(
             }
         };
         on_stage(Stage::Reading);
-        model.chat(&state.ai_available, system, user, schema, |s| on_stage(Stage::from_status(s))).await.map_err(|e| match e {
+        let reply = model.chat(&state.ai_available, system, user, schema, |s| on_stage(Stage::from_status(s)));
+        let reply = tokio::time::timeout(CHAT_TIMEOUT, reply).await.unwrap_or(Err(ModelError::Timeout));
+        reply.map_err(|e| match e {
             ModelError::Unreachable => ModelFailure::Fatal(Failure::Unreachable),
+            ModelError::Timeout => ModelFailure::Fatal(Failure::Timeout),
             ModelError::Refused(_) => ModelFailure::Fatal(Failure::Refused),
             ModelError::TooLong => ModelFailure::TooLong,
             ModelError::Failed => ModelFailure::NoReply,
@@ -328,10 +332,7 @@ pub async fn start(state: &AppState, user_id: i32, thread_id: Option<i32>, scope
     let (state, question) = (state.clone(), question.to_string());
     tokio::spawn(async move {
         let began = Instant::now();
-        let result = match tokio::time::timeout(QUESTION_TIMEOUT, answer(&state, ask_id, user_id, scope, &question, &turns)).await {
-            Ok(result) => result,
-            Err(_) => Err(Failure::Timeout),
-        };
+        let result = answer(&state, ask_id, user_id, scope, &question, &turns).await;
         let stored = match &result {
             Ok(answer) => {
                 info!("Answered a question in {:.0}s ({} claims)", began.elapsed().as_secs_f64(), answer.claims.len());
