@@ -7,12 +7,12 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use pinepods_core::api::{ApiError, LinkResult, LinkedEpisode};
+use pinepods_core::api::{ApiError, LinkResult, LinkedEpisode, Podcast};
 
 use crate::i18n::t;
 use crate::icons::Ph;
 use crate::session::Session;
-use crate::ui::request::{ask, http, notify_done, send};
+use crate::ui::request::{ask, notify_done, send};
 use crate::ui::shell::{Route, go};
 
 /// Opens the dialog; with an `address` it looks it up straight away.
@@ -33,6 +33,8 @@ struct AddLink {
     /// The sign-in fields for a private feed are showing.
     private: bool,
     found: Option<LinkResult>,
+    /// The podcast found, when it's already in the library.
+    followed: Option<Podcast>,
     busy: bool,
     problem: Option<SharedString>,
     _enter: Vec<Subscription>,
@@ -89,6 +91,7 @@ impl AddLink {
             password,
             private: false,
             found: None,
+            followed: None,
             busy: false,
             problem: None,
             _enter,
@@ -110,14 +113,31 @@ impl AddLink {
         self.busy = true;
         self.problem = None;
         self.found = None;
+        self.followed = None;
         cx.notify();
-        let http = http(cx);
+        let api = cx.global::<Session>().api();
         send(
             window,
             cx,
-            async move { http.find_linked_episode(&address).await },
+            async move {
+                let found = api.http().find_linked_episode(&address).await?;
+                let feed = found.episodes.iter().find_map(|e| e.feed_url.clone());
+                let followed = match feed {
+                    Some(feed) => api
+                        .get_podcasts()
+                        .await?
+                        .into_iter()
+                        .find(|p| p.feedurl == feed),
+                    None => None,
+                };
+                Ok::<_, ApiError>((found, followed))
+            },
             |view: &mut Self, result, _, cx| {
                 view.busy = false;
+                let result = result.map(|(found, followed)| {
+                    view.followed = followed;
+                    found
+                });
                 match result {
                     Ok(found) if found.episodes.is_empty() => {
                         view.problem = Some(t(
@@ -245,7 +265,17 @@ impl AddLink {
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(podcast.unwrap_or_else(|| feed.clone())),
                         )
-                        .child(
+                        .child(if let Some(podcast) = self.followed.clone() {
+                            Button::new("open-found")
+                                .icon(Ph::CheckCircle)
+                                .label(t(cx, "add_link.following"))
+                                .small()
+                                .outline()
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    go(Route::Podcast(Box::new(podcast.clone())), window, cx);
+                                })
+                        } else {
                             Button::new("follow-found")
                                 .label(t(cx, "add_link.follow"))
                                 .small()
@@ -253,8 +283,8 @@ impl AddLink {
                                 .disabled(self.busy)
                                 .on_click(cx.listener(move |view, _, window, cx| {
                                     view.follow(Some(feed.clone()), window, cx)
-                                })),
-                        ),
+                                }))
+                        }),
                 )
             })
             .child(

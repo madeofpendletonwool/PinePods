@@ -67,6 +67,7 @@
     "find": "Find",
     "follow": "Follow podcast",
     "followed": "You're following the podcast",
+    "following": "Following",
     "invalid": "That isn't a web address.",
     "nothing": "There's nothing to play at that address. Try a link to the audio itself, or search for the podcast.",
     "open": "Add from a link",

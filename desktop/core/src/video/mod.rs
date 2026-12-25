@@ -347,6 +347,8 @@ mod tests {
             let sample = picture.samples.get(i).unwrap();
             let range = sample.offset as usize..sample.offset as usize + sample.size as usize;
             for frame in decoder.decode(&CLIP[range], sample.time).unwrap() {
+                // Elsewhere there's only this kind.
+                #[cfg_attr(not(target_os = "macos"), allow(irrefutable_let_patterns))]
                 let Image::Bgra { data, .. } = &frame.image else {
                     panic!()
                 };
