@@ -206,6 +206,7 @@ fn open_main_window(show: bool, cx: &mut App) {
     options.show = show;
     options.focus = show;
     let opened = gpui_kit::open_window(options, cx, |window, cx| {
+        window.set_window_title("PinePods");
         window.on_window_should_close(cx, |window, cx| {
             window_state::save_bounds(window, cx);
             true

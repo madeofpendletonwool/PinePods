@@ -318,7 +318,8 @@ impl Render for PlayerBar {
             .flex_1()
             .min_w_0()
             .items_center()
-            .gap_1()
+            // The bar has room for the line below only without gaps.
+            .when(!buffering, |col| col.gap_1())
             .child(
                 h_flex()
                     .gap_3()
