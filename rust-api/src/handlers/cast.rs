@@ -382,7 +382,7 @@ pub async fn cast_media(State(state): State<AppState>, Path(_name): Path<String>
             };
             super::media_stream::serve_episode_file(&path.to_string_lossy(), method, &headers).await?
         }
-        source::Origin::Remote { url, login } => pass_on(url, login.as_ref(), method, &headers).await?,
+        source::Origin::Remote { url, login } => pass_on(url, login.as_ref(), item.content_type, method, &headers).await?,
     };
     let h = response.headers_mut();
     // The type it was announced with; a file's own guess goes by its name.
@@ -397,7 +397,7 @@ pub async fn cast_media(State(state): State<AppState>, Path(_name): Path<String>
 }
 
 /// Fetch an episode for a device that can't, or mustn't, do it itself.
-async fn pass_on(url: &str, login: Option<&(String, String)>, method: Method, headers: &HeaderMap) -> AppResult<Response> {
+async fn pass_on(url: &str, login: Option<&(String, String)>, announced: &str, method: Method, headers: &HeaderMap) -> AppResult<Response> {
     let failed = |why: String| {
         tracing::warn!("Fetching an episode for a speaker failed: {why}");
         AppError::external_error("The episode couldn't be fetched")
@@ -423,7 +423,7 @@ async fn pass_on(url: &str, login: Option<&(String, String)>, method: Method, he
     }
     let mut response = Response::builder().status(status);
     let known = ["audio/", "video/", "application/ogg"].iter().any(|k| kind.starts_with(k));
-    let kind = if known { kind } else { source::content_type(url, false).to_string() };
+    let kind = if known { kind } else { announced.to_string() };
     response = response.header(header::CONTENT_TYPE, kind);
     for name in [header::CONTENT_LENGTH, header::CONTENT_RANGE, header::ACCEPT_RANGES, header::ETAG, header::LAST_MODIFIED] {
         if let Some(value) = upstream.headers().get(&name) {
