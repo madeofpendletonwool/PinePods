@@ -358,8 +358,8 @@ async fn several_podcasts() {
     assert!(!api.shown_in_inbox(ids[1]).await.unwrap());
     api.change_podcasts(&ids, &quiet(true)).await.unwrap();
     assert!(api.shown_in_inbox(ids[1]).await.unwrap());
-    // Not ours, so nothing goes.
-    assert!(api.remove_podcasts(&[999_999]).await.unwrap().is_empty());
+    // Not ours, so it's refused.
+    assert!(api.remove_podcasts(&[999_999]).await.is_err());
 
     api.set_delete_after(30).await.unwrap();
     api.set_podcast_delete_after(ids[0], Some(7)).await.unwrap();
