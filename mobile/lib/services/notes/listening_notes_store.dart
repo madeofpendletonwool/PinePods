@@ -92,16 +92,18 @@ class ListeningNotesStore extends ChangeNotifier {
   /// Notes still to be sent that match [search].
   List<ListeningNote> pendingMatching(String search) => [for (final n in _pending) if (n.matches(search)) n];
 
-  /// Fetch [target]'s notes. Those already known stay when the server can't be reached.
-  Future<void> load(NoteTarget target) async {
+  /// Fetch [target]'s notes. Those already known stay when the server can't be reached; only then
+  /// is the answer false.
+  Future<bool> load(NoteTarget target) async {
     final services = _connect();
-    if (services == null || target.id <= 0) return;
+    if (services == null || target.id <= 0) return true;
+    var answered = true;
     final account = _account;
     _pending = await services.$1.pendingNotes();
     notifyListeners();
     try {
       final page = await services.$2.getNotes(target: target, limit: 500);
-      if (account != _account) return;
+      if (account != _account) return true;
       _unsupported = false;
       _clips = page.clips;
       _stored[target] = page.notes;
@@ -109,8 +111,10 @@ class ListeningNotesStore extends ChangeNotifier {
       if (account == _account && e.unsupported) _unsupported = true;
     } catch (_) {
       // Offline: notes are an extra on every page that shows them.
+      answered = false;
     }
     notifyListeners();
+    return answered;
   }
 
   /// A page of every note the server has, with the unsent ones read again alongside.

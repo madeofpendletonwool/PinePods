@@ -459,6 +459,7 @@ class _ScrubBarState extends State<_ScrubBar> {
   double? _dragFraction;
 
   NoteTarget? _notesOn;
+  Timer? _retryNotes;
 
   @override
   void initState() {
@@ -477,10 +478,24 @@ class _ScrubBarState extends State<_ScrubBar> {
     final target = playingNoteTarget();
     if (target == _notesOn) return;
     _notesOn = target;
+    _retryNotes?.cancel();
     // After this frame: the store tells its listeners at once.
     if (target != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => ListeningNotesStore.instance.load(target));
+      WidgetsBinding.instance.addPostFrameCallback((_) => _fetchNotes(target));
     }
+  }
+
+  /// Tries again while the player is open: without an answer there's no clip button either.
+  Future<void> _fetchNotes(NoteTarget target) async {
+    final answered = await ListeningNotesStore.instance.load(target);
+    if (answered || !mounted || _notesOn != target) return;
+    _retryNotes = Timer(const Duration(seconds: 10), () => _fetchNotes(target));
+  }
+
+  @override
+  void dispose() {
+    _retryNotes?.cancel();
+    super.dispose();
   }
 
   void _seekTo(AudioBloc audioBloc, double fraction, Duration length) {

@@ -298,6 +298,19 @@ void main() {
     expect(await waiting(), isEmpty, reason: 'keeping it is up to whoever made it');
   });
 
+  test('loading tells an unreachable server from one that answered', () async {
+    server.clips = true;
+    server.online = false;
+    expect(await store.load(target), isFalse);
+    expect(store.clips, isFalse);
+    server.online = true;
+    expect(await store.load(target), isTrue);
+    expect(store.clips, isTrue);
+    server.refuseWith = 404;
+    server.refusal = '';
+    expect(await store.load(target), isTrue, reason: 'an older server has answered');
+  });
+
   test('clips are only offered once the server says it has them', () async {
     await store.load(target);
     expect(store.clips, isFalse);
