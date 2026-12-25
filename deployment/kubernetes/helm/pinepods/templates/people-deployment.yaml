@@ -18,10 +18,21 @@ spec:
         {{- include "pinepods.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: podpeople
     spec:
+      {{- if not (kindIs "invalid" .Values.podpeople.automountServiceAccountToken) }}
+      automountServiceAccountToken: {{ .Values.podpeople.automountServiceAccountToken }}
+      {{- end }}
+      {{- with .Values.podpeople.securityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: podpeople
           image: "{{ .Values.podpeople.image.repository }}:{{ .Values.podpeople.image.tag }}"
           imagePullPolicy: {{ .Values.podpeople.image.pullPolicy }}
+          {{- with .Values.podpeople.containerSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.podpeople.service.port }}

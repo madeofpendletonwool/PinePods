@@ -219,6 +219,9 @@ containerSecurityContext: {}
   # runAsNonRoot: true
   # runAsUser: 1000
 
+## Mount the service account token into the pod (unset keeps the Kubernetes default)
+automountServiceAccountToken:
+
 ## Node selector for pod assignment
 nodeSelector: {}
 
@@ -241,6 +244,9 @@ backend:
   service:
     type: ClusterIP
     port: 5000
+  automountServiceAccountToken:
+  securityContext: {}
+  containerSecurityContext: {}
   # -- Backend secrets
   secrets:
     apiKey: "MYPODCASTINDEXKEY"
@@ -270,6 +276,9 @@ podpeople:
   service:
     type: ClusterIP
     port: 8085
+  automountServiceAccountToken:
+  securityContext: {}
+  containerSecurityContext: {}
   persistence:
     enabled: true
     storageClass: ""
@@ -325,6 +334,9 @@ ai:
     type: ClusterIP
     # -- Port the AI sidecar listens on
     port: 8100
+  automountServiceAccountToken:
+  securityContext: {}
+  containerSecurityContext: {}
   # -- Whisper runtime settings. Models themselves are chosen from Settings → AI in the web UI.
   #    For an NVIDIA GPU use the `latest-cuda` image tag with device "cuda" and computeType "float16".
   whisper:
