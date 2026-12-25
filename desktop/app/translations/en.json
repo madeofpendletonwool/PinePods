@@ -255,6 +255,7 @@
   },
   "devices": {
     "idle": "Idle",
+    "in_use": "In use",
     "none": "Pinepods isn't open anywhere else. Your other devices show up here while they're connected.",
     "play_here": "Play here",
     "play_on": "Play on {name}",

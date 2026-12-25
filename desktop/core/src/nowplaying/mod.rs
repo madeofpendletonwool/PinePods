@@ -83,6 +83,24 @@ pub struct RemoteState {
     pub notice: Option<Notice>,
 }
 
+/// Why a device didn't take a command.
+fn refusal(name: &str, reason: &str) -> String {
+    match reason {
+        "in_use" => format!("Someone else is using {name}"),
+        "unplayable" | "not_found" => format!("{name} can't play this episode"),
+        "cannot_reach_server" => format!("{name} can't reach the server"),
+        "no_server_address" => {
+            format!("The server needs an address {name} can reach. An admin can set it")
+        }
+        "not_downloaded" => format!("The server needs its own copy for {name} to play this"),
+        "nothing_next" => "Nothing is waiting to play next".into(),
+        "" | "offline" | "device offline" => {
+            format!("{name} is offline, so the command wasn't delivered")
+        }
+        _ => format!("{name} couldn't do that"),
+    }
+}
+
 impl RemoteState {
     /// Where a device is now, given that it reported `position_sec` when the list
     /// arrived.
@@ -99,7 +117,7 @@ impl RemoteState {
         if device.duration_sec > 0.0 {
             secs = secs.min(device.duration_sec);
         }
-        Duration::from_secs_f64(secs)
+        crate::seconds(secs)
     }
 }
 
@@ -557,10 +575,7 @@ impl Service {
         };
         if !ok {
             tracing::info!(target, detail, "command not delivered");
-            self.notify(
-                &format!("{name} is offline, so the command wasn't delivered"),
-                true,
-            );
+            self.notify(&refusal(&name, detail), true);
             return;
         }
         match kind {

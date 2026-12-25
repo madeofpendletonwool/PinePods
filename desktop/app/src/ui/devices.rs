@@ -106,11 +106,7 @@ impl Devices {
                 })
         };
         let position = self.state.live_position(device, Instant::now()).as_secs();
-        let icon = match device.device_type.as_str() {
-            "ios" | "android" | "mobile" => Ph::DeviceMobile,
-            "web" => Ph::Globe,
-            _ => Ph::Monitor,
-        };
+        let icon = icon(&device.device_type);
         v_flex()
             .gap_2()
             .p_3()
@@ -130,12 +126,14 @@ impl Devices {
                             .child(device.label().to_string()),
                     )
                     .when(!busy, |row| {
-                        row.child(
-                            div()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(t(cx, "devices.idle")),
-                        )
+                        row.child(div().text_xs().text_color(muted).child(t(
+                            cx,
+                            if device.in_use {
+                                "devices.in_use"
+                            } else {
+                                "devices.idle"
+                            },
+                        )))
                     }),
             )
             .when(busy, |col| {
@@ -208,7 +206,7 @@ impl Devices {
                         }),
                 )
             })
-            .when(playing_here, |col| {
+            .when(playing_here && device.supports("play_episode"), |col| {
                 let target = device.device_id.clone();
                 col.child(
                     Button::new(("send-to", index))
@@ -263,11 +261,26 @@ impl Render for Devices {
     }
 }
 
-/// The devices online now, for "Play on".
+/// What a device is, from its own free-form word for it.
+fn icon(device_type: &str) -> Ph {
+    match device_type.to_ascii_lowercase().as_str() {
+        "ios" | "android" | "mobile" => Ph::DeviceMobile,
+        "web" => Ph::Globe,
+        "speaker" => Ph::SpeakerHigh,
+        _ => Ph::Monitor,
+    }
+}
+
+/// The devices that can be asked to play something now, for "Play on".
 pub fn online(cx: &App) -> Vec<Device> {
-    cx.try_global::<Shared>()
-        .map(|s| s.0.read(cx).state.devices.clone())
-        .unwrap_or_default()
+    let Some(shared) = cx.try_global::<Shared>() else {
+        return Vec::new();
+    };
+    let devices = shared.0.read(cx).state.devices.iter();
+    devices
+        .filter(|d| d.supports("play_episode"))
+        .cloned()
+        .collect()
 }
 
 /// Opens the list. Coloured while another device plays.
@@ -288,4 +301,18 @@ pub fn button(id: &'static str, size: Size, cx: &App) -> Option<AnyElement> {
             .content(move |_, _, _| devices.clone())
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Ph, icon};
+
+    #[test]
+    fn devices_say_what_they_are_in_any_case() {
+        assert_eq!(icon("iOS"), Ph::DeviceMobile);
+        assert_eq!(icon("Android"), Ph::DeviceMobile);
+        assert_eq!(icon("Web"), Ph::Globe);
+        assert_eq!(icon("Speaker"), Ph::SpeakerHigh);
+        assert_eq!(icon("Desktop"), Ph::Monitor);
+    }
 }

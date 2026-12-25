@@ -44,6 +44,10 @@ pub struct Device {
     pub speed: f64,
     /// Unix seconds, stamped by the server.
     pub updated_at: i64,
+    /// The actions it says it takes; empty from one that predates saying so.
+    pub capabilities: Vec<String>,
+    /// A speaker someone else on the server is playing to.
+    pub in_use: bool,
 }
 
 impl Device {
@@ -53,6 +57,10 @@ impl Device {
             episode_id: self.episode_id,
             is_youtube: self.is_youtube,
         })
+    }
+
+    pub fn supports(&self, action: &str) -> bool {
+        self.capabilities.is_empty() || self.capabilities.iter().any(|c| c == action)
     }
 
     /// A name to show, falling back to the type for clients that send no name.
@@ -205,9 +213,7 @@ impl Action {
 
 /// Seconds from another client, which may be negative or not a number.
 fn secs(value: f64) -> Option<Duration> {
-    value
-        .is_finite()
-        .then(|| Duration::from_secs_f64(value.max(0.0)))
+    value.is_finite().then(|| crate::seconds(value))
 }
 
 #[cfg(test)]
@@ -314,6 +320,25 @@ mod tests {
         };
         assert_eq!(devices[0].episode(), None);
         assert_eq!(devices[0].label(), "Android");
+    }
+
+    #[test]
+    fn a_speaker_someone_else_uses_takes_nothing() {
+        let devices: Incoming = serde_json::from_str(
+            r#"{"type":"devices","devices":[
+                {"device_id":"cast:1","device_name":"Den","device_type":"Speaker",
+                 "capabilities":["none"],"in_use":true},
+                {"device_id":"cast:2","device_name":"Hall","device_type":"Speaker",
+                 "capabilities":["play","play_episode"],"volume_level":0.4},
+                {"device_id":"w","device_name":"Web","device_type":"Web"}]}"#,
+        )
+        .unwrap();
+        let Incoming::Devices { devices } = devices else {
+            panic!("expected devices");
+        };
+        let takes: Vec<_> = devices.iter().map(|d| d.supports("play_episode")).collect();
+        assert_eq!(takes, [false, true, true]);
+        assert!(devices[0].in_use);
     }
 
     #[test]
