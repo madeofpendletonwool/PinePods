@@ -14475,6 +14475,10 @@ button.ask-send:disabled { opacity: .35; cursor: default; }
 .ask-answer p { margin: 0 0 10px; font-size: 16px; line-height: 1.65; color: var(--text-color); overflow-wrap: anywhere; }
 .ask-cites { display: inline-flex; flex-wrap: wrap; gap: 4px; vertical-align: baseline; }
 .ask-cites .ts-moment-time { padding: 1px 8px 1px 6px; }
+/* Some themes have an accent too dim for small text. */
+.ask-cites .ts-moment-time, .ask-source .ts-moment-time, .ask-card .ts-moment-time {
+    color: var(--text-secondary-color); border-color: color-mix(in srgb, var(--text-color) 28%, transparent);
+}
 .ask-working { display: flex; align-items: center; gap: 10px; padding: 4px 0; font-size: 14.5px; color: var(--text-secondary-color); }
 .ask-working i { font-size: 18px; }
 .ask-bar { flex: 1; max-width: 220px; height: 4px; border-radius: var(--radius-full); background: color-mix(in srgb, var(--text-color) 14%, transparent); overflow: hidden; }
