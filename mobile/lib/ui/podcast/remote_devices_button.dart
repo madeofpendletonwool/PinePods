@@ -269,7 +269,7 @@ class _RemoteDevicesSheet extends StatelessWidget {
                 },
               ),
             ),
-            if (defaultTargetPlatform == TargetPlatform.iOS) const _AirPlayRow(),
+            if (defaultTargetPlatform == TargetPlatform.iOS) ...const [Divider(height: 1), _AirPlayRow()],
           ],
         ),
       ),
@@ -287,12 +287,24 @@ class _AirPlayRow extends StatelessWidget {
     return Stack(
       children: [
         ExcludeSemantics(
-          child: ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-            leading: const Icon(PhosphorIconsRegular.airplay),
-            title: Text(l.device_airplay),
-            subtitle: Text(l.device_airplay_desc),
-            trailing: const Icon(PhosphorIconsRegular.caretRight, size: 18),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Row(
+              children: [
+                const Icon(PhosphorIconsRegular.airplay, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(l.device_airplay, style: const TextStyle(fontWeight: FontWeight.bold)),
+                      Text(l.device_airplay_desc, style: Theme.of(context).textTheme.bodySmall),
+                    ],
+                  ),
+                ),
+                const Icon(PhosphorIconsRegular.caretRight, size: 18),
+              ],
+            ),
           ),
         ),
         // The system's button, invisible over the whole row: apps can't open the picker themselves.

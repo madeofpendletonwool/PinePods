@@ -265,11 +265,18 @@ class NowPlayingService {
   /// setup was superseded by a newer call bails out instead of leaking a socket.
   int _connectGen = 0;
 
+  Future<String>? _deviceIdLookup;
+
   String? get selfDeviceId => _deviceId;
 
   /// Stable per-install device id, persisted in secure storage.
+  /// Shared by overlapping connects, which would otherwise each make up an id.
   Future<String> _getOrCreateDeviceId() async {
-    if (_deviceId != null) return _deviceId!;
+    final known = _deviceId;
+    return known ?? await (_deviceIdLookup ??= _loadDeviceId());
+  }
+
+  Future<String> _loadDeviceId() async {
     try {
       final existing = await _storage.read(key: _deviceIdKey);
       if (existing != null && existing.isNotEmpty) {
