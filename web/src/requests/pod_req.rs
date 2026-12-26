@@ -4475,6 +4475,8 @@ pub struct AiSettings {
     pub transcription_language: Option<String>,
     #[serde(default)]
     pub transcription_chunk_seconds: Option<i32>,
+    #[serde(default)]
+    pub transcription_at_once: Option<i32>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -4521,6 +4523,7 @@ pub struct AiSettingsUpdate {
     pub transcription_remote_model: Option<String>,
     pub transcription_language: Option<String>,
     pub transcription_chunk_seconds: Option<i32>,
+    pub transcription_at_once: Option<i32>,
 }
 
 pub async fn call_update_ai_settings(

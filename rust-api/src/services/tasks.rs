@@ -905,11 +905,12 @@ impl TaskSpawner {
     }
 
     /// Queue transcriptions for several episodes. Each gets its own task (shown as queued), and
-    /// they run one at a time so a batch doesn't load the AI sidecar with parallel Whisper jobs.
-    /// Batches wait behind each other.
+    /// they start in order, as many at once as the AI settings allow. Batches wait behind each other.
     pub async fn spawn_bulk_transcribe(&self, episode_ids: Vec<i32>, user_id: i32, force: bool) -> AppResult<Vec<String>> {
         self.refuse_on_demo()?;
-        static BULK_TRANSCRIBE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        /// What's running, from any batch. The batch whose turn it is holds the lock.
+        static RUNNING: std::sync::LazyLock<tokio::sync::Mutex<tokio::task::JoinSet<()>>> =
+            std::sync::LazyLock::new(Default::default);
 
         let mut jobs = Vec::with_capacity(episode_ids.len());
         for episode_id in episode_ids {
@@ -926,12 +927,20 @@ impl TaskSpawner {
         let task_ids = jobs.iter().map(|(id, _)| id.clone()).collect();
         let (db_pool, task_manager) = (self.db_pool.clone(), self.task_manager.clone());
         tokio::spawn(async move {
-            let _turn = BULK_TRANSCRIBE.lock().await;
+            let mut running = RUNNING.lock().await;
             for (task_id, episode_id) in jobs {
+                while running.try_join_next().is_some() {}
+                // Read each time, so a changed setting applies to a batch that's underway.
+                while running.len() >= crate::services::ai_settings::bulk_transcriptions_at_once(&db_pool).await {
+                    running.join_next().await;
+                }
                 if !task_manager.still_queued(&task_id).await {
                     continue;
                 }
-                run_transcribe_task(&db_pool, task_manager.clone(), task_id, episode_id, user_id, force).await;
+                let (db_pool, task_manager) = (db_pool.clone(), task_manager.clone());
+                running.spawn(async move {
+                    run_transcribe_task(&db_pool, task_manager, task_id, episode_id, user_id, force).await;
+                });
             }
         });
         Ok(task_ids)
