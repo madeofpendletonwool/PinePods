@@ -139,6 +139,9 @@ class AskQuestion {
   final String? stage, error;
   final AskAnswer? answer;
 
+  /// While running: moments that match (no claims yet), then a draft of the answer.
+  final AskAnswer? soFar;
+
   const AskQuestion.started({
     required this.id,
     required this.threadId,
@@ -148,7 +151,8 @@ class AskQuestion {
   })  : status = 'running',
         stage = null,
         error = null,
-        answer = null;
+        answer = null,
+        soFar = null;
 
   AskQuestion.fromJson(Map<String, dynamic> json)
       : id = json['ask_id'] as int,
@@ -159,7 +163,8 @@ class AskQuestion {
         status = json['status'] as String? ?? '',
         stage = json['stage'] as String?,
         error = json['error'] as String?,
-        answer = json['answer'] == null ? null : AskAnswer.fromJson(json['answer'] as Map<String, dynamic>);
+        answer = json['answer'] == null ? null : AskAnswer.fromJson(json['answer'] as Map<String, dynamic>),
+        soFar = json['so_far'] == null ? null : AskAnswer.fromJson(json['so_far'] as Map<String, dynamic>);
 
   bool get running => status == 'running';
 }

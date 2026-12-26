@@ -34,6 +34,24 @@ async fn llm_server() -> (String, Prompts, tokio::task::JoinHandle<()>) {
     (url, prompts, server)
 }
 
+/// The same model, but every reply waits for a permit.
+async fn held_llm_server() -> (String, Arc<tokio::sync::Semaphore>) {
+    let held = Arc::new(tokio::sync::Semaphore::new(0));
+    let permits = held.clone();
+    let chat = move |Json(body): Json<Value>| {
+        let permits = permits.clone();
+        async move {
+            permits.acquire().await.unwrap().forget();
+            let part = |i: usize| body["messages"][i]["content"].as_str().unwrap().to_string();
+            Json(json!({ "choices": [{ "message": { "content": chat_reply(&part(0), &part(1)) } }] }))
+        }
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, Router::new().route("/v1/chat/completions", post(chat))).await });
+    (url, held)
+}
+
 async fn save_settings(app: &TestApp, changes: Value) {
     let mut body = json!({ "transcription_model": "base", "llm_backend": "local", "llm_model": "" });
     body.as_object_mut().unwrap().extend(changes.as_object().unwrap().clone());
@@ -642,4 +660,64 @@ async fn the_next_question_can_follow_an_answer_at_once() {
         let sql = format!(r#"SELECT status FROM "AskQuestions" WHERE askid = {}"#, started["ask_id"]);
         while text(&s.app, &sql).await.as_deref() == Some("running") {}
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn matches_and_a_draft_show_before_the_answer() {
+    let s = setup().await;
+    add_transcript(&s.app, s.episodes[2], "feed", &["bakers feed their levain daily"]).await;
+    let (url, held) = held_llm_server().await;
+    save_settings(&s.app, json!({ "llm_backend": "remote", "llm_url": url, "llm_model": "stub" })).await;
+    let started = ask(&s.app, &s.user, json!({ "question": "Who has a sourdough starter?" })).await.ok_json();
+    let path = format!("/api/data/ask/{}", started["ask_id"]);
+    let so_far = |what: &'static str, ready: fn(&Value) -> bool| {
+        let path = path.clone();
+        let (app, user) = (&s.app, &s.user);
+        async move {
+            eventually(what, || async {
+                let q = app.get(&path).key(user).send().await.ok_json();
+                assert_eq!((&q["status"], &q["answer"]), (&json!("running"), &Value::Null), "{q:#}");
+                ready(&q["so_far"]).then(|| q["so_far"].clone())
+            })
+            .await
+        }
+    };
+
+    // The model hasn't said a word yet.
+    let first = so_far("the first matches", |f| !f.is_null()).await;
+    assert_eq!(first["claims"], json!([]));
+    assert_eq!(first["sources"].as_array().unwrap().len(), 1, "{first:#}");
+    assert_eq!(first["sources"][0]["episode_id"], s.episodes[0]);
+    assert_eq!(first["sources"][0]["start"], 100.0);
+    assert_eq!(first["episodes"][0]["title"], "Episode 1");
+    // They're nobody else's.
+    let bob = s.app.user("bob").await;
+    s.app.get(&path).key(&bob).send().await.assert_status(404);
+
+    held.add_permits(1);
+    so_far("matches of other words", |f| f["episodes"].as_array().is_some_and(|e| e.len() == 2)).await;
+    held.add_permits(1);
+    let draft = so_far("the draft", |f| f["claims"].as_array().is_some_and(|c| !c.is_empty())).await;
+    held.add_permits(1);
+    let q = finished(&s.app, &s.user, &started).await;
+    assert_eq!(q["so_far"], Value::Null);
+    assert_eq!(q["answer"]["claims"], draft["claims"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_podcast_is_not_quoted_while_answering() {
+    let s = setup().await;
+    let (url, _held) = held_llm_server().await;
+    save_settings(&s.app, json!({ "llm_backend": "remote", "llm_url": url, "llm_model": "stub" })).await;
+    let started = ask(&s.app, &s.user, json!({ "question": "Who has a sourdough starter?" })).await.ok_json();
+    let path = format!("/api/data/ask/{}", started["ask_id"]);
+    eventually("the first matches", || async {
+        let q = s.app.get(&path).key(&s.user).send().await.ok_json();
+        (!q["so_far"].is_null()).then_some(())
+    })
+    .await;
+    exec(&s.app, &format!(r#"DELETE FROM "Podcasts" WHERE PodcastID = {}"#, s.pod)).await;
+    let q = s.app.get(&path).key(&s.user).send().await.ok_json();
+    assert_eq!(q["so_far"]["episodes"], json!([]), "{q:#}");
+    assert_eq!(q["so_far"]["sources"][0]["text"], "");
 }

@@ -176,10 +176,7 @@ impl DatabasePool {
             }
             DatabasePool::Postgres(_) => {
                 let query = term.words.iter().map(|w| format!("'{w}':*")).collect::<Vec<_>>().join(" & ");
-                conditions.push(format!(
-                    "to_tsvector('simple', COALESCE(t.transcripttext, '')) @@ to_tsquery('simple', {})",
-                    next(query)
-                ));
+                conditions.push(super::transcripts::postgres_text_match(&format!("to_tsquery('simple', {})", next(query))));
             }
             DatabasePool::Sqlite(_) => {
                 for w in &term.words {

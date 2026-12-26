@@ -13,6 +13,7 @@ import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
 import 'package:pinepods_mobile/ui/pinepods/episode_details.dart';
 import 'package:pinepods_mobile/ui/widgets/lazy_network_image.dart';
+import 'package:pinepods_mobile/ui/widgets/podcast_picker_sheet.dart';
 import 'package:pinepods_mobile/ui/widgets/soft_ui.dart';
 import 'package:pinepods_mobile/ui/widgets/transcript_hit_card.dart';
 
@@ -289,9 +290,11 @@ class _AnswerView extends StatelessWidget {
         children: [
           Text(question.question, style: theme.textTheme.titleLarge!.copyWith(fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
-          if (question.running)
-            _Working(stage: question.stage)
-          else if (question.status == 'failed')
+          if (question.running) ...[
+            _Working(stage: question.stage),
+            if (question.soFar case final AskAnswer soFar)
+              ..._found(context, soFar, soFar.claims.isEmpty ? l.ask_matches : l.ask_sources),
+          ] else if (question.status == 'failed')
             Text(_failure(l, question.error))
           else if (answer != null && answer.claims.isEmpty)
             _Card(children: [
@@ -299,26 +302,33 @@ class _AnswerView extends StatelessWidget {
                   style: theme.textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w600)),
               _Fine(answer.nothing == 'no_transcripts' ? l.ask_no_transcripts_hint : l.ask_searched(answer.searched)),
             ])
-          else if (answer != null) ...[
-            for (final claim in answer.claims) _claim(context, answer, claim),
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(l.ask_sources,
-                  style: theme.textTheme.labelLarge!.copyWith(color: theme.hintColor, fontWeight: FontWeight.w600)),
-            ),
-            for (final MapEntry(key: id, value: sources) in answer.byEpisode.entries)
-              if (answer.episodes[id] case final AskEpisode episode)
-                _Card(children: [
-                  _EpisodeHead(episode),
-                  for (final s in sources)
-                    _Moment(text: s.text, start: s.start, onPlay: (t) => _playFrom(context, episode, t)),
-                ])
-              else
-                _Fine(l.ask_source_gone),
-          ],
+          else if (answer != null)
+            ..._found(context, answer, l.ask_sources),
         ],
       ),
     );
+  }
+
+  /// The claims, and below [title] the moments they rest on.
+  List<Widget> _found(BuildContext context, AskAnswer answer, String title) {
+    final theme = Theme.of(context);
+    return [
+      for (final claim in answer.claims) _claim(context, answer, claim),
+      Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Text(title,
+            style: theme.textTheme.labelLarge!.copyWith(color: theme.hintColor, fontWeight: FontWeight.w600)),
+      ),
+      for (final MapEntry(key: id, value: sources) in answer.byEpisode.entries)
+        if (answer.episodes[id] case final AskEpisode episode)
+          _Card(children: [
+            _EpisodeHead(episode),
+            for (final s in sources)
+              _Moment(text: s.text, start: s.start, onPlay: (t) => _playFrom(context, episode, t)),
+          ])
+        else
+          _Fine(L.of(context)!.ask_source_gone),
+    ];
   }
 
   Widget _claim(BuildContext context, AskAnswer answer, AskClaim claim) {
@@ -493,7 +503,7 @@ class _AskViewState extends State<_AskView> {
     _poll?.cancel();
     final running = _turns.where((q) => q.running).firstOrNull;
     if (running == null) return;
-    _poll = Timer(const Duration(milliseconds: 1200), () async {
+    _poll = Timer(const Duration(milliseconds: 800), () async {
       List<AskQuestion>? next;
       try {
         final now = await _ask.question(running.id);
@@ -530,7 +540,6 @@ class _AskViewState extends State<_AskView> {
   }
 
   Future<void> _pickPodcast() async {
-    final l = L.of(context)!;
     final service = GlobalServices.pinepodsService;
     final userId = GlobalServices.offlineActionQueue?.settingsService.pinepodsUserId;
     if (service == null || userId == null) return;
@@ -539,45 +548,11 @@ class _AskViewState extends State<_AskView> {
         .where((p) => !p.url.contains('youtube.com'))
         .toList()
       ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase())));
-    final picked = await showModalBottomSheet<(int?, String?)>(
-      context: context,
-      useRootNavigator: true,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (context) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.6,
-        maxChildSize: 0.9,
-        builder: (context, controller) => FutureBuilder(
-          future: podcasts,
-          builder: (context, snapshot) => ListView(
-            controller: controller,
-            children: [
-              ListTile(
-                leading: const SizedBox(width: 40, child: Icon(PhosphorIconsRegular.books)),
-                title: Text(l.ask_all_podcasts),
-                selected: _podcastId == null,
-                onTap: () => Navigator.pop(context, (null, null)),
-              ),
-              if (snapshot.connectionState != ConnectionState.done)
-                const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
-              for (final p in snapshot.data ?? const [])
-                ListTile(
-                  leading: LazyNetworkImage(
-                      imageUrl: p.imageUrl ?? '', width: 40, height: 40, borderRadius: BorderRadius.circular(8)),
-                  title: Text(p.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  selected: _podcastId == p.id,
-                  onTap: () => Navigator.pop(context, (p.id as int?, p.title as String?)),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
+    final picked = await showPodcastPicker(context, podcasts: podcasts, selected: _podcastId);
     if (picked == null || !mounted) return;
     setState(() {
-      _podcastId = picked.$1;
-      _about = picked.$2;
+      _podcastId = picked.podcast?.id;
+      _about = picked.podcast?.title;
     });
   }
 

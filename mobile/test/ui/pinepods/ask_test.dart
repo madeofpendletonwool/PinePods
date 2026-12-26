@@ -261,6 +261,44 @@ void main() {
     expect(jsonDecode(last.body)['thread_id'], 5);
   });
 
+  testAsk('matches show while the answer is written, then a draft', (tester) async {
+    final done = _answered('', claims: [
+      {
+        'text': 'The host does.',
+        'sources': [1]
+      },
+    ]);
+    final found = done['answer']! as Map<String, Object?>;
+    server.answer = {
+      ...done,
+      'status': 'running',
+      'stage': 'searching',
+      'answer': null,
+      'so_far': {...found, 'claims': []},
+    };
+    await openPage(tester);
+    await ask(tester, 'Who feeds a starter?');
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(find.text('Searching transcripts'), findsOneWidget);
+    expect(find.text('Matches so far'), findsOneWidget);
+    expect(find.text('Bread at home'), findsOneWidget);
+    expect(find.text('01:23'), findsOneWidget);
+
+    server.answer = {...server.answer, 'stage': 'checking', 'so_far': found};
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(find.text('The host does.'), findsOneWidget);
+    expect(find.text('Checking it against the transcripts'), findsOneWidget);
+    expect(find.text('Matches so far'), findsNothing);
+
+    server.answer = done;
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('The host does.'), findsOneWidget);
+    expect(find.text('Checking it against the transcripts'), findsNothing);
+  });
+
   testAsk('nothing found is said plainly', (tester) async {
     server.answer = _answered('', nothing: 'no_answer');
     await openPage(tester);

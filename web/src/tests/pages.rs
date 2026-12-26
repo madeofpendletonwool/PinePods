@@ -1372,6 +1372,118 @@ async fn an_answer_is_plain_text_with_the_moments_it_rests_on() {
     assert!(!injected);
 }
 
+fn named_podcasts(names: &[(&str, &str)]) -> Value {
+    let pods: Vec<Value> = names
+        .iter()
+        .enumerate()
+        .map(|(i, (name, author))| {
+            let mut pod = podcast_with_counts()["pods"][0].clone();
+            pod["podcastid"] = json!(i + 1);
+            pod["podcastname"] = json!(name);
+            pod["author"] = json!(author);
+            pod
+        })
+        .collect();
+    json!({ "pods": pods })
+}
+
+#[wasm_bindgen_test]
+async fn a_podcast_to_ask_about_is_found_by_typing() {
+    let pods = named_podcasts(&[("All About Bread", "Ann"), ("Bread Show", "Bob"), ("Car Talk", "Tom")]);
+    answer_api_with(ask_ready(json!({ "/api/data/return_pods/2": pods })));
+    sign_in();
+    let (root, app) = render(Page::Ask).await;
+    text_once_shown(&root, &["All podcasts"]).await;
+    click(&root, ".pp-button", "All podcasts").await;
+    let everything = text_once_shown(&root, &["All About Bread", "Bread Show", "Car Talk"]).await;
+    let rows = || {
+        let found = root.query_selector_all(".pp-row strong").unwrap();
+        (0..found.length()).map(|i| found.item(i).unwrap().text_content().unwrap()).collect::<Vec<_>>()
+    };
+    let input: web_sys::HtmlInputElement = root.query_selector(".pp-search input").unwrap().unwrap().unchecked_into();
+    let focused = web_sys::window().unwrap().document().unwrap().active_element().is_some_and(|e| e.is_same_node(Some(&input)));
+    let search = async |typed: &str| {
+        input.set_value(typed);
+        let init = web_sys::EventInit::new();
+        init.set_bubbles(true);
+        input.dispatch_event(&web_sys::Event::new_with_event_init_dict("input", &init).unwrap()).unwrap();
+        TimeoutFuture::new(50).await;
+        rows()
+    };
+    let bread = search("bread").await;
+    let author = search("tom").await;
+    let none = search("zzz").await;
+    let said = text(&root);
+    search("bread").await;
+    // Enter picks the first match, and doesn't send the question.
+    let stopped = js_sys::eval(
+        "!document.querySelector('.pp-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))",
+    )
+    .unwrap();
+    TimeoutFuture::new(50).await;
+    let button = root.query_selector(".pp-button").unwrap().unwrap().text_content().unwrap();
+    let closed = root.query_selector(".pp-panel").unwrap().is_none();
+    close(root, app);
+    sign_out();
+    assert_shows(&everything, "Car Talk");
+    assert!(focused, "typing works at once");
+    assert_eq!(bread, ["Bread Show", "All About Bread"], "names starting with it first");
+    assert_eq!(author, ["Car Talk"]);
+    assert_eq!(none, Vec::<String>::new());
+    assert_shows(&said, "No podcasts match");
+    assert_eq!(stopped, true);
+    assert_eq!(button, "Bread Show");
+    assert!(closed);
+}
+
+#[wasm_bindgen_test]
+async fn matches_show_while_the_answer_is_written() {
+    let found = json!({
+        "claims": [],
+        "sources": [{ "episode_id": 11, "start": 754.0, "text": "I bake bread" }],
+        "episodes": [{ "episode_id": 11, "podcast_id": 3, "title": "Loaves", "podcast": "Bread Show", "artwork": "", "audio_url": "https://a.test/1.mp3" }],
+        "nothing": null, "searched": 4
+    });
+    let mut draft = found.clone();
+    draft["claims"] = json!([{ "text": "Ann does.", "sources": [1] }]);
+    let question = |status: &str, stage: &str, so_far: Value, answer: Value| {
+        json!({ "ask_id": 5, "thread_id": 5, "question": "Who bakes?", "status": status, "stage": stage, "so_far": so_far, "answer": answer })
+    };
+    let history = web_sys::window().unwrap().history().unwrap();
+    let before = web_sys::window().unwrap().location().href().unwrap();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/ask?thread=5")).unwrap();
+    let running = question("running", "searching", found, Value::Null);
+    answer_api_with(ask_ready(json!({
+        "/api/data/ask/threads/5": { "thread_id": 5, "questions": [running.clone()] },
+        "/api/data/ask/5": running
+    })));
+    sign_in();
+    let (root, app) = render(Page::Ask).await;
+    let first = text_once_shown(&root, &["Matches so far", "Loaves", "12:34", "I bake bread"]).await;
+    let next = |q: Value| js_sys::eval(&format!("window.__api['/api/data/ask/5'] = {q}")).unwrap();
+    next(question("running", "checking", draft.clone(), Value::Null));
+    let second = text_once_shown(&root, &["Ann does.", "Checking"]).await;
+    next(question("done", "", Value::Null, draft));
+    let mut last = String::new();
+    for _ in 0..50 {
+        last = text(&root);
+        if !last.contains("Checking") {
+            break;
+        }
+        TimeoutFuture::new(100).await;
+    }
+    close(root, app);
+    sign_out();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&before)).unwrap();
+    for e in ["Matches so far", "Searching transcripts", "Loaves", "12:34", "I bake bread"] {
+        assert_shows(&first, e);
+    }
+    assert_shows(&second, "Ann does.");
+    assert!(!second.contains("Matches so far"), "{second}");
+    assert_shows(&last, "Ann does.");
+    assert!(!last.contains("Checking"), "{last}");
+}
+
 /// Mount the auto-queue filter form of podcast 4 against an auto-queue status.
 async fn auto_queue_filter_form(status: Value) -> (web_sys::Element, impl FnOnce()) {
     use crate::components::auto_queue_filter::AutoQueueFilterSettings;

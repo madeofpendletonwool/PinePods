@@ -84,6 +84,9 @@ pub struct AskQuestion {
     /// Why it failed: `stopped`, `unreachable`, `refused`, `timeout`, `interrupted` or `failed`.
     pub error: Option<String>,
     pub answer: Option<AskAnswer>,
+    /// While running, once there is something: moments that match the question (`claims` is empty),
+    /// then a draft of the answer that still has to be checked.
+    pub so_far: Option<AskAnswer>,
     /// Seconds since 1970.
     pub created_at: i64,
 }
@@ -148,28 +151,30 @@ pub struct AskDeleted {
     pub deleted: u64,
 }
 
+async fn answer_view(state: &AppState, user_id: i32, stored: Option<StoredAnswer>) -> AppResult<Option<AskAnswer>> {
+    let Some(stored) = stored else { return Ok(None) };
+    let mut ids: Vec<i32> = stored.sources.iter().map(|s| s.episode_id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    // Someone who lost the podcast since doesn't get to quote it.
+    let episodes = state.db_pool.ask_episodes(user_id, &ids).await?;
+    let sources = stored
+        .sources
+        .into_iter()
+        .map(|s| {
+            let theirs = episodes.iter().any(|e| e.episode_id == s.episode_id);
+            AskSource { episode_id: s.episode_id, start: s.start, text: if theirs { s.text } else { String::new() } }
+        })
+        .collect();
+    Ok(Some(AskAnswer { claims: stored.claims, sources, episodes, nothing: stored.nothing, searched: stored.searched }))
+}
+
 async fn view(state: &AppState, user_id: i32, q: StoredQuestion) -> AppResult<AskQuestion> {
     let stored = q.answer.as_deref().map(serde_json::from_str::<StoredAnswer>).transpose()?;
-    let answer = match stored {
-        None => None,
-        Some(stored) => {
-            let mut ids: Vec<i32> = stored.sources.iter().map(|s| s.episode_id).collect();
-            ids.sort_unstable();
-            ids.dedup();
-            // Someone who lost the podcast since doesn't get to quote it.
-            let episodes = state.db_pool.ask_episodes(user_id, &ids).await?;
-            let sources = stored
-                .sources
-                .into_iter()
-                .map(|s| {
-                    let theirs = episodes.iter().any(|e| e.episode_id == s.episode_id);
-                    AskSource { episode_id: s.episode_id, start: s.start, text: if theirs { s.text } else { String::new() } }
-                })
-                .collect();
-            Some(AskAnswer { claims: stored.claims, sources, episodes, nothing: stored.nothing, searched: stored.searched })
-        }
-    };
-    let stage = (q.status == "running").then(|| state.ask.stage(q.ask_id)).flatten();
+    let answer = answer_view(state, user_id, stored).await?;
+    let running = q.status == "running";
+    let stage = running.then(|| state.ask.stage(q.ask_id)).flatten();
+    let so_far = answer_view(state, user_id, running.then(|| state.ask.so_far(q.ask_id)).flatten()).await?;
     Ok(AskQuestion {
         ask_id: q.ask_id,
         thread_id: q.thread_id,
@@ -180,6 +185,7 @@ async fn view(state: &AppState, user_id: i32, q: StoredQuestion) -> AppResult<As
         stage,
         error: q.error_code,
         answer,
+        so_far,
         created_at: q.created_at,
     })
 }
