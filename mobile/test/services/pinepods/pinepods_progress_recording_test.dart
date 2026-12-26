@@ -69,6 +69,7 @@ void main() {
           pinepodsServer: 'https://pods.example.com',
           pinepodsApiKey: 'key',
         ));
+    when(() => settingsBloc.syncAutoPlayQueue()).thenAnswer((_) async {});
     when(() => api.setCredentials(any(), any())).thenReturn(null);
     when(() => audio.findDownloadedEpisode(any())).thenAnswer((_) async => null);
     when(() => audio.playEpisode(

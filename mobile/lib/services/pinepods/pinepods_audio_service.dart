@@ -432,6 +432,8 @@ class PinepodsAudioService {
     _startHeartbeat();
     _isPlaying = true;
     _reportNowPlaying();
+    // Until it's known exactly, near the end.
+    _audioPlayerService.expectNextEpisode(_currentPlaylistId != null || _settingsBloc.currentSettings.autoPlayQueue);
 
     unawaited(_applyServerExtras(
       pinepodsEpisode: pinepodsEpisode,
@@ -504,6 +506,7 @@ class PinepodsAudioService {
         } catch (e) {
           log.fine('Could not check auto-play-next status: $e');
         }
+        if (autoPlayNext && stillPlaying()) _audioPlayerService.expectNextEpisode(true);
         // Playing an episode makes it the queue anchor: move it to the top of
         // the queue (inserting it if not already queued). Skipped for
         // playlist/serial auto-play-next contexts, which stay out of the queue.
@@ -575,6 +578,7 @@ class PinepodsAudioService {
     // Drop skip ranges left over from the previous episode.
     await _audioPlayerService.applyEpisodeSkipSegments(
         silenceEnabled: false, silenceRanges: const [], adRanges: const []);
+    _audioPlayerService.expectNextEpisode(false);
     _isPlaying = true;
   }
 
@@ -890,6 +894,8 @@ class PinepodsAudioService {
     _prefetch = null;
     final fresh = prefetch != null &&
         prefetch.episodeId == episodeId &&
+        (_resolvedAutoPlayQueue ?? _settingsBloc.currentSettings.autoPlayQueue) ==
+            _settingsBloc.currentSettings.autoPlayQueue &&
         DateTime.now().difference(prefetch.at) < const Duration(minutes: 5);
     final next = await (fresh ? prefetch.next : _resolveNext(episodeId, userId));
 
@@ -920,6 +926,9 @@ class PinepodsAudioService {
     }
   }
 
+  /// The queue setting the last [_resolveNext] went by, if it got as far as the queue.
+  bool? _resolvedAutoPlayQueue;
+
   /// The next episode decided ahead of the end of [episodeId], with when.
   ({int episodeId, DateTime at, Future<_NextEpisode?> next})? _prefetch;
 
@@ -932,6 +941,7 @@ class PinepodsAudioService {
   void autoPlayNextChanged(int podcastId) {
     if (_currentPodcastId != podcastId) return;
     _prefetch = null;
+    _audioPlayerService.expectNextEpisode(true);
   }
 
   @visibleForTesting
@@ -944,11 +954,16 @@ class PinepodsAudioService {
     if (position.length - position.position > prefetchLead) return;
 
     log.fine('Resolving the episode after $episodeId ahead of its end');
-    _prefetch = (episodeId: episodeId, at: DateTime.now(), next: _resolveNext(episodeId, userId));
+    final next = _resolveNext(episodeId, userId);
+    _prefetch = (episodeId: episodeId, at: DateTime.now(), next: next);
+    unawaited(next.then((episode) {
+      if (identical(_prefetch?.next, next)) _audioPlayerService.expectNextEpisode(episode != null);
+    }));
   }
 
   /// What plays after [episodeId]: playlist, then auto-play-next, then queue.
   Future<_NextEpisode?> _resolveNext(int episodeId, int userId) async {
+    _resolvedAutoPlayQueue = null;
     // PRIORITY 1: Playlist continuation.
     final playlistId = _currentPlaylistId;
     if (playlistId != null) {
@@ -980,8 +995,11 @@ class PinepodsAudioService {
     // PRIORITY 3: Server-side queue. The backend returns it ORDER BY
     // queueposition ASC, so the first entry that isn't the finishing episode
     // (and isn't already completed) is next. Skipped when the user turned off
-    // playing the queue automatically.
-    if (!_settingsBloc.currentSettings.autoPlayQueue) return null;
+    // playing the queue automatically, here or in another app.
+    await _settingsBloc.syncAutoPlayQueue();
+    final autoPlayQueue = _settingsBloc.currentSettings.autoPlayQueue;
+    _resolvedAutoPlayQueue = autoPlayQueue;
+    if (!autoPlayQueue) return null;
     try {
       final queued = await _pinepodsService.getQueuedEpisodes(userId);
       for (final ep in queued) {

@@ -784,6 +784,14 @@ class NativeAudioPlayerService extends AudioPlayerService {
     }
   }
 
+  @override
+  void expectNextEpisode(bool expected) {
+    if (!Platform.isAndroid) return;
+    platform.invokeMethod('setNextEpisodeExpected', {'expected': expected}).catchError((Object e) {
+      log.warning('Error telling the player what follows: $e');
+    });
+  }
+
   Future<void> _applyPauseForInterruptions() async {
     if (!Platform.isAndroid) return;
     try {

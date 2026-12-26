@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:pinepods_mobile/entities/episode.dart';
 import 'package:pinepods_mobile/entities/episode_label.dart';
+import 'package:pinepods_mobile/entities/queue_order.dart';
 import 'package:pinepods_mobile/entities/pinepods_episode.dart';
 import 'package:pinepods_mobile/entities/pinepods_collection.dart';
 import 'package:pinepods_mobile/entities/pinepods_search.dart';
@@ -2705,6 +2706,33 @@ class PinepodsService {
     }
   }
 
+  /// Whether the next episode in the queue starts when one ends (#754), or null when the
+  /// server is too old to keep the setting.
+  Future<bool?> getAutoPlayQueue(int userId) async {
+    final url = Uri.parse('$_server/api/data/get_auto_play_queue/$userId');
+    final response = await _get(url, headers: {'Api-Key': _apiKey!});
+    if (response.statusCode == 404) return null;
+    if (response.statusCode != 200) {
+      throw Exception('Failed to get queue auto-play: ${response.statusCode}');
+    }
+    return (jsonDecode(response.body) as Map<String, dynamic>)['enabled'] as bool?;
+  }
+
+  /// False when the server is too old to keep the setting.
+  Future<bool> setAutoPlayQueue(int userId, bool enabled) async {
+    final url = Uri.parse('$_server/api/data/update_auto_play_queue');
+    final response = await _put(
+      url,
+      headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
+      body: jsonEncode({'user_id': userId, 'enabled': enabled}),
+    );
+    if (response.statusCode == 404) return false;
+    if (response.statusCode != 200) {
+      throw Exception('Failed to save queue auto-play: ${response.statusCode}');
+    }
+    return true;
+  }
+
   Future<int?> getFeedCutoffDays(int podcastId, int userId) async {
     final url = Uri.parse('$_server/api/data/get_feed_cutoff_days').replace(
       queryParameters: {'podcast_id': podcastId.toString(), 'user_id': userId.toString()},
@@ -3343,6 +3371,32 @@ class PinepodsService {
       _devLog('Error reordering queue: $e');
       return false;
     }
+  }
+
+  /// Have the server shuffle, sort or group the queue; the [playing] episode keeps its place.
+  /// Returns false when the server is too old to do it.
+  Future<bool> sortQueue(
+    int userId,
+    QueueOrder order, {
+    ({int episodeId, bool isYoutube})? playing,
+  }) async {
+    final response = await _post(
+      Uri.parse('$_server/api/data/sort_queue'),
+      headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'user_id': userId,
+        if (order == QueueOrder.byPodcast) 'group_by_podcast': true else 'order': order.apiName,
+        if (playing != null) ...{
+          'playing_episode_id': playing.episodeId,
+          'playing_is_youtube': playing.isYoutube,
+        },
+      }),
+    );
+    if (response.statusCode == 404) return false;
+    if (response.statusCode != 200) {
+      throw Exception('Failed to sort the queue: ${response.statusCode}');
+    }
+    return true;
   }
 
   // Search episodes in user's subscriptions

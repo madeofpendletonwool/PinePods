@@ -46,14 +46,17 @@ class SettingsBloc extends Bloc {
   final BehaviorSubject<int> _deleteDownloadsAfterDays = BehaviorSubject<int>();
   final BehaviorSubject<String> _playButtonStyle = BehaviorSubject<String>();
   final BehaviorSubject<bool> _artworkAccentColors = BehaviorSubject<bool>();
-  final BehaviorSubject<bool> _autoPlayQueue = BehaviorSubject<bool>();
   final BehaviorSubject<bool> _pauseForInterruptions = BehaviorSubject<bool>();
   final BehaviorSubject<bool> _keepSleepTimer = BehaviorSubject<bool>();
   final BehaviorSubject<String> _sleepTimerWindow = BehaviorSubject<String>();
   final BehaviorSubject<String> _language = BehaviorSubject<String>();
   var _currentSettings = AppSettings.sensibleDefaults();
 
-  SettingsBloc(this._settingsService) {
+  final PinepodsService Function() _createService;
+
+  /// [createService] is replaced in tests.
+  SettingsBloc(this._settingsService, {PinepodsService Function() createService = PinepodsService.new})
+      : _createService = createService {
     _init();
     // Check if we need to fetch user details for existing login
     _fetchUserDetailsIfNeeded();
@@ -68,7 +71,7 @@ class SettingsBloc extends Bloc {
     }
 
     try {
-      final pinepodsService = PinepodsService();
+      final pinepodsService = _createService();
       pinepodsService.setCredentials(_currentSettings.pinepodsServer!, _currentSettings.pinepodsApiKey!);
 
       final userDetails = await pinepodsService.getUserDetails(userId);
@@ -325,12 +328,6 @@ class SettingsBloc extends Bloc {
       _settingsService.artworkAccentColors = value;
     });
 
-    _autoPlayQueue.listen((value) {
-      _currentSettings = _currentSettings.copyWith(autoPlayQueue: value);
-      _settings.add(_currentSettings);
-      _settingsService.autoPlayQueue = value;
-    });
-
     _pauseForInterruptions.listen((value) {
       _currentSettings = _currentSettings.copyWith(pauseForInterruptions: value);
       _settings.add(_currentSettings);
@@ -416,8 +413,6 @@ class SettingsBloc extends Bloc {
 
   void Function(bool) get setArtworkAccentColors => _artworkAccentColors.add;
 
-  void Function(bool) get setAutoPlayQueue => _autoPlayQueue.add;
-
   void Function(bool) get setPauseForInterruptions => _pauseForInterruptions.add;
 
   void Function(bool) get setKeepSleepTimer => _keepSleepTimer.add;
@@ -437,7 +432,7 @@ class SettingsBloc extends Bloc {
           _currentSettings.pinepodsApiKey != null &&
           _currentSettings.pinepodsUserId != null) {
         
-        final pinepodsService = PinepodsService();
+        final pinepodsService = _createService();
         pinepodsService.setCredentials(
           _currentSettings.pinepodsServer!,
           _currentSettings.pinepodsApiKey!,
@@ -459,7 +454,7 @@ class SettingsBloc extends Bloc {
           _currentSettings.pinepodsApiKey != null &&
           _currentSettings.pinepodsUserId != null) {
         
-        final pinepodsService = PinepodsService();
+        final pinepodsService = _createService();
         pinepodsService.setCredentials(
           _currentSettings.pinepodsServer!,
           _currentSettings.pinepodsApiKey!,
@@ -478,6 +473,67 @@ class SettingsBloc extends Bloc {
     } catch (e) {
       log.warning('Failed to fetch theme from server: $e');
       // Don't throw - continue with local theme
+    }
+  }
+
+  void _applyAutoPlayQueue(bool value) {
+    if (value == _currentSettings.autoPlayQueue) return;
+    _currentSettings = _currentSettings.copyWith(autoPlayQueue: value);
+    _settings.add(_currentSettings);
+    _settingsService.autoPlayQueue = value;
+  }
+
+  /// A service for the signed-in account, or null when signed out.
+  ({PinepodsService api, int userId})? _account() {
+    final server = _currentSettings.pinepodsServer;
+    final apiKey = _currentSettings.pinepodsApiKey;
+    final userId = _currentSettings.pinepodsUserId;
+    if (server == null || apiKey == null || userId == null) return null;
+    return (api: _createService()..setCredentials(server, apiKey), userId: userId);
+  }
+
+  // A read that started before the user's latest change must not undo it.
+  int _autoPlayQueueChanges = 0;
+
+  /// Take over the account's "play the queue automatically" setting, which may have been
+  /// changed in another app. Keeps the device's value when the server can't be asked.
+  Future<void> syncAutoPlayQueue() async {
+    final account = _account();
+    if (account == null) return;
+    final changes = _autoPlayQueueChanges;
+    try {
+      final enabled = await account.api.getAutoPlayQueue(account.userId).timeout(const Duration(seconds: 5));
+      if (enabled == null || changes != _autoPlayQueueChanges) return;
+      // Turned off on this device before the server kept the setting: tell the server.
+      if (!_settingsService.autoPlayQueueSynced && enabled && !_currentSettings.autoPlayQueue) {
+        await account.api.setAutoPlayQueue(account.userId, false);
+      } else {
+        _applyAutoPlayQueue(enabled);
+      }
+      _settingsService.autoPlayQueueSynced = true;
+    } catch (e) {
+      log.fine('Could not read queue auto-play from the server: $e');
+    }
+  }
+
+  /// Change "play the queue automatically" for the account. Returns false, with nothing
+  /// changed, when the server couldn't save it.
+  Future<bool> setAutoPlayQueue(bool enabled) async {
+    _autoPlayQueueChanges++;
+    final previous = _currentSettings.autoPlayQueue;
+    _applyAutoPlayQueue(enabled);
+    final account = _account();
+    if (account == null) return true;
+    try {
+      // An older server doesn't have the setting; it then applies to this device.
+      if (await account.api.setAutoPlayQueue(account.userId, enabled)) {
+        _settingsService.autoPlayQueueSynced = true;
+      }
+      return true;
+    } catch (e) {
+      log.warning('Could not save queue auto-play: $e');
+      _applyAutoPlayQueue(previous);
+      return false;
     }
   }
 
@@ -513,7 +569,6 @@ class SettingsBloc extends Bloc {
     _deleteDownloadsAfterDays.close();
     _playButtonStyle.close();
     _artworkAccentColors.close();
-    _autoPlayQueue.close();
     _pauseForInterruptions.close();
     _keepSleepTimer.close();
     _sleepTimerWindow.close();

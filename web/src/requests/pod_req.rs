@@ -1181,6 +1181,50 @@ pub async fn call_reorder_queue(
     Ok(())
 }
 
+/// An order the server can put the queue in.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueOrder {
+    Current,
+    Shuffle,
+    SmartShuffle,
+    DateDesc,
+    DateAsc,
+    DurationAsc,
+    DurationDesc,
+}
+
+#[derive(Serialize, Debug)]
+pub struct SortQueueRequest {
+    pub user_id: i32,
+    pub order: QueueOrder,
+    pub group_by_podcast: bool,
+    pub preview: bool,
+    pub playing_episode_id: Option<i32>,
+    pub playing_is_youtube: Option<bool>,
+}
+
+/// The queue in a new order. With `preview` the server only works it out.
+pub async fn call_sort_queue(
+    server_name: &str,
+    api_key: &Option<String>,
+    request: &SortQueueRequest,
+) -> Result<Vec<Episode>, Error> {
+    let api_key = api_key.as_deref().ok_or_else(|| anyhow::Error::msg("API key is missing"))?;
+    let response = Request::post(&format!("{}/api/data/sort_queue", server_name))
+        .header("Api-Key", api_key)
+        .json(request)?
+        .send()
+        .await?;
+    if !response.ok() {
+        return Err(anyhow::Error::msg(format!("Failed to sort queue: {}", response.status_text())));
+    }
+    if !request.preview {
+        cache::invalidate_prefix(&format!("{}/api/data/get_queued_episodes", server_name));
+    }
+    Ok(response.json::<DataResponse>().await?.data)
+}
+
 // Save episode calls
 
 #[derive(Debug, Deserialize, PartialEq, Clone)]

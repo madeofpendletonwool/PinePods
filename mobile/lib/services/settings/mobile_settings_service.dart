@@ -379,6 +379,14 @@ class MobileSettingsService extends SettingsService {
   }
 
   @override
+  bool get autoPlayQueueSynced => _sharedPreferences.getBool('autoPlayQueueSynced') ?? false;
+
+  @override
+  set autoPlayQueueSynced(bool value) {
+    _sharedPreferences.setBool('autoPlayQueueSynced', value);
+  }
+
+  @override
   bool get pauseForInterruptions => _sharedPreferences.getBool('pauseForInterruptions') ?? true;
 
   @override

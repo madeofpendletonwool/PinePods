@@ -314,6 +314,13 @@ pub struct AutoQueueNewPodcastsSetting {
     pub enabled: bool,
 }
 
+/// Whether the next episode in the queue starts when one ends (#754).
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct AutoPlayQueueSetting {
+    pub user_id: i32,
+    pub enabled: bool,
+}
+
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct ClearQueueRequest {
     pub user_id: i32,
@@ -611,6 +618,43 @@ pub struct ReorderQueueRequest {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ReorderQueueResponse {
     pub message: String,
+}
+
+/// An order for the whole queue.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueOrder {
+    /// Leave the order alone, to only group by podcast.
+    #[default]
+    Current,
+    /// Random, once.
+    Shuffle,
+    /// Spread each podcast's episodes evenly over the queue, oldest first.
+    SmartShuffle,
+    DateAsc,
+    DateDesc,
+    DurationAsc,
+    DurationDesc,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct SortQueueRequest {
+    pub user_id: i32,
+    #[serde(default)]
+    pub order: QueueOrder,
+    /// Put each podcast's episodes next to each other, keeping `order` within a podcast.
+    /// Ignored for `smart_shuffle`.
+    #[serde(default)]
+    pub group_by_podcast: bool,
+    /// Return the new order without saving it.
+    #[serde(default)]
+    pub preview: bool,
+    /// The episode playing on the caller's device, which keeps its place. Without it the
+    /// server uses the user's active session.
+    #[serde(default)]
+    pub playing_episode_id: Option<i32>,
+    #[serde(default)]
+    pub playing_is_youtube: Option<bool>,
 }
 
 // Bulk episode action models - flexible episode ID lists

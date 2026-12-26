@@ -2457,6 +2457,66 @@ pub async fn call_update_auto_queue_new_podcasts(
     Ok(())
 }
 
+/// Whether the next episode in the queue starts when one ends (#754).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AutoPlayQueueSetting {
+    pub user_id: i32,
+    pub enabled: bool,
+}
+
+pub async fn call_get_auto_play_queue(
+    server_name: String,
+    api_key: String,
+    user_id: i32,
+) -> Result<bool, Error> {
+    let url = format!("{}/api/data/get_auto_play_queue/{}", server_name, user_id);
+    let response = Request::get(&url)
+        .header("Api-Key", &api_key)
+        .send()
+        .await
+        .map_err(|e| Error::msg(format!("Network error: {}", e)))?;
+    if !response.ok() {
+        return Err(Error::msg(format!("Error getting queue auto-play: {}", response.status_text())));
+    }
+    let setting: AutoPlayQueueSetting = response.json().await?;
+    AUTO_PLAY_QUEUE.with(|v| v.set(setting.enabled));
+    Ok(setting.enabled)
+}
+
+pub async fn call_update_auto_play_queue(
+    server_name: String,
+    api_key: String,
+    user_id: i32,
+    enabled: bool,
+) -> Result<(), Error> {
+    let url = format!("{}/api/data/update_auto_play_queue", server_name);
+    let response = Request::put(&url)
+        .header("Api-Key", &api_key)
+        .header("Content-Type", "application/json")
+        .json(&AutoPlayQueueSetting { user_id, enabled })
+        .map_err(|e| Error::msg(format!("Failed to serialize request: {}", e)))?
+        .send()
+        .await
+        .map_err(|e| Error::msg(format!("Network error: {}", e)))?;
+    if !response.ok() {
+        return Err(Error::msg(format!("Error updating queue auto-play: {}", response.status_text())));
+    }
+    AUTO_PLAY_QUEUE.with(|v| v.set(enabled));
+    Ok(())
+}
+
+thread_local! {
+    static AUTO_PLAY_QUEUE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// The setting as the server has it now, or as last seen when it can't be asked.
+pub async fn queue_plays_on(server_name: &str, api_key: &str, user_id: i32) -> bool {
+    match call_get_auto_play_queue(server_name.to_string(), api_key.to_string(), user_id).await {
+        Ok(enabled) => enabled,
+        Err(_) => AUTO_PLAY_QUEUE.with(std::cell::Cell::get),
+    }
+}
+
 pub async fn call_get_default_volume(
     server_name: String,
     api_key: String,

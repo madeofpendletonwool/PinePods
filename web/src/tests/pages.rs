@@ -344,6 +344,51 @@ async fn queued_episodes_are_listed() {
 }
 
 #[wasm_bindgen_test]
+async fn the_queue_is_reordered_as_the_server_says() {
+    use wasm_bindgen::JsCast;
+    let episode = |id: i32, title: &str| {
+        json!({ "episodeid": id, "podcastid": 3, "podcastname": "Show", "episodetitle": title,
+                "episodepubdate": "2026-01-02T03:04:05", "episodeduration": 3600, "listenduration": 600 })
+    };
+    let (one, two) = (episode(11, "First In Line"), episode(12, "Second In Line"));
+    answer_api_with(json!({
+        "/api/data/get_queued_episodes": { "data": [one, two] },
+        "/api/data/sort_queue": { "data": [two, one] },
+        "/api/data/reorder_queue": { "message": "ok" },
+    }));
+    sign_in();
+    let (root, app) = render(Page::Queue).await;
+    let click = |selector: &str| {
+        let el = root.query_selector(selector).unwrap().unwrap_or_else(|| panic!("no {selector}"));
+        el.unchecked_into::<web_sys::HtmlElement>().click();
+        TimeoutFuture::new(100)
+    };
+    assert_eq!(root.query_selector(".queue-page-head .queue-sub").unwrap().unwrap().text_content().unwrap(),
+        "2 episodes \u{00B7} 1h 40m left");
+
+    click(".queue-page-head button").await;
+    let select: web_sys::HtmlSelectElement =
+        root.query_selector(".queue-manage-sort select").unwrap().unwrap().unchecked_into();
+    select.set_value("smart_shuffle");
+    let init = web_sys::EventInit::new();
+    init.set_bubbles(true);
+    select.dispatch_event(&web_sys::Event::new_with_event_init_dict("change", &init).unwrap()).unwrap();
+    TimeoutFuture::new(200).await;
+    let shown = root.query_selector(".queue-manage-preview").unwrap().unwrap().text_content().unwrap();
+    assert!(shown.find("Second In Line").unwrap() < shown.find("First In Line").unwrap(), "{shown}");
+
+    click(".queue-manage-btn-primary").await;
+    click(".queue-manage-confirm .queue-manage-btn-danger").await;
+    TimeoutFuture::new(200).await;
+    assert!(root.query_selector(".queue-manage-modal").unwrap().is_none(), "closes when saved");
+    let page = root.text_content().unwrap();
+    assert!(page.find("Second In Line").unwrap() < page.find("First In Line").unwrap(), "{page}");
+    app.destroy();
+    root.remove();
+    sign_out();
+}
+
+#[wasm_bindgen_test]
 async fn the_stats_page_shows_the_servers_numbers() {
     shows_when_signed_in(
         Page::Stats,

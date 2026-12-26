@@ -849,6 +849,17 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                                 processing_flag_for_reset.set(false);
                                 return;
                             };
+                            if !crate::requests::setting_reqs::queue_plays_on(
+                                &queue_server,
+                                queue_key.as_deref().unwrap_or_default(),
+                                queue_user,
+                            )
+                            .await
+                            {
+                                audio_dispatch.reduce_mut(|state| state.audio_playing = Some(false));
+                                processing_flag_for_reset.set(false);
+                                return;
+                            }
                             web_sys::console::log_1(&"Fetching queued episodes...".into());
                             let queued_episodes_result = call_get_queued_episodes(
                                 &queue_server,
@@ -1031,34 +1042,29 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                 )
                 .await;
                 if let Ok(episodes) = episodes_result {
-                    if let Some(current_episode) = episodes
+                    // An episode played from outside the queue goes on to its top.
+                    let next = episodes
                         .iter()
-                        .find(|ep| ep.episodeid == current_episode_id.unwrap())
-                    {
-                        let current_queue_position =
-                            current_episode.queueposition.unwrap_or_default();
+                        .position(|ep| Some(ep.episodeid) == current_episode_id)
+                        .map_or(0, |at| at + 1);
 
-                        if let Some(next_episode) = episodes
-                            .iter()
-                            .find(|ep| ep.queueposition == Some(current_queue_position + 1))
-                        {
-                            on_play_click(
-                                next_episode.clone(),
-                                api_key.clone().unwrap().unwrap(),
-                                user_id.unwrap(),
-                                server_name.clone().unwrap(),
-                                audio_dispatch.clone(),
-                                audio_state.clone(),
-                                false,
-                                false,
-                                None,
-                            )
-                            .emit(MouseEvent::new("click").unwrap());
-                        } else {
-                            audio_dispatch.reduce_mut(|state| {
-                                state.audio_playing = Some(false);
-                            });
-                        }
+                    if let Some(next_episode) = episodes.get(next) {
+                        on_play_click(
+                            next_episode.clone(),
+                            api_key.clone().unwrap().unwrap(),
+                            user_id.unwrap(),
+                            server_name.clone().unwrap(),
+                            audio_dispatch.clone(),
+                            audio_state.clone(),
+                            false,
+                            false,
+                            None,
+                        )
+                        .emit(MouseEvent::new("click").unwrap());
+                    } else {
+                        audio_dispatch.reduce_mut(|state| {
+                            state.audio_playing = Some(false);
+                        });
                     }
                 } else {
                     // Handle the error, maybe log it or show a user-facing message
