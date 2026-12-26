@@ -633,3 +633,13 @@ async fn a_claim_the_check_turns_down_is_dropped() {
     assert_eq!(q["answer"]["sources"], json!([]));
     s.server.abort();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_next_question_can_follow_an_answer_at_once() {
+    let s = setup().await;
+    for _ in 0..15 {
+        let started = ask(&s.app, &s.user, json!({ "question": "sourdough" })).await.ok_json();
+        let sql = format!(r#"SELECT status FROM "AskQuestions" WHERE askid = {}"#, started["ask_id"]);
+        while text(&s.app, &sql).await.as_deref() == Some("running") {}
+    }
+}
