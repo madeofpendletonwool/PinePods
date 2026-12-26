@@ -110,13 +110,14 @@ pub fn check(manual: bool, cx: &mut App) {
                 Ok(Some(found)) => {
                     if manual || updates.dismissed.as_deref() != Some(&found.version) {
                         tracing::info!("PinePods {} is available", found.version);
+                        let installs = found.kind.installs();
                         updates.status = Status::Available(found);
+                        if installs && auto_install() {
+                            install(cx);
+                        }
                     }
                     if manual {
                         super::show_window(cx);
-                    }
-                    if auto_install() {
-                        install(cx);
                     }
                 }
                 Ok(None) => {
@@ -231,7 +232,15 @@ pub fn banner(cx: &App) -> Option<AnyElement> {
     let theme = cx.theme();
     let (text, busy, found) = match status {
         Status::Available(found) => (
-            tf(cx, "update.available", &[("version", &found.version)]),
+            tf(
+                cx,
+                if found.kind.installs() {
+                    "update.available"
+                } else {
+                    "update.available_elsewhere"
+                },
+                &[("version", &found.version)],
+            ),
             false,
             found,
         ),
@@ -259,6 +268,7 @@ pub fn banner(cx: &App) -> Option<AnyElement> {
     } else {
         "update.download"
     };
+    let installs = found.kind.installs();
     let notes = found.notes.clone().filter(|n| n.starts_with("https://"));
     Some(
         h_flex()
@@ -288,7 +298,7 @@ pub fn banner(cx: &App) -> Option<AnyElement> {
                     .small()
                     .on_click(|_, _, cx| dismiss(cx))
             }))
-            .child(
+            .children(installs.then(|| {
                 Button::new("update-install")
                     .icon(Ph::ArrowClockwise)
                     .label(t(cx, action))
@@ -296,8 +306,8 @@ pub fn banner(cx: &App) -> Option<AnyElement> {
                     .primary()
                     .loading(busy)
                     .disabled(busy)
-                    .on_click(|_, _, cx| install(cx)),
-            )
+                    .on_click(|_, _, cx| install(cx))
+            }))
             .text_color(theme.foreground)
             .into_any_element(),
     )

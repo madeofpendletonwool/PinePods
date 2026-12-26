@@ -1341,6 +1341,7 @@
   },
   "update": {
     "available": "PinePods {version} is available.",
+    "available_elsewhere": "PinePods {version} is available. Get it the way you installed this version.",
     "check_failed": "Couldn't check for updates: {error}",
     "dev_build": "Updates are off in development builds.",
     "download": "Download",

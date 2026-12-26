@@ -8,9 +8,11 @@
 //! - macOS: a `.app.tar.gz` replaces the running bundle, then the app starts again.
 //! - Windows: the setup `.exe` runs once the app has quit.
 //! - Linux: an AppImage replaces itself; a `.deb` opens in the software installer.
+//!   Any other install only hears that there's a new version.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use minisign_verify::{PublicKey, Signature};
@@ -64,7 +66,14 @@ pub enum Kind {
     AppImage,
     /// A Debian package, handed to the system installer.
     Deb,
+    /// Linux, installed some way this can't update: a distribution's own package, a
+    /// copied binary, an AppImage in a folder that can't be written to.
+    Other,
 }
+
+/// The name of the `.deb` package.
+const PACKAGE: &str = "pinepods-desktop";
+const DPKG_INFO: &str = "/var/lib/dpkg/info";
 
 impl Kind {
     /// This copy's kind, if it can be updated at all.
@@ -74,13 +83,44 @@ impl Kind {
         } else if cfg!(windows) {
             Some(Self::WindowsSetup)
         } else if cfg!(target_os = "linux") {
-            if appimage_path().is_some() {
-                Some(Self::AppImage)
-            } else {
-                Some(Self::Deb)
-            }
+            static KIND: LazyLock<Kind> = LazyLock::new(|| {
+                let env = |name| std::env::var_os(name).map(PathBuf::from);
+                let exe = std::env::current_exe().unwrap_or_default();
+                Kind::linux(&exe, env("APPIMAGE"), env("APPDIR"), Path::new(DPKG_INFO))
+            });
+            Some(*KIND)
         } else {
             None
+        }
+    }
+
+    fn linux(
+        exe: &Path,
+        appimage: Option<PathBuf>,
+        appdir: Option<PathBuf>,
+        dpkg_info: &Path,
+    ) -> Self {
+        // The variables are inherited, so they may be about another AppImage that
+        // started this copy.
+        let ours = appdir
+            .and_then(|dir| dir.canonicalize().ok())
+            .is_some_and(|dir| exe.starts_with(dir));
+        if let Some(file) = appimage.filter(|f| ours && f.is_file()) {
+            // Replacing it takes a new file beside it.
+            let writable = file
+                .parent()
+                .is_some_and(|dir| tempfile::tempfile_in(dir).is_ok());
+            return if writable {
+                Self::AppImage
+            } else {
+                Self::Other
+            };
+        }
+        let installed = std::fs::read_to_string(dpkg_info.join(format!("{PACKAGE}.list")));
+        if installed.is_ok_and(|files| files.lines().any(|f| Path::new(f) == exe)) {
+            Self::Deb
+        } else {
+            Self::Other
         }
     }
 
@@ -91,12 +131,18 @@ impl Kind {
             Self::WindowsSetup => format!("windows-{arch}"),
             Self::AppImage => format!("linux-{arch}-appimage"),
             Self::Deb => format!("linux-{arch}-deb"),
+            Self::Other => format!("linux-{arch}"),
         }
     }
 
     /// Whether installing quits the app (and, where it can, starts it again).
     pub fn restarts(self) -> bool {
-        self != Self::Deb
+        !matches!(self, Self::Deb | Self::Other)
+    }
+
+    /// Whether the app can fetch and install an update itself.
+    pub fn installs(self) -> bool {
+        self != Self::Other
     }
 }
 
@@ -167,7 +213,14 @@ fn pick(manifest: Manifest, current: &str, kind: Kind, arch: &str) -> UpdateResu
     if latest <= current {
         return Ok(None);
     }
-    let Some(asset) = manifest.platforms.get(&kind.platform_key(arch)) else {
+    let key = kind.platform_key(arch);
+    let mut assets = manifest.platforms.iter();
+    let asset = if kind.installs() {
+        manifest.platforms.get(&key)
+    } else {
+        assets.find(|(k, _)| k.starts_with(&key)).map(|(_, a)| a)
+    };
+    let Some(asset) = asset else {
         return Ok(None);
     };
     Ok(Some(Update {
@@ -292,6 +345,7 @@ pub fn install(kind: Kind, file: &Path) -> UpdateResult<()> {
         Kind::WindowsSetup => after_exit(file, &[]),
         Kind::AppImage => install_appimage(file),
         Kind::Deb => open_with_system(file),
+        Kind::Other => Err(UpdateError::Unsupported),
     }
 }
 
@@ -482,6 +536,49 @@ mod tests {
                 .is_none()
         );
         assert!(pick(manifest("latest"), "0.9.2", Kind::MacApp, "aarch64").is_err());
+    }
+
+    #[test]
+    fn a_linux_install_gets_the_update_that_fits_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let info = root.join("info");
+        let mount = root.join("mount");
+        std::fs::create_dir_all(&info).unwrap();
+        std::fs::create_dir_all(&mount).unwrap();
+        let image = root.join("PinePods.AppImage");
+        std::fs::write(&image, "").unwrap();
+        let kind = |exe: &Path, image: Option<&PathBuf>, mount: Option<&PathBuf>| {
+            Kind::linux(exe, image.cloned(), mount.cloned(), &info)
+        };
+        let installed = Path::new("/usr/bin/pinepods");
+
+        // A distribution's own package, or a copied binary.
+        assert_eq!(kind(installed, None, None), Kind::Other);
+        std::fs::write(
+            info.join("pinepods-desktop.list"),
+            "/.\n/usr/bin\n/usr/bin/pinepods\n",
+        )
+        .unwrap();
+        assert_eq!(kind(installed, None, None), Kind::Deb);
+        assert_eq!(kind(Path::new("/opt/pinepods"), None, None), Kind::Other);
+
+        let inside = mount.join("usr/bin/pinepods");
+        assert_eq!(kind(&inside, Some(&image), Some(&mount)), Kind::AppImage);
+        // Started by some other AppImage, which must be left alone.
+        assert_eq!(kind(installed, Some(&image), Some(&mount)), Kind::Deb);
+        let gone = root.join("gone.AppImage");
+        assert_eq!(kind(&inside, Some(&gone), Some(&mount)), Kind::Other);
+    }
+
+    #[test]
+    fn an_install_it_cannot_update_still_hears_of_a_new_version() {
+        let found = pick(manifest("1.0.0"), "0.9.2", Kind::Other, "x86_64").unwrap();
+        assert!(!found.unwrap().kind.installs());
+        let found = pick(manifest("1.0.0"), "0.9.2", Kind::Other, "riscv64").unwrap();
+        assert!(found.is_none());
+        let found = pick(manifest("0.9.2"), "0.9.2", Kind::Other, "x86_64").unwrap();
+        assert!(found.is_none());
     }
 
     #[test]
