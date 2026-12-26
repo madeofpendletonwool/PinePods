@@ -21,6 +21,7 @@ use crate::components::setting_components::start_page_options::StartPageOptions;
 use crate::components::setting_components::theme_options::ThemeOptions;
 use crate::pages::discover::Discover;
 use crate::pages::downloads::Downloads;
+use crate::pages::episode::Episode;
 use crate::pages::feed::Feed;
 use crate::pages::history::PodHistory;
 use crate::pages::home::Home;
@@ -44,6 +45,7 @@ const SERVER: &str = "http://pinepods.test";
 enum Page {
     Discover,
     Downloads,
+    Episode,
     Feed,
     History,
     Home,
@@ -74,6 +76,7 @@ fn harness(props: &HarnessProps) -> Html {
     let page = match props.page {
         Page::Discover => html! { <Discover /> },
         Page::Downloads => html! { <Downloads /> },
+        Page::Episode => html! { <Episode /> },
         Page::Feed => html! { <Feed /> },
         Page::History => html! { <PodHistory /> },
         Page::Home => html! { <Home /> },
@@ -1176,4 +1179,27 @@ async fn a_server_without_the_auto_queue_filter_gets_no_form() {
     let (root, close) = auto_queue_filter_form(json!({ "auto_queue": true, "priority": 0 })).await;
     assert_eq!(text(&root).trim(), "");
     close();
+}
+
+/// After a reload the page is there before the sign-in is restored.
+#[wasm_bindgen_test]
+async fn a_reloaded_episode_page_waits_for_the_sign_in() {
+    let history = web_sys::window().unwrap().history().unwrap();
+    let before = web_sys::window().unwrap().location().href().unwrap();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/episode?episode_id=11")).unwrap();
+    answer_api_with(json!({
+        "/api/data/get_episode_metadata": { "episode": {
+            "episodeid": 11, "podcastid": 3, "podcastname": "Bread Weekly", "episodetitle": "Rye at last",
+            "episodedescription": "All about rye", "episodepubdate": "2026-12-01T08:00:00",
+            "episodeurl": "https://cdn.example.invalid/rye.mp3", "episodeduration": 1800
+        } }
+    }));
+    sign_out();
+    let (root, app) = render(Page::Episode).await;
+    sign_in();
+    let shown = text_once_shown(&root, &["Rye at last"]).await;
+    close(root, app);
+    sign_out();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&before)).unwrap();
+    assert_shows(&shown, "Rye at last");
 }
