@@ -941,6 +941,7 @@ class _PinepodsUserStatsState extends State<PinepodsUserStats> {
         'desktop' => L.of(context)!.stats_client_desktop,
         'android' => 'Android', // i18n-ignore
         'ios' => 'iOS', // i18n-ignore
+        'music_assistant' => 'Music Assistant', // i18n-ignore
         'sync' => L.of(context)!.stats_client_sync,
         _ => L.of(context)!.stats_client_other,
       };
