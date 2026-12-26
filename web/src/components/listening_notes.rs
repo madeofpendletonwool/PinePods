@@ -10,6 +10,7 @@ use crate::components::modal::{ConfirmModal, Modal, ModalSize};
 use crate::components::player_ui::{fmt_time, position_and_rate, seek_to, set_playing};
 use crate::components::transcript_hits::play_from;
 use crate::requests::notes_req::{self, Note, NoteTarget};
+use crate::requests::now_playing::speaker_plays_from;
 use crate::requests::notify::{toast_error, toast_info};
 use crate::requests::pod_req::{call_get_episode_metadata, EpisodeRequest};
 use std::collections::HashMap;
@@ -154,6 +155,9 @@ pub fn open_stored(note: Note) {
 /// Play the note's episode from `seconds`, loading it into the player if it isn't there.
 pub fn play_note(note: &Note, seconds: f64, e: MouseEvent) {
     let (Some(target), Some(episode_id)) = (note.target(), note.episode_id) else { return };
+    if speaker_plays_from(episode_id, note.item == "video", seconds) {
+        return;
+    }
     if now_playing().is_some_and(|(playing, _)| playing == target) {
         seek_to(seconds);
         set_playing(true);

@@ -15,6 +15,9 @@ pub struct Config {
     /// Public demo mode (`DEMO_MODE=true`); off on every normal install.
     #[serde(default)]
     pub demo: DemoConfig,
+    /// How speakers and TVs are found and kept (`services::cast`).
+    #[serde(default)]
+    pub cast: crate::services::cast::CastConfig,
 }
 
 /// A public demo server: visitors get a throwaway account that is deleted after
@@ -417,6 +420,7 @@ impl Config {
             oidc,
             api,
             demo: DemoConfig::from_env()?,
+            cast: crate::services::cast::CastConfig::from_env(8032),
         })
     }
 

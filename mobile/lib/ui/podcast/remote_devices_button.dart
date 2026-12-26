@@ -5,6 +5,9 @@
 // device applies them to its own local, authoritative player. Mirrors the web
 // remote_devices.rs panel.
 
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:pinepods_mobile/services/global_services.dart';
@@ -24,7 +27,7 @@ String _fmtTime(double secs) {
 }
 
 /// Icon for a device row, from the free-form `device_type`.
-IconData _deviceIcon(String deviceType) {
+IconData deviceIcon(String deviceType) {
   switch (deviceType.toLowerCase()) {
     case 'web':
       return PhosphorIconsRegular.globe;
@@ -34,12 +37,16 @@ IconData _deviceIcon(String deviceType) {
       return PhosphorIconsRegular.deviceMobile;
     case 'firewood':
       return PhosphorIconsRegular.terminalWindow;
+    case 'speaker':
+      return PhosphorIconsRegular.speakerHifi;
+    case 'tv':
+      return PhosphorIconsRegular.television;
     default:
       return PhosphorIconsRegular.devices;
   }
 }
 
-String _deviceLabel(NowPlayingDevice device) => device.deviceName.isNotEmpty
+String deviceLabel(NowPlayingDevice device) => device.deviceName.isNotEmpty
     ? device.deviceName
     : (device.deviceType.isNotEmpty ? device.deviceType : L.current.device);
 
@@ -67,10 +74,24 @@ Future<void> showPlayOnDevicePicker(
     ),
   );
   if (target == null) return;
-  service.playOnDevice(target.deviceId, episodeId, isYoutube);
-  messenger?.showSnackBar(
-    SnackBar(content: Text(L.current.playing_on_device(_deviceLabel(target)))),
-  );
+  final outcome = service.playOnDevice(target.deviceId, episodeId, isYoutube);
+  _announce(messenger, L.current.playing_on_device(deviceLabel(target)), outcome);
+}
+
+/// Say what was asked for, and what went wrong if it did.
+Future<void> _announce(ScaffoldMessengerState? messenger, String message, Future<String?> outcome) async {
+  messenger?.showSnackBar(SnackBar(content: Text(message)));
+  final error = await outcome;
+  if (error == null) return;
+  messenger?.hideCurrentSnackBar();
+  messenger?.showSnackBar(SnackBar(content: Text(error)));
+}
+
+String _stateText(BuildContext context, NowPlayingDevice d) {
+  final l = L.of(context)!;
+  if (d.inUse) return l.device_in_use;
+  if (d.episodeId == 0) return l.device_idle;
+  return d.playing ? l.device_playing : l.device_paused;
 }
 
 /// The picker's rows: only devices that can start an episode.
@@ -96,11 +117,11 @@ Widget _playOnList(BuildContext context, List<NowPlayingDevice> deviceList) {
         ),
       for (final d in targets)
         ListTile(
-          leading: Icon(_deviceIcon(d.deviceType)),
-          title: Text(_deviceLabel(d)),
-          subtitle: Text(d.episodeId == 0
-              ? 'idle'
-              : (d.playing ? 'playing ${d.title}' : 'paused')),
+          leading: Icon(deviceIcon(d.deviceType)),
+          title: Text(deviceLabel(d)),
+          subtitle: Text(d.playing && d.title.isNotEmpty
+              ? L.of(context)!.device_playing_title(d.title)
+              : _stateText(context, d)),
           onTap: () => Navigator.of(context).pop(d),
         ),
     ],
@@ -133,7 +154,7 @@ class RemoteDevicesButton extends StatelessWidget {
             IconButton(
               tooltip: L.of(context)!.other_devices,
               icon: Icon(PhosphorIconsRegular.devices, color: iconColor),
-              onPressed: () => _showDevicePanel(context, service),
+              onPressed: () => showRemoteDevices(context),
             ),
             if (deviceList.isNotEmpty)
               Positioned(
@@ -165,18 +186,22 @@ class RemoteDevicesButton extends StatelessWidget {
       },
     );
   }
+}
 
-  void _showDevicePanel(BuildContext context, NowPlayingService service) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (context) => _RemoteDevicesSheet(service: service),
-    );
-  }
+/// Open the device panel.
+void showRemoteDevices(BuildContext context) {
+  final service = GlobalServices.nowPlayingService;
+  if (service == null) return;
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useRootNavigator: true,
+    backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+    ),
+    builder: (context) => _RemoteDevicesSheet(service: service),
+  );
 }
 
 class _RemoteDevicesSheet extends StatelessWidget {
@@ -244,9 +269,47 @@ class _RemoteDevicesSheet extends StatelessWidget {
                 },
               ),
             ),
+            if (defaultTargetPlatform == TargetPlatform.iOS) ...const [Divider(height: 1), _AirPlayRow()],
           ],
         ),
       ),
+    );
+  }
+}
+
+/// iOS's own picker for AirPlay speakers, as a row among the devices.
+class _AirPlayRow extends StatelessWidget {
+  const _AirPlayRow();
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context)!;
+    return Stack(
+      children: [
+        ExcludeSemantics(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Row(
+              children: [
+                const Icon(PhosphorIconsRegular.airplay, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(l.device_airplay, style: const TextStyle(fontWeight: FontWeight.bold)),
+                      Text(l.device_airplay_desc, style: Theme.of(context).textTheme.bodySmall),
+                    ],
+                  ),
+                ),
+                const Icon(PhosphorIconsRegular.caretRight, size: 18),
+              ],
+            ),
+          ),
+        ),
+        // The system's button, invisible over the whole row: apps can't open the picker themselves.
+        const Positioned.fill(child: UiKitView(viewType: 'com.pinepods/route_picker')),
+      ],
     );
   }
 }
@@ -259,14 +322,12 @@ class _DeviceRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final label = _deviceLabel(device);
-    final canSend =
-        service.hasLocalPlayback && device.supports('play_episode');
-    final track = device.title.isEmpty ? 'Idle' : device.title;
-    final progress = device.durationSec > 0
-        ? '${_fmtTime(device.positionSec)} / ${_fmtTime(device.durationSec)}'
-        : _fmtTime(device.positionSec);
+    final l = L.of(context)!;
+    final theme = Theme.of(context);
+    final label = deviceLabel(device);
+    final canSend = service.hasLocalPlayback && device.supports('play_episode');
     final hasEpisode = device.episodeId != 0;
+    void send(String action, [Map<String, dynamic> args = const {}]) => service.sendCommand(device.deviceId, action, args);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -275,95 +336,130 @@ class _DeviceRow extends StatelessWidget {
         children: [
           Row(
             children: [
+              Icon(deviceIcon(device.deviceType), size: 18),
+              const SizedBox(width: 8),
               Expanded(
-                child: Row(
-                  children: [
-                    Icon(_deviceIcon(device.deviceType), size: 18),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        label,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  label,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
               ),
-              Text(
-                !hasEpisode
-                    ? 'idle'
-                    : (device.playing ? '▶ playing' : '⏸ paused'),
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Theme.of(context).textTheme.bodySmall?.color,
-                ),
-              ),
+              Text(_stateText(context, device), style: theme.textTheme.bodySmall),
             ],
           ),
-          const SizedBox(height: 4),
-          Text(track, maxLines: 1, overflow: TextOverflow.ellipsis),
           // Idle devices (connected, nothing loaded) are listed so they can be
           // targeted, but there's nothing to transport-control or take over.
-          if (!hasEpisode && canSend)
-            Align(
-              alignment: Alignment.centerRight,
-              child: _sendHereButton(context, label),
-            ),
           if (hasEpisode) ...[
-            Text(
-              progress,
-              style: TextStyle(
-                fontSize: 12,
-                color: Theme.of(context).textTheme.bodySmall?.color,
-              ),
-            ),
             const SizedBox(height: 4),
+            Text(device.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            _RemoteSeek(service: service, device: device),
             Row(
               children: [
                 if (device.supports('skip_back'))
                   IconButton(
-                    tooltip: L.of(context)!.skip_back_15s,
+                    tooltip: l.skip_back_15s,
                     icon: const Icon(PhosphorIconsRegular.arrowCounterClockwise),
-                    onPressed: () => service.sendCommand(
-                      device.deviceId,
-                      'skip_back',
-                      const {'seconds': 15},
-                    ),
+                    onPressed: () => send('skip_back', const {'seconds': 15}),
                   ),
                 if (device.supports(device.playing ? 'pause' : 'play'))
                   IconButton(
-                    tooltip: device.playing ? 'Pause' : L.of(context)!.play,
+                    tooltip: device.playing ? l.pause_button_label : l.play,
                     icon: Icon(device.playing ? PhosphorIconsFill.pause : PhosphorIconsFill.play),
-                    onPressed: () => service.sendCommand(
-                      device.deviceId,
-                      device.playing ? 'pause' : 'play',
-                    ),
+                    onPressed: () => send(device.playing ? 'pause' : 'play'),
                   ),
                 if (device.supports('skip_forward'))
                   IconButton(
-                    tooltip: L.of(context)!.skip_forward_30s,
-                    icon: const Icon(PhosphorIconsRegular.clockClockwise),
-                    onPressed: () => service.sendCommand(
-                      device.deviceId,
-                      'skip_forward',
-                      const {'seconds': 30},
-                    ),
+                    tooltip: l.skip_forward_30s,
+                    icon: const Icon(PhosphorIconsRegular.arrowClockwise),
+                    onPressed: () => send('skip_forward', const {'seconds': 30}),
+                  ),
+                if (device.supports('next'))
+                  IconButton(
+                    tooltip: l.device_next,
+                    icon: const Icon(PhosphorIconsRegular.skipForward),
+                    onPressed: () => send('next'),
                   ),
                 const Spacer(),
-                if (canSend) _sendHereButton(context, label),
-                TextButton.icon(
-                  icon: const Icon(PhosphorIconsRegular.playCircle, size: 18),
-                  label: Text(L.of(context)!.play_here),
-                  onPressed: () {
-                    service.playHere(device);
-                    Navigator.of(context).pop();
-                  },
-                ),
+                if (device.isSpeaker && device.supports('set_speed')) _speedMenu(context, send),
+                if (device.supports('sleep_timer')) _sleepMenu(context, send),
               ],
             ),
           ],
+          if (device.volumeLevel != null && device.supports('volume_set'))
+            _RemoteVolume(service: service, device: device),
+          if (hasEpisode || canSend)
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: Wrap(
+                children: [
+                  if (hasEpisode && device.supports('stop'))
+                    TextButton.icon(
+                      icon: const Icon(PhosphorIconsRegular.stop, size: 18),
+                      label: Text(l.device_stop),
+                      onPressed: () => send('stop'),
+                    ),
+                  if (canSend) _sendHereButton(context, label),
+                  if (hasEpisode)
+                    TextButton.icon(
+                      icon: const Icon(PhosphorIconsRegular.playCircle, size: 18),
+                      label: Text(l.play_here),
+                      onPressed: () {
+                        service.playHere(device);
+                        Navigator.of(context).pop();
+                      },
+                    ),
+                ],
+              ),
+            ),
         ],
+      ),
+    );
+  }
+
+  Widget _speedMenu(BuildContext context, void Function(String, [Map<String, dynamic>]) send) {
+    final speed = device.speed > 0 ? device.speed : 1.0;
+    String text(double v) => '${v.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '')}x';
+    return PopupMenuButton<double>(
+      tooltip: L.of(context)!.playback_speed_label,
+      initialValue: speed,
+      onSelected: (v) => send('set_speed', {'speed': v}),
+      itemBuilder: (_) => [
+        for (final v in const [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]) PopupMenuItem(value: v, child: Text(text(v))),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Text(text(speed), style: const TextStyle(fontWeight: FontWeight.w600)),
+      ),
+    );
+  }
+
+  Widget _sleepMenu(BuildContext context, void Function(String, [Map<String, dynamic>]) send) {
+    final l = L.of(context)!;
+    final timer = device.sleepTimer;
+    final minutes = timer?.endsAt?.difference(DateTime.now()).inMinutes;
+    final left = switch (timer) {
+      null => null,
+      RemoteSleepTimer(endsAt: != null) => l.sleep_minute_label('${(minutes ?? 0) < 0 ? 0 : minutes! + 1}'),
+      RemoteSleepTimer(episodes: 1) => l.sleep_episode_label,
+      _ => '${timer.episodes}',
+    };
+    return PopupMenuButton<Map<String, dynamic>>(
+      tooltip: left ?? l.sleep_timer_label,
+      onSelected: (args) => send('sleep_timer', args),
+      itemBuilder: (_) => [
+        if (left != null) PopupMenuItem(enabled: false, child: Text(left)),
+        PopupMenuItem(value: const {'mode': 'off'}, child: Text(l.sleep_off_label)),
+        PopupMenuItem(value: const {'mode': 'end_of_episode'}, child: Text(l.sleep_episode_label)),
+        for (final m in const [15, 30, 45, 60])
+          PopupMenuItem(value: {'mode': 'minutes', 'minutes': m}, child: Text(l.sleep_minute_label('$m'))),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Icon(
+          timer == null ? PhosphorIconsRegular.moon : PhosphorIconsFill.moon,
+          color: timer == null ? null : Theme.of(context).colorScheme.primary,
+        ),
       ),
     );
   }
@@ -375,12 +471,163 @@ class _DeviceRow extends StatelessWidget {
       icon: const Icon(PhosphorIconsRegular.screencast, size: 18),
       label: Text(L.of(context)!.send_to_device(label)),
       onPressed: () {
-        if (service.sendPlaybackTo(device.deviceId)) {
+        final outcome = service.sendPlaybackTo(device.deviceId);
+        if (outcome != null) {
           final messenger = ScaffoldMessenger.maybeOf(context);
           Navigator.of(context).pop();
-          messenger?.showSnackBar(SnackBar(content: Text(L.of(context)!.sent_to_device(label))));
+          _announce(messenger, L.current.sent_to_device(label), outcome);
         }
       },
+    );
+  }
+}
+
+/// A slider for something that lives on another device: follows the finger at
+/// once, sends when it's let go, and then goes back to what the device says.
+class _RemoteSlider extends StatefulWidget {
+  const _RemoteSlider({
+    required this.value,
+    required this.max,
+    required this.label,
+    required this.onChanged,
+    this.format,
+    this.enabled = true,
+  });
+
+  final double value;
+  final double max;
+  final String label;
+  final String Function(double)? format;
+  final bool enabled;
+  final ValueChanged<double> onChanged;
+
+  @override
+  State<_RemoteSlider> createState() => _RemoteSliderState();
+}
+
+class _RemoteSliderState extends State<_RemoteSlider> {
+  double? _picked;
+  Timer? _forget;
+
+  @override
+  void dispose() {
+    _forget?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final value = (_picked ?? widget.value).clamp(0.0, widget.max).toDouble();
+    String text(double v) => widget.format?.call(v) ?? '${v.round()}%';
+    return Semantics(
+      label: widget.label,
+      child: SliderTheme(
+        data: SliderTheme.of(context).copyWith(
+          trackHeight: 3,
+          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+          overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+        ),
+        child: Row(
+          children: [
+            if (widget.format != null) Text(text(value), style: Theme.of(context).textTheme.bodySmall),
+            Expanded(
+              child: Slider(
+                value: value,
+                max: widget.max,
+                semanticFormatterCallback: text,
+                onChanged: widget.enabled
+                    ? (v) {
+                        _forget?.cancel();
+                        setState(() => _picked = v);
+                      }
+                    : null,
+                onChangeEnd: (v) {
+                  widget.onChanged(v);
+                  _forget = Timer(const Duration(milliseconds: 2500), () => setState(() => _picked = null));
+                },
+              ),
+            ),
+            if (widget.format != null) Text(text(widget.max), style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Rebuilds every second while [device] plays, so its position moves.
+class RemotePositionBuilder extends StatelessWidget {
+  const RemotePositionBuilder({super.key, required this.device, required this.builder});
+
+  final NowPlayingDevice device;
+  final Widget Function(BuildContext context, double position) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!device.playing) return builder(context, device.positionNow);
+    return StreamBuilder<void>(
+      stream: Stream<void>.periodic(const Duration(seconds: 1)),
+      builder: (context, _) => builder(context, device.positionNow),
+    );
+  }
+}
+
+class _RemoteSeek extends StatelessWidget {
+  const _RemoteSeek({required this.service, required this.device});
+
+  final NowPlayingService service;
+  final NowPlayingDevice device;
+
+  @override
+  Widget build(BuildContext context) {
+    return RemotePositionBuilder(
+      device: device,
+      builder: (context, position) => device.durationSec > 0
+          ? _RemoteSlider(
+              value: position,
+              max: device.durationSec,
+              label: L.of(context)!.device_position,
+              format: _fmtTime,
+              enabled: device.supports('seek'),
+              onChanged: (v) => service.sendCommand(device.deviceId, 'seek', {'position_sec': v.roundToDouble()}),
+            )
+          : Text(_fmtTime(position), style: Theme.of(context).textTheme.bodySmall),
+    );
+  }
+}
+
+class _RemoteVolume extends StatelessWidget {
+  const _RemoteVolume({required this.service, required this.device});
+
+  final NowPlayingService service;
+  final NowPlayingDevice device;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context)!;
+    final level = device.volumeLevel ?? 0;
+    return Row(
+      children: [
+        IconButton(
+          tooltip: device.volumeMuted ? l.device_unmute : l.device_mute,
+          icon: Icon(device.volumeMuted
+              ? PhosphorIconsRegular.speakerX
+              : level < 50
+                  ? PhosphorIconsRegular.speakerLow
+                  : PhosphorIconsRegular.speakerHigh),
+          onPressed: device.supports('volume_mute')
+              ? () => service.sendCommand(device.deviceId, 'volume_mute', {'muted': !device.volumeMuted})
+              : null,
+        ),
+        Expanded(
+          child: _RemoteSlider(
+            value: level,
+            max: 100,
+            label: l.device_volume,
+            onChanged: (v) => service.sendCommand(device.deviceId, 'volume_set', {'volume_level': v.roundToDouble()}),
+          ),
+        ),
+      ],
     );
   }
 }

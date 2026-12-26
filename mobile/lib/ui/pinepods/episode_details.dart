@@ -424,6 +424,7 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
     }
 
     try {
+      if (_audioService!.speakerPlaysFrom(_episode!.episodeId, _episode!.isYoutube, timestamp.inSeconds.toDouble())) return;
       final audioPlayerService = Provider.of<AudioPlayerService>(context, listen: false);
       
       // Check if this episode is currently playing

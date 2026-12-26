@@ -7,6 +7,7 @@ pub mod podcasts;
 pub mod progress;
 pub mod episodes;
 pub mod playlists;
+pub mod cast;
 pub mod clip_page;
 pub mod clips;
 pub mod collections;

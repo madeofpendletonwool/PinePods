@@ -1932,6 +1932,363 @@
         ]
       }
     },
+    "/api/data/cast": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Get speakers and TVs",
+        "description": "Admin only. Chromecast and UPnP/DLNA devices, whether casting is on, and who may use it.",
+        "operationId": "get_cast",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CastSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not an admin"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Change casting settings",
+        "description": "Admin only. Turning casting off stops what's playing on the devices.",
+        "operationId": "update_cast",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCast"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The settings now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CastSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a usable address"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not an admin"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/cast/devices": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Add a speaker or TV by address",
+        "description": "Admin only. For devices a search doesn't find, as from a container's own network.",
+        "operationId": "add_cast_device",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddCastDevice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The device's ID, or why it wasn't added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddCastDeviceResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Casting is off"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not an admin"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/cast/devices/{id}": {
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Rename, turn on or turn off a speaker or TV",
+        "operationId": "update_cast_device",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Device ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCastDevice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The settings now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CastSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not an admin"
+          },
+          "404": {
+            "description": "No such device"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Remove a speaker or TV",
+        "description": "Admin only. One that's still on the network comes back with the next search; turn it off to keep it away.",
+        "operationId": "remove_cast_device",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Device ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The settings now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CastSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not an admin"
+          },
+          "404": {
+            "description": "No such device"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/cast/media/{name}": {
+      "get": {
+        "tags": [
+          "episodes"
+        ],
+        "summary": "Play an episode on a speaker or TV",
+        "description": "For the device itself. The key opens the one episode the device was asked to play, for as long as it plays it.",
+        "operationId": "cast_media",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Ignored; some devices go by the file ending",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "description": "The link's key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The audio or video"
+          },
+          "206": {
+            "description": "The requested part of it"
+          },
+          "404": {
+            "description": "The link isn't valid (any more)"
+          }
+        }
+      }
+    },
+    "/api/data/cast/search": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Search for speakers and TVs",
+        "description": "Admin only. Asks the server's network for devices; takes a few seconds.",
+        "operationId": "search_cast",
+        "responses": {
+          "200": {
+            "description": "The settings with what was found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CastSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Casting is off"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not an admin"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/cast/users/{user_id}": {
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Let a user play on speakers and TVs",
+        "operationId": "update_cast_user",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "User ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCastUser"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The settings now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CastSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not an admin"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/check_episode_in_db/{user_id}": {
       "get": {
         "tags": [
@@ -17702,6 +18059,47 @@
           }
         }
       },
+      "AddCastDevice": {
+        "type": "object",
+        "required": [
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "A name or IP address, with a port if it isn't the usual one, or the address of a UPnP\ndevice description."
+          }
+        }
+      },
+      "AddCastDeviceResult": {
+        "type": "object",
+        "required": [
+          "suggestions"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it wasn't added: invalid, not_trusted or not_found."
+          },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Suggestion"
+            },
+            "description": "What to add to the trusted networks, for not_trusted."
+          }
+        }
+      },
       "AddCategoryData": {
         "type": "object",
         "required": [
@@ -18954,6 +19352,33 @@
           }
         }
       },
+      "BlockedDevice": {
+        "type": "object",
+        "description": "A device a search found on a network the server may not reach.",
+        "required": [
+          "address",
+          "suggestions"
+        ],
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its name, if it gave one."
+          },
+          "address": {
+            "type": "string"
+          },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Suggestion"
+            },
+            "description": "What to add to the trusted networks to use it."
+          }
+        }
+      },
       "BulkAddCollectionRequest": {
         "type": "object",
         "required": [
@@ -19176,6 +19601,140 @@
           "uploaded",
           "none"
         ]
+      },
+      "CastDevice": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "own_name",
+          "address",
+          "video",
+          "manual",
+          "enabled",
+          "online"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`cast` (Chromecast) or `upnp`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "own_name": {
+            "type": "string",
+            "description": "What the device calls itself."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "address": {
+            "type": "string"
+          },
+          "video": {
+            "type": "boolean",
+            "description": "It has a screen."
+          },
+          "manual": {
+            "type": "boolean",
+            "description": "Added by address."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "online": {
+            "type": "boolean",
+            "description": "It answers right now."
+          }
+        }
+      },
+      "CastSettings": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "searches",
+          "devices",
+          "blocked",
+          "users"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "server_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address devices are told to fetch episodes from; `null` works it out."
+          },
+          "detected_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address worked out; `null` when it can't be, as in a container's own network."
+          },
+          "searches": {
+            "type": "boolean",
+            "description": "Whether this server looks for devices by itself."
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CastDevice"
+            }
+          },
+          "blocked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlockedDevice"
+            },
+            "description": "Found on networks that aren't trusted, so they can't be used yet."
+          },
+          "users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CastUser"
+            },
+            "description": "Who may play on the devices; admins always may."
+          }
+        }
+      },
+      "CastUser": {
+        "type": "object",
+        "description": "A user on the settings page.",
+        "required": [
+          "user_id",
+          "username",
+          "is_admin",
+          "allowed"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "username": {
+            "type": "string"
+          },
+          "is_admin": {
+            "type": "boolean",
+            "description": "Admins may always play on devices."
+          },
+          "allowed": {
+            "type": "boolean"
+          }
+        }
       },
       "CatchUp": {
         "type": "object",
@@ -23023,6 +23582,34 @@
               "type": "string"
             },
             "description": "Actions the device says it applies (from its `capabilities` connect\nparameter). Empty means it didn't say: assume the original action set."
+          },
+          "in_use": {
+            "type": "boolean",
+            "description": "Someone else is playing on it, or another app is."
+          },
+          "volume_level": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "0-100, for devices whose volume can be set."
+          },
+          "volume_muted": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "sleep_timer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SleepTimer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -26189,6 +26776,67 @@
           }
         }
       },
+      "SleepTimer": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "At this Unix time (seconds).",
+            "required": [
+              "ends_at",
+              "mode"
+            ],
+            "properties": {
+              "ends_at": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "minutes"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "When the current episode ends.",
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "end_of_episode"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "When this many more episodes have ended, the current one included.",
+            "required": [
+              "left",
+              "mode"
+            ],
+            "properties": {
+              "left": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "episodes"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "When a speaker stops by itself."
+      },
       "SortQueueRequest": {
         "type": "object",
         "required": [
@@ -27392,6 +28040,53 @@
           "seconds": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "UpdateCast": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "server_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An `http://` or `https://` address devices reach this server at; empty works it out."
+          }
+        }
+      },
+      "UpdateCastDevice": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty goes back to the device's own name."
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
+      "UpdateCastUser": {
+        "type": "object",
+        "required": [
+          "allowed"
+        ],
+        "properties": {
+          "allowed": {
+            "type": "boolean"
           }
         }
       },

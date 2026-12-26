@@ -8,6 +8,7 @@ pub mod audio_duration;
 pub mod audio_processing;
 pub mod auth;
 pub mod auto_processing;
+pub mod cast;
 pub mod clip_video;
 pub mod clips;
 pub mod auto_queue_filter;

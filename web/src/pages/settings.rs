@@ -193,6 +193,15 @@ const PAGES: &[PageDef] = &[
         ],
     },
     PageDef {
+        id: "speakers",
+        icon: "ph-speaker-hifi",
+        title: "cast.title",
+        group: Group::Server,
+        sections: &[
+            sec("cast", "ph-speaker-hifi", "cast.title", Some("cast.description"), "cast chromecast upnp dlna speaker tv television sonos google home nest play on remote devices"),
+        ],
+    },
+    PageDef {
         id: "email",
         icon: "ph-envelope",
         title: "settings.email_settings",
@@ -295,6 +304,7 @@ fn section_body(id: &str, themes_trigger: &UseStateHandle<u32>) -> Html {
         "local_podcast" => html! { <local_podcast::LocalPodcast /> },
         "feed_problems" => html! { <feed_problems::FeedProblemsSection /> },
         "trusted_networks" => html! { <trusted_networks::TrustedNetworksSection /> },
+        "cast" => html! { <cast::CastSection /> },
         "podcast_index" => html! { <PodcastIndexSection /> },
         "podcast_sync" => html! { <nextcloud_options::SyncOptions /> },
         "import" => html! { <import_options::ImportOptions /> },

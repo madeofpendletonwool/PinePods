@@ -668,6 +668,8 @@ pub fn fmt_speed(speed: f64) -> String {
 pub struct SpeedProps {
     pub speed: f64,
     pub on_change: Callback<f64>,
+    #[prop_or(3.0)]
+    pub max: f64,
 }
 
 /// A speed pill that opens presets and a fine slider above it.
@@ -691,6 +693,7 @@ pub fn speed_control(props: &SpeedProps) -> Html {
     let speed = props.speed;
     let presets = SPEED_PRESETS
         .iter()
+        .filter(|p| **p <= props.max)
         .map(|&p| {
             let on_change = props.on_change.clone();
             let active = (p - speed).abs() < 0.001;
@@ -717,7 +720,7 @@ pub fn speed_control(props: &SpeedProps) -> Html {
                         <span class="pp-popover-value">{ fmt_speed(speed) }</span>
                     </div>
                     <div class="pp-chips">{ presets }</div>
-                    <Slider value={speed} min={0.5} max={3.0} step={0.05}
+                    <Slider value={speed} min={0.5} max={props.max} step={0.05}
                         on_input={props.on_change.clone()} label={i18n_playback_speed}
                         value_text={Some(AttrValue::from(fmt_speed(speed)))} />
                 </div>

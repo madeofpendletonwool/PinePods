@@ -16,6 +16,7 @@ mod auth_coverage;
 mod auto_queue_default;
 mod auto_queue_filter;
 mod backups;
+mod cast;
 mod clips;
 mod cross_user;
 mod demo;

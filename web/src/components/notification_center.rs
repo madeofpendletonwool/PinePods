@@ -373,16 +373,6 @@ pub fn notification_center() -> Html {
         });
     }
 
-    // Open the persistent now-playing socket as soon as credentials are available.
-    {
-        use_effect_with(creds.clone(), move |creds| {
-            if let Some((user_id, api_key, server_name)) = creds.clone() {
-                crate::requests::now_playing::connect_now_playing_ws(server_name, user_id, api_key);
-            }
-            || ()
-        });
-    }
-
     // ---- derived data ----
     let tasks = state.active_tasks.clone().unwrap_or_default();
     let messages: Vec<NotificationMessage> = state
