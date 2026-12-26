@@ -1022,6 +1022,7 @@ class CarPlayService {
       queued: false,
       downloaded: viaStream && !isYoutube,
       isYoutube: isYoutube,
+      isVideo: episode.isVideo,
     );
   }
 
@@ -1052,6 +1053,7 @@ class CarPlayService {
       position: ((ep.listenDuration ?? 0) * 1000).round(),
       imageUrl: serverImageUrl(ep.episodeArtwork),
       played: ep.completed,
+      isVideo: ep.isVideo,
       chapters: [],
       chaptersUrl: null,
       persons: [],
@@ -1089,6 +1091,7 @@ class CarPlayService {
       position: ((ep.listenDuration ?? 0) * 1000).round(),
       imageUrl: serverImageUrl(ep.episodeArtwork),
       played: ep.completed,
+      isVideo: ep.isVideo,
       chapters: [],
       chaptersUrl: null,
       persons: [],

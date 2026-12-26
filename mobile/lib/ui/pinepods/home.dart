@@ -819,6 +819,7 @@ class _PinepodsHomeState extends State<PinepodsHome> {
           queued: homeEpisode.queued,
           downloaded: homeEpisode.downloaded,
           isYoutube: homeEpisode.isYoutube,
+          isVideo: homeEpisode.isVideo,
           podcastId: homeEpisode.podcastId,
         );
 

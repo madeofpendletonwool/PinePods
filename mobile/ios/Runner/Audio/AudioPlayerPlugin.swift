@@ -13,6 +13,8 @@ public class AudioPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     private var eventSink: FlutterEventSink?
     private var audioPlayer: PinepodsAudioPlayer?
     private var isInitialized = false
+    private let picture = VideoPictureFactory()
+    private let turns = TurnWatcher()
 
     public static func register(with registrar: FlutterPluginRegistrar) {
         let instance = AudioPlayerPlugin()
@@ -30,13 +32,14 @@ public class AudioPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         eventChannel.setStreamHandler(instance)
 
         registerServerConnection(registrar.messenger())
+        registrar.register(instance.picture, withId: VideoPictureFactory.viewType)
 
         // CRITICAL: Defer audio player initialization to avoid blocking main thread
         // during app startup. This prevents the iOS black screen issue.
         // But use a very short delay and ensure initialization completes.
         DispatchQueue.main.async {
             NSLog("[AudioPlayerPlugin] Initializing audio player on main thread...")
-            instance.audioPlayer = PinepodsAudioPlayer(eventSink: instance.eventSink)
+            instance.audioPlayer = PinepodsAudioPlayer(eventSink: instance.eventSink, picture: instance.picture)
             instance.isInitialized = true
             NSLog("[AudioPlayerPlugin] Audio player initialized successfully")
         }
@@ -124,6 +127,9 @@ public class AudioPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         case "play":
             player.play()
             result(nil)
+
+        case "waitForTurn":
+            turns.next { result($0) }
 
         case "pause":
             player.pause()
@@ -238,7 +244,8 @@ public class AudioPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
             startPosition: startPosition,
             isLocal: isLocal,
             metadata: metadata,
-            speed: speed
+            speed: speed,
+            mimeType: args["mimeType"] as? String
         )
         result(nil)
     }
