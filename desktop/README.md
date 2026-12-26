@@ -101,7 +101,8 @@ Two more variables help when checking a screen:
   `index.json` (episode details, file, cover) so the list works without the server.
   Audio comes from where the player would stream it (the feed, or the server's
   `/stream` copy for YouTube and server downloads). Two run at once; an interrupted
-  one resumes with a range request, and unfinished ones carry on at the next start.
+  one resumes with a range request, or starts over if the file changed meanwhile, and
+  unfinished ones carry on at the next start.
   The player plays the file instead of streaming and still reports progress to the
   server. `app/src/downloads.rs` mirrors it for views.
 - **Outbox.** Listening progress and played, saved and queue changes go through
@@ -110,9 +111,13 @@ Two more variables help when checking a screen:
   `POST /api/data/progress` with when each position was seen, so the server keeps
   the newest one from any device (older servers get the old endpoints). Repeated
   progress for one episode folds into one entry; a change the server refuses is
-  dropped; an unreachable server is retried with backoff and after "Try again".
-- **Offline start.** When the saved session's server doesn't answer within a few
-  seconds, the app opens anyway on Downloads with a banner to try again.
+  dropped, and only that one; an unreachable server is retried with backoff and once
+  it's back.
+- **Offline.** When the saved session's server doesn't answer within a few seconds,
+  the app opens anyway on Downloads. While it runs, `pinepods_core::net::Presence`
+  checks the server after a request that didn't get through, and every 15 seconds
+  while it's away. A banner shows until it's back. The queue as last seen is kept in
+  the downloads `index.json`, so playback goes on with the next downloaded episode.
 - **Navigation.** `ui::shell::go(Route::…, window, cx)` opens a page from anywhere;
   the back button and ⌘[ walk back. Now Playing slides over the window
   (⌘⇧P, Esc closes it).
@@ -169,6 +174,8 @@ Two more variables help when checking a screen:
 - **Video.** `core/src/video` reads MP4 files itself and decodes with VideoToolbox on
   macOS (H.264, HEVC) and OpenH264 elsewhere (H.264 only, built from source, so it
   needs a C++ compiler). Anything else plays its sound.
+- **Audio formats.** `core/src/audio/decode.rs` uses Symphonia, plus libopus (built from
+  source, so it needs CMake) for Opus. A file it can't play is named in the player.
 - **Streams.** `core/src/audio/hls.rs` plays HLS playlists, recorded or live, with
   MPEG-TS or fragmented MP4 segments.
 - **Connection.** `core/src/net` holds the server's second address and custom headers.
@@ -202,7 +209,8 @@ and from Check for Updates…, and offers a new version in a strip above the pag
 Packages are signed with the Tauri app's updater key (minisign) and checked against
 the public key built into the app before anything runs. On macOS the new bundle
 replaces the running one and the app restarts; on Windows the setup runs after the
-app quits; an AppImage replaces itself; a `.deb` opens in the system's installer.
+app quits; an AppImage replaces itself; a `.deb` opens in the system's installer. Any
+other Linux install only says that there's a new version.
 Debug builds don't check. Settings → About has the switch.
 
 CI: `.github/workflows/desktop-ci.yml` (fmt, clippy, tests on all three platforms)
