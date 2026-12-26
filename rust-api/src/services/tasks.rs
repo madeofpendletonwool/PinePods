@@ -1,6 +1,6 @@
 use crate::{
     error::AppResult,
-    services::task_manager::TaskManager,
+    services::{ai_progress::AiProgress, task_manager::TaskManager},
     database::DatabasePool,
 };
 use futures::Future;
@@ -236,63 +236,53 @@ async fn record_youtube_download(
     Ok(())
 }
 
-/// Run one transcription under an existing task, publishing live progress from the AI sidecar.
+/// Run an AI job under an existing task, publishing its stage, percentage and time left until it
+/// ends, then its result.
+async fn run_ai_task(
+    task_manager: &TaskManager,
+    task_id: &str,
+    episode_id: Option<i32>,
+    progress: &AiProgress,
+    job: impl Future<Output = Result<serde_json::Value, String>>,
+) {
+    let _ = task_manager.start_task(task_id).await;
+    tokio::pin!(job);
+    let result = loop {
+        let (percent, message) = progress.snapshot();
+        let _ = task_manager
+            .update_task_progress_with_item_id(task_id, percent, Some(message), episode_id, None)
+            .await;
+        tokio::select! {
+            result = &mut job => break result,
+            _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
+        }
+    };
+    let saved = match result {
+        Ok(value) => task_manager.complete_task(task_id, Some(value), None).await,
+        Err(e) => {
+            tracing::error!("AI task {} failed: {}", task_id, e);
+            task_manager.fail_task(task_id, e).await
+        }
+    };
+    if let Err(e) = saved {
+        tracing::error!("Failed to record the end of AI task {}: {}", task_id, e);
+    }
+}
+
 async fn run_transcribe_task(
     db_pool: &DatabasePool,
-    task_manager: Arc<TaskManager>,
-    task_id: String,
+    task_manager: &TaskManager,
+    task_id: &str,
     episode_id: i32,
     user_id: i32,
     force: bool,
 ) {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::time::Duration;
-
-    // Nudge to "Running" immediately so the UI reflects work in progress.
-    let _ = task_manager
-        .update_task_progress_with_item_id(&task_id, 1.0, Some("Transcribing…".to_string()), Some(episode_id), Some("transcribe_episode".to_string()))
-        .await;
-
-    // Latest progress (0–100) shared with a ticker that publishes it to the task system,
-    // decoupling the sync progress callback from async task updates.
-    let progress = Arc::new(AtomicU32::new(1));
-    let ticker = {
-        let tm = task_manager.clone();
-        let tid = task_id.clone();
-        let prog = progress.clone();
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                let p = prog.load(Ordering::Relaxed).max(1) as f64;
-                let _ = tm
-                    .update_task_progress_with_item_id(&tid, p, Some("Transcribing…".to_string()), Some(episode_id), Some("transcribe_episode".to_string()))
-                    .await;
-            }
-        })
-    };
-
-    let cb_progress = progress.clone();
-    let on_progress = move |p: f64| {
-        cb_progress.store((p * 100.0).round() as u32, Ordering::Relaxed);
-    };
-
-    let result = crate::services::transcription::transcribe_episode(db_pool, episode_id, force, Some(user_id), on_progress).await;
-    ticker.abort();
-
-    match result {
-        Ok(_) => {
-            if let Err(e) = task_manager
-                .complete_task(&task_id, Some(serde_json::json!({ "episode_id": episode_id })), None)
-                .await
-            {
-                tracing::error!("Failed to mark transcribe task {} completed: {}", task_id, e);
-            }
-        }
-        Err(e) => {
-            tracing::error!("Transcribe task {} failed: {}", task_id, e);
-            let _ = task_manager.fail_task(&task_id, e).await;
-        }
-    }
+    let progress = AiProgress::default();
+    run_ai_task(task_manager, task_id, Some(episode_id), &progress, async {
+        crate::services::transcription::transcribe_episode(db_pool, episode_id, force, Some(user_id), &progress).await?;
+        Ok(serde_json::json!({ "episode_id": episode_id }))
+    })
+    .await;
 }
 
 #[derive(Clone)]
@@ -826,18 +816,23 @@ impl TaskSpawner {
         .await
     }
 
+    /// Create a task that shows the episode's and podcast's names.
+    async fn create_episode_task(&self, task_type: &str, user_id: i32, episode_id: i32) -> AppResult<String> {
+        let (title, podcast) = self.db_pool.get_episode_and_podcast_name(episode_id, user_id).await?.unzip();
+        self.task_manager
+            .create_episode_task(task_type.to_string(), user_id, Some(episode_id), title, podcast.flatten())
+            .await
+    }
+
     /// Manually (re-)transcribe a single episode as a tracked background task. Reports live
     /// progress (streamed from the AI sidecar) so the queue shows a moving percentage rather than
     /// sitting on "pending" for a long episode.
     pub async fn spawn_transcribe_episode(&self, episode_id: i32, user_id: i32, force: bool) -> AppResult<String> {
         self.refuse_on_demo()?;
-        let task_id = self
-            .task_manager
-            .create_task_with_item_id("transcribe_episode".to_string(), user_id, Some(episode_id))
-            .await?;
+        let task_id = self.create_episode_task("transcribe_episode", user_id, episode_id).await?;
         let (db_pool, task_manager, id) = (self.db_pool.clone(), self.task_manager.clone(), task_id.clone());
         tokio::spawn(async move {
-            run_transcribe_task(&db_pool, task_manager, id, episode_id, user_id, force).await;
+            run_transcribe_task(&db_pool, &task_manager, &id, episode_id, user_id, force).await;
         });
         Ok(task_id)
     }
@@ -851,10 +846,7 @@ impl TaskSpawner {
 
         let mut jobs = Vec::with_capacity(episode_ids.len());
         for episode_id in episode_ids {
-            let task_id = self
-                .task_manager
-                .create_task_with_item_id("transcribe_episode".to_string(), user_id, Some(episode_id))
-                .await?;
+            let task_id = self.create_episode_task("transcribe_episode", user_id, episode_id).await?;
             let _ = self
                 .task_manager
                 .update_task_progress_with_item_id(&task_id, 0.0, Some("Queued".to_string()), Some(episode_id), Some("transcribe_episode".to_string()))
@@ -869,7 +861,7 @@ impl TaskSpawner {
                 if !task_manager.still_queued(&task_id).await {
                     continue;
                 }
-                run_transcribe_task(&db_pool, task_manager.clone(), task_id, episode_id, user_id, force).await;
+                run_transcribe_task(&db_pool, &task_manager, &task_id, episode_id, user_id, force).await;
             }
         });
         Ok(task_ids)
@@ -879,124 +871,32 @@ impl TaskSpawner {
     /// (one step per detection window). Transcribes first if needed (#790).
     pub async fn spawn_detect_ads(&self, episode_id: i32, user_id: i32, force: bool) -> AppResult<String> {
         self.refuse_on_demo()?;
-        use std::sync::atomic::{AtomicU32, Ordering};
-        use std::time::Duration;
-
-        let db_pool = self.db_pool.clone();
-        let task_manager = self.task_manager.clone();
-        let task_id = task_manager
-            .create_task_with_item_id("detect_ads".to_string(), user_id, Some(episode_id))
-            .await?;
-        let task_id_clone = task_id.clone();
-
+        let task_id = self.create_episode_task("detect_ads", user_id, episode_id).await?;
+        let (db_pool, task_manager, id) = (self.db_pool.clone(), self.task_manager.clone(), task_id.clone());
         tokio::spawn(async move {
-            let _ = task_manager
-                .update_task_progress_with_item_id(&task_id_clone, 1.0, Some("Detecting ads…".to_string()), Some(episode_id), Some("detect_ads".to_string()))
-                .await;
-
-            let progress = Arc::new(AtomicU32::new(1));
-            let ticker = {
-                let tm = task_manager.clone();
-                let tid = task_id_clone.clone();
-                let prog = progress.clone();
-                tokio::spawn(async move {
-                    loop {
-                        tokio::time::sleep(Duration::from_secs(2)).await;
-                        let p = prog.load(Ordering::Relaxed).max(1) as f64;
-                        let _ = tm
-                            .update_task_progress_with_item_id(&tid, p, Some("Detecting ads…".to_string()), Some(episode_id), Some("detect_ads".to_string()))
-                            .await;
-                    }
-                })
-            };
-
-            let cb_progress = progress.clone();
-            let on_progress = move |p: f64| {
-                cb_progress.store((p * 100.0).round() as u32, Ordering::Relaxed);
-            };
-
-            let result = crate::services::ad_detection::detect_episode_ads(&db_pool, episode_id, force, Some(user_id), on_progress).await;
-            ticker.abort();
-
-            match result {
-                Ok(count) => {
-                    if let Err(e) = task_manager
-                        .complete_task(&task_id_clone, Some(serde_json::json!({ "episode_id": episode_id, "ads": count })), None)
-                        .await
-                    {
-                        tracing::error!("Failed to mark detect_ads task {} completed: {}", task_id_clone, e);
-                    }
-                }
-                Err(e) => {
-                    tracing::error!("Detect-ads task {} failed: {}", task_id_clone, e);
-                    let _ = task_manager.fail_task(&task_id_clone, e).await;
-                }
-            }
+            let progress = AiProgress::default();
+            run_ai_task(&task_manager, &id, Some(episode_id), &progress, async {
+                let ads = crate::services::ad_detection::detect_episode_ads(&db_pool, episode_id, force, Some(user_id), &progress).await?;
+                Ok(serde_json::json!({ "episode_id": episode_id, "ads": ads }))
+            })
+            .await;
         });
-
         Ok(task_id)
     }
 
     /// Pull a model into the AI sidecar as a tracked background task, reporting download progress.
     pub async fn spawn_pull_model(&self, spec: crate::services::ai_client::PullSpec, user_id: i32) -> AppResult<String> {
         self.refuse_on_demo()?;
-        use std::sync::atomic::{AtomicU32, Ordering};
-        use std::time::Duration;
-
-        let task_manager = self.task_manager.clone();
-        let task_id = task_manager
-            .create_task_with_item_id("pull_model".to_string(), user_id, None)
-            .await?;
-        let task_id_clone = task_id.clone();
-        let label = spec.model.clone();
-
+        let task_id = self.task_manager.create_task("pull_model".to_string(), user_id).await?;
+        let (task_manager, id) = (self.task_manager.clone(), task_id.clone());
         tokio::spawn(async move {
-            let msg = format!("Pulling {}…", label);
-            let _ = task_manager
-                .update_task_progress_with_item_id(&task_id_clone, 1.0, Some(msg.clone()), None, Some("pull_model".to_string()))
-                .await;
-
-            let progress = Arc::new(AtomicU32::new(1));
-            let ticker = {
-                let tm = task_manager.clone();
-                let tid = task_id_clone.clone();
-                let prog = progress.clone();
-                let msg = msg.clone();
-                tokio::spawn(async move {
-                    loop {
-                        tokio::time::sleep(Duration::from_secs(2)).await;
-                        let p = prog.load(Ordering::Relaxed).max(1) as f64;
-                        let _ = tm
-                            .update_task_progress_with_item_id(&tid, p, Some(msg.clone()), None, Some("pull_model".to_string()))
-                            .await;
-                    }
-                })
-            };
-
-            let cb_progress = progress.clone();
-            let on_progress = move |p: f64| {
-                cb_progress.store((p * 100.0).round() as u32, Ordering::Relaxed);
-            };
-
-            let result = crate::services::ai_client::pull_model(&spec, on_progress).await;
-            ticker.abort();
-
-            match result {
-                Ok(_) => {
-                    if let Err(e) = task_manager
-                        .complete_task(&task_id_clone, Some(serde_json::json!({ "model": label })), None)
-                        .await
-                    {
-                        tracing::error!("Failed to mark pull_model task {} completed: {}", task_id_clone, e);
-                    }
-                }
-                Err(e) => {
-                    tracing::error!("Pull-model task {} failed: {}", task_id_clone, e);
-                    let _ = task_manager.fail_task(&task_id_clone, e).await;
-                }
-            }
+            let progress = AiProgress::default();
+            run_ai_task(&task_manager, &id, None, &progress, async {
+                crate::services::ai_client::pull_model(&spec, &progress).await?;
+                Ok(serde_json::json!({ "model": spec.model }))
+            })
+            .await;
         });
-
         Ok(task_id)
     }
 

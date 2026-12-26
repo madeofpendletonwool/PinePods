@@ -1,6 +1,7 @@
 pub mod ad_detection;
 pub mod ad_detection_llm;
 pub mod ai_client;
+pub mod ai_progress;
 pub mod ai_settings;
 pub mod audio_duration;
 pub mod audio_processing;

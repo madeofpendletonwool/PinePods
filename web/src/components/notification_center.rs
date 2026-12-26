@@ -112,8 +112,24 @@ fn is_progress(status: &str) -> bool {
 fn is_active(status: &str) -> bool {
     status == "PENDING" || is_progress(status)
 }
+/// A running task at 0% is in a stage it can't measure (waiting, loading a model).
+pub fn has_percentage(task: &TaskProgress) -> bool {
+    is_progress(&task.status) && task.progress > 0.0
+}
 fn is_done(status: &str) -> bool {
     status == "SUCCESS" || status == "FAILED"
+}
+/// How many ads a finished ad detection found; `None` if it didn't scan the episode.
+fn ads_found(task: &TaskProgress) -> Option<usize> {
+    (task.r#type == "detect_ads" && task.status == "SUCCESS").then_some(())?;
+    task.details.as_ref()?.get("ads")?.parse().ok()
+}
+/// The episode a finished task worked on, opened at its AI transcript if the task was an AI job.
+fn episode_link(task: &TaskProgress) -> Option<String> {
+    (task.status == "SUCCESS" && !task.r#type.contains("youtube")).then_some(())?;
+    let id: i32 = task.details.as_ref()?.get("episode_id")?.parse().ok()?;
+    let ai = matches!(task.r#type.as_str(), "transcribe_episode" | "detect_ads");
+    Some(format!("/episode?episode_id={id}{}", if ai { "&source=generated" } else { "" }))
 }
 /// Semantic kind driving color (`k-*` CSS classes).
 fn kind_class(status: &str) -> &'static str {
@@ -292,12 +308,18 @@ pub fn notification_center() -> Html {
     let l_nextcloud_auth = i18n.t("notification_center.task_nextcloud_auth").to_string();
     let l_playlist_update = i18n.t("notification_center.task_playlist_update").to_string();
     let l_cleanup = i18n.t("notification_center.task_cleanup").to_string();
+    let l_transcribe = i18n.t("ai_settings.job_transcribe").to_string();
+    let l_detect_ads = i18n.t("ai_settings.job_ads").to_string();
+    let l_pull_model = i18n.t("ai_settings.job_pull").to_string();
     let l_refresh_hosts = i18n.t("notification_center.task_refresh_hosts").to_string();
 
     let s_queued = i18n.t("notification_center.status_queued").to_string();
     let s_in_progress = i18n.t("notification_center.status_in_progress").to_string();
     let s_completed = i18n.t("notification_center.status_completed").to_string();
     let s_failed = i18n.t("notification_center.status_failed").to_string();
+    let s_no_ads = i18n.t("notification_center.no_ads_found").to_string();
+    let s_one_ad = i18n.t("notification_center.one_ad_found").to_string();
+    let s_ads = i18n.t("notification_center.ads_found").to_string();
 
     let l_activity = i18n.t("notification_center.activity").to_string();
     let l_clear = i18n.t("notification_center.clear").to_string();
@@ -325,6 +347,9 @@ pub fn notification_center() -> Html {
                 "nextcloud_auth" => l_nextcloud_auth.clone(),
                 "cleanup_tasks" => l_cleanup.clone(),
                 "refresh_hosts" => l_refresh_hosts.clone(),
+                "transcribe_episode" => l_transcribe.clone(),
+                "detect_ads" => l_detect_ads.clone(),
+                "pull_model" => l_pull_model.clone(),
                 other => other.to_string(),
             }
         }
@@ -582,17 +607,35 @@ pub fn notification_center() -> Html {
     let show_summary = (tab.as_str() == "all" || tab.as_str() == "active") && running_count > 0;
     let footer_visible = !done_tasks.is_empty() || !tasks.is_empty() || !messages.is_empty();
 
+    // Opens a card's link, if it has one, and closes the panel.
+    let open_link = |link: Option<String>| {
+        link.map(|link| {
+            let close = close_drawer.clone();
+            Callback::from(move |e: MouseEvent| {
+                yew_router::history::History::push(&yew_router::history::BrowserHistory::new(), link.clone());
+                close.emit(e);
+            })
+        })
+    };
+
     // ---- render one node ----
     let render_task = |task: &TaskProgress| -> Html {
         let kind = kind_class(&task.status);
-        let show_prog = is_progress(&task.status);
+        let show_prog = has_percentage(task);
         let title = task
             .details
             .as_ref()
             .and_then(|d| d.get("episode_title").or_else(|| d.get("item_title")))
             .cloned()
             .unwrap_or_else(|| type_label(&task.r#type));
-        let sub = task.sub_line();
+        let podcast = task.details.as_ref().and_then(|d| d.get("podcast_name")).cloned();
+        let sub = match ads_found(task) {
+            Some(0) => Some(s_no_ads.clone()),
+            Some(1) => Some(s_one_ad.clone()),
+            Some(n) => Some(s_ads.replace("{count}", &n.to_string())),
+            None => task.sub_line(),
+        };
+        let open_episode = open_link(episode_link(task));
         let id = task.task_id.clone();
         let on_dismiss = dismiss_task.clone();
         let on_cancel = cancel_task.clone();
@@ -608,9 +651,12 @@ pub fn notification_center() -> Html {
                         }
                     }
                 </span>
-                <div class="nc-main-col">
+                <div class="nc-main-col" onclick={open_episode.clone()} style={open_episode.as_ref().map(|_| "cursor:pointer")}>
+                    if let Some(podcast) = podcast {
+                        <div class="nc-line2 nc-podcast">{ podcast }</div>
+                    }
                     <div class="nc-line1">{ title }</div>
-                    <div class="nc-line2">
+                    <div class="nc-line2 nc-wrap">
                         <span>{ type_label(&task.r#type) }</span>
                         {
                             if let Some(sub) = &sub {
@@ -697,7 +743,7 @@ pub fn notification_center() -> Html {
                                         .and_then(|d| d.get("episode_title").or_else(|| d.get("item_title")))
                                         .cloned()
                                         .unwrap_or_else(|| c.r#type.clone());
-                                    let cp = if is_progress(&c.status) {
+                                    let cp = if has_percentage(c) {
                                         format!("{}%", c.progress.round() as i64)
                                     } else { status_label(&c.status) };
                                     html! {
@@ -733,13 +779,7 @@ pub fn notification_center() -> Html {
             ),
             _ => (m.title.clone(), m.body.clone()),
         };
-        let open_link = m.link.clone().map(|link| {
-            let close = close_drawer.clone();
-            Callback::from(move |e: MouseEvent| {
-                yew_router::history::History::push(&yew_router::history::BrowserHistory::new(), link.clone());
-                close.emit(e);
-            })
-        });
+        let open_link = open_link(m.link.clone());
         let rel = parse_rfc3339_ms(&m.created_at).map(rel_time).unwrap_or_default();
         html! {
             <div class={classes!("nc-card", format!("k-{kind}"))}>
@@ -809,9 +849,13 @@ pub fn notification_center() -> Html {
                                                 <div class="nc-summary-top">
                                                     <span class="nc-spinner"><i class="ph ph-circle-notch"></i></span>
                                                     <span>{ format!("{} {} running", running_count, if running_count == 1 { "task" } else { "tasks" }) }</span>
-                                                    <span class="nc-summary-pct">{ format!("{}%", progress_avg.round() as i64) }</span>
+                                                    if progress_avg > 0.0 {
+                                                        <span class="nc-summary-pct">{ format!("{}%", progress_avg.round() as i64) }</span>
+                                                    }
                                                 </div>
-                                                { render_progress(progress_avg, false) }
+                                                if progress_avg > 0.0 {
+                                                    { render_progress(progress_avg, false) }
+                                                }
                                             </div>
                                         }
                                     } else { html! {} }
@@ -1163,6 +1207,13 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
+    fn only_measurable_progress_gets_a_percentage() {
+        assert!(has_percentage(&task("a", "DOWNLOADING", 43.0, None)));
+        assert!(!has_percentage(&task("a", "DOWNLOADING", 0.0, None)));
+        assert!(!has_percentage(&task("a", "SUCCESS", 100.0, None)));
+    }
+
+    #[wasm_bindgen_test]
     fn statuses_are_classified_for_the_tabs() {
         for status in ["PROGRESS", "STARTED", "DOWNLOADING", "PROCESSING", "FINALIZING", "PENDING"] {
             assert!(is_active(status), "{status}");
@@ -1175,6 +1226,37 @@ mod tests {
         assert_eq!(kind_class("PENDING"), "queued");
         assert_eq!(kind_class("DOWNLOADING"), "active");
         assert_eq!(kind_class("FAILED"), "failed");
+    }
+
+    #[wasm_bindgen_test]
+    fn only_a_finished_scan_says_how_many_ads_it_found() {
+        let scan = |status: &str, ads: &str| TaskProgress {
+            r#type: "detect_ads".to_string(),
+            details: Some(HashMap::from([("ads".to_string(), ads.to_string())])),
+            ..task("a", status, 100.0, None)
+        };
+        assert_eq!(ads_found(&scan("SUCCESS", "3")), Some(3));
+        assert_eq!(ads_found(&scan("SUCCESS", "0")), Some(0));
+        assert_eq!(ads_found(&scan("SUCCESS", "null")), None);
+        assert_eq!(ads_found(&scan("FAILED", "3")), None);
+        assert_eq!(ads_found(&task("a", "SUCCESS", 100.0, None)), None);
+    }
+
+    #[wasm_bindgen_test]
+    fn only_finished_tasks_link_to_their_episode() {
+        let link = |kind: &str, status: &str| {
+            episode_link(&TaskProgress {
+                r#type: kind.to_string(),
+                details: Some(HashMap::from([("episode_id".to_string(), "7".to_string())])),
+                ..task("a", status, 100.0, None)
+            })
+        };
+        assert_eq!(link("detect_ads", "SUCCESS").as_deref(), Some("/episode?episode_id=7&source=generated"));
+        assert_eq!(link("podcast_download", "SUCCESS").as_deref(), Some("/episode?episode_id=7"));
+        assert_eq!(link("detect_ads", "DOWNLOADING"), None);
+        assert_eq!(link("detect_ads", "FAILED"), None);
+        assert_eq!(link("youtube_download", "SUCCESS"), None);
+        assert_eq!(episode_link(&task("a", "SUCCESS", 100.0, None)), None);
     }
 
     #[wasm_bindgen_test]

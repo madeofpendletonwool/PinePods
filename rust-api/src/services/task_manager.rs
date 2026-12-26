@@ -352,7 +352,8 @@ impl TaskManager {
         Ok(task_id)
     }
 
-    pub async fn create_download_task(
+    /// Create a task that shows an episode's and podcast's names.
+    pub async fn create_episode_task(
         &self,
         task_type: String,
         user_id: i32,
@@ -397,8 +398,13 @@ impl TaskManager {
         &self,
         task: &TaskInfo,
         item_id: Option<i32>,
-        details: serde_json::Value,
+        mut details: serde_json::Value,
     ) -> TaskUpdate {
+        for (key, name) in [("episode_title", &task.episode_title), ("podcast_name", &task.podcast_name)] {
+            if let (Some(name), None) = (name, details.get(key)) {
+                details[key] = serde_json::json!(name);
+            }
+        }
         TaskUpdate {
             task_id: task.id.clone(),
             user_id: task.user_id,
@@ -462,6 +468,13 @@ impl TaskManager {
         task.episode_title = episode_title;
         task.podcast_name = podcast_name;
         task.updated_at = chrono::Utc::now();
+        self.save_task(&task).await
+    }
+
+    /// Mark a queued task as running, before it has any progress to report.
+    pub async fn start_task(&self, task_id: &str) -> AppResult<()> {
+        let mut task = self.get_task(task_id).await?;
+        task.status = TaskStatus::Running;
         self.save_task(&task).await
     }
 

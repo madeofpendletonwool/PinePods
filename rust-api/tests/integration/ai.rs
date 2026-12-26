@@ -2,7 +2,7 @@
 //! per-user review, silence detection, automatic runs on new episodes, and model management.
 
 use crate::harness::files::{assert_gone, mp3_bytes, wav_with_gap};
-use crate::harness::mock_ai::{AUDIO_CRASH, AUDIO_ERROR, MODEL_WHOLE_EPISODE, SPONSOR_LINE};
+use crate::harness::mock_ai::{AUDIO_CRASH, AUDIO_ERROR, AUDIO_SLOW, MODEL_WHOLE_EPISODE, SPONSOR_LINE};
 use crate::harness::*;
 
 struct Show {
@@ -323,6 +323,37 @@ async fn detecting_ads_transcribes_first_and_stores_the_ad_times() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_task_shows_the_episode_and_each_stage_it_goes_through() {
+    let s = show_with_audio(AUDIO_SLOW.to_vec()).await;
+    let mut updates = s.app.state.task_manager.subscribe_to_progress();
+    start_detection(&s.app, &s.user, s.episode).await;
+
+    let mut seen: Vec<(String, f64)> = Vec::new();
+    loop {
+        let update = tokio::time::timeout(std::time::Duration::from_secs(30), updates.recv()).await.unwrap().unwrap();
+        if update.task_type != "detect_ads" {
+            continue;
+        }
+        assert_eq!(update.details["episode_title"], "Episode 1");
+        assert_eq!(update.details["podcast_name"], format!("AI Show {}", s.app.tag));
+        if update.completed_at.is_some() {
+            break;
+        }
+        if let Some(text) = update.details["status_text"].as_str() {
+            seen.push((text.to_string(), update.progress));
+        }
+    }
+    seen.dedup();
+    for stage in [
+        ("Step 1 of 2: Waiting for another AI job…", 0.0),
+        ("Step 1 of 2: Loading model…", 0.0),
+        ("Step 1 of 2: Transcribing…", 50.0),
+    ] {
+        assert!(seen.iter().any(|(text, percent)| (text.as_str(), *percent) == stage), "{stage:?} not in {seen:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_span_covering_most_of_the_episode_is_ignored() {
     let s = show().await;
     use_llm(&s.app, MODEL_WHOLE_EPISODE).await;
@@ -331,6 +362,22 @@ async fn a_span_covering_most_of_the_episode_is_ignored() {
     let scanned = format!(r#"SELECT COUNT(*) FROM "Episodes" WHERE EpisodeID = {} AND AdsDetected = TRUE"#, s.episode);
     eventually("scan finished", || async { (int(&s.app, &scanned).await == Some(1)).then_some(()) }).await;
     assert!(segments(&s.app, &s.user, s.episode, "ad").await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_detection_says_how_many_ads_it_found_unless_it_did_not_scan() {
+    let s = show().await;
+    let mut updates = s.app.state.task_manager.subscribe_to_progress();
+    for expected in [json!(1), Value::Null] {
+        start_detection(&s.app, &s.user, s.episode).await;
+        let ads = loop {
+            let update = tokio::time::timeout(std::time::Duration::from_secs(30), updates.recv()).await.unwrap().unwrap();
+            if update.task_type == "detect_ads" && update.completed_at.is_some() {
+                break update.details["result"]["ads"].clone();
+            }
+        };
+        assert_eq!(ads, expected);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

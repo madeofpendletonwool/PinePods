@@ -13,6 +13,7 @@ use crate::requests::pod_req::{
     AiSettingsUpdate, AiStatus,
 };
 use crate::components::i18n::use_translation;
+use crate::components::notification_center::has_percentage;
 use web_sys::{HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
 use crate::components::modal::Modal;
@@ -360,7 +361,7 @@ pub fn ai_settings() -> Html {
     let job_rows: Html = ai_tasks
         .iter()
         .map(|t| {
-            let label = t.item_id.clone().unwrap_or_else(|| t.task_id.clone());
+            let title = t.details.as_ref().and_then(|d| d.get("episode_title").cloned()).unwrap_or_default();
             // task.progress is already a 0–100 percentage.
             let pct = t.progress.round().clamp(0.0, 100.0) as i32;
             let kind = match t.r#type.as_str() {
@@ -388,11 +389,13 @@ pub fn ai_settings() -> Html {
             html! {
                 <li class="ai-queue-item" style="padding:8px 0;border-bottom:1px solid rgba(255,255,255,.06);">
                     <div class="flex items-center justify-between text-sm">
-                        <span class="settings-row-label" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{ format!("{} {}", kind, label) }</span>
-                        <span style={format!("color:{};font-weight:500;white-space:nowrap;margin-left:12px;", status_color)}>{ format!("{}%", pct) }</span>
+                        <span class="settings-row-label" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{ format!("{} {}", kind, title) }</span>
+                        if has_percentage(t) {
+                            <span style={format!("color:{};font-weight:500;white-space:nowrap;margin-left:12px;", status_color)}>{ format!("{}%", pct) }</span>
+                        }
                     </div>
                     <div style={format!("font-size:12px;color:{};margin-top:2px;word-break:break-word;", status_color)}>{ status_label }</div>
-                    if !failed {
+                    if has_percentage(t) {
                         <div style="height:4px;border-radius:var(--radius-full);background:var(--unfilled-color);margin-top:6px;overflow:hidden;">
                             <div style={format!("height:100%;width:{}%;background:var(--accent-color);transition:width var(--dur-base);", pct)}></div>
                         </div>

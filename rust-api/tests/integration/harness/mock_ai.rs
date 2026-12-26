@@ -3,7 +3,8 @@
 //! process, because the server finds it through `PINEPODS_AI_URL`.
 //!
 //! Tests pick the outcome through what the sidecar sees. Audio starting with [`AUDIO_ERROR`]
-//! reports a failure, [`AUDIO_CRASH`] drops the stream mid-job, and an LLM model named
+//! reports a failure, [`AUDIO_CRASH`] drops the stream mid-job, [`AUDIO_SLOW`] stays in each
+//! stage long enough to be seen, and an LLM model named
 //! [`MODEL_WHOLE_EPISODE`] claims the whole episode is an ad.
 
 use std::sync::{Arc, Mutex};
@@ -20,6 +21,7 @@ use serde_json::{json, Value};
 
 pub const AUDIO_ERROR: &[u8] = b"AI-ERROR";
 pub const AUDIO_CRASH: &[u8] = b"AI-CRASH";
+pub const AUDIO_SLOW: &[u8] = b"AI-SLOW";
 pub const MODEL_WHOLE_EPISODE: &str = "whole-episode-model";
 pub const SPONSOR_LINE: &str = "this episode is sponsored by";
 
@@ -110,7 +112,9 @@ async fn transcribe(log: Log, headers: HeaderMap, Json(body): Json<Value>) -> Re
         { "start": 10.0, "end": 20.0, "text": SPONSOR_LINE },
         { "start": 20.0, "end": 30.0, "text": "back to the conversation" },
     ]);
-    ndjson(vec![
+    let lines = vec![
+        json!({ "type": "progress", "progress": 0.0, "status": "queued" }),
+        json!({ "type": "progress", "progress": 0.0, "status": "loading" }),
         json!({ "type": "progress", "progress": 0.5 }),
         json!({
             "type": "result",
@@ -120,7 +124,26 @@ async fn transcribe(log: Log, headers: HeaderMap, Json(body): Json<Value>) -> Re
             "model": body["model"].as_str().unwrap_or("base"),
             "duration": 30.0,
         }),
-    ])
+    ];
+    if audio.starts_with(AUDIO_SLOW) {
+        return slow_ndjson(lines);
+    }
+    ndjson(lines)
+}
+
+/// Like [`ndjson`], pausing before each following line for longer than the server's 2s updates.
+fn slow_ndjson(lines: Vec<Value>) -> Response {
+    let stream = futures::stream::unfold(lines.into_iter().enumerate(), |mut lines| async {
+        let (i, line) = lines.next()?;
+        if i > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+        }
+        Some((Ok::<_, std::convert::Infallible>(format!("{line}\n")), lines))
+    });
+    Response::builder()
+        .header("Content-Type", "application/x-ndjson")
+        .body(Body::from_stream(stream))
+        .unwrap()
 }
 
 async fn detect_ads(log: Log, headers: HeaderMap, Json(body): Json<Value>) -> Response {

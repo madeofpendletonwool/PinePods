@@ -403,6 +403,22 @@ impl DatabasePool {
         })
     }
 
+    /// An episode's title and the user's name for its podcast, if the episode exists.
+    pub async fn get_episode_and_podcast_name(&self, episode_id: i32, user_id: i32) -> AppResult<Option<(String, Option<String>)>> {
+        Ok(dialect_match!(self, {
+            pg(pool) => q::query_as::<(String, Option<String>)>(
+                r#"SELECT e.episodetitle, p.podcastname FROM "Episodes" e
+                   LEFT JOIN "Podcasts" p ON p.feedid = e.feedid AND p.userid = $1 WHERE e.episodeid = $2"#,
+            )
+            .bind(user_id).bind(episode_id).fetch_optional(pool).await?,
+            mysql(pool) => sqlx::query_as::<_, (String, Option<String>)>(
+                "SELECT e.EpisodeTitle, p.PodcastName FROM Episodes e
+                 LEFT JOIN Podcasts p ON p.FeedID = e.FeedID AND p.UserID = ? WHERE e.EpisodeID = ?",
+            )
+            .bind(user_id).bind(episode_id).fetch_optional(pool).await?,
+        }))
+    }
+
     // Check if episode exists in database - matches Python check_episode_exists function
     pub async fn check_episode_exists(&self, user_id: i32, episode_title: &str, episode_url: &str) -> AppResult<bool> {
         dialect_match!(self, {
