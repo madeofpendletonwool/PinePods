@@ -11,7 +11,7 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 use yewdux::prelude::*;
 
-use crate::components::context::AppState;
+use crate::components::context::{AppState, NotificationState};
 use crate::components::app_drawer::App_drawer;
 use crate::components::ask::{AskSearchEntry, AskState, AskWatcher, EpisodeSummary, PodcastAsk};
 use crate::components::clips::ClipOverlays;
@@ -1078,11 +1078,156 @@ async fn an_uploaded_transcript_shows_as_text_and_can_be_replaced() {
     let root = document.create_element("div").unwrap();
     document.body().unwrap().append_child(&root).unwrap();
     let app = yew::Renderer::<Tab>::with_root(root.clone()).render();
-    let shown = text_once_shown(&root, &["onerror", "Replace uploaded transcript"]).await;
+    let shown = text_once_shown(&root, &["onerror"]).await;
     assert_shows(&shown, "<img src=x onerror=\"window.__pwned = true\"> <b>there</b>");
+    root.query_selector(".tt-more-btn").unwrap().unwrap().dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    let shown = text_once_shown(&root, &["Replace uploaded transcript"]).await;
     assert_shows(&shown, "Replace uploaded transcript");
     assert_shows(&shown, "Remove uploaded transcript");
     assert!(root.query_selector("img").unwrap().is_none(), "{}", root.inner_html());
+    app.destroy();
+    root.remove();
+    sign_out();
+}
+
+/// A job's state shows while it runs, and what it made shows when it ends, without a reload. The
+/// server's last update leaves out which episode it was about.
+#[wasm_bindgen_test]
+async fn a_finished_transcription_shows_by_itself() {
+    use crate::components::notification_center::TaskProgress;
+    use crate::pages::episode::TranscriptTab;
+    use crate::requests::task_reqs::upsert_task;
+
+    #[function_component(Tab)]
+    fn tab() -> Html {
+        html! {
+            <TranslationProvider>
+                <BrowserRouter>
+                    <TranscriptTab episode_id=7 feed_transcripts={vec![]} server_name={SERVER} api_key="test-key"
+                        ai_available=true ads_available=true can_upload=true />
+                </BrowserRouter>
+            </TranslationProvider>
+        }
+    }
+    let update = |id: &str, kind: &str, status: &str, progress: f64, item: Option<&str>, message: &str| {
+        let task: TaskProgress = serde_json::from_value(json!({
+            "task_id": id, "user_id": 2, "item_id": item, "type": kind, "progress": progress, "status": status,
+            "started_at": "2026-12-26T10:00:00Z", "completed_at": null, "details": { "status_text": message },
+            "detail": (status == "FAILED").then_some(message),
+        }))
+        .unwrap();
+        Dispatch::<NotificationState>::global().reduce_mut(|s| {
+            let mut tasks = s.active_tasks.clone().unwrap_or_default();
+            upsert_task(&mut tasks, task);
+            s.active_tasks = Some(tasks);
+        });
+    };
+
+    answer_api_with(json!({
+        "/api/data/episode_transcript": { "transcript": null, "uploaded": null },
+        "/api/data/transcribe_episode": { "task_id": "t1" },
+    }));
+    sign_in();
+    let document = web_sys::window().unwrap().document().unwrap();
+    let root = document.create_element("div").unwrap();
+    document.body().unwrap().append_child(&root).unwrap();
+    let app = yew::Renderer::<Tab>::with_root(root.clone()).render();
+    let shown = text_once_shown(&root, &["no transcript yet", "Upload a transcript", "Detect ads with AI"]).await;
+    assert_shows(&shown, "This episode has no transcript yet.");
+
+    root.query_selector(".tt-primary").unwrap().unwrap().dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    assert_shows(&text_once_shown(&root, &["Transcribing…"]).await, "Transcribing…");
+    update("t1", "transcribe_episode", "DOWNLOADING", 42.0, Some("7"), "Transcribing…");
+    assert_shows(&text_once_shown(&root, &["42%"]).await, "42%");
+
+    answer_api_with(json!({
+        "/api/data/episode_transcript": {
+            "transcript": { "source": "generated", "status": "complete", "full_text": "Hello again", "segments": "[]" },
+            "uploaded": null,
+        },
+        "/api/data/fetch_transcript": { "success": true, "content": "Hello again", "content_type": "text/plain" },
+        "/api/data/episode_skip_segments": { "segments": [], "ad_audio": null },
+        "/api/data/detect_ads": { "task_id": "t2" },
+    }));
+    update("t1", "transcribe_episode", "SUCCESS", 100.0, None, "Completed");
+    let shown = text_once_shown(&root, &["Hello again"]).await;
+    assert_shows(&shown, "Hello again");
+    assert!(!shown.contains("Transcribing…"), "{shown}");
+
+    // Looking for ads: failed with its reason, then done with nothing found.
+    let detect = || {
+        let buttons = root.query_selector_all(".tt-actions > button").unwrap();
+        (0..buttons.length())
+            .map(|i| buttons.item(i).unwrap().dyn_into::<web_sys::HtmlElement>().unwrap())
+            .find(|b| b.inner_text().contains("Detect ads"))
+            .unwrap()
+            .click()
+    };
+    detect();
+    update("t2", "detect_ads", "DOWNLOADING", 1.0, Some("7"), "Detecting ads…");
+    assert_shows(&text_once_shown(&root, &["Looking for ads…"]).await, "Looking for ads…");
+    update("t2", "detect_ads", "FAILED", 1.0, None, "The model ran out of memory");
+    let shown = text_once_shown(&root, &["The model ran out of memory", "Try again"]).await;
+    assert_shows(&shown, "The model ran out of memory");
+    detect();
+    update("t3", "detect_ads", "DOWNLOADING", 50.0, Some("7"), "Detecting ads…");
+    Dispatch::<NotificationState>::global().reduce_mut(|s| {
+        s.active_tasks.as_mut().unwrap().retain(|t| t.task_id != "t2");
+    });
+    assert_shows(&text_once_shown(&root, &["50%"]).await, "50%");
+    update("t3", "detect_ads", "SUCCESS", 100.0, None, "Completed");
+    assert_shows(&text_once_shown(&root, &["No ads found"]).await, "No ads found in this episode.");
+
+    // One that ended while the connection was down is just gone from the list.
+    update("t4", "detect_ads", "DOWNLOADING", 60.0, Some("7"), "Detecting ads…");
+    assert_shows(&text_once_shown(&root, &["60%"]).await, "60%");
+    answer_api_with(json!({
+        "/api/data/episode_skip_segments": {
+            "segments": [{ "kind": "ad", "start_time": 5.0, "end_time": 9.0, "source": "ai" }], "ad_audio": null,
+        },
+    }));
+    Dispatch::<NotificationState>::global().reduce_mut(|s| s.active_tasks = Some(vec![]));
+    assert_shows(&text_once_shown(&root, &["Detected ads"]).await, "Detected ads");
+
+    app.destroy();
+    root.remove();
+    Dispatch::<NotificationState>::global().reduce_mut(|s| s.active_tasks = None);
+    sign_out();
+}
+
+/// A pressed row is scaled, which would move a menu inside it, so the menu isn't inside it.
+#[wasm_bindgen_test]
+async fn an_episodes_menu_opens_at_its_button_whatever_the_row_does() {
+    use crate::components::context_menu_button::{ContextMenuButton, PageType};
+    use crate::requests::episode::Episode;
+
+    #[function_component(Row)]
+    fn row() -> Html {
+        html! {
+            <TranslationProvider>
+                <div style="margin-top: 150px; height: 60px; transform: scale(.99);">
+                    <ContextMenuButton episode={Episode { episodeid: 7, ..Default::default() }} page_type={PageType::Default} />
+                </div>
+            </TranslationProvider>
+        }
+    }
+    answer_api_with(json!({}));
+    sign_in();
+    let document = web_sys::window().unwrap().document().unwrap();
+    let root = document.create_element("div").unwrap();
+    document.body().unwrap().append_child(&root).unwrap();
+    let app = yew::Renderer::<Row>::with_root(root.clone()).render();
+    TimeoutFuture::new(100).await;
+    let button = root.query_selector(".context-button-wrapper button").unwrap().unwrap();
+    button.clone().dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    TimeoutFuture::new(100).await;
+    let menu = document.query_selector(".ep-context-menu").unwrap().expect("the menu opens");
+    assert!(!root.contains(Some(&menu)));
+    let (at, below) = (menu.get_bounding_client_rect().top(), button.get_bounding_client_rect().bottom());
+    assert!((at - below - 4.0).abs() < 2.0, "menu at {at}, button ends at {below}");
+    root.clone().dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    TimeoutFuture::new(100).await;
+    assert!(document.query_selector(".ep-context-menu").unwrap().is_none(), "a press elsewhere closes it");
     app.destroy();
     root.remove();
     sign_out();

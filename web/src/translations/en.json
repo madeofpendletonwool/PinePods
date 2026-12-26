@@ -1,7 +1,8 @@
 {
   "notes": {
-    "title": "Notes",
+    "title": "Notes & clips",
     "my_notes": "My notes",
+    "see_all": "All notes & clips",
     "private": "Only you can see this",
     "mark_now": "Mark this moment",
     "mark_added": "Moment marked",
@@ -148,7 +149,7 @@
     "section_library": "Library",
     "section_explore": "Explore",
     "inbox": "Inbox",
-    "notes": "Notes"
+    "notes": "Notes & clips"
   },
   "link_episode": {
     "open": "Add from a link",
@@ -632,6 +633,18 @@
     "ad_accuracy_match": "Ads were found on your server download, so skips line up exactly.",
     "ad_accuracy_mismatch": "Your server download is a different copy from the one these ads were found on, so their times may be off. Detect ads again to match your download.",
     "ad_accuracy_streaming": "You're streaming this episode. If the podcast inserts ads dynamically, they can sit at different times than detected; Pinepods only skips them when the stream's length matches the analyzed copy. Download it to the server for exact skips.",
+    "transcribing_now": "Transcribing…",
+    "transcribe_queued": "Waiting for its turn to be transcribed…",
+    "transcribe_failed": "The transcript couldn't be made",
+    "detecting_ads": "Looking for ads…",
+    "ad_detection_downloading": "Downloading to the server. Ads are looked for when it's done.",
+    "ad_detection_failed": "Looking for ads didn't work",
+    "no_ads_found": "No ads found in this episode.",
+    "job_leave_hint": "This can take a while. You can leave this page.",
+    "transcript_more": "More transcript options",
+    "download_transcript_as": "Download as {format}",
+    "try_again": "Try again",
+    "dismiss": "Dismiss",
     "ad_skip_this": "Skip this ad",
     "ad_keep_this": "Keep this ad",
     "transcript_find": "Find in transcript",

@@ -7,7 +7,7 @@ use crate::components::audio::on_play_click;
 use crate::components::audio_player_bar::AudioPlayerBar;
 use crate::components::context::{AppState, PodcastState, UIState};
 use crate::components::gen_components::{on_shownotes_click, proxied_image_url, FallbackImage, Search_nav, UseScrollToTop};
-use crate::components::gen_funcs::{category_from_query, category_url};
+use crate::components::gen_funcs::{category_from_query, category_url, plain_text};
 use crate::components::i18n::use_translation;
 use crate::components::link_episode::LinkEpisodeButton;
 use crate::components::page_cache;
@@ -87,43 +87,6 @@ fn category_icon(name: &str) -> &'static str {
         .find(|(n, _)| n.eq_ignore_ascii_case(name))
         .map(|(_, icon)| *icon)
         .unwrap_or("ph-hash")
-}
-
-/// Text from a feed description that may carry HTML. Block tags become spaces; inline
-/// ones vanish so "<b>word</b>," stays "word,".
-fn plain_text(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut tag = String::new();
-    let mut in_tag = false;
-    for c in html.chars() {
-        match c {
-            '<' => {
-                in_tag = true;
-                tag.clear();
-            }
-            '>' if in_tag => {
-                in_tag = false;
-                let name: String = tag
-                    .trim_start_matches('/')
-                    .chars()
-                    .take_while(|c| c.is_ascii_alphanumeric())
-                    .collect::<String>()
-                    .to_lowercase();
-                if matches!(name.as_str(), "p" | "br" | "div" | "li" | "ul" | "ol" | "h1" | "h2" | "h3" | "h4" | "blockquote") {
-                    out.push(' ');
-                }
-            }
-            _ if in_tag => tag.push(c),
-            _ => out.push(c),
-        }
-    }
-    out.replace("&amp;", "&")
-        .replace("&nbsp;", " ")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 fn art_of(p: &UnifiedPodcast) -> String {

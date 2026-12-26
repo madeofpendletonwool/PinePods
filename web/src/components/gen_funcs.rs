@@ -188,6 +188,43 @@ pub fn card_description(html: &str) -> std::rc::Rc<str> {
     clean
 }
 
+/// Text from a feed description that may carry HTML. Block tags become spaces; inline
+/// ones vanish so "<b>word</b>," stays "word,".
+pub fn plain_text(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut tag = String::new();
+    let mut in_tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => {
+                in_tag = true;
+                tag.clear();
+            }
+            '>' if in_tag => {
+                in_tag = false;
+                let name: String = tag
+                    .trim_start_matches('/')
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric())
+                    .collect::<String>()
+                    .to_lowercase();
+                if matches!(name.as_str(), "p" | "br" | "hr" | "div" | "li" | "ul" | "ol" | "h1" | "h2" | "h3" | "h4" | "blockquote") {
+                    out.push(' ');
+                }
+            }
+            _ if in_tag => tag.push(c),
+            _ => out.push(c),
+        }
+    }
+    out.replace("&amp;", "&")
+        .replace("&nbsp;", " ")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub fn encode_password(password: &str) -> Result<String, argon2::password_hash::Error> {
     // Argon2id with default params; the salt is generated internally via getrandom.
     let password_hash: argon2::PasswordHash = Argon2::default().hash_password(password.as_bytes())?;

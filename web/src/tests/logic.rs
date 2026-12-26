@@ -779,3 +779,30 @@ fn an_episode_stops_here_once_the_speaker_it_was_sent_to_has_it() {
     assert!(here());
     ui.reduce_mut(|s| s.currently_playing = None);
 }
+
+#[wasm_bindgen_test]
+fn a_podcast_description_keeps_its_markup_without_images() {
+    let shown = card_description(r#"For you!<hr><p>See <a href="https://acast.com/privacy">acast.com</a></p><img src="x">"#);
+    assert!(shown.contains("<hr>") && shown.contains("<p>See <a"), "{shown}");
+    assert!(!shown.contains("&lt;") && !shown.contains("<img"), "{shown}");
+    assert_eq!(plain_text("For you!<hr><p>Tom &amp; Jo</p>"), "For you! Tom & Jo");
+}
+
+#[wasm_bindgen_test]
+fn a_transcript_published_in_several_formats_is_listed_once() {
+    use crate::requests::pod_req::Transcript;
+    let t = |url: &str, mime: &str, language: Option<&str>| Transcript {
+        url: url.into(),
+        mime_type: mime.into(),
+        language: language.map(Into::into),
+        rel: None,
+    };
+    let listed = crate::pages::episode::one_per_language(&[
+        t("html", "text/html", None),
+        t("json", "application/json", None),
+        t("srt", "application/srt", None),
+        t("vtt", "text/vtt", Some("")),
+        t("de", "application/json", Some("de")),
+    ]);
+    assert_eq!(listed.iter().map(|t| t.url.as_str()).collect::<Vec<_>>(), ["vtt", "de"]);
+}

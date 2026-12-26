@@ -163,6 +163,18 @@ pub fn parse_rfc3339_ms(s: &str) -> Option<f64> {
     }
 }
 
+/// Put a task's update in the list. The last one doesn't say which episode it was, so what was
+/// known is kept.
+pub fn upsert_task(tasks: &mut Vec<TaskProgress>, mut task: TaskProgress) {
+    match tasks.iter_mut().find(|t| t.task_id == task.task_id) {
+        Some(existing) => {
+            task.item_id = task.item_id.or_else(|| existing.item_id.take());
+            *existing = task;
+        }
+        None => tasks.push(task),
+    }
+}
+
 // Connect to the task websocket
 pub async fn connect_to_task_websocket(
     server_name: String,
@@ -485,26 +497,7 @@ pub async fn connect_to_task_websocket(
                                             let mut tasks =
                                                 state.active_tasks.clone().unwrap_or_default();
 
-                                            // Find and update existing task or add new one
-                                            let mut found = false;
-                                            for existing_task in tasks.iter_mut() {
-                                                if existing_task.task_id == task.task_id {
-                                                    *existing_task = task.clone();
-                                                    found = true;
-                                                    break;
-                                                }
-                                            }
-
-                                            if !found {
-                                                console::log_1(
-                                                    &format!(
-                                                        "Adding new task: {} - status: {}",
-                                                        task.task_id, task.status
-                                                    )
-                                                    .into(),
-                                                );
-                                                tasks.push(task.clone());
-                                            }
+                                            upsert_task(&mut tasks, task);
 
                                             // Completed tasks now persist in the "Done" tab until the
                                             // user clears them (the old 30s auto-yank felt buggy).
@@ -596,9 +589,9 @@ pub async fn fetch_active_tasks(
                 // Handle 404 gracefully
                 console::warn_1(&"Task API endpoint not found (404), using empty task list".into());
 
-                // Initialize empty task list to avoid UI errors
+                // Jobs already known keep showing.
                 dispatch.reduce_mut(|state| {
-                    state.active_tasks = Some(Vec::new());
+                    state.active_tasks.get_or_insert_with(Vec::new);
                 });
 
                 Ok(())
