@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:logging/logging.dart';
+import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/core/download_presence.dart';
 import 'package:pinepods_mobile/core/utils.dart';
 import 'package:pinepods_mobile/entities/downloadable.dart';
@@ -385,12 +386,54 @@ class NativeAudioPlayerService extends AudioPlayerService {
       unawaited(_handleCompletedEvent());
       return;
     }
+    if (_continueOnOtherAddress(last)) return;
     _handlingCompletion = false;
     // Don't save here: a failed item reads position 0 and would wipe the
     // resume point. Just stop the periodic saver for the same reason.
     _stopLocalPositionSaver();
     _playbackError.add(code);
     _setPlayingState(AudioState.error);
+  }
+
+  /// Recent restarts by [_continueOnOtherAddress], so a broken episode isn't retried forever.
+  final List<DateTime> _addressRetries = [];
+
+  /// The players keep trying for a while themselves, but a stream from the user's server
+  /// can still fail when the network changes. If the server is reachable at one of its
+  /// addresses, carry on there from the same position.
+  bool _continueOnOtherAddress(PositionState? last) {
+    final connection = ServerConnection.instance;
+    final episode = _currentEpisode;
+    final url = episode?.contentUrl;
+    final state = _playingState.valueOrNull;
+    if (episode == null || url == null || _startIsLocal || !connection.hasAlternate || !connection.isServerAddress(url)) {
+      return false;
+    }
+    if (state != AudioState.playing && state != AudioState.buffering) return false;
+    final now = DateTime.now();
+    _addressRetries.removeWhere((t) => now.difference(t) > const Duration(minutes: 2));
+    if (_addressRetries.length >= 3) return false;
+    _addressRetries.add(now);
+
+    final failed = connection.activeAddress;
+    _stopLocalPositionSaver();
+    _setPlayingState(AudioState.buffering);
+    unawaited(() async {
+      await (failed == null ? connection.recheck() : connection.reportFailure(failed));
+      // Paused, stopped or on to something else meanwhile.
+      if (_currentEpisode != episode || _playingState.valueOrNull != AudioState.buffering) return;
+      if (connection.activeAddress == null) {
+        _playbackError.add(-1);
+        _setPlayingState(AudioState.error);
+        return;
+      }
+      if (last != null && last.episode == episode && last.position > Duration.zero) {
+        episode.position = last.position.inMilliseconds;
+      }
+      log.info('Restarting the stream at the current server address');
+      await _reload(episode);
+    }());
+    return true;
   }
 
   Future<void> _handleCompletedEvent() async {
@@ -570,6 +613,17 @@ class NativeAudioPlayerService extends AudioPlayerService {
     unawaited(_persist(_currentEpisode!));
   }
 
+  /// Start the current episode again from its position. Loading clears native's skip ranges and
+  /// silence trimming, so apply the ones it had.
+  Future<void> _reload(Episode episode) async {
+    final skips = _skips;
+    await playEpisode(episode: episode, resume: true, playbackSpeed: _playbackSpeed);
+    if (skips != null && identical(skips.episode, episode) && identical(_currentEpisode, episode)) {
+      await applyEpisodeSkipSegments(
+          silenceEnabled: skips.silenceEnabled, silenceRanges: skips.silence, adRanges: skips.ads);
+    }
+  }
+
   @override
   Future<void> play() async {
     log.info('play');
@@ -581,7 +635,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
     if (current != null &&
         (state == AudioState.error || state == AudioState.stopped || state == AudioState.none)) {
       log.info('play: no healthy item loaded (state $state), reloading current episode');
-      await playEpisode(episode: current, resume: true);
+      await _reload(current);
       return;
     }
 
@@ -738,6 +792,9 @@ class NativeAudioPlayerService extends AudioPlayerService {
     }
   }
 
+  /// What [applyEpisodeSkipSegments] last set, and for which episode.
+  ({Episode? episode, bool silenceEnabled, List<Map<String, double>> silence, List<Map<String, double>> ads})? _skips;
+
   @override
   Future<void> applyEpisodeSkipSegments({
     required bool silenceEnabled,
@@ -746,6 +803,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
   }) async {
     log.info('applyEpisodeSkipSegments: silenceEnabled=$silenceEnabled, '
         'silence=${silenceRanges.length}, ads=${adRanges.length}');
+    _skips = (episode: _currentEpisode, silenceEnabled: silenceEnabled, silence: silenceRanges, ads: adRanges);
     // Session-only: unlike trimSilence(), this does NOT persist to the global
     // settingsService, so a per-podcast value never overwrites the user default.
     if (Platform.isAndroid) {

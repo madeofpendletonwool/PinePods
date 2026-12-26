@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
 import android.util.Log
+import com.gooseberrydevelopment.pinepods.network.ServerConnection
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
@@ -71,6 +72,8 @@ class AudioPlayerPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
         eventStreamHandler = AudioEventStreamHandler()
         eventChannel = EventChannel(binding.binaryMessenger, EVENT_CHANNEL)
         eventChannel.setStreamHandler(eventStreamHandler)
+
+        ServerConnection.attach(binding.binaryMessenger)
 
         // Set up native log channel for forwarding Android logs to Flutter
         nativeLogChannel = MethodChannel(binding.binaryMessenger, NATIVE_LOG_CHANNEL)

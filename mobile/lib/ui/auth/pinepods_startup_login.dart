@@ -6,7 +6,9 @@ import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/services/pinepods/login_service.dart';
 import 'package:pinepods_mobile/services/pinepods/oidc_service.dart';
 import 'package:pinepods_mobile/services/auth_notifier.dart';
+import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/ui/widgets/certificate_import_section.dart';
+import 'package:pinepods_mobile/ui/widgets/custom_headers_section.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'dart:math';
@@ -44,6 +46,7 @@ class _PinepodsStartupLoginState extends State<PinepodsStartupLogin> {
   List<OidcProvider> _oidcProviders = [];
   bool _hasCheckedOidc = false;
   Timer? _oidcCheckTimer;
+  final _serverFocus = FocusNode();
 
   // List of background images - you can add your own images to assets/images/
   final List<String> _backgroundImages = [
@@ -69,9 +72,21 @@ class _PinepodsStartupLoginState extends State<PinepodsStartupLogin> {
     
     // Listen for server URL changes to check OIDC providers
     _serverController.addListener(_onServerUrlChanged);
+    _serverFocus.addListener(_onServerUrlEntered);
+    ServerConnection.instance.addListener(_onServerUrlEntered);
     
     // Register global login success callback
     AuthNotifier.setGlobalLoginSuccessCallback(_handleLoginSuccess);
+  }
+
+  /// With custom headers the server is only contacted once its address has been fully
+  /// entered, so they never go to a half-typed host name.
+  void _onServerUrlEntered() {
+    if (!mounted || _serverFocus.hasFocus || ServerConnection.instance.headers.isEmpty) return;
+    final serverUrl = _serverController.text.trim();
+    if (!_isValidUrl(serverUrl) || _isLoadingOidc) return;
+    ServerConnection.instance.setSignInServer(serverUrl);
+    _checkOidcProviders(serverUrl);
   }
 
   void _onServerUrlChanged() {
@@ -90,7 +105,8 @@ class _PinepodsStartupLoginState extends State<PinepodsStartupLogin> {
     // Only check if URL looks complete and valid
     if (serverUrl.isNotEmpty && 
         (serverUrl.startsWith('http://') || serverUrl.startsWith('https://')) &&
-        _isValidUrl(serverUrl)) {
+        _isValidUrl(serverUrl) &&
+        ServerConnection.instance.headers.isEmpty) {
       
       // Debounce the API call - wait 1 second after user stops typing
       _oidcCheckTimer = Timer(const Duration(seconds: 1), () {
@@ -167,6 +183,8 @@ class _PinepodsStartupLoginState extends State<PinepodsStartupLogin> {
       _isLoading = true;
       _errorMessage = '';
     });
+
+    ServerConnection.instance.setSignInServer(serverUrl);
 
     try {
       // Generate PKCE and state parameters for security
@@ -523,6 +541,7 @@ class _PinepodsStartupLoginState extends State<PinepodsStartupLogin> {
                         // Server URL Field
                         TextFormField(
                           controller: _serverController,
+                          focusNode: _serverFocus,
                           decoration: InputDecoration(
                             labelText: L.of(context)!.server_url,
                             hintText: 'https://your-pinepods-server.com',
@@ -677,6 +696,20 @@ class _PinepodsStartupLoginState extends State<PinepodsStartupLogin> {
                             children: const [CertificateImportSection()],
                           ),
                         ),
+                        Theme(
+                          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                          child: ExpansionTile(
+                            tilePadding: EdgeInsets.zero,
+                            childrenPadding: EdgeInsets.zero,
+                            leading: const Icon(PhosphorIconsRegular.key),
+                            title: Text(L.of(context)!.advanced_custom_headers),
+                            subtitle: Text(
+                              L.of(context)!.advanced_custom_headers_description,
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            children: const [CustomHeadersSection()],
+                          ),
+                        ),
 
                         const SizedBox(height: 16),
 
@@ -805,6 +838,8 @@ class _PinepodsStartupLoginState extends State<PinepodsStartupLogin> {
   void dispose() {
     _oidcCheckTimer?.cancel();
     _serverController.removeListener(_onServerUrlChanged);
+    ServerConnection.instance.removeListener(_onServerUrlEntered);
+    _serverFocus.dispose();
     _serverController.dispose();
     _usernameController.dispose();
     _passwordController.dispose();

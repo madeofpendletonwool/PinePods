@@ -29,6 +29,8 @@ public class AudioPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         )
         eventChannel.setStreamHandler(instance)
 
+        registerServerConnection(registrar.messenger())
+
         // CRITICAL: Defer audio player initialization to avoid blocking main thread
         // during app startup. This prevents the iOS black screen issue.
         // But use a very short delay and ensure initialization completes.
@@ -40,6 +42,27 @@ public class AudioPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         }
 
         NSLog("[AudioPlayerPlugin] Plugin registered")
+    }
+
+    /// The server's addresses and custom headers, for streams and artwork loaded natively.
+    private static func registerServerConnection(_ messenger: FlutterBinaryMessenger) {
+        let channel = FlutterMethodChannel(name: "com.pinepods/server_connection", binaryMessenger: messenger)
+        channel.setMethodCallHandler { call, result in
+            guard call.method == "configure", let args = call.arguments as? [String: Any] else {
+                result(FlutterMethodNotImplemented)
+                return
+            }
+            ServerConnection.shared.configure(
+                addresses: args["addresses"] as? [String] ?? [],
+                active: args["active"] as? String,
+                headers: args["headers"] as? [String: String] ?? [:],
+                routed: args["routed"] as? Bool ?? false
+            )
+            result(nil)
+        }
+        ServerConnection.shared.onFailure = { address in
+            DispatchQueue.main.async { channel.invokeMethod("connectionFailed", arguments: address) }
+        }
     }
 
     // MARK: - FlutterStreamHandler

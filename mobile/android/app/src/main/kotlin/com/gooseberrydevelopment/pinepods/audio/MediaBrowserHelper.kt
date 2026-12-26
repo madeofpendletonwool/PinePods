@@ -1,7 +1,7 @@
 package com.gooseberrydevelopment.pinepods.audio
 
 import android.content.Context
-import android.net.Uri
+import com.gooseberrydevelopment.pinepods.network.ArtworkProvider
 import android.os.Bundle
 import android.support.v4.media.MediaBrowserCompat
 import android.support.v4.media.MediaDescriptionCompat
@@ -616,7 +616,7 @@ class MediaBrowserHelper(
             .setSubtitle(subtitle)
             .apply {
                 if (iconUri != null) {
-                    setIconUri(Uri.parse(iconUri))
+                    setIconUri(ArtworkProvider.iconUri(context, iconUri))
                 }
             }
             .build()
@@ -694,7 +694,7 @@ class MediaBrowserHelper(
             .setSubtitle(subtitle)
             .apply {
                 if (imageUrl != null) {
-                    setIconUri(Uri.parse(imageUrl))
+                    setIconUri(ArtworkProvider.iconUri(context, imageUrl))
                 }
             }
             .build()

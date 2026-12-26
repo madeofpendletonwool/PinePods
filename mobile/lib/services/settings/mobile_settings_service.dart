@@ -7,6 +7,7 @@ import 'dart:math';
 import 'package:pinepods_mobile/core/environment.dart';
 import 'package:pinepods_mobile/core/extensions.dart';
 import 'package:pinepods_mobile/entities/app_settings.dart';
+import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/services/settings/settings_service.dart';
 import 'package:rxdart/rxdart.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -27,6 +28,7 @@ class MobileSettingsService extends SettingsService {
 
       _sharedPreferences = await SharedPreferences.getInstance();
       HttpsUpgrade.setServer(_sharedPreferences.getString('pinepods_server'));
+      await ServerConnection.instance.start(_sharedPreferences);
     }
 
     return _instance;
@@ -52,6 +54,7 @@ class MobileSettingsService extends SettingsService {
       _sharedPreferences.setString('pinepods_server', value);
     }
     HttpsUpgrade.setServer(value);
+    ServerConnection.instance.setServer(value);
     settingsNotifier.sink.add('pinepods_server');
   }
 

@@ -20,6 +20,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:web_socket_channel/status.dart' as ws_status;
 
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
+import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_audio_service.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
@@ -109,7 +110,9 @@ class NowPlayingService {
     required PinepodsAudioService pinepodsAudioService,
   })  : _audioPlayerService = audioPlayerService,
         _pinepodsService = pinepodsService,
-        _pinepodsAudioService = pinepodsAudioService;
+        _pinepodsAudioService = pinepodsAudioService {
+    ServerConnection.instance.addListener(_onServerAddressChanged);
+  }
 
   final log = Logger('NowPlayingService');
 
@@ -147,6 +150,9 @@ class NowPlayingService {
   int _cmdSeq = 0;
 
   WebSocketChannel? _channel;
+
+  /// The server address the socket was opened to.
+  String? _connectedAddress;
   StreamSubscription? _channelSub;
   Timer? _reconnectTimer;
 
@@ -283,6 +289,7 @@ class NowPlayingService {
     );
 
     try {
+      _connectedAddress = ServerConnection.instance.activeAddress;
       final channel = WebSocketChannel.connect(uri);
       _channel = channel;
       _channelSub = channel.stream.listen(
@@ -354,6 +361,19 @@ class NowPlayingService {
     }
     connected.value = false;
     devices.value = const [];
+  }
+
+  /// The server is reached at another address now: dial that one straight away.
+  void _onServerAddressChanged() {
+    final server = _server;
+    final apiKey = _apiKey;
+    final userId = _userId;
+    final address = ServerConnection.instance.activeAddress;
+    if (_closing || server == null || apiKey == null || userId == null || address == null) return;
+    if (_channel != null && address == _connectedAddress) return;
+    _failedAttempts = 0;
+    _teardown();
+    connect(server: server, apiKey: apiKey, userId: userId);
   }
 
   /// Intentionally close the socket (e.g. on logout). Cancels reconnection.

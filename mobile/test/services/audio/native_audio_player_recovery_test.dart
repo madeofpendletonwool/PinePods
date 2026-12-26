@@ -9,10 +9,31 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
 import 'package:pinepods_mobile/services/audio/native_audio_player_service.dart';
+import 'package:pinepods_mobile/services/network/server_connection.dart';
+import 'package:pinepods_mobile/services/network/server_identity.dart';
 import 'package:pinepods_mobile/services/settings/settings_service.dart';
 
 import '../../support/factories.dart';
+import '../../support/http_servers.dart';
 import '../../support/in_memory_repository.dart';
+
+/// Skip ranges only reach native on a phone, so note what is asked for here.
+class _RecordingPlayer extends NativeAudioPlayerService {
+  _RecordingPlayer({required super.repository, required super.settingsService});
+
+  final adRanges = <List<Map<String, double>>>[];
+
+  @override
+  Future<void> applyEpisodeSkipSegments({
+    required bool silenceEnabled,
+    required List<Map<String, double>> silenceRanges,
+    required List<Map<String, double>> adRanges,
+  }) {
+    this.adRanges.add(adRanges);
+    return super.applyEpisodeSkipSegments(
+        silenceEnabled: silenceEnabled, silenceRanges: silenceRanges, adRanges: adRanges);
+  }
+}
 
 class _MockSettings extends Mock implements SettingsService {}
 
@@ -22,7 +43,7 @@ void main() {
 
   late List<String> calls;
   late StreamController<Object?> nativeEvents;
-  late NativeAudioPlayerService service;
+  late _RecordingPlayer service;
 
   setUp(() async {
     calls = [];
@@ -56,7 +77,7 @@ void main() {
     when(() => settings.pauseForInterruptions).thenReturn(true);
     when(() => settings.pinepodsUserId).thenReturn(null);
 
-    service = NativeAudioPlayerService(repository: newInMemoryRepository(), settingsService: settings);
+    service = _RecordingPlayer(repository: newInMemoryRepository(), settingsService: settings);
     await pumpEventQueue();
   });
 
@@ -111,5 +132,74 @@ void main() {
     nativeEvents.add(PlatformException(code: '-3', message: 'Failed to load audio'));
     await pumpEventQueue();
     expect(service.playingState.value, AudioState.error);
+  });
+
+  group('with a second server address', () {
+    const server = 'https://pods.example.com';
+    const stream = '$server/api/data/stream/5?api_key=k';
+    final original = ServerConnection.instance;
+    late Set<String> alive;
+
+    setUp(() async {
+      alive = {server, 'http://10.0.0.2'};
+      ServerConnection.instance = await testConnection(
+        server: server,
+        alternate: 'http://10.0.0.2',
+        checker: (address, {proof, headers = const [], confirmed = false}) async =>
+            alive.contains(address) ? AddressCheck.ok : AddressCheck.unreachable,
+      );
+      await ServerConnection.instance.recheck();
+    });
+
+    tearDown(() {
+      ServerConnection.instance.dispose();
+      ServerConnection.instance = original;
+    });
+
+    Future<void> playThenFail(String url) async {
+      await service.playEpisode(episode: buildEpisode()..contentUrl = url, resume: false);
+      nativeEvents.add({'type': 'playbackState', 'state': 'playing', 'position': 61000, 'duration': 600000});
+      await pumpEventQueue();
+      calls.clear();
+      nativeEvents.add({'type': 'error', 'code': 2001, 'message': 'network'});
+      await pumpEventQueue(times: 200);
+    }
+
+    test('a stream from the server restarts on the address that works', () async {
+      alive = {'http://10.0.0.2'};
+      await playThenFail(stream);
+      expect(calls, contains('playEpisode'));
+      expect(service.playingState.value, isNot(AudioState.error));
+      expect(service.nowPlaying!.position, 61000);
+    });
+
+    test('the restarted stream still skips what it did before', () async {
+      const ranges = [
+        {'start': 30.0, 'end': 61.5}
+      ];
+      alive = {'http://10.0.0.2'};
+      await service.playEpisode(episode: buildEpisode()..contentUrl = stream, resume: false);
+      await service.applyEpisodeSkipSegments(silenceEnabled: false, silenceRanges: const [], adRanges: ranges);
+      nativeEvents.add({'type': 'playbackState', 'state': 'playing', 'position': 61000, 'duration': 600000});
+      await pumpEventQueue();
+      calls.clear();
+      nativeEvents.add({'type': 'error', 'code': 2001, 'message': 'network'});
+      await pumpEventQueue(times: 200);
+      expect(calls, contains('playEpisode'));
+      expect(service.adRanges, [ranges, ranges]);
+    });
+
+    test('with neither address working it is an error', () async {
+      alive = {};
+      await playThenFail(stream);
+      expect(calls, isNot(contains('playEpisode')));
+      expect(service.playingState.value, AudioState.error);
+    });
+
+    test('a stream from a podcast host is left alone', () async {
+      await playThenFail('https://cdn.example/ep.mp3');
+      expect(calls, isNot(contains('playEpisode')));
+      expect(service.playingState.value, AudioState.error);
+    });
   });
 }
