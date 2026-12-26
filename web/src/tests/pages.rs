@@ -486,6 +486,66 @@ fn opml_files_list_their_podcasts() {
     );
 }
 
+#[function_component(ImportHarness)]
+fn import_harness() -> Html {
+    use crate::components::setting_components::import_options::ImportOptions;
+    html! { <TranslationProvider><ImportOptions /></TranslationProvider> }
+}
+
+/// Clicking a label makes the browser click its checkbox too, and the app re-renders between
+/// the two. A scripted `click()` leaves no room for that render, so send them one at a time.
+async fn click_label(label: &web_sys::Element) {
+    // A plain `Event` reaches click handlers without activating the label.
+    let init = web_sys::EventInit::new();
+    init.set_bubbles(true);
+    let event = web_sys::Event::new_with_event_init_dict("click", &init).unwrap();
+    label.dispatch_event(&event).unwrap();
+    TimeoutFuture::new(50).await;
+    label
+        .query_selector("input")
+        .unwrap()
+        .unwrap()
+        .dyn_into::<web_sys::HtmlInputElement>()
+        .unwrap()
+        .click();
+    TimeoutFuture::new(50).await;
+}
+
+#[wasm_bindgen_test]
+async fn podcasts_in_an_opml_file_can_be_deselected_and_reselected() {
+    let document = web_sys::window().unwrap().document().unwrap();
+    let root = document.create_element("div").unwrap();
+    document.body().unwrap().append_child(&root).unwrap();
+    Dispatch::<crate::desktop::DesktopState>::global().reduce_mut(|s| {
+        s.opml = Some(
+            r#"<?xml version="1.0"?><opml version="2.0"><body>
+               <outline title="First" xmlUrl="https://a.test/feed"/>
+               <outline title="Second" xmlUrl="https://b.test/feed"/>
+               </body></opml>"#
+                .to_string(),
+        )
+    });
+    let app = yew::Renderer::<ImportHarness>::with_root(root.clone()).render();
+    TimeoutFuture::new(300).await;
+
+    let selected = || {
+        let boxes = root.query_selector_all(".import-list input").unwrap();
+        (0..boxes.length())
+            .map(|i| boxes.get(i).unwrap().unchecked_into::<web_sys::HtmlInputElement>().checked())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(), [true, true]);
+
+    let first = root.query_selector(".import-list label").unwrap().unwrap();
+    click_label(&first).await;
+    assert_eq!(selected(), [false, true]);
+    click_label(&first).await;
+    assert_eq!(selected(), [true, true]);
+
+    app.destroy();
+    root.remove();
+}
+
 /// The mini player window mounts its own root (no app shell around it), so it must bring its
 /// own translations.
 #[wasm_bindgen_test]
