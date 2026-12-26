@@ -1000,6 +1000,7 @@ impl DatabasePool {
                             CASE WHEN q.episodeid IS NOT NULL THEN true ELSE false END as is_queued,
                             CASE WHEN s.episodeid IS NOT NULL THEN true ELSE false END as is_saved,
                             CASE WHEN d.episodeid IS NOT NULL THEN true ELSE false END as is_downloaded,
+                            "Episodes".is_video as is_video,
                             FALSE::boolean as is_youtube
                     FROM "Episodes"
                     INNER JOIN "Podcasts" ON "Episodes".feedid = "Podcasts".feedid
@@ -1038,6 +1039,7 @@ impl DatabasePool {
                         "is_saved": row.try_get::<bool, _>("is_saved")?,
                         "is_downloaded": row.try_get::<bool, _>("is_downloaded")?,
                         "is_youtube": row.try_get::<bool, _>("is_youtube")?,
+                        "is_video": row.try_get::<bool, _>("is_video")?,
                     }))
                 } else {
                     Err(AppError::not_found("Episode not found"))
@@ -1129,6 +1131,7 @@ impl DatabasePool {
                         CASE WHEN q.EpisodeID IS NOT NULL THEN 1 ELSE 0 END as is_queued,
                         CASE WHEN s.EpisodeID IS NOT NULL THEN 1 ELSE 0 END as is_saved,
                         CASE WHEN d.EpisodeID IS NOT NULL THEN 1 ELSE 0 END as is_downloaded,
+                        Episodes.IsVideo as is_video,
                         0 as is_youtube
                     FROM Episodes
                     INNER JOIN Podcasts ON Episodes.FeedID = Podcasts.FeedID
@@ -1170,6 +1173,7 @@ impl DatabasePool {
                         "is_saved": row.try_get::<i32, _>("is_saved")? != 0,
                         "is_downloaded": row.try_get::<i32, _>("is_downloaded")? != 0,
                         "is_youtube": row.try_get::<i32, _>("is_youtube")? != 0,
+                        "is_video": row.try_get::<i8, _>("is_video")? != 0,
                     }))
                 } else {
                     Err(AppError::not_found("Episode not found"))

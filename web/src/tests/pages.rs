@@ -950,6 +950,62 @@ async fn changing_a_new_podcast_default_leaves_podcasts_alone_until_apply_to_all
     assert_eq!((after_toggle, before_confirm, after_confirm), (0, 0, 1));
     assert_shows(&asked, "Only episodes that come out from now on are affected");
 }
+}
+
+/// Mount the auto-queue filter form of podcast 4 against an auto-queue status.
+async fn auto_queue_filter_form(status: Value) -> (web_sys::Element, impl FnOnce()) {
+    use crate::components::auto_queue_filter::AutoQueueFilterSettings;
+
+    #[function_component(Form)]
+    fn form() -> Html {
+        html! { <TranslationProvider><AutoQueueFilterSettings podcast_id={4} /></TranslationProvider> }
+    }
+
+    answer_api_with(json!({
+        "/api/data/get_auto_queue_status": status,
+        "/api/data/set_auto_queue_filter": { "skip_phrases": ["best of"], "min_minutes": 5, "max_minutes": null }
+    }));
+    sign_in();
+    let document = web_sys::window().unwrap().document().unwrap();
+    let root = document.create_element("div").unwrap();
+    document.body().unwrap().append_child(&root).unwrap();
+    let app = yew::Renderer::<Form>::with_root(root.clone()).render();
+    TimeoutFuture::new(300).await;
+    let mounted = root.clone();
+    (root, move || {
+        app.destroy();
+        mounted.remove();
+        sign_out();
+    })
+}
+
+#[wasm_bindgen_test]
+async fn the_auto_queue_filter_shows_what_is_stored_and_saves() {
+    let stored = json!({ "skip_phrases": ["best of", "rerun"], "min_minutes": 5, "max_minutes": null });
+    let (root, close) = auto_queue_filter_form(json!({ "auto_queue": true, "priority": 0, "filter": stored })).await;
+    let phrases = || {
+        let field = root.query_selector("#auto-queue-skip").unwrap().expect("the phrases field");
+        field.unchecked_into::<web_sys::HtmlTextAreaElement>().value()
+    };
+    let minutes = |id: &str| root.query_selector(id).unwrap().unwrap().unchecked_into::<web_sys::HtmlInputElement>().value();
+    assert_eq!(phrases(), "best of\nrerun");
+    assert_eq!((minutes("#auto-queue-min").as_str(), minutes("#auto-queue-max").as_str()), ("5", ""));
+
+    root.query_selector("button").unwrap().unwrap().unchecked_into::<web_sys::HtmlElement>().click();
+    TimeoutFuture::new(200).await;
+    let calls = js_sys::eval("window.__apiCalls.join(' ')").unwrap().as_string().unwrap();
+    assert!(calls.contains("/api/data/set_auto_queue_filter"), "{calls}");
+    assert_eq!(phrases(), "best of", "the form shows what the server kept");
+    close();
+}
+
+#[wasm_bindgen_test]
+async fn a_server_without_the_auto_queue_filter_gets_no_form() {
+    let (root, close) = auto_queue_filter_form(json!({ "auto_queue": true, "priority": 0 })).await;
+    assert_eq!(text(&root).trim(), "");
+    close();
+}
+
 /// What `script` returns about `body`, laid out with the app's stylesheet in a frame `width`
 /// pixels wide.
 fn measured(width: u32, body: &str, script: &str) -> Value {
@@ -1202,4 +1258,6 @@ async fn a_reloaded_episode_page_waits_for_the_sign_in() {
     sign_out();
     history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&before)).unwrap();
     assert_shows(&shown, "Rye at last");
+}
+
 }
