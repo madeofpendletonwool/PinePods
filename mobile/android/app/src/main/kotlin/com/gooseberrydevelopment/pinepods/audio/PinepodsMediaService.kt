@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.support.v4.media.session.MediaSessionCompat
 import android.util.Log
 import android.view.Surface
 import androidx.core.app.NotificationCompat
@@ -41,7 +42,6 @@ import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
-import androidx.media3.ui.PlayerNotificationManager
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
@@ -70,6 +70,7 @@ class PinepodsMediaService : MediaLibraryService() {
     private var eventStreamHandler: AudioEventStreamHandler? = null
     private var sessionCallback: PinepodsLibrarySessionCallback? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var volumeBoost = false
     private var mediaBrowserHelper: MediaBrowserHelper? = null
     private val binder = LocalBinder()
     private val handler = Handler(Looper.getMainLooper())
@@ -228,7 +229,7 @@ class PinepodsMediaService : MediaLibraryService() {
         // interval).
         applyCustomLayout()
 
-        Log.d(TAG, "MediaLibrarySession built successfully - sessionId: ${mediaSession?.id}, token: ${mediaSession?.sessionCompatToken}")
+        Log.d(TAG, "MediaLibrarySession built successfully - sessionId: ${mediaSession?.id}, token: ${mediaSession?.platformToken}")
 
         Log.d(TAG, "Media library session initialized early - ready for Android Auto")
         AudioPlayerPlugin.logToFlutter("INFO", TAG, "Media library session initialized early - ready for Android Auto")
@@ -279,7 +280,10 @@ class PinepodsMediaService : MediaLibraryService() {
             DefaultDataSource.Factory(this, cachedHttpFactory)
         ).setLoadErrorHandlingPolicy(ServerRetryPolicy())
 
-        // Create ExoPlayer with optimized configuration
+        // The playback loop only wakes when there is work to do (Media3's dynamic
+        // scheduling, on by default). Two of its checks for a stuck player would
+        // stop healthy playback: a call longer than ten minutes, and an episode
+        // that runs past the length its file claims.
         player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
@@ -288,6 +292,8 @@ class PinepodsMediaService : MediaLibraryService() {
             .setWakeMode(C.WAKE_MODE_LOCAL)  // see updateWakeMode
             .setSeekBackIncrementMs(10000)  // 10 seconds rewind
             .setSeekForwardIncrementMs(30000)  // 30 seconds forward
+            .setStuckSuppressedDetectionTimeoutMs(Int.MAX_VALUE)
+            .setStuckPlayingNotEndingTimeoutMs(Int.MAX_VALUE)
             .build()
 
         updatePicture()
@@ -336,6 +342,12 @@ class PinepodsMediaService : MediaLibraryService() {
 
             override fun onIsLoadingChanged(isLoading: Boolean) {
                 updateWakeMode(isLoading)
+            }
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                loudnessEnhancer?.release()
+                loudnessEnhancer = null
+                if (volumeBoost) applyVolumeBoost()
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -540,6 +552,9 @@ class PinepodsMediaService : MediaLibraryService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         Log.d(TAG, "onTaskRemoved")
         AudioPlayerPlugin.logToFlutter("INFO", TAG, "onTaskRemoved - app task removed")
+        // Media3 stops the service unless sound is coming out at this very moment, which
+        // it isn't while a stream loads or the next episode is being picked.
+        if (awaitingNext || player?.playWhenReady == true) return
         super.onTaskRemoved(rootIntent)
     }
 
@@ -1069,14 +1084,21 @@ class PinepodsMediaService : MediaLibraryService() {
 
     fun setVolumeBoost(enabled: Boolean) {
         Log.d(TAG, "setVolumeBoost: $enabled")
+        volumeBoost = enabled
+        applyVolumeBoost()
+    }
+
+    private fun applyVolumeBoost() {
         try {
             // Made on first use: even switched off, an effect has the system run all the
-            // audio through its effects path.
-            if (enabled && loudnessEnhancer == null) {
-                loudnessEnhancer = player?.let { LoudnessEnhancer(it.audioSessionId) }
+            // audio through its effects path. The player gets its audio session a moment
+            // after it is created; see onAudioSessionIdChanged.
+            val session = player?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
+            if (volumeBoost && loudnessEnhancer == null && session != C.AUDIO_SESSION_ID_UNSET) {
+                loudnessEnhancer = LoudnessEnhancer(session)
             }
             loudnessEnhancer?.let { enhancer ->
-                if (enabled) {
+                if (volumeBoost) {
                     enhancer.setTargetGain(800)  // 0.8 gain (same as old implementation)
                     enhancer.enabled = true
                 } else {
@@ -1123,7 +1145,7 @@ class PinepodsMediaService : MediaLibraryService() {
         mediaSession?.let { session ->
             builder.setStyle(
                 androidx.media.app.NotificationCompat.MediaStyle()
-                    .setMediaSession(session.sessionCompatToken)
+                    .setMediaSession(MediaSessionCompat.Token.fromToken(session.platformToken))
             )
         }
 
