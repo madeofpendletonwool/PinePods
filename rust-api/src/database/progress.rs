@@ -64,6 +64,7 @@ pub enum ListenClient {
     Web,
     Desktop,
     Android,
+    MusicAssistant,
     Ios,
     /// A speaker or TV the server plays on.
     Speaker,
@@ -75,6 +76,7 @@ impl ListenClient {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Unknown => "",
+            Self::MusicAssistant => "music_assistant",
             Self::Web => "web",
             Self::Desktop => "desktop",
             Self::Android => "android",
@@ -87,6 +89,7 @@ impl ListenClient {
     /// The `client` a request names; anything else is `Unknown`.
     pub fn parse(name: &str) -> Self {
         match name.trim().to_ascii_lowercase().as_str() {
+            "music_assistant" => Self::MusicAssistant,
             "web" => Self::Web,
             "desktop" => Self::Desktop,
             "android" => Self::Android,
@@ -724,6 +727,7 @@ mod tests {
     fn client_names() {
         assert_eq!(ListenClient::parse(" Android "), ListenClient::Android);
         assert_eq!(ListenClient::parse("carplay"), ListenClient::Unknown);
+        assert_eq!(ListenClient::parse("music_assistant").as_str(), "music_assistant");
         assert_eq!(ListenClient::Ios.as_str(), "ios");
     }
 }
