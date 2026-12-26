@@ -588,6 +588,13 @@ pub fn ai_settings() -> Html {
                             <div class="settings-row">
                                 <div>
                                     <div class="settings-row-label">{ i18n.t("ai_settings.llm_backend") }</div>
+                                    if backend != "local" {
+                                        <div class="settings-row-desc">{ i18n.t("ai_settings.llm_remote_desc") }</div>
+                                    }
+                                    // Said only where there's something to ask.
+                                    if ai_status.ask_ready {
+                                        <div class="settings-row-desc">{ i18n.t("ai_settings.llm_also_asks") }</div>
+                                    }
                                 </div>
                                 <div class="settings-row-control">
                                     <select class="select" style="width:280px;max-width:60vw;"

@@ -11,6 +11,8 @@ Capabilities:
   - Ad / sponsor detection via an LLM (#790). The API sends the already-generated
     transcript segments; a local GGUF model (llama.cpp) or a remote OpenAI-compatible
     endpoint labels the ad spans, which map back to audio time ranges.
+  - Chat with the local GGUF model, for answers and summaries the API builds from transcripts.
+    Remote LLMs are called by the API itself.
   - Model management: list installed models and pull new ones.
 
 The active models are chosen by the PinePods API (stored in its DB) and passed on each
@@ -20,6 +22,7 @@ Endpoints:
   GET  /health       -> readiness + loaded model info
   POST /transcribe   -> { file_path, language?, model? } -> NDJSON progress + result
   POST /detect_ads   -> { segments[], language?, llm{} }  -> NDJSON progress + result
+  POST /chat         -> { messages[], llm{}, schema? }    -> NDJSON progress + result
   GET  /models       -> installed whisper + local GGUFs (+ remote enumerate)
   POST /models/pull  -> download a model, NDJSON progress
 """
@@ -37,6 +40,7 @@ from contextlib import contextmanager
 from typing import Optional
 from urllib.parse import urlsplit
 
+import anyio
 import requests
 from fastapi import FastAPI, HTTPException, Header
 from fastapi.responses import StreamingResponse
@@ -144,7 +148,11 @@ def _resolve_gguf_path(model: str) -> str:
     if not (real == MODELS_DIR or real.startswith(MODELS_DIR + os.sep)):
         raise HTTPException(status_code=400, detail="model path outside allowed models directory")
     if not os.path.isfile(real):
-        raise HTTPException(status_code=404, detail=f"local model not found: {model}")
+        # Models in subfolders are listed by their file name alone.
+        found = sorted(p for p in _local_ggufs() if os.path.basename(p) == model)
+        if not found:
+            raise HTTPException(status_code=404, detail=f"local model not found: {model}")
+        return _resolve_gguf_path(found[0])
     return real
 
 
@@ -167,8 +175,24 @@ _transcribe_slots = threading.Semaphore(MAX_TRANSCRIBE_JOBS)
 _llm_lock = threading.Lock()
 
 
-def _queued_line() -> str:
-    return json.dumps({"type": "progress", "progress": 0.0, "status": "queued"}) + "\n"
+def _queued_line(progress: float = 0.0) -> str:
+    return json.dumps({"type": "progress", "progress": progress, "status": "queued"}) + "\n"
+
+
+class _JobStream(StreamingResponse):
+    """A job's NDJSON lines. A caller that hangs up ends the job at once, so it lets go of its slot
+    or the LLM; left to garbage collection, that can take forever on an idle server."""
+
+    def __init__(self, job):
+        super().__init__(job, media_type="application/x-ndjson")
+        self._job = job
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(self._job.close)
 
 
 def _idle_unloader():
@@ -209,6 +233,18 @@ class DetectAdsRequest(BaseModel):
     llm: LlmSpec = LlmSpec()
 
 
+class ChatMessage(BaseModel):
+    role: str                        # 'system' | 'user' | 'assistant'
+    content: str
+
+
+class ChatRequest(BaseModel):
+    messages: list[ChatMessage]
+    llm: LlmSpec = LlmSpec()
+    json_schema: Optional[dict] = None  # constrain the reply to this JSON schema
+    max_tokens: Optional[int] = None
+
+
 class PullRequest(BaseModel):
     kind: str                        # 'whisper' | 'gguf' | 'ollama'
     model: str                       # whisper size, GGUF filename, or ollama tag
@@ -244,7 +280,7 @@ def _resolve_media_path(file_path: str) -> str:
 
 # Async so it runs on the event loop: queued jobs can tie up the worker threads.
 @app.get("/health")
-async def health():
+async def health(x_ai_token: Optional[str] = Header(default=None)):
     return {
         "status": "ok",
         "model": MODEL_NAME,
@@ -254,6 +290,11 @@ async def health():
         "whisper_loaded": [n for (n, _, _) in _whisper_models.loaded()],
         "llm_loaded": _llama_models.loaded(),
         "idle_unload_secs": IDLE_UNLOAD_SECS,
+        # What the API needs to know before offering features built on /chat, which needs the token.
+        "features": ["chat"] if not AUTH_TOKEN or x_ai_token == AUTH_TOKEN else [],
+        "llm_local": _list_local_ggufs(),
+        "llm_default": LLM_MODEL_DEFAULT,
+        "llm_n_ctx": LLM_N_CTX,
     }
 
 
@@ -282,7 +323,7 @@ def transcribe(req: TranscribeRequest, x_ai_token: Optional[str] = Header(defaul
         finally:
             _transcribe_slots.release()
 
-    return StreamingResponse(stream(), media_type="application/x-ndjson")
+    return _JobStream(stream())
 
 
 def _transcribe(model, model_name: str, path: str, language: Optional[str]):
@@ -526,20 +567,7 @@ def detect_ads(req: DetectAdsRequest, x_ai_token: Optional[str] = Header(default
     _check_auth(x_ai_token)
     segments = [{"start": s.start, "end": s.end, "text": s.text} for s in req.segments]
 
-    # Local models run one detection at a time (see _llm_lock); remote endpoints don't need to.
-    local = req.llm.backend not in ("remote", "anthropic")
-
-    def stream():
-        if local and not _llm_lock.acquire(blocking=False):
-            yield _queued_line()
-            _llm_lock.acquire()
-        try:
-            yield from _detect(req, segments)
-        finally:
-            if local:
-                _llm_lock.release()
-
-    return StreamingResponse(stream(), media_type="application/x-ndjson")
+    return _JobStream(_detect(req, segments))
 
 
 def _detect(req: DetectAdsRequest, segments: list[dict]):
@@ -551,11 +579,21 @@ def _detect(req: DetectAdsRequest, segments: list[dict]):
         # Remote endpoints have large context windows, so use bigger chunks — far fewer
         # requests, which is gentler on provider rate limits. Local GGUFs keep small chunks
         # to fit their context.
-        max_chars = 16000 if req.llm.backend in ("remote", "anthropic") else 6000
+        local = req.llm.backend not in ("remote", "anthropic")
+        max_chars = 6000 if local else 16000
         windows = _chunk_segments(segments, max_chars=max_chars)
         all_spans = []
+        progress = 0.0
         for wi, (lo, hi) in enumerate(windows):
-            all_spans.extend(_detect_window(req.llm, segments, lo, hi))
+            # A local model does one thing at a time (see _llm_lock), window by window, so a chat
+            # gets its turn during a long episode.
+            while local and not _llm_lock.acquire(timeout=2):
+                yield _queued_line(round(progress, 4))
+            try:
+                all_spans.extend(_detect_window(req.llm, segments, lo, hi))
+            finally:
+                if local:
+                    _llm_lock.release()
             progress = (wi + 1) / len(windows)
             yield json.dumps({"type": "progress", "progress": round(progress, 4)}) + "\n"
         merged = _merge_spans(all_spans)
@@ -569,10 +607,76 @@ def _detect(req: DetectAdsRequest, segments: list[dict]):
         yield json.dumps({"type": "error", "error": f"ad detection failed: {type(e).__name__}: {e}"}) + "\n"
 
 
+# --- Chat ------------------------------------------------------------------------
+
+# Messages hold a user's question and transcript passages: never log them.
+
+@app.post("/chat")
+def chat(req: ChatRequest, x_ai_token: Optional[str] = Header(default=None)):
+    """Run one chat completion on the local model, streaming NDJSON: a `progress` line now and
+    then while it writes, and a final `result` line with the whole reply."""
+    _check_auth(x_ai_token)
+    if req.llm.backend != "local":
+        raise HTTPException(status_code=400, detail="chat only runs local models")
+    model = req.llm.model or LLM_MODEL_DEFAULT
+    if not model:
+        raise HTTPException(status_code=400, detail="no local LLM model configured")
+    _resolve_gguf_path(model)
+
+    def stream():
+        # Lines keep coming while waiting, so a caller that hung up is noticed and its job dropped.
+        while not _llm_lock.acquire(timeout=2):
+            yield _queued_line()
+        try:
+            yield from _chat(req, model)
+        finally:
+            _llm_lock.release()
+
+    return _JobStream(stream())
+
+
+def _chat(req: ChatRequest, model: str):
+    started = time.time()
+    try:
+        yield json.dumps({"type": "progress", "progress": 0.0, "status": "reading"}) + "\n"
+        options = {}
+        if req.json_schema:
+            options["response_format"] = {"type": "json_object", "schema": req.json_schema}
+        limit = max(16, min(req.max_tokens or LLM_MAX_TOKENS, LLM_N_CTX // 2))
+        parts: list[str] = []
+        finish = None
+        with _llama_models.use(model) as llama:
+            chunks = llama.create_chat_completion(
+                messages=[m.model_dump() for m in req.messages],
+                temperature=0.1,
+                max_tokens=limit,
+                stream=True,
+                **options,
+            )
+            for i, chunk in enumerate(chunks):
+                choice = chunk["choices"][0]
+                parts.append(choice["delta"].get("content") or "")
+                finish = choice.get("finish_reason") or finish
+                if i % 16 == 0:
+                    yield json.dumps({"type": "progress", "progress": round(min(i / limit, 1.0), 4),
+                                      "status": "writing"}) + "\n"
+        log.info("Chat reply of %d tokens in %.1fs", len(parts), time.time() - started)
+        yield json.dumps({"type": "result", "text": "".join(parts), "truncated": finish == "length"}) + "\n"
+    except Exception as e:
+        # The type only: a message could repeat part of the prompt.
+        log.error("Chat failed: %s", type(e).__name__)
+        too_long = isinstance(e, ValueError) and "context window" in str(e)
+        yield json.dumps({"type": "error", "error": "prompt too long" if too_long else f"chat failed: {type(e).__name__}"}) + "\n"
+
+
 # --- Model management ------------------------------------------------------------
 
+def _local_ggufs():
+    return glob.glob(os.path.join(MODELS_DIR, "**", "*.gguf"), recursive=True)
+
+
 def _list_local_ggufs():
-    return sorted(os.path.basename(p) for p in glob.glob(os.path.join(MODELS_DIR, "**", "*.gguf"), recursive=True))
+    return sorted(os.path.basename(p) for p in _local_ggufs())
 
 
 def _remote_models(url: str):
@@ -688,4 +792,4 @@ def pull_model(req: PullRequest, x_ai_token: Optional[str] = Header(default=None
             log.exception("Model pull failed (%s %s)", req.kind, req.model)
             yield json.dumps({"type": "error", "error": f"model pull failed: {type(e).__name__}: {e}"}) + "\n"
 
-    return StreamingResponse(stream(), media_type="application/x-ndjson")
+    return _JobStream(stream())

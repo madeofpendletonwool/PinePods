@@ -17,6 +17,7 @@ import 'package:pinepods_mobile/ui/widgets/episode_description.dart';
 import 'package:pinepods_mobile/ui/pinepods/podcast_details.dart';
 import 'package:pinepods_mobile/ui/pinepods/podcast_nav.dart';
 import 'package:pinepods_mobile/ui/pinepods/episode_ai_section.dart';
+import 'package:pinepods_mobile/ui/pinepods/ask.dart';
 import 'package:pinepods_mobile/ui/pinepods/listening_notes.dart';
 import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/ui/pinepods/people/add_people_sheet.dart';
@@ -451,6 +452,14 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
     }
   }
 
+  Future<void> _playFrom(double seconds) async {
+    try {
+      await _audioService?.playFrom(_episode!, seconds);
+    } catch (e) {
+      if (mounted) _showSnackBar(L.current.failed_to_jump_to_timestamp(e.toString()), Colors.red);
+    }
+  }
+
   // Re-supply the native player with this episode's skip segments after a
   // review/detect change — but only if it is the one currently playing, so we
   // never push a different episode's ad ranges onto the active player.
@@ -861,6 +870,12 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
                             EpisodeDescription(
                               content: _episode!.episodeDescription,
                               onTimestampTap: _handleTimestampTap,
+                            ),
+                          if (_userId != null && _episode!.episodeId > 0 && !_episode!.isYoutube)
+                            EpisodeSummarySection(
+                              episodeId: _episode!.episodeId,
+                              title: _episode!.episodeTitle,
+                              onPlayFrom: _playFrom,
                             ),
                           if (_userId != null && _episode!.episodeId > 0)
                             NotesSection(

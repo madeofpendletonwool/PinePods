@@ -43,6 +43,7 @@ import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_audio_service.dart';
 import 'package:pinepods_mobile/services/pinepods/oidc_service.dart';
 import 'package:pinepods_mobile/services/pinepods/login_service.dart';
+import 'package:pinepods_mobile/services/ask/ask_service.dart';
 import 'package:pinepods_mobile/services/pinepods/server_features.dart';
 import 'package:pinepods_mobile/services/auth_notifier.dart';
 import 'package:pinepods_mobile/services/carplay/carplay_service.dart';
@@ -64,6 +65,7 @@ import 'package:pinepods_mobile/ui/widgets/search_slide_route.dart';
 import 'package:pinepods_mobile/ui/pinepods/home.dart';
 import 'package:pinepods_mobile/ui/pinepods/feed.dart';
 import 'package:pinepods_mobile/ui/pinepods/inbox.dart';
+import 'package:pinepods_mobile/ui/pinepods/ask.dart';
 import 'package:pinepods_mobile/ui/pinepods/listening_notes.dart';
 import 'package:pinepods_mobile/ui/pinepods/saved.dart';
 import 'package:pinepods_mobile/ui/pinepods/queue.dart';
@@ -241,6 +243,7 @@ class PinepodsPodcastAppState extends State<PinepodsPodcastApp> {
     if (_featuresSyncedFor == account) return;
     _featuresSyncedFor = account;
     ServerFeatures.refresh(settings.pinepodsServer, settings.pinepodsApiKey);
+    unawaited(AskService.instance.signIn(settings.pinepodsServer, settings.pinepodsApiKey));
   }
 
   /// Adopt the account's language, as the web app does, when the user chose
@@ -397,6 +400,9 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
     final audioBloc = Provider.of<AudioBloc>(context, listen: false);
 
     WidgetsBinding.instance.addObserver(this);
+    _askCheck = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) AskService.instance.checkIfShowing();
+    });
 
     audioBloc.transitionLifecycleState(LifecycleState.resume);
 
@@ -413,6 +419,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
   }
 
   bool _askedToConfirmServer = false;
+  Timer? _askCheck;
 
   /// Neither server address could be confirmed as the user's own, so nothing loads
   /// until they decide. Say so once rather than looking merely offline.
@@ -678,6 +685,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
 
     deepLinkSubscription?.cancel();
     _pageSub?.cancel();
+    _askCheck?.cancel();
     _tabDepth.atRoot.dispose();
 
     ServerConnection.instance.removeListener(_onServerConnectionChanged);
@@ -704,6 +712,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
 
         final settings = Provider.of<SettingsBloc>(context, listen: false).currentSettings;
         ServerFeatures.refresh(settings.pinepodsServer, settings.pinepodsApiKey);
+        unawaited(AskService.instance.refresh());
         DownloadCleanupService.run(
           context: context,
           pinepodsService: GlobalServices.pinepodsService,
@@ -863,6 +872,20 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
                                     ],
                                   ),
                                 ),
+                                if (AskService.instance.feature.value.ready)
+                                  PopupMenuItem<String>(
+                                    textStyle: Theme.of(context).textTheme.titleMedium,
+                                    value: 'ask',
+                                    child: Row(
+                                      children: [
+                                        const Padding(
+                                          padding: EdgeInsets.only(right: 8.0),
+                                          child: Icon(PhosphorIconsRegular.chatsCircle, size: 18.0),
+                                        ),
+                                        Text(L.of(context)!.ask_title),
+                                      ],
+                                    ),
+                                  ),
                                 PopupMenuItem<String>(
                                   textStyle: Theme.of(context).textTheme.titleMedium,
                                   value: 'settings',
@@ -991,6 +1014,9 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
             builder: (context) => const ListeningNotesPage(),
           ),
         );
+        break;
+      case 'ask':
+        openAskPage(context);
         break;
       case 'settings':
         await Navigator.push(

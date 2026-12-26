@@ -120,6 +120,7 @@ async fn run() -> AppResult<()> {
         notification_manager,
         restore_in_progress: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         ai_available: services::ai_client::AiAvailability::new(),
+        ask: Default::default(),
         merged_episodes: Default::default(),
     };
 

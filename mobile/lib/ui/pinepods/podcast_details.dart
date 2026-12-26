@@ -31,6 +31,7 @@ import 'package:pinepods_mobile/ui/pinepods/episode_details.dart';
 import 'package:pinepods_mobile/ui/pinepods/people/add_people_sheet.dart';
 import 'package:pinepods_mobile/ui/pinepods/people/people_widgets.dart';
 import 'package:pinepods_mobile/entities/listening_note.dart';
+import 'package:pinepods_mobile/ui/pinepods/ask.dart';
 import 'package:pinepods_mobile/ui/pinepods/listening_notes.dart';
 import 'package:pinepods_mobile/ui/pinepods/podcasts.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_audio_service.dart';
@@ -2633,6 +2634,8 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
               const SizedBox(height: 16),
               PeopleStrip(title: L.of(context)!.guests, people: _credits.guests, showEpisodeCount: true),
             ],
+            if (_isFollowing && _podcast.id > 0 && !_isYoutube)
+              PodcastAskActions(podcastId: _podcast.id, title: _podcast.title),
             if (_isFollowing && _podcast.id > 0)
               NotesSection(
                 target: NoteTarget.podcast(_podcast.id),

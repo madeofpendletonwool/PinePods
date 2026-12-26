@@ -9846,3 +9846,133 @@ def migration_153_episode_link(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "154",
+    "ask_questions",
+    "AskQuestions: questions a user asked about their podcasts' transcripts, with the answers",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_154_ask_questions(conn, db_type: str) -> None:
+    """One row per question; follow-ups share the ThreadID of the first one, which is its own
+    AskID. PodcastID or EpisodeID narrow it down (no foreign keys: the history outlives them).
+    Status is running, done or failed, with ErrorCode saying why. Answer is JSON. CreatedAt is UTC."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "AskQuestions" (
+                    AskID SERIAL PRIMARY KEY,
+                    UserID INT NOT NULL REFERENCES "Users"(UserID) ON DELETE CASCADE,
+                    ThreadID INT NOT NULL,
+                    PodcastID INT,
+                    EpisodeID INT,
+                    Question TEXT NOT NULL,
+                    Status VARCHAR(16) NOT NULL,
+                    ErrorCode VARCHAR(32),
+                    Answer TEXT,
+                    CreatedAt TIMESTAMP NOT NULL
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_askquestions_user_thread ON "AskQuestions"(UserID, ThreadID)')
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "AskQuestions" (
+                    askid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    userid INTEGER NOT NULL REFERENCES "Users"(userid) ON DELETE CASCADE,
+                    threadid INTEGER NOT NULL,
+                    podcastid INTEGER,
+                    episodeid INTEGER,
+                    question TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    errorcode TEXT,
+                    answer TEXT,
+                    createdat TIMESTAMP NOT NULL
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_askquestions_user_thread ON "AskQuestions"(userid, threadid)')
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS AskQuestions (
+                    AskID INT AUTO_INCREMENT PRIMARY KEY,
+                    UserID INT NOT NULL,
+                    ThreadID INT NOT NULL,
+                    PodcastID INT,
+                    EpisodeID INT,
+                    Question TEXT NOT NULL,
+                    Status VARCHAR(16) NOT NULL,
+                    ErrorCode VARCHAR(32),
+                    Answer MEDIUMTEXT,
+                    CreatedAt DATETIME NOT NULL,
+                    INDEX idx_askquestions_user_thread (UserID, ThreadID),
+                    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE
+                )
+            """)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "155",
+    "episode_summaries",
+    "EpisodeSummaries: summaries of episodes made from their transcripts",
+    requires=["051", "144"],
+    sqlite=True,
+)
+def migration_155_episode_summaries(conn, db_type: str) -> None:
+    """UserID is NULL for a summary made from a feed or generated transcript, which everybody with
+    the episode shares, and the uploader for one made from a transcript they uploaded, which only
+    they see. SourceVersion identifies the transcript it was made from; a summary of another one is
+    out of date. Summary is JSON. CreatedAt is UTC."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "EpisodeSummaries" (
+                    SummaryID SERIAL PRIMARY KEY,
+                    EpisodeID INT NOT NULL REFERENCES "Episodes"(EpisodeID) ON DELETE CASCADE,
+                    UserID INT REFERENCES "Users"(UserID) ON DELETE CASCADE,
+                    SourceVersion VARCHAR(64) NOT NULL,
+                    Summary TEXT NOT NULL,
+                    CreatedAt TIMESTAMP NOT NULL
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_episodesummaries_episode ON "EpisodeSummaries"(EpisodeID, UserID)')
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "EpisodeSummaries" (
+                    summaryid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    episodeid INTEGER NOT NULL REFERENCES "Episodes"(episodeid) ON DELETE CASCADE,
+                    userid INTEGER REFERENCES "Users"(userid) ON DELETE CASCADE,
+                    sourceversion TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    createdat TIMESTAMP NOT NULL
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_episodesummaries_episode ON "EpisodeSummaries"(episodeid, userid)')
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS EpisodeSummaries (
+                    SummaryID INT AUTO_INCREMENT PRIMARY KEY,
+                    EpisodeID INT NOT NULL,
+                    UserID INT NULL,
+                    SourceVersion VARCHAR(64) NOT NULL,
+                    Summary MEDIUMTEXT NOT NULL,
+                    CreatedAt DATETIME NOT NULL,
+                    INDEX idx_episodesummaries_episode (EpisodeID, UserID),
+                    FOREIGN KEY (EpisodeID) REFERENCES Episodes(EpisodeID) ON DELETE CASCADE,
+                    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE
+                )
+            """)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
