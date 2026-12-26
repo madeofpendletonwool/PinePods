@@ -70,6 +70,9 @@ impl ApiSink {
             if u.finished {
                 self.api.mark_completed(key).await?;
             }
+        }
+        // Minutes add up, so they go last: a refusal above sends the rest again.
+        for u in updates {
             for _ in 0..(u.listened / 60.0).floor() as u32 {
                 self.api.increment_listen_time().await?;
             }
@@ -297,11 +300,16 @@ impl Outbox {
     /// reached. A change the server refuses outright is dropped and the rest go on.
     pub async fn flush(&self) -> Flushed {
         let _one_at_a_time = self.inner.flushing.lock().await;
+        // The changes of a refused batch, to send again one by one.
+        let mut alone: Vec<u64> = Vec::new();
         loop {
             if self.inner.held.load(Ordering::Relaxed) {
                 return Flushed::Stopped("held back".into());
             }
-            let batch = self.store().next_batch();
+            let mut batch = self.store().next_batch();
+            if batch.first().is_some_and(|e| alone.contains(&e.id)) {
+                batch.truncate(1);
+            }
             let Some(first) = batch.first() else {
                 return Flushed::Done;
             };
@@ -321,11 +329,16 @@ impl Outbox {
                 Err(err) if err.is_transient() || matches!(err, ApiError::Unauthorized) => {
                     return Flushed::Stopped(err.to_string());
                 }
+                Err(_) if batch.len() > 1 => {
+                    // One of them is the trouble; the others can still go.
+                    alone = batch.iter().map(|e| e.id).collect();
+                }
                 Err(err) => {
-                    tracing::warn!(
-                        count = batch.len(),
-                        "the server refused a change; dropping it: {err}"
-                    );
+                    let status = match &err {
+                        ApiError::Status { status, .. } => Some(*status),
+                        _ => None,
+                    };
+                    tracing::warn!(status, "the server refused a change; dropping it");
                     let ids: Vec<u64> = batch.iter().map(|e| e.id).collect();
                     {
                         let mut refused =

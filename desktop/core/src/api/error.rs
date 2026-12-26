@@ -14,6 +14,11 @@ pub enum ApiError {
     #[error("the server rejected the API key")]
     Unauthorized,
 
+    /// Something else answered in the server's place: an access proxy's sign-in page,
+    /// or a hotel network's.
+    #[error("something other than the server answered")]
+    NotServer,
+
     #[error("server returned {status} for {endpoint}: {message}")]
     Status {
         endpoint: String,
@@ -38,8 +43,8 @@ impl ApiError {
     /// will keep refusing.
     pub fn is_transient(&self) -> bool {
         match self {
-            Self::Network(_) => true,
-            Self::Status { status, .. } => *status >= 500 || *status == 429,
+            Self::Network(_) | Self::NotServer => true,
+            Self::Status { status, .. } => *status >= 500 || matches!(status, 408 | 429),
             Self::Unauthorized | Self::Decode { .. } | Self::Io(_) => false,
         }
     }

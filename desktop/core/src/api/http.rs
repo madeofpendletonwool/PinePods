@@ -101,8 +101,15 @@ impl HttpApi {
     pub(super) async fn send(&self, req: RequestBuilder, endpoint: &str) -> ApiResult<Vec<u8>> {
         let resp = req.send().await?;
         let status = resp.status();
+        let page = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .is_some_and(|t| t.as_bytes().starts_with(b"text/html"));
         let body = resp.bytes().await?;
         if status.is_success() {
+            if page {
+                return Err(ApiError::NotServer);
+            }
             return Ok(body.to_vec());
         }
         if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {

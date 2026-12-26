@@ -513,3 +513,97 @@ async fn progress_posts_with_timestamps_and_falls_back_on_old_servers() {
     assert_eq!(old["episode_id"], 2);
     assert_eq!(old["listen_duration"], 90.0);
 }
+
+/// Answers a progress report by which episodes are in it.
+struct Judge(fn(&[i64]) -> wiremock::ResponseTemplate);
+
+impl wiremock::Respond for Judge {
+    fn respond(&self, request: &wiremock::Request) -> wiremock::ResponseTemplate {
+        (self.0)(&episodes_in(request))
+    }
+}
+
+fn episodes_in(request: &wiremock::Request) -> Vec<i64> {
+    let body: serde_json::Value = request.body_json().unwrap();
+    let updates = body["updates"].as_array().unwrap();
+    updates
+        .iter()
+        .map(|u| u["episode_id"].as_i64().unwrap())
+        .collect()
+}
+
+async fn judged(judge: fn(&[i64]) -> wiremock::ResponseTemplate) -> (wiremock::MockServer, Outbox) {
+    use wiremock::matchers::path;
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(path("/api/data/progress"))
+        .respond_with(Judge(judge))
+        .mount(&server)
+        .await;
+    let api = Arc::new(HttpApi::new(
+        crate::api::http::build_media_client().unwrap(),
+        &server.uri(),
+        "k".into(),
+        5,
+    ));
+    (server, Outbox::open(Arc::new(ApiSink::new(api)), None))
+}
+
+fn ok() -> wiremock::ResponseTemplate {
+    wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({"results": []}))
+}
+
+#[tokio::test]
+async fn one_refused_report_does_not_take_the_others_with_it() {
+    let (server, outbox) = judged(|episodes| {
+        if episodes.contains(&2) {
+            wiremock::ResponseTemplate::new(422)
+        } else {
+            ok()
+        }
+    })
+    .await;
+    let ids: Vec<u64> = (1..=5)
+        .map(|n| outbox.push_at(progress(n, 10.0, 1.0), n))
+        .collect();
+    assert_eq!(outbox.flush().await, Flushed::Done);
+
+    let outcomes: Vec<bool> = ids
+        .iter()
+        .map(|id| outbox.outcome(*id) == Outcome::Delivered)
+        .collect();
+    assert_eq!(outcomes, [true, false, true, true, true]);
+    let mut taken: Vec<i64> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(episodes_in)
+        .filter(|episodes| !episodes.contains(&2))
+        .flatten()
+        .collect();
+    taken.sort();
+    assert_eq!(taken, [1, 3, 4, 5]);
+}
+
+#[tokio::test]
+async fn only_a_real_refusal_drops_a_change() {
+    let answers: [fn(&[i64]) -> wiremock::ResponseTemplate; 7] = [
+        |_| wiremock::ResponseTemplate::new(401),
+        |_| wiremock::ResponseTemplate::new(403),
+        |_| wiremock::ResponseTemplate::new(408),
+        |_| wiremock::ResponseTemplate::new(429),
+        |_| wiremock::ResponseTemplate::new(500),
+        |_| wiremock::ResponseTemplate::new(503),
+        // An access proxy's sign-in page, or a hotel's.
+        |_| wiremock::ResponseTemplate::new(200).set_body_raw("<html>Sign in</html>", "text/html"),
+    ];
+    for (n, answer) in answers.into_iter().enumerate() {
+        let (_server, outbox) = judged(answer).await;
+        let id = outbox.push_at(progress(1, 10.0, 1.0), 1);
+        assert!(
+            matches!(outbox.flush().await, Flushed::Stopped(_)),
+            "answer {n}"
+        );
+        assert_eq!(outbox.outcome(id), Outcome::Waiting, "answer {n}");
+    }
+}
