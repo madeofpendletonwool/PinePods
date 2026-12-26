@@ -156,6 +156,52 @@ void main() {
     verify(() => audio.stop()).called(1);
   });
 
+  test('a speaker that has the episode after all ends it here and takes the error back', () async {
+    when(() => audio.nowPlaying).thenReturn(buildEpisode());
+    when(() => audio.stop()).thenAnswer((_) async {});
+    report(playing: true);
+    Future<void> list(int episode) async {
+      final before = service.devices.value;
+      sockets.last.add(jsonEncode({
+        'type': 'devices',
+        'devices': [
+          {'device_id': 'cast:1', 'device_type': 'Speaker', 'episode_id': episode, 'playing': true},
+        ],
+      }));
+      await _until(() => !identical(service.devices.value, before));
+    }
+
+    Future<String> send() async {
+      received.clear();
+      service.sendPlaybackTo('cast:1');
+      await _until(() => received.any((m) => m['type'] == 'command'));
+      return received.firstWhere((m) => m['type'] == 'command')['cmd_id'] as String;
+    }
+
+    await list(0);
+    final id = await send();
+    sockets.last.add(jsonEncode({'type': 'ack', 'ok': false, 'reason': 'offline', 'cmd_id': id, 'target_device_id': 'cast:1'}));
+    await _until(() => service.lastCommandError.value != null);
+    await list(6);
+    verifyNever(() => audio.stop());
+    await list(5);
+    verify(() => audio.stop()).called(1);
+    expect(service.lastCommandError.value, isNull);
+
+    // The connection drops before the answer.
+    await list(0);
+    await send();
+    await list(5);
+    verifyNever(() => audio.stop());
+    service.setVisible(false);
+    report(playing: false);
+    await _until(() => !service.connected.value);
+    service.setVisible(true);
+    await _until(() => sockets.length == 2 && service.connected.value);
+    await list(5);
+    verify(() => audio.stop()).called(1);
+  });
+
   test('it stays open while the app is on screen', () async {
     report(playing: false);
     await idleTime();
