@@ -321,13 +321,15 @@ fn open_decoder(media: Media) -> Result<AudioDecoder, String> {
 /// offset is estimated from the bitrate, landing within a frame for constant-bitrate
 /// files and within a few seconds for variable-bitrate ones.
 fn has_seek_index(extension: &Option<String>, mime_type: &Option<String>) -> bool {
-    const INDEXED_EXTENSIONS: [&str; 7] = ["m4a", "m4b", "mp4", "flac", "ogg", "oga", "wav"];
-    const INDEXED_MIME: [&str; 7] = [
+    const INDEXED_EXTENSIONS: [&str; 8] =
+        ["m4a", "m4b", "mp4", "flac", "ogg", "oga", "opus", "wav"];
+    const INDEXED_MIME: [&str; 8] = [
         "audio/mp4",
         "audio/x-m4a",
         "video/mp4",
         "audio/flac",
         "audio/ogg",
+        "audio/opus",
         "audio/wav",
         "audio/x-wav",
     ];
