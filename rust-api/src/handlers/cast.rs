@@ -246,6 +246,7 @@ pub struct UpdateCastDevice {
         (status = 200, description = "The settings now", body = CastSettings),
         (status = 401, description = "Invalid or missing API key"),
         (status = 403, description = "Not an admin"),
+        (status = 404, description = "No such device"),
     ),
 )]
 pub async fn update_cast_device(
@@ -255,6 +256,9 @@ pub async fn update_cast_device(
     Json(request): Json<UpdateCastDevice>,
 ) -> AppResult<Json<CastSettings>> {
     require_admin(&state, &headers).await?;
+    if !db::devices(&state.db_pool).await?.iter().any(|d| d.id == id) {
+        return Err(AppError::not_found("No such device"));
+    }
     if let Some(name) = &request.name {
         let name = cast::driver::clean_text(name, 100);
         db::rename_device(&state.db_pool, id, (!name.is_empty()).then_some(name.as_str())).await?;

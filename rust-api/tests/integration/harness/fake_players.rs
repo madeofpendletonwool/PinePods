@@ -62,6 +62,10 @@ pub struct Player {
     pub claims_to_play: bool,
     /// Gets no more data, but goes on saying it plays.
     pub stuck: bool,
+    /// Always says it's at 0:00:00.
+    pub no_clock: bool,
+    /// Takes this long to answer `Play`.
+    pub dawdles: std::time::Duration,
     busy: u32,
     base: f64,
     since: Option<Instant>,
@@ -515,6 +519,10 @@ async fn upnp_request(AxumState(s): AxumState<Renderer>, uri: axum::http::Uri, h
             p.load(&url, &info, duration, 0.0, 1.0);
         }
     }
+    let dawdles = s.player.lock().unwrap().dawdles;
+    if action == "Play" {
+        tokio::time::sleep(dawdles).await;
+    }
     let mut p = s.player.lock().unwrap();
     p.settle();
     if !action.starts_with("Get") && action != "Play" {
@@ -569,7 +577,7 @@ async fn upnp_request(AxumState(s): AxumState<Renderer>, uri: axum::http::Uri, h
             p.set(0.0, State::Idle);
             vec![("Track", "1".into()), ("TrackDuration", clock(p.duration)), ("TrackURI", p.url.clone()), ("RelTime", clock(0.0)), ("AbsTime", "NOT_IMPLEMENTED".into())]
         }
-        "GetPositionInfo" => vec![("Track", "1".into()), ("TrackDuration", clock(p.duration)), ("TrackURI", p.url.clone()), ("RelTime", clock(at)), ("AbsTime", "NOT_IMPLEMENTED".into())],
+        "GetPositionInfo" => vec![("Track", "1".into()), ("TrackDuration", clock(p.duration)), ("TrackURI", p.url.clone()), ("RelTime", clock(if p.no_clock { 0.0 } else { at })), ("AbsTime", "NOT_IMPLEMENTED".into())],
         "GetMediaInfo" => vec![("NrTracks", "1".into()), ("CurrentURI", p.url.clone())],
         "GetVolume" => vec![("CurrentVolume", ((p.volume / 2.0) as u32).to_string())],
         "SetVolume" => {

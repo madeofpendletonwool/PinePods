@@ -44,7 +44,7 @@ pub struct Item {
     pub duration: f64,
     /// Where the user left off.
     pub left_off: f64,
-    /// Where to start: there, but never within the start they skip.
+    /// Where to start: there, but not within the start they skip.
     pub resume: f64,
     pub start_skip: f64,
     pub end_skip: f64,

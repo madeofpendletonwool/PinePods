@@ -2100,6 +2100,9 @@
           },
           "403": {
             "description": "Not an admin"
+          },
+          "404": {
+            "description": "No such device"
           }
         },
         "security": [

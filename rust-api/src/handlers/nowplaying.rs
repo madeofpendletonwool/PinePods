@@ -157,14 +157,11 @@ pub struct SpeakerCommand {
     pub reply: oneshot::Sender<Result<(), &'static str>>,
 }
 
-/// How long the sender of a command waits for a speaker to carry it out.
-const SPEAKER_TIMEOUT: Duration = Duration::from_secs(45);
-
 struct SpeakerReply(oneshot::Receiver<Result<(), &'static str>>);
 
 impl SpeakerReply {
-    async fn result(self) -> Result<(), &'static str> {
-        match tokio::time::timeout(SPEAKER_TIMEOUT, self.0).await {
+    async fn result(self, within: Duration) -> Result<(), &'static str> {
+        match tokio::time::timeout(within, self.0).await {
             Ok(Ok(result)) => result,
             _ => Err("offline"),
         }
@@ -598,7 +595,8 @@ async fn handle_now_playing_socket(
                                 Delivery::Done(result) => ack(result),
                                 // A speaker answers when it has done it.
                                 Delivery::Speaker(reply) => {
-                                    tokio::spawn(async move { ack(reply.result().await.map(|()| "done")) });
+                                    let within = reader_state.cast.config().answer_within;
+                                    tokio::spawn(async move { ack(reply.result(within).await.map(|()| "done")) });
                                 }
                             }
                         }
@@ -910,8 +908,8 @@ mod tests {
                 let _ = c.reply.send(if c.action == "pause" { Ok(()) } else { Err("in_use") });
             }
         });
-        assert_eq!(mgr.command_speaker(1, "S", "pause".into(), Value::Null).await.unwrap().result().await, Ok(()));
-        assert_eq!(mgr.command_speaker(1, "S", "play".into(), Value::Null).await.unwrap().result().await, Err("in_use"));
+        assert_eq!(mgr.command_speaker(1, "S", "pause".into(), Value::Null).await.unwrap().result(Duration::from_secs(5)).await, Ok(()));
+        assert_eq!(mgr.command_speaker(1, "S", "play".into(), Value::Null).await.unwrap().result(Duration::from_secs(5)).await, Err("in_use"));
         assert!(mgr.command_speaker(2, "S", "pause".into(), Value::Null).await.is_none());
         assert!(!mgr.send_to_device(1, "S", txt("cmd")).await, "speakers take no frames");
         assert!(mgr.remove_speaker(1, "S", conn).await);

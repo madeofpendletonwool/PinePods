@@ -64,6 +64,8 @@ pub struct CastConfig {
     pub offline_after: Duration,
     /// How long a device may say it plays without getting anywhere.
     pub stuck_after: Duration,
+    /// How long the sender of a command waits for a device to carry it out.
+    pub answer_within: Duration,
     /// How long a paused device is kept.
     pub release_after: Duration,
     pub lease_key: String,
@@ -97,6 +99,7 @@ impl Default for CastConfig {
             idle_poll: Duration::from_secs(20),
             offline_after: Duration::from_secs(30),
             stuck_after: Duration::from_secs(60),
+            answer_within: Duration::from_secs(45),
             release_after: Duration::from_secs(30 * 60),
             lease_key: "cast:leader".into(),
         }

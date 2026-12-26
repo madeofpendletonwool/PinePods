@@ -34,7 +34,7 @@ impl Device {
         self.socket.send(Message::text(message.to_string())).await.unwrap();
     }
 
-    async fn report(&mut self, episode: i32, position: f64, playing: bool) {
+    pub async fn report(&mut self, episode: i32, position: f64, playing: bool) {
         self.send(json!({
             "type": "report",
             "episode_id": episode,

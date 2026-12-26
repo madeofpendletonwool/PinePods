@@ -464,6 +464,8 @@ impl Driver for Renderer {
         let mut deadline = Instant::now() + START_TIMEOUT;
         let mut playing = false;
         let mut asked: Option<Instant> = None;
+        // Seeks after which it still said 0. Some say that wherever they are.
+        let mut zeros = 0;
         loop {
             let (state, failed) = self.state().await?;
             if failed || Instant::now() > deadline {
@@ -481,6 +483,10 @@ impl Driver for Renderer {
                             if asked.elapsed() < if at > 0.0 { Duration::from_secs(1) } else { Duration::from_secs(3) } {
                                 tokio::time::sleep(Duration::from_millis(300)).await;
                                 continue;
+                            }
+                            zeros = if at > 0.0 { 0 } else { zeros + 1 };
+                            if zeros == 3 {
+                                return Ok(());
                             }
                         }
                         _ => return Ok(()),

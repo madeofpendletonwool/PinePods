@@ -1079,6 +1079,7 @@ async fn a_speaker_that_gets_nowhere_is_let_go() {
     let (_, eps) = s.show(admin, 1).await;
     let mut phone = Device::connect(s.port, admin, "phone").await;
     ok(&mut phone, &id, "play_episode", json!({ "episode_id": eps[0], "is_youtube": false, "position_sec": 300 })).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
     speaker.with(|p| {
         p.jump(303.0);
         p.stuck = true;
@@ -1089,4 +1090,141 @@ async fn a_speaker_that_gets_nowhere_is_let_go() {
     assert!((300..310).contains(&history(&s.app, admin, eps[0], "ListenDuration").await));
     let listened = history(&s.app, admin, eps[0], "ListenedSeconds").await;
     assert!(listened <= 10, "waiting isn't listening: {listened}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_speaker_without_a_clock_plays_on_and_finishes() {
+    let speaker = renderer("Speaker").await;
+    let s = Scene::new(|c| c.stuck_after = Duration::from_secs(6)).await;
+    let id = s.add(&speaker.address).await;
+    let admin = s.app.admin().await;
+    let (_, eps) = s.show(admin, 2).await;
+    speaker.with(|p| p.no_clock = true);
+    let mut phone = Device::connect(s.port, admin, "phone").await;
+    ok(&mut phone, &id, "play_episode", json!({ "episode_id": eps[0], "is_youtube": false, "position_sec": 0 })).await;
+    tokio::time::sleep(Duration::from_secs(9)).await;
+    assert_eq!(speaker.with(|p| p.state), State::Playing, "it isn't stuck");
+    ok(&mut phone, &id, "pause", json!({})).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    ok(&mut phone, &id, "stop", json!({})).await;
+    let at = history(&s.app, admin, eps[0], "ListenDuration").await;
+    assert!((8..=12).contains(&at), "going by the clock: {at}");
+
+    // From the middle, and to the end.
+    let mut phone = Device::connect(s.port, admin, "phone").await;
+    ok(&mut phone, &id, "play_episode", json!({ "episode_id": eps[1], "is_youtube": false, "position_sec": 1790 })).await;
+    let shown = shows(&mut phone, &id, |d| d["episode_id"] == eps[1]).await;
+    assert!(shown["position_sec"].as_f64().unwrap() >= 1790.0, "{shown}");
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    speaker.with(|p| p.stop_by_hand());
+    eventually("finished", || async { completed(&s.app, admin, eps[1]).await.then_some(()) }).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_cannot_be_played_is_passed_over() {
+    let speaker = renderer("Speaker").await;
+    let s = Scene::new(|_| {}).await;
+    let id = s.add(&speaker.address).await;
+    let admin = s.app.admin().await;
+    let (_, eps) = s.show(admin, 5).await;
+    queue(&s, admin, &eps).await;
+    for gone in [eps[1], eps[2]] {
+        exec(&s.app, &format!(r#"UPDATE "Episodes" SET EpisodeURL = 'local://gone/x.mp3' WHERE EpisodeID = {gone}"#)).await;
+    }
+    let mut phone = Device::connect(s.port, admin, "phone").await;
+    ok(&mut phone, &id, "play_episode", json!({ "episode_id": eps[0], "is_youtube": false })).await;
+    speaker.with(|p| p.jump(1799.5));
+    shows(&mut phone, &id, |d| d["episode_id"] == eps[3]).await;
+    assert!(completed(&s.app, admin, eps[0]).await);
+    // Asked for: past the end of the queue and around, but never back onto the same one.
+    ok(&mut phone, &id, "next", json!({})).await;
+    shows(&mut phone, &id, |d| d["episode_id"] == eps[4]).await;
+    ok(&mut phone, &id, "next", json!({})).await;
+    shows(&mut phone, &id, |d| d["episode_id"] == eps[3]).await;
+    for gone in [eps[1], eps[2]] {
+        assert!(!completed(&s.app, admin, gone).await, "never played");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sleep_timer_outlives_a_change_of_episode() {
+    let tv = chromecast("TV").await;
+    let s = Scene::new(|_| {}).await;
+    let id = s.add(&tv.address).await;
+    let admin = s.app.admin().await;
+    let (_, eps) = s.show(admin, 2).await;
+    let mut phone = Device::connect(s.port, admin, "phone").await;
+    ok(&mut phone, &id, "play_episode", json!({ "episode_id": eps[0], "is_youtube": false })).await;
+    ok(&mut phone, &id, "sleep_timer", json!({ "mode": "minutes", "minutes": 10 })).await;
+    let before = shows(&mut phone, &id, |d| d["sleep_timer"]["mode"] == "minutes").await["sleep_timer"].clone();
+    ok(&mut phone, &id, "play_episode", json!({ "episode_id": eps[1], "is_youtube": false })).await;
+    let after = shows(&mut phone, &id, |d| d["episode_id"] == eps[1]).await["sleep_timer"].clone();
+    assert_eq!(after, before);
+    ok(&mut phone, &id, "stop", json!({})).await;
+    ok(&mut phone, &id, "play_episode", json!({ "episode_id": eps[0], "is_youtube": false })).await;
+    assert!(shows(&mut phone, &id, |d| d["episode_id"] == eps[0]).await["sleep_timer"].is_null(), "stopping ends it");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_time_in_the_skipped_start_can_be_asked_for() {
+    let tv = chromecast("TV").await;
+    let s = Scene::new(|_| {}).await;
+    let id = s.add(&tv.address).await;
+    let admin = s.app.admin().await;
+    let (pod, eps) = s.show(admin, 1).await;
+    s.app.post("/api/data/adjust_skip_times").key(admin).json(&json!({ "podcast_id": pod, "start_skip": 60, "end_skip": 0, "user_id": admin.id })).send().await.assert_ok();
+    let mut phone = Device::connect(s.port, admin, "phone").await;
+    ok(&mut phone, &id, "play_episode", json!({ "episode_id": eps[0], "is_youtube": false, "position_sec": 15 })).await;
+    let at = tv.with(|p| p.position());
+    assert!((15.0..30.0).contains(&at), "{at}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unknown_device_cannot_be_changed() {
+    let s = Scene::new(|_| {}).await;
+    let admin = s.app.admin().await;
+    for change in [json!({ "name": "X" }), json!({ "enabled": false }), json!({})] {
+        s.app.put("/api/data/cast/devices/987654").key(admin).json(&change).send().await.assert_status(404);
+    }
+    s.app.delete("/api/data/cast/devices/987654").key(admin).send().await.assert_status(404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_playing_the_same_episode_keeps_the_place() {
+    let speaker = renderer("Speaker").await;
+    let s = Scene::new(|_| {}).await;
+    let id = s.add(&speaker.address).await;
+    let admin = s.app.admin().await;
+    let (_, eps) = s.show(admin, 1).await;
+    let mut phone = Device::connect(s.port, admin, "phone").await;
+    ok(&mut phone, &id, "play_episode", json!({ "episode_id": eps[0], "is_youtube": false, "position_sec": 1000 })).await;
+    let mut tablet = Device::connect(s.port, admin, "tablet").await;
+    tablet.report(eps[0], 200.0, true).await;
+    phone.until_devices(|d| has(d, "tablet") && find(d, "tablet")["playing"] == true).await;
+    listened_elsewhere(&s, admin, eps[0], 210).await;
+    // Moving and pausing the speaker are written at once.
+    ok(&mut phone, &id, "seek", json!({ "position_sec": 1500 })).await;
+    ok(&mut phone, &id, "pause", json!({})).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(history(&s.app, admin, eps[0], "ListenDuration").await, 210);
+    // Once the app stops, the speaker's place counts again.
+    tablet.report(eps[0], 220.0, false).await;
+    phone.until_devices(|d| find(d, "tablet")["playing"] == false).await;
+    ok(&mut phone, &id, "play", json!({})).await;
+    ok(&mut phone, &id, "seek", json!({ "position_sec": 1600 })).await;
+    let at = history(&s.app, admin, eps[0], "ListenDuration").await;
+    assert!((1590..1620).contains(&at), "{at}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_that_outlasts_the_answer_still_shows_up() {
+    let speaker = renderer("Speaker").await;
+    let s = Scene::new(|c| c.answer_within = Duration::from_secs(1)).await;
+    let id = s.add(&speaker.address).await;
+    let admin = s.app.admin().await;
+    let (_, eps) = s.show(admin, 1).await;
+    speaker.with(|p| p.dawdles = Duration::from_secs(3));
+    let mut phone = Device::connect(s.port, admin, "phone").await;
+    refused(&mut phone, &id, "play_episode", json!({ "episode_id": eps[0], "is_youtube": false }), "offline").await;
+    shows(&mut phone, &id, |d| d["episode_id"] == eps[0] && d["playing"] == true).await;
 }
