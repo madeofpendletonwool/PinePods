@@ -11,6 +11,7 @@ use crate::components::i18n::{use_translation, I18n};
 use crate::components::labels::creds;
 use crate::components::loading::Loading;
 use crate::components::modal::ConfirmModal;
+use crate::components::podcast_picker::PodcastPicker;
 use crate::components::transcript_hits::play_from;
 use crate::pages::not_found::NotFound;
 use crate::requests::ask_req::{self, Answer, AskError, NewQuestion, Question, Source, ThreadInfo};
@@ -89,6 +90,28 @@ fn time_button(answer: &Answer, index: usize, i18n: &I18n) -> Html {
     }
 }
 
+fn claims_view(a: &Answer, i18n: &I18n) -> Html {
+    html! {
+        <div class="ask-answer">
+            { for a.claims.iter().map(|c| html! {
+                <p>
+                    { &c.text }{ " " }
+                    <span class="ask-cites">{ for c.sources.iter().map(|n| time_button(a, n - 1, i18n)) }</span>
+                </p>
+            }) }
+        </div>
+    }
+}
+
+fn sources_view(a: &Answer, title: &str, i18n: &I18n) -> Html {
+    html! {
+        <div class="ask-sources">
+            <h4>{ i18n.t(title) }</h4>
+            { for by_episode(a).into_iter().map(|(id, numbers)| source_group(a, id, &numbers, i18n)) }
+        </div>
+    }
+}
+
 #[derive(Properties, PartialEq)]
 struct AnswerProps {
     question: Question,
@@ -100,9 +123,22 @@ fn answer_view(props: &AnswerProps) -> Html {
     let q = &props.question;
     let body = match (q.status.as_str(), &q.answer) {
         ("running", _) => html! {
-            <div class="ask-working" role="status">
-                <i class="ph ph-circle-notch ts-spin"></i><span>{ stage_text(&i18n, q.stage.as_deref()) }</span>
-            </div>
+            <>
+                <div class="ask-working" role="status">
+                    <i class="ph ph-circle-notch ts-spin"></i><span>{ stage_text(&i18n, q.stage.as_deref()) }</span>
+                </div>
+                if let Some(a) = &q.so_far {
+                    // Changes too often to be read out.
+                    <div class="ask-so-far" aria-live="off">
+                        if a.claims.is_empty() {
+                            { sources_view(a, "ask.matches", &i18n) }
+                        } else {
+                            { claims_view(a, &i18n) }
+                            { sources_view(a, "ask.sources", &i18n) }
+                        }
+                    </div>
+                }
+            </>
         },
         ("failed", _) => html! { <p class="ask-error">{ failure_text(&i18n, q.error.as_deref()) }</p> },
         (_, None) => html! {},
@@ -119,18 +155,8 @@ fn answer_view(props: &AnswerProps) -> Html {
         }
         (_, Some(a)) => html! {
             <>
-                <div class="ask-answer">
-                    { for a.claims.iter().map(|c| html! {
-                        <p>
-                            { &c.text }{ " " }
-                            <span class="ask-cites">{ for c.sources.iter().map(|n| time_button(a, n - 1, &i18n)) }</span>
-                        </p>
-                    }) }
-                </div>
-                <div class="ask-sources">
-                    <h4>{ i18n.t("ask.sources") }</h4>
-                    { for by_episode(a).into_iter().map(|(id, numbers)| source_group(a, id, &numbers, &i18n)) }
-                </div>
+                { claims_view(a, &i18n) }
+                { sources_view(a, "ask.sources", &i18n) }
             </>
         },
     };
@@ -287,7 +313,7 @@ fn ask_page() -> Html {
         use_effect_with((running, *round), move |(running, _)| {
             let here = *shown.borrow();
             let timer = running.map(|id| {
-                Timeout::new(1200, move || {
+                Timeout::new(800, move || {
                     spawn_local(async move {
                         let result = ask_req::call_get_question(id).await;
                         if *shown.borrow() != here {
@@ -444,22 +470,11 @@ fn ask_page() -> Html {
     } else if talking {
         html! { <span class="ask-scope"><i class="ph ph-books"></i><span>{ i18n.t("ask.all_podcasts") }</span></span> }
     } else {
-        let onchange = {
+        let on_select = {
             let podcast = podcast.clone();
-            Callback::from(move |e: Event| podcast.set(e.target_unchecked_into::<web_sys::HtmlSelectElement>().value().parse().ok()))
+            Callback::from(move |id: Option<i32>| podcast.set(id))
         };
-        html! {
-            <label class="ask-scope ask-scope-pick">
-                <i class="ph ph-books"></i>
-                <select {onchange} aria-label={i18n.t("ask.look_in")}>
-                    <option value="" selected={podcast.is_none()}>{ i18n.t("ask.all_podcasts") }</option>
-                    { for podcasts.iter().map(|p| html! {
-                        <option key={p.podcastid} value={p.podcastid.to_string()} selected={*podcast == Some(p.podcastid)}>{ &p.podcastname }</option>
-                    }) }
-                </select>
-                <i class="ph ph-caret-down"></i>
-            </label>
-        }
+        html! { <PodcastPicker podcasts={(*podcasts).clone()} selected={*podcast} {on_select} label={i18n.t("ask.look_in")} /> }
     };
 
     let busy = *sending || running.is_some();

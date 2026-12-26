@@ -22,7 +22,7 @@ use crate::database::ask::{AskScope, NewQuestion, ReadableTranscript};
 use crate::error::{AppError, AppResult};
 use crate::services::language_model::{self, estimate_tokens, LanguageModel, ModelError};
 use crate::AppState;
-use passages::{Excerpts, Finder, Source, Term};
+use passages::{CitedLine, Excerpts, Finder, Source, Term};
 use prompts::{Claim, Turn};
 
 pub use summary::{catch_up, start_catch_up, start_summary, summary_view, SummaryPoint, SummaryStatus, SummaryView};
@@ -32,6 +32,10 @@ pub const MAX_QUESTION_CHARS: usize = 500;
 const TURNS: usize = 3;
 /// Transcripts looked through for passages, most promising first.
 const MAX_TRANSCRIPTS: usize = 200;
+/// Transcripts looked through for a first impression, before the model has suggested other words.
+const FIRST_TRANSCRIPTS: usize = 30;
+/// Matches shown while the answer is being written: episodes, and moments of each.
+const SHOWN_MATCHES: (usize, usize) = (5, 2);
 /// For one chat, from its turn on. Waiting for others doesn't count.
 const CHAT_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const HOUR: Duration = Duration::from_secs(3600);
@@ -40,10 +44,18 @@ const DEFAULT_PER_HOUR: usize = 40;
 /// Questions and summaries running or waiting on the whole server.
 const MAX_WAITING: usize = 25;
 
+/// A question being answered.
+struct Running {
+    /// None once the answer is about to be stored.
+    user: Option<i32>,
+    stage: Stage,
+    so_far: Option<StoredAnswer>,
+}
+
 /// Work in progress, and the limits on it.
 pub struct AskJobs {
     /// What each running question is doing, by id. One that's gone from here isn't wanted anymore.
-    questions: Mutex<HashMap<i32, (Option<i32>, Stage)>>,
+    questions: Mutex<HashMap<i32, Running>>,
     summaries: Mutex<HashMap<summary::JobKey, summary::Job>>,
     started: Mutex<HashMap<i32, VecDeque<Instant>>>,
     /// One chat at a time on this server's own model, a few on a remote one. Taken per chat, so a
@@ -177,19 +189,30 @@ impl AskJobs {
 
     /// What a question is doing, while it runs.
     pub fn stage(&self, ask_id: i32) -> Option<Stage> {
-        lock(&self.questions).get(&ask_id).map(|(_, stage)| *stage)
+        lock(&self.questions).get(&ask_id).map(|q| q.stage)
+    }
+
+    /// What has been found for a question, while it runs: matching moments, then a draft of the answer.
+    pub fn so_far(&self, ask_id: i32) -> Option<StoredAnswer> {
+        lock(&self.questions).get(&ask_id).and_then(|q| q.so_far.clone())
+    }
+
+    fn show(&self, ask_id: i32, so_far: StoredAnswer) {
+        if let Some(q) = lock(&self.questions).get_mut(&ask_id) {
+            q.so_far = Some(so_far);
+        }
     }
 
     /// The answer is about to be stored: whoever sees it can ask the next question.
     fn settle(&self, ask_id: i32) {
-        if let Some((user, _)) = lock(&self.questions).get_mut(&ask_id) {
-            *user = None;
+        if let Some(q) = lock(&self.questions).get_mut(&ask_id) {
+            q.user = None;
         }
     }
 
     fn set_stage(&self, ask_id: i32, stage: Stage) {
         if let Some(q) = lock(&self.questions).get_mut(&ask_id) {
-            q.1 = stage;
+            q.stage = stage;
         }
     }
 
@@ -199,7 +222,7 @@ impl AskJobs {
     }
 
     pub fn forget_user(&self, user_id: i32) {
-        lock(&self.questions).retain(|_, (user, _)| *user != Some(user_id));
+        lock(&self.questions).retain(|_, q| q.user != Some(user_id));
     }
 }
 
@@ -302,6 +325,11 @@ impl StoredAnswer {
     fn nothing(why: NothingFound, searched: usize) -> Self {
         Self { claims: Vec::new(), sources: Vec::new(), nothing: Some(why), searched }
     }
+
+    fn of(claims: Vec<Claim>, lines: Vec<CitedLine>, searched: usize) -> Self {
+        let sources = lines.into_iter().map(|l| StoredSource { episode_id: l.episode_id, start: l.start, text: l.text }).collect();
+        Self { claims, sources, nothing: None, searched }
+    }
 }
 
 /// Take a question and start answering it. Returns its id and its conversation's.
@@ -319,16 +347,16 @@ pub async fn start(state: &AppState, user_id: i32, thread_id: Option<i32>, scope
         }
     }
     let busy = || AppError::conflict("Your last question is still being answered.");
-    if lock(&state.ask.questions).values().any(|(user, _)| *user == Some(user_id)) {
+    if lock(&state.ask.questions).values().any(|q| q.user == Some(user_id)) {
         return Err(busy());
     }
     state.ask.admit(user_id, 1)?;
     let (ask_id, thread_id) = state.db_pool.add_question(&NewQuestion { user_id, thread_id, scope, question }).await?;
     let raced = {
         let mut questions = lock(&state.ask.questions);
-        let raced = questions.values().any(|(user, _)| *user == Some(user_id));
+        let raced = questions.values().any(|q| q.user == Some(user_id));
         if !raced {
-            questions.insert(ask_id, (Some(user_id), Stage::Searching));
+            questions.insert(ask_id, Running { user: Some(user_id), stage: Stage::Searching, so_far: None });
         }
         raced
     };
@@ -415,11 +443,22 @@ async fn answer(
     let (mut standalone, mut suggested) = (question.to_string(), Vec::new());
     if !fits || !turns.is_empty() {
         let prompt = prompts::search_prompt(question, turns);
-        match chat(state, prompts::SEARCH_SYSTEM, &prompt, &prompts::search_schema(), wanted, |s| {
+        let schema = prompts::search_schema();
+        let suggest = chat(state, prompts::SEARCH_SYSTEM, &prompt, &schema, wanted, |s| {
             on_stage(if s == Stage::Waiting { s } else { Stage::Searching })
-        })
-        .await
-        {
+        });
+        // Meanwhile, what the question's own words find.
+        let first = async {
+            let terms = passages::terms(question, &[]);
+            if one_episode.is_some() || !turns.is_empty() || terms.is_empty() {
+                return;
+            }
+            match search(state, user_id, scope, &transcripts, terms, FIRST_TRANSCRIPTS).await {
+                Ok(finder) => show_matches(state, ask_id, &finder, searched),
+                Err(e) => warn!("A first look through the transcripts failed: {}", e),
+            }
+        };
+        match tokio::join!(suggest, first).0 {
             Ok(reply) => {
                 if let Some((rewritten, terms)) = prompts::read_search(&reply) {
                     suggested = terms;
@@ -443,8 +482,11 @@ async fn answer(
             // "What was this about?" names nothing to look for: read a bit of everything.
             if finder.is_empty() { Found::Episode(source) } else { Found::Passages { finder, one_episode: true } }
         }
-        None => Found::Passages { finder: search(state, user_id, scope, &transcripts, terms).await?, one_episode: false },
+        None => Found::Passages { finder: search(state, user_id, scope, &transcripts, terms, MAX_TRANSCRIPTS).await?, one_episode: false },
     };
+    if let Found::Passages { finder, .. } = &found {
+        show_matches(state, ask_id, finder, searched);
+    }
 
     let mut excerpts = found.excerpts(budget);
     if excerpts.is_empty() {
@@ -465,6 +507,7 @@ async fn answer(
     if claims.is_empty() {
         return Ok(StoredAnswer::nothing(NothingFound::NoAnswer, searched));
     }
+    state.ask.show(ask_id, StoredAnswer::of(claims.clone(), cited.clone(), searched));
     // Small models like to make something of lines that merely share a word with the question.
     let prompt = prompts::check_prompt(&standalone, &claims, &cited, &excerpts);
     let check = chat(state, prompts::CHECK_SYSTEM, &prompt, &prompts::check_schema(claims.len()), wanted, |s| {
@@ -479,12 +522,26 @@ async fn answer(
     if claims.is_empty() {
         return Ok(StoredAnswer::nothing(NothingFound::NoAnswer, searched));
     }
-    let sources = cited.into_iter().map(|l| StoredSource { episode_id: l.episode_id, start: l.start, text: l.text }).collect();
-    Ok(StoredAnswer { claims, sources, nothing: None, searched })
+    Ok(StoredAnswer::of(claims, cited, searched))
 }
 
-/// Look through the transcripts most likely to have something on `terms`.
-async fn search(state: &AppState, user_id: i32, scope: AskScope, transcripts: &[ReadableTranscript], terms: Vec<Term>) -> AppResult<Finder> {
+fn show_matches(state: &AppState, ask_id: i32, finder: &Finder, searched: usize) {
+    let (episodes, each) = SHOWN_MATCHES;
+    let moments = finder.moments(episodes, each);
+    if !moments.is_empty() {
+        state.ask.show(ask_id, StoredAnswer::of(Vec::new(), moments, searched));
+    }
+}
+
+/// Look through the `limit` transcripts most likely to have something on `terms`.
+async fn search(
+    state: &AppState,
+    user_id: i32,
+    scope: AskScope,
+    transcripts: &[ReadableTranscript],
+    terms: Vec<Term>,
+    limit: usize,
+) -> AppResult<Finder> {
     let known: HashSet<i32> = transcripts.iter().map(|t| t.transcript_id).collect();
     let mut rarities = Vec::with_capacity(terms.len());
     let mut scores: HashMap<i32, f64> = HashMap::new();
@@ -509,7 +566,7 @@ async fn search(state: &AppState, user_id: i32, scope: AskScope, transcripts: &[
     let mut best: Vec<&ReadableTranscript> = transcripts.iter().filter(|t| scores.contains_key(&t.transcript_id)).collect();
     best.sort_by(|a, b| scores[&b.transcript_id].total_cmp(&scores[&a.transcript_id]));
     let mut finder = Finder::new(terms, rarities);
-    for t in best.into_iter().take(MAX_TRANSCRIPTS) {
+    for t in best.into_iter().take(limit) {
         if let Some(source) = load(state, user_id, t).await? {
             finder = tokio::task::spawn_blocking(move || {
                 finder.add(source);

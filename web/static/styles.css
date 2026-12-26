@@ -14424,6 +14424,46 @@ button.ln-group-title:hover { color: var(--accent-color); }
 }
 
 /* ============================================================
+   PODCAST PICKER — one podcast or all, with artwork and search
+   ============================================================ */
+.pp { position: relative; min-width: 0; margin-left: -6px; }
+.pp-button {
+    display: inline-flex; align-items: center; gap: 8px; max-width: min(56vw, 340px); min-height: 34px; padding: 4px 10px 4px 6px;
+    border: none; border-radius: var(--radius-full); background: none; color: var(--text-secondary-color); font-size: 13.5px; cursor: pointer;
+}
+.pp-button:hover, .pp-button[aria-expanded="true"] { background: color-mix(in srgb, var(--text-color) 8%, transparent); color: var(--text-color); }
+.pp-button:focus-visible { outline: 2px solid var(--accent-color); }
+.pp-button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-button > i { flex: none; font-size: 17px; }
+.pp-button > i.pp-caret { font-size: 12px; transition: transform var(--dur-fast); }
+.pp-button[aria-expanded="true"] > i.pp-caret { transform: rotate(180deg); }
+.pp-art { flex: none; width: 40px; height: 40px; border-radius: var(--radius-sm); object-fit: cover; }
+.pp-button .pp-art { width: 24px; height: 24px; border-radius: 6px; }
+.pp-all { display: inline-flex; align-items: center; justify-content: center; font-size: 20px; background: color-mix(in srgb, var(--text-color) 9%, transparent); }
+.pp-panel {
+    position: absolute; z-index: 60; top: calc(100% + 8px); left: 0; width: min(380px, calc(100vw - 84px)); overflow: hidden;
+    border: 1px solid var(--border-color); border-radius: var(--radius-lg); background: var(--container-background); color: var(--text-color);
+    box-shadow: 0 18px 44px -14px rgba(0,0,0,.55); animation: ask-in 140ms ease-out;
+}
+.pp-search { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid color-mix(in srgb, var(--text-color) 10%, transparent); }
+.pp-search i { flex: none; font-size: 17px; color: var(--text-secondary-color); }
+.pp-search input { flex: 1; min-width: 0; padding: 0; border: none; outline: none; background: none; color: var(--text-color); font: inherit; font-size: 16px; }
+.pp-search input::placeholder { color: var(--text-secondary-color); opacity: .8; }
+.pp-list { max-height: min(360px, 45vh); padding: 6px; overflow-y: auto; overscroll-behavior: contain; }
+.pp-row {
+    display: flex; align-items: center; gap: 12px; width: 100%; padding: 7px 10px 7px 7px;
+    border: none; border-radius: var(--radius-md); background: none; color: inherit; text-align: left; cursor: pointer;
+}
+.pp-row:hover, .pp-row.is-active { background: color-mix(in srgb, var(--text-color) 8%, transparent); }
+.pp-row > i { flex: none; font-size: 17px; color: var(--accent-color); }
+.pp-names { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pp-names > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-names strong { font-size: 14.5px; font-weight: 500; }
+.pp-row.is-selected strong { font-weight: 650; }
+.pp-names small { font-size: 12.5px; color: var(--text-secondary-color); }
+.pp-none { margin: 0; padding: 22px 12px; text-align: center; font-size: 14px; color: var(--text-secondary-color); }
+
+/* ============================================================
    ASK YOUR LIBRARY — page, answers, episode summary, catch up
    ============================================================ */
 .ask-page { width: 100%; max-width: 760px; margin: 0 auto; padding: 24px 16px 40px; color: var(--text-color); }
@@ -14459,15 +14499,6 @@ button.ask-send:disabled { opacity: .35; cursor: default; }
 .ask-scope > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ask-scope i { flex: none; font-size: 15px; }
 .ask-scope button { display: inline-flex; padding: 4px; border: none; background: none; color: inherit; cursor: pointer; }
-.ask-scope-pick { padding: 4px 8px; margin-left: -8px; border-radius: var(--radius-full); cursor: pointer; }
-.ask-scope-pick:hover { background: color-mix(in srgb, var(--text-color) 8%, transparent); }
-.ask-scope-pick i:last-child { font-size: 12px; pointer-events: none; }
-.ask-scope-pick select {
-    appearance: none; min-width: 0; max-width: min(46vw, 320px); padding: 0; border: none; outline: none; background: none;
-    color: inherit; font-size: 13px; text-overflow: ellipsis; cursor: pointer; field-sizing: content;
-}
-.ask-scope-pick select option { background: var(--container-background); color: var(--text-color); }
-.ask-scope-pick:focus-within { outline: 2px solid var(--accent-color); }
 
 .ask-notice { display: flex; gap: 8px; margin: 12px 4px 0; font-size: 12.5px; line-height: 1.45; color: var(--text-secondary-color); }
 .ask-notice i { flex: none; margin-top: 1px; font-size: 15px; }
@@ -14508,6 +14539,10 @@ button.ask-send:disabled { opacity: .35; cursor: default; }
 .ask-working i { font-size: 18px; }
 .ask-bar { flex: 1; max-width: 220px; height: 4px; border-radius: var(--radius-full); background: color-mix(in srgb, var(--text-color) 14%, transparent); overflow: hidden; }
 .ask-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--accent-color); transition: width 400ms ease; }
+
+.ask-so-far { margin-top: 10px; animation: ask-in 260ms ease-out; }
+@keyframes ask-in { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .ask-so-far, .pp-panel { animation: none; } }
 
 .ask-sources { margin-top: 18px; }
 .ask-sources h4 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--text-secondary-color); }

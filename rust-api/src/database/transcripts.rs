@@ -46,6 +46,16 @@ pub struct TranscriptMatch {
 /// uploaded.
 const PICK_ONE: &str = "ROW_NUMBER() OVER (PARTITION BY t.episodeid ORDER BY CASE WHEN t.source = 'generated' THEN 0 WHEN t.source = 'upload' THEN 1 ELSE 2 END, t.transcriptid DESC)";
 
+/// The transcripts `t` matching a PostgreSQL text search query (an SQL expression). Found on their
+/// own: next to other conditions the planner tends to skip the index and read every transcript.
+pub(super) fn postgres_text_match(query: &str) -> String {
+    format!(
+        r#"t.transcriptid IN (WITH hits AS MATERIALIZED (
+               SELECT x.transcriptid FROM "EpisodeTranscripts" x WHERE to_tsvector('simple', COALESCE(x.transcripttext, '')) @@ {query}
+           ) SELECT transcriptid FROM hits)"#
+    )
+}
+
 fn pub_date(d: Option<chrono::NaiveDateTime>) -> String {
     d.map(|d| d.format("%Y-%m-%dT%H:%M:%S").to_string()).unwrap_or_default()
 }
@@ -94,7 +104,7 @@ impl DatabasePool {
             pg(pool) => {
                 let lite_terms: Vec<String> = terms.iter().map(|t| t.text.clone()).collect();
                 let matches = q::pick(
-                    "to_tsvector('simple', COALESCE(t.transcripttext, '')) @@ websearch_to_tsquery('simple', $4)".to_string(),
+                    postgres_text_match("websearch_to_tsquery('simple', $4)"),
                     terms
                         .iter()
                         .enumerate()

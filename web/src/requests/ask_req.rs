@@ -69,6 +69,8 @@ pub struct Question {
     pub stage: Option<String>,
     pub error: Option<String>,
     pub answer: Option<Answer>,
+    /// While running: matching moments (no claims yet), then a draft of the answer.
+    pub so_far: Option<Answer>,
     pub created_at: i64,
 }
 

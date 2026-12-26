@@ -3299,6 +3299,7 @@
   "ask_delete_title": "Delete this conversation?",
   "ask_delete_all_title": "Delete all your questions?",
   "ask_delete_message": "The questions and their answers are removed from the server.",
+  "ask_matches": "Matches so far",
   "ask_sources": "Where it was said",
   "ask_source_gone": "This episode isn't in your library anymore.",
   "ask_check": "Written by AI from transcripts, which can be wrong. Listen to be sure.",

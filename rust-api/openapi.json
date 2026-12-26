@@ -18798,6 +18798,17 @@
               }
             ]
           },
+          "so_far": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AskAnswer",
+                "description": "While running, once there is something: moments that match the question (`claims` is empty),\nthen a draft of the answer that still has to be checked."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "type": "integer",
             "format": "int64",

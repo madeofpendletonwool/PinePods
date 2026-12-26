@@ -325,6 +325,37 @@ impl Finder {
         }
     }
 
+    /// The lines that match best, for people to read: a few per episode, best episodes first.
+    pub fn moments(&self, episodes: usize, per_episode: usize) -> Vec<CitedLine> {
+        let mut passages: Vec<&Passage> = self.passages.iter().collect();
+        passages.sort_by(|a, b| b.score.total_cmp(&a.score));
+        let best = passages.first().map_or(0.0, |p| p.score);
+        let mut by_source: Vec<(usize, Vec<usize>)> = Vec::new();
+        for p in passages.into_iter().take_while(|p| p.score >= best * MIN_SHARE) {
+            let lines = &self.sources[p.source].lines;
+            let scored = (p.from..p.to).map(|i| (i, self.score(&count_terms(&lines[i].text, &self.terms))));
+            // The first of the best.
+            let Some((line, _)) = scored.reduce(|a, b| if b.1 > a.1 { b } else { a }) else { continue };
+            match by_source.iter().position(|(s, _)| *s == p.source) {
+                Some(i) if by_source[i].1.len() < per_episode => by_source[i].1.push(line),
+                None if by_source.len() < episodes => by_source.push((p.source, vec![line])),
+                _ => {}
+            }
+        }
+        let line = |s: usize, i: usize| {
+            let (source, line) = (&self.sources[s], &self.sources[s].lines[i]);
+            CitedLine { episode_id: source.episode_id, start: line.start, text: line.text.clone() }
+        };
+        by_source
+            .into_iter()
+            .flat_map(|(s, mut picked)| {
+                picked.sort_unstable();
+                picked.into_iter().map(move |i| (s, i))
+            })
+            .map(|(s, i)| line(s, i))
+            .collect()
+    }
+
     /// The best passages that fit in `budget` tokens, numbered.
     pub fn best(&self, budget: usize, one_episode: bool) -> Excerpts {
         let mut passages = self.passages.clone();
@@ -487,6 +518,20 @@ mod tests {
         let t = terms("Why M-Pesa?", &[]);
         assert_eq!(count_terms("People pay with MPESA there", &t).iter().sum::<usize>(), 1);
         assert_eq!(count_terms("People pay with M-Pesa there", &t).iter().sum::<usize>(), 1);
+    }
+
+    #[test]
+    fn moments_are_the_matching_lines_of_the_best_episodes() {
+        let mut finder = Finder::new(single(&["yeast"]), vec![1.0]);
+        assert!(finder.moments(5, 2).is_empty());
+        finder.add(source(1, "x", &["hello", "welcome", "so", "then", "yeast", "bye", "yeast yeast", "a", "b", "yeast", "a", "b"]));
+        finder.add(source(2, "x", &["well", "yeast yeast yeast"]));
+        for id in 3..9 {
+            finder.add(source(id, "x", &["yeast"]));
+        }
+        let moments = finder.moments(3, 2);
+        let found: Vec<(i32, &str, f64)> = moments.iter().map(|l| (l.episode_id, l.text.as_str(), l.start.unwrap())).collect();
+        assert_eq!(found, [(2, "yeast yeast yeast", 10.0), (1, "yeast", 40.0), (1, "yeast yeast", 60.0), (3, "yeast", 0.0)]);
     }
 
     #[test]

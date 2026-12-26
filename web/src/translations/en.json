@@ -2756,6 +2756,11 @@
     "busy_title": "Too many visits",
     "busy_message": "Try again in a minute."
   },
+  "podcast_picker": {
+    "all": "All podcasts",
+    "search": "Search podcasts",
+    "no_matches": "No podcasts match"
+  },
   "ask": {
     "title": "Ask your library",
     "subtitle": "Ask about anything said in your podcasts. Every part of the answer links to the moment it was said.",
@@ -2777,6 +2782,7 @@
     "delete_title": "Delete this conversation?",
     "delete_all_title": "Delete all your questions?",
     "delete_message": "The questions and their answers are removed from the server.",
+    "matches": "Matches so far",
     "sources": "Where it was said",
     "source_gone": "This episode isn't in your library anymore.",
     "play_from": "Play from here",
