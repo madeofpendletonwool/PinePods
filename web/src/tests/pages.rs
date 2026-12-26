@@ -499,3 +499,36 @@ async fn mini_player_window_renders_on_its_own() {
     app.destroy();
     root.remove();
 }
+
+/// The server's script policy blocks eval and inline handlers, so timecodes can use neither.
+#[wasm_bindgen_test]
+async fn a_timecode_in_a_description_can_be_clicked_without_eval() {
+    use crate::components::context::NotificationState;
+    use crate::components::safehtml::SafeHtml;
+
+    #[function_component(Description)]
+    fn description() -> Html {
+        html! { <TranslationProvider><SafeHtml html={"Intro (1:02:03) then 12:34 end".to_string()} episode_id={Some(77)} /></TranslationProvider> }
+    }
+
+    sign_in();
+    let document = web_sys::window().unwrap().document().unwrap();
+    let root = document.create_element("div").unwrap();
+    document.body().unwrap().append_child(&root).unwrap();
+    let app = yew::Renderer::<Description>::with_root(root.clone()).render();
+    gloo_timers::future::TimeoutFuture::new(200).await;
+
+    let spans = root.query_selector_all("[data-timecode]").unwrap();
+    assert_eq!(spans.length(), 2, "{}", root.inner_html());
+    let span: web_sys::HtmlElement = spans.get(1).unwrap().unchecked_into();
+    assert_eq!(span.get_attribute("data-timecode").as_deref(), Some("754"));
+    assert!(span.get_attribute("onclick").is_none());
+
+    // Nothing to play without the episode's address: the click asks to start it.
+    Dispatch::<NotificationState>::global().reduce_mut(|n| n.info_message = None);
+    span.click();
+    assert!(Dispatch::<NotificationState>::global().get().info_message.is_some());
+    app.destroy();
+    root.remove();
+    sign_out();
+}

@@ -33,6 +33,19 @@ async fn sqlite_backup_restores_the_data() {
     // The restored admin key still works, and new rows still get ids.
     app.user("later").await;
 
+    // Text with a NUL in it survives, also from a backup that holds it as is.
+    exec(&app, &format!(r#"UPDATE "Users" SET fullname = 'a' || char(0) || 'b' WHERE userid = {}"#, kept.id)).await;
+    let res = app.post("/api/data/backup_server").key(admin).json(&json!({ "database_pass": "" })).send().await;
+    let with_nul = res.text();
+    let raw = with_nul.replace("CAST(X'610062' AS TEXT)", "'a\0b'");
+    assert_ne!(raw, with_nul);
+    for text in [&with_nul, &raw] {
+        std::fs::write(&path, text).unwrap();
+        exec(&app, &format!(r#"UPDATE "Users" SET fullname = 'After' WHERE userid = {}"#, kept.id)).await;
+        app.db().restore_server_data_from_path(&path).await.unwrap();
+        assert_eq!(fullname(&app, kept.id).await.as_deref(), Some("a\0b"));
+    }
+
     // A backup from a newer version is refused and changes nothing.
     std::fs::write(
         &path,

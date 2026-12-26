@@ -55,7 +55,8 @@ class _PodcastImageState extends State<PodcastImage> with TickerProviderStateMix
 
   @override
   Widget build(BuildContext context) {
-    final thumb = _thumbFailedFor == widget.url ? widget.url : thumbnailUrl(widget.url, cacheWidth.toDouble());
+    final original = serverImageUrl(widget.url);
+    final thumb = _thumbFailedFor == original ? original : thumbnailUrl(original, cacheWidth.toDouble());
     return ExtendedImage.network(
       thumb,
       key: widget.key,
@@ -67,10 +68,9 @@ class _PodcastImageState extends State<PodcastImage> with TickerProviderStateMix
       loadStateChanged: (ExtendedImageState state) {
         Widget renderWidget;
 
-        if (state.extendedImageLoadState == LoadState.failed && thumb != widget.url) {
-          final original = widget.url;
+        if (state.extendedImageLoadState == LoadState.failed && thumb != original) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && widget.url == original) setState(() => _thumbFailedFor = original);
+            if (mounted && serverImageUrl(widget.url) == original) setState(() => _thumbFailedFor = original);
           });
           renderWidget = widget.placeholder ?? SizedBox(width: widget.width, height: widget.height);
         } else if (state.extendedImageLoadState == LoadState.failed) {
@@ -202,7 +202,7 @@ class _PodcastBannerImageState extends State<PodcastBannerImage> with TickerProv
   @override
   Widget build(BuildContext context) {
     return ExtendedImage.network(
-      widget.url,
+      serverImageUrl(widget.url),
       key: widget.key,
       width: widget.height,
       height: widget.width,

@@ -70,6 +70,10 @@ void main() {
       }
     });
 
+    test('an episode leads back to its podcast', () async {
+      expect(await service.getPodcastIdFromEpisode(episodes.first, _userId, false), _podcastId);
+    });
+
     test('the feed pages with a total', () async {
       final page = await service.getRecentEpisodes(_userId, limit: 2);
       expect(page.total, 3);

@@ -15,6 +15,7 @@ import 'package:pinepods_mobile/ui/pinepods/podcast_nav.dart';
 import 'package:pinepods_mobile/ui/widgets/platform_progress_indicator.dart';
 import 'package:pinepods_mobile/services/error_handling_service.dart';
 import 'package:pinepods_mobile/services/global_services.dart';
+import 'package:pinepods_mobile/services/network/connectivity_service.dart';
 import 'package:pinepods_mobile/ui/utils/local_download_utils.dart';
 import 'package:pinepods_mobile/ui/utils/player_utils.dart';
 import 'package:pinepods_mobile/ui/pinepods/episode_details.dart';
@@ -25,6 +26,7 @@ import 'package:sliver_tools/sliver_tools.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
 import 'package:pinepods_mobile/ui/widgets/soft_ui.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
+import 'package:pinepods_mobile/ui/utils/thumbnail.dart';
 
 /// Sort direction options for downloads
 enum DownloadSortDirection {
@@ -101,6 +103,13 @@ class _PinepodsDownloadsState extends State<PinepodsDownloads> {
     _loadSortPreference();
     _loadDownloads();
     _searchController.addListener(_onSearchChanged);
+    ConnectivityService.instance.addListener(_onConnectivityChanged);
+  }
+
+  /// Fetch the server's downloads once it can be reached again.
+  void _onConnectivityChanged() {
+    if (!mounted || ConnectivityService.instance.isOffline) return;
+    if (_errorMessage != null && !_isLoadingServerSummary) _loadServerDownloadSummary();
   }
 
   Future<void> _loadSortPreference() async {
@@ -170,6 +179,7 @@ class _PinepodsDownloadsState extends State<PinepodsDownloads> {
 
   @override
   void dispose() {
+    ConnectivityService.instance.removeListener(_onConnectivityChanged);
     _searchController.dispose();
     super.dispose();
   }
@@ -262,6 +272,7 @@ class _PinepodsDownloadsState extends State<PinepodsDownloads> {
       }
     } catch (e) {
       log.severe('Error loading server download summary: $e');
+      if (!mounted) return;
       setState(() {
         _errorMessage = L.of(context)!.failed_to_load_server_downloads(e.toString());
         _isLoadingServerSummary = false;
@@ -643,7 +654,7 @@ class _PinepodsDownloadsState extends State<PinepodsDownloads> {
                 ? ClipRRect(
                     borderRadius: BorderRadius.circular(4),
                     child: Image.network(
-                      summary.artworkUrl!,
+                      serverImageUrl(summary.artworkUrl!),
                       width: 40,
                       height: 40,
                       fit: BoxFit.cover,
@@ -868,9 +879,10 @@ class _PinepodsDownloadsState extends State<PinepodsDownloads> {
           currentLocalDownloadsByPodcast = _groupLocalEpisodesByPodcast(currentLocalDownloads);
         }
 
-        final isLoading = _isLoadingServerSummary ||
-                         _isLoadingLocalDownloads ||
-                         (localDownloadsState is BlocLoadingState);
+        // On-device episodes don't wait for the server, which may be unreachable.
+        final isLoading = _isLoadingLocalDownloads ||
+                         (localDownloadsState is BlocLoadingState) ||
+                         (_isLoadingServerSummary && currentLocalDownloadsByPodcast.isEmpty);
 
         if (isLoading) {
           return const SliverFillRemaining(
@@ -882,7 +894,7 @@ class _PinepodsDownloadsState extends State<PinepodsDownloads> {
         _filterLocalDownloads(currentLocalDownloadsByPodcast);
 
         if (_errorMessage != null) {
-          if (_errorMessage!.isServerConnectionError) {
+          if (_errorMessage!.isServerConnectionError || ConnectivityService.instance.isOffline) {
             return _buildOfflineDownloadsView(_filteredLocalDownloadsByPodcast);
           } else {
             return SliverFillRemaining(

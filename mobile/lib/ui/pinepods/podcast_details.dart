@@ -39,6 +39,7 @@ import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
 import 'package:pinepods_mobile/ui/utils/l10n_labels.dart';
 import 'package:pinepods_mobile/ui/pinepods/collection_sheets.dart';
+import 'package:pinepods_mobile/ui/utils/thumbnail.dart';
 
 // Sort direction for episodes within a podcast
 enum EpisodeSortDirection {
@@ -2937,7 +2938,7 @@ class _PendingMiniPlayerState extends State<_PendingMiniPlayer>
                     borderRadius: BorderRadius.circular(4),
                     child: widget.episode.episodeArtwork.isNotEmpty
                         ? Image.network(
-                            widget.episode.episodeArtwork,
+                            serverImageUrl(widget.episode.episodeArtwork),
                             fit: BoxFit.cover,
                             errorBuilder: (_, __, ___) => Container(
                               color: theme.colorScheme.surfaceVariant,

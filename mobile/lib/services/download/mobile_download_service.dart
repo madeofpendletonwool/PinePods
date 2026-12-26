@@ -19,6 +19,7 @@ import 'package:logging/logging.dart';
 import 'package:mp3_info/mp3_info.dart';
 import 'package:path/path.dart' show join, basenameWithoutExtension;
 import 'package:rxdart/rxdart.dart';
+import 'package:pinepods_mobile/ui/utils/thumbnail.dart';
 
 /// An implementation of a [DownloadService] that handles downloading
 /// of episodes on mobile.
@@ -226,7 +227,7 @@ class MobileDownloadService extends DownloadService {
       final artworkPath = join(dir, '$base${_imageExtension(imageUrl)}');
 
       final response = await http
-          .get(Uri.parse(imageUrl))
+          .get(Uri.parse(serverImageUrl(imageUrl)))
           .timeout(const Duration(seconds: 20));
       if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
         await File(artworkPath).writeAsBytes(response.bodyBytes);

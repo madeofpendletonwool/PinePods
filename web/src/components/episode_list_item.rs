@@ -636,7 +636,7 @@ fn episode_list_item_body(props: &EpisodeListItemProps) -> Html {
                     accent.is_some().then_some("ep-row--art"),
                     _is_current_episode.then_some("ep-row--current"),
                     if *is_pressing_state { "ep-row--pressing" } else { "" },
-                    if props.is_delete_mode { "ep-row--select" } else { "" }
+                    if props.is_delete_mode || props.drag_callbacks.draggable() { "ep-row--select" } else { "" }
                 )}
                 style={row_style}
                 ontouchstart={ on_touch_start.clone() }

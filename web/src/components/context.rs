@@ -457,7 +457,16 @@ impl MediaElement {
     }
 
     pub fn play(&self) -> Result<js_sys::Promise, JsValue> {
-        self.as_media_element().play()
+        let element = self.as_media_element();
+        // After an error (the connection dropped) play() alone can't succeed: load the source
+        // again, from the same place.
+        if element.error().is_some() {
+            let (src, position, rate) = (element.src(), element.current_time(), element.playback_rate());
+            element.set_src(&src);
+            element.set_current_time(position);
+            element.set_playback_rate(rate);
+        }
+        element.play()
     }
 
     pub fn set_src(&self, src: &str) {
@@ -488,6 +497,65 @@ impl MediaElement {
         self.as_media_element()
             .add_event_listener_with_callback(event, callback)
     }
+}
+
+/// Waits before each attempt to continue after a playback error.
+const RECOVERY_DELAYS_MS: [u32; 4] = [1_000, 3_000, 8_000, 20_000];
+
+/// Continue from the same place when the connection to the episode drops: browsers give up on
+/// the element at the first network error. After the last attempt it shows as paused, and play
+/// tries again.
+fn recover_from_errors(element: &HtmlMediaElement, dispatch: Dispatch<UIState>) {
+    let attempts = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    // Playing on for a while means the connection is back.
+    let settled = attempts.clone();
+    let recovered_at = std::rc::Rc::new(std::cell::Cell::new(0.0));
+    let started = recovered_at.clone();
+    gloo_events::EventListener::new(element, "timeupdate", move |event| {
+        if settled.get() == 0 {
+            return;
+        }
+        let position = event.target().and_then(|t| t.dyn_into::<HtmlMediaElement>().ok()).map_or(0.0, |e| e.current_time());
+        if position - started.get() > 10.0 {
+            settled.set(0);
+        }
+    })
+    .forget();
+    gloo_events::EventListener::new(element, "error", move |event| {
+        let Some(element) = event.target().and_then(|t| t.dyn_into::<HtmlMediaElement>().ok()) else { return };
+        let ours = |state: &UIState| state.media_element.as_ref().is_some_and(|m| m.as_media_element() == &element);
+        let position = element.current_time();
+        // Released, or never started: nothing to go back to.
+        if !ours(&dispatch.get()) || position <= 0.0 {
+            return;
+        }
+        let Some(delay) = RECOVERY_DELAYS_MS.get(attempts.get()).copied() else {
+            attempts.set(0);
+            dispatch.reduce_mut(|state| state.audio_playing = Some(false));
+            return;
+        };
+        if dispatch.get().audio_playing != Some(true) {
+            return;
+        }
+        attempts.set(attempts.get() + 1);
+        recovered_at.set(position);
+        let (src, dispatch) = (element.src(), dispatch.clone());
+        gloo_timers::callback::Timeout::new(delay, move || {
+            let state = dispatch.get();
+            let Some(media) = state.media_element.as_ref().filter(|m| m.as_media_element() == &element) else { return };
+            // Another episode was started, or the user paused, in the meantime.
+            if element.src() == src && element.error().is_some() && state.audio_playing == Some(true) {
+                if let Ok(playing) = media.play() {
+                    // A failed load is reported by the error event.
+                    wasm_bindgen_futures::spawn_local(async move {
+                        let _ = wasm_bindgen_futures::JsFuture::from(playing).await;
+                    });
+                }
+            }
+        })
+        .forget();
+    })
+    .forget();
 }
 
 /// The episode currently loaded on this device, as a queue anchor for "add to
@@ -677,6 +745,8 @@ impl UIState {
                 };
                 let _ = media.add_event_listener_with_callback("pause", pause_closure.as_ref().unchecked_ref());
                 pause_closure.forget();
+
+                recover_from_errors(media.as_media_element(), dispatch.clone());
             }
         }
 

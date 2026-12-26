@@ -21,6 +21,7 @@ import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:pinepods_mobile/services/settings/settings_service.dart';
 import 'package:pinepods_mobile/state/queue_event_state.dart';
 import 'package:rxdart/rxdart.dart';
+import 'package:pinepods_mobile/ui/utils/thumbnail.dart';
 
 class NativeAudioPlayerService extends AudioPlayerService {
   static const platform = MethodChannel('com.pinepods/audio_player');
@@ -554,7 +555,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
         'metadata': {
           'title': episode.title ?? 'Unknown',
           'artist': episode.podcast ?? 'Unknown',
-          'artwork': episode.imageUrl,
+          'artwork': episode.imageUrl == null ? null : serverImageUrl(episode.imageUrl!),
           'duration': episode.duration,
         },
       });
@@ -1274,7 +1275,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
             .map((podcast) => <String, dynamic>{
                   'id': podcast.id.toString(),
                   'title': podcast.title,
-                  'imageUrl': podcast.imageUrl ?? podcast.thumbImageUrl,
+                  'imageUrl': serverImageUrl(podcast.imageUrl ?? podcast.thumbImageUrl ?? ''),
                   'episodeCount': podcast.episodes.length,
                 })
             .toList();
@@ -1345,7 +1346,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
       'guid': 'pinepods_${episode.episodeId}',
       'title': episode.episodeTitle,
       'podcast': episode.podcastName,
-      'imageUrl': episode.episodeArtwork,
+      'imageUrl': serverImageUrl(episode.episodeArtwork),
       'duration': episode.episodeDuration,
       'position': (episode.listenDuration ?? 0) * 1000,  // Convert seconds to milliseconds
       'pubDate': episode.episodePubDate,  // Add publication date
@@ -1358,7 +1359,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
       'guid': 'pinepods_${episode.episodeId}',
       'title': episode.episodeTitle,
       'podcast': episode.podcastName,
-      'imageUrl': episode.episodeArtwork,
+      'imageUrl': serverImageUrl(episode.episodeArtwork),
       'duration': episode.episodeDuration,
       'position': (episode.listenDuration ?? 0) * 1000,  // Convert seconds to milliseconds
       'pubDate': episode.episodePubDate,  // Add publication date

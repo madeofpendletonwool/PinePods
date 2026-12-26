@@ -131,18 +131,17 @@ class PinepodsLibrarySessionCallback(
             return Futures.immediateFuture(LibraryResult.ofItemList(staticItems, params))
         }
 
-        // For dynamic content, if Flutter hasn't connected yet, return empty
-        // list. Once Flutter connects, notifyChildrenChanged() (in the service)
-        // invalidates Android Auto's cache so it re-queries these ids.
-        if (mediaBrowserHelper == null) {
-            Log.w(TAG, "MediaBrowserHelper not ready yet, returning empty list")
-            AudioPlayerPlugin.logToFlutter("WARN", TAG, "MediaBrowserHelper not ready yet, returning empty list for parentId=$parentId")
-            return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.of(), params))
-        }
-
         return scope.future {
             try {
-                val children = mediaBrowserHelper!!.getChildren(parentId)
+                // Everything else comes from the app, which may still be starting (the car
+                // connected with it closed). Answer once it's ready, so the car shows its
+                // loading state rather than an empty list it may never ask for again.
+                val helper = service.awaitDart()
+                if (helper == null) {
+                    AudioPlayerPlugin.logToFlutter("WARN", TAG, "App not ready in time (signed out?), nothing for parentId=$parentId")
+                    return@future LibraryResult.ofItemList(ImmutableList.of(), params)
+                }
+                val children = helper.getChildren(parentId)
 
                 // Convert MediaBrowserCompat.MediaItem to Media3 MediaItem
                 val mediaItems = children.map { compatItem ->

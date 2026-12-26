@@ -17,6 +17,7 @@ import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/services/settings/settings_service.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
+import 'package:pinepods_mobile/ui/utils/thumbnail.dart';
 
 /// Service that provides content for CarPlay browsing
 /// Mirrors the functionality of MediaBrowserHelper on Android Auto
@@ -1038,7 +1039,7 @@ class CarPlayService {
       duration: (ep.episodeDuration * 1000).round(),
       contentUrl: contentUrl,
       position: ((ep.listenDuration ?? 0) * 1000).round(),
-      imageUrl: ep.episodeArtwork,
+      imageUrl: serverImageUrl(ep.episodeArtwork),
       played: ep.completed,
       chapters: [],
       chaptersUrl: null,
@@ -1075,7 +1076,7 @@ class CarPlayService {
       duration: (ep.episodeDuration * 1000).round(),
       contentUrl: contentUrl,
       position: ((ep.listenDuration ?? 0) * 1000).round(),
-      imageUrl: ep.episodeArtwork,
+      imageUrl: serverImageUrl(ep.episodeArtwork),
       played: ep.completed,
       chapters: [],
       chaptersUrl: null,

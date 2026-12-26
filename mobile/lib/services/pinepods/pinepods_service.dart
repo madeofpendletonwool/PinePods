@@ -829,7 +829,7 @@ class PinepodsService {
     }
 
     final url = Uri.parse(
-      '$_server/api/data/get_podcast_id_from_ep/$episodeId',
+      '$_server/api/data/get_podcast_id_from_ep_id?episode_id=$episodeId&user_id=$userId&is_youtube=$isYoutube',
     );
 
     try {
@@ -1771,6 +1771,7 @@ class PinepodsService {
             queued: episodeData['queued'] ?? false,
             downloaded: episodeData['downloaded'] ?? false,
             isYoutube: episodeData['is_youtube'] ?? false,
+            podcastId: episodeData['podcastid'],
             listenDate: episodeData['listendate'],
           );
         }).toList();
@@ -1830,6 +1831,7 @@ class PinepodsService {
             queued: episodeData['queued'] ?? false,
             downloaded: episodeData['downloaded'] ?? false,
             isYoutube: episodeData['is_youtube'] ?? false,
+            podcastId: episodeData['podcastid'],
             listenDate: episodeData['listendate'],
           );
         }).toList();
@@ -1883,6 +1885,7 @@ class PinepodsService {
                 true, // Should always be true for queued episodes
             downloaded: episodeData['downloaded'] ?? false,
             isYoutube: episodeData['is_youtube'] ?? false,
+            podcastId: episodeData['podcastid'],
           );
         }).toList();
       } else {
@@ -1932,6 +1935,7 @@ class PinepodsService {
             queued: episodeData['queued'] ?? false,
             downloaded: episodeData['downloaded'] ?? false,
             isYoutube: episodeData['is_youtube'] ?? false,
+            podcastId: episodeData['podcastid'],
             saveDate: episodeData['savedate'],
           );
         }).toList();
@@ -1993,6 +1997,7 @@ class PinepodsService {
             queued: episodeData['queued'] ?? false,
             downloaded: episodeData['downloaded'] ?? false,
             isYoutube: episodeData['is_youtube'] ?? false,
+            podcastId: episodeData['podcastid'],
             saveDate: episodeData['savedate'],
           );
         }).toList();
@@ -2291,6 +2296,7 @@ class PinepodsService {
                 episodeData['downloaded'] ??
                 true, // Should always be true for downloaded episodes
             isYoutube: episodeData['is_youtube'] ?? false,
+            podcastId: episodeData['podcastid'],
           );
         }).toList();
       } else {
@@ -2376,6 +2382,7 @@ class PinepodsService {
             queued: episodeData['queued'] ?? false,
             downloaded: episodeData['downloaded'] ?? true,
             isYoutube: episodeData['is_youtube'] ?? false,
+            podcastId: episodeData['podcastid'],
           );
         }).toList();
 
@@ -3736,6 +3743,7 @@ class PinepodsService {
           queued: data['queued'] ?? false,
           downloaded: data['downloaded'] ?? false,
           isYoutube: data['is_youtube'] ?? false,
+          podcastId: data['podcastid'],
         );
       } else {
         return null;
@@ -3781,6 +3789,7 @@ class PinepodsService {
           queued: data['queued'] ?? false,
           downloaded: data['downloaded'] ?? false,
           isYoutube: data['is_youtube'] ?? false,
+          podcastId: data['podcastid'],
         );
       } else {
         return null;

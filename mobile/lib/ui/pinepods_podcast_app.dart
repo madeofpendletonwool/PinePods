@@ -670,6 +670,8 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
         // A suspended app can miss the connectivity event that normally drains
         // the outbox, so retry whenever we come back to the foreground.
         GlobalServices.offlineActionQueue?.flush();
+        // The same goes for whether the server can be reached (#935).
+        unawaited(ConnectivityService.instance.refresh());
 
         final settings = Provider.of<SettingsBloc>(context, listen: false).currentSettings;
         ServerFeatures.refresh(settings.pinepodsServer, settings.pinepodsApiKey);
