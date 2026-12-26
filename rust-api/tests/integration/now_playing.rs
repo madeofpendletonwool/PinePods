@@ -34,7 +34,7 @@ impl Device {
         self.socket.send(Message::text(message.to_string())).await.unwrap();
     }
 
-    async fn report(&mut self, episode: i32, position: f64, playing: bool) {
+    pub async fn report(&mut self, episode: i32, position: f64, playing: bool) {
         self.send(json!({
             "type": "report",
             "episode_id": episode,
@@ -67,7 +67,7 @@ impl Device {
                 }
             }
         };
-        tokio::time::timeout(Duration::from_secs(10), wait)
+        tokio::time::timeout(Duration::from_secs(25), wait)
             .await
             .unwrap_or_else(|_| panic!("{}: timed out waiting for {kind}", self.id))
     }
@@ -330,4 +330,20 @@ async fn task_progress_reaches_the_users_socket() {
     .expect("a progress message");
     let value: Value = serde_json::from_str(&seen).unwrap();
     assert!(!value.is_null(), "{seen}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn commands_arrive_in_the_order_they_were_sent() {
+    let app = TestApp::new().await;
+    let user = app.user("orderly").await;
+    let port = app.listen().await;
+    let mut phone = Device::connect(port, &user, "phone").await;
+    let mut desk = Device::connect(port, &user, "desk").await;
+    desk.expect_devices(|d| has(d, "phone") && has(d, "desk")).await;
+    for i in 0..500 {
+        phone.send(json!({ "type": "command", "target_device_id": "desk", "action": "seek", "args": { "position_sec": i } })).await;
+    }
+    for i in 0..500 {
+        assert_eq!(desk.expect("command", |_| true).await["args"]["position_sec"], i);
+    }
 }

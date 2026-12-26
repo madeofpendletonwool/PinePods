@@ -88,6 +88,8 @@ async fn audio(State(state): State<AppState>, Path(key): Path<String>, method: M
         // Why is nobody else's business.
         AppError::service_unavailable("This clip's audio isn't available right now")
     })?;
+    // Cutting can take minutes, in which the link may have been removed.
+    shared(&state, &key).await?;
     let mut response = serve_episode_file(&path.to_string_lossy(), method, &headers).await?;
     response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("audio/mpeg"));
     Ok(keep_private(response))
@@ -147,13 +149,26 @@ impl Text {
             if main.eq_ignore_ascii_case("en") {
                 break;
             }
-            for lang in [tag, main] {
+            for lang in [tag, translation_for(tag, main)] {
                 if let Some(words) = translated(lang).await {
                     return Self { lang: lang.to_string(), words };
                 }
             }
         }
         Self { lang: "en".to_string(), words: Default::default() }
+    }
+}
+
+/// The translation for a language that has none under its own tag. Browsers name Chinese by its
+/// place, the files by its script.
+fn translation_for<'a>(tag: &str, main: &'a str) -> &'a str {
+    match main.to_ascii_lowercase().as_str() {
+        "zh" => {
+            let traditional = tag.split('-').any(|part| ["hant", "tw", "hk", "mo"].iter().any(|t| part.eq_ignore_ascii_case(t)));
+            if traditional { "zh-Hant" } else { "zh-Hans" }
+        }
+        "no" => "nb",
+        _ => main,
     }
 }
 
@@ -380,6 +395,13 @@ mod tests {
     #[test]
     fn titles_can_not_break_out_of_the_page() {
         assert_eq!(escape(r#"<script>"a" & 'b'"#), "&lt;script&gt;&quot;a&quot; &amp; &#39;b&#39;");
+    }
+
+    #[test]
+    fn languages_find_their_translation() {
+        for (tag, main, file) in [("zh-CN", "zh", "zh-Hans"), ("zh", "zh", "zh-Hans"), ("zh-TW", "zh", "zh-Hant"), ("zh-Hant-HK", "zh", "zh-Hant"), ("no", "no", "nb"), ("de-AT", "de", "de")] {
+            assert_eq!(translation_for(tag, main), file, "{tag}");
+        }
     }
 
     #[test]

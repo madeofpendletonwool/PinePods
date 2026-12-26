@@ -168,6 +168,28 @@ String commandErrorText(String name, String? reason) => switch (reason) {
       _ => L.current.device_error_failed(name),
     };
 
+/// An episode sent to another device.
+class _Asked {
+  _Asked(this.cmdId, this.target, this.episodeId, this.isYoutube, {required this.handoff});
+
+  final String cmdId;
+  final String target;
+  final int episodeId;
+  final bool isYoutube;
+
+  /// It plays here; that stops only once the other device has it, so one that's
+  /// offline doesn't strand playback.
+  final bool handoff;
+  final DateTime at = DateTime.now();
+
+  /// The answer was lost or came too early: the device list tells instead.
+  bool unsure = false;
+
+  /// How long after sending an episode a device that starts it did so because
+  /// of that.
+  static const within = Duration(minutes: 2);
+}
+
 /// Manages the now-playing socket, exposes the user's other devices to the UI
 /// (via [devices] / [connected]), and applies inbound remote commands to the
 /// local player. Best-effort throughout: playback never blocks on this service.
@@ -212,9 +234,8 @@ class NowPlayingService {
   bool _reportedIsYoutube = false;
   double _reportedPositionSec = 0;
 
-  // cmd_id of an in-flight "Send to" handoff; we pause locally only once the
-  // server acks delivery, so an offline target doesn't strand playback.
-  String? _pendingHandoffCmdId;
+  /// The last episode sent to another device, until it's known how that went.
+  _Asked? _asked;
 
   /// Commands whose outcome someone waits for.
   final Map<String, Completer<String?>> _waiting = {};
@@ -413,6 +434,7 @@ class NowPlayingService {
   void _onDisconnected({int? closeCode}) {
     connected.value = false;
     devices.value = const [];
+    _asked?.unsure = true;
     _channelSub?.cancel();
     _channelSub = null;
     _channel = null;
@@ -449,6 +471,7 @@ class NowPlayingService {
     _channelSub = null;
     final channel = _channel;
     _channel = null;
+    _asked?.unsure = true;
     if (channel != null) {
       try {
         channel.sink.close(ws_status.normalClosure);
@@ -577,10 +600,25 @@ class NowPlayingService {
   /// target resumes from the server-stored listen position.
   /// Completes with what went wrong, or null.
   Future<String?> playOnDevice(String targetDeviceId, int episodeId, bool isYoutube) {
-    return _outcome(sendCommand(targetDeviceId, 'play_episode', {
+    final cmdId = sendCommand(targetDeviceId, 'play_episode', {
       'episode_id': episodeId,
       'is_youtube': isYoutube,
-    }));
+    });
+    _asked = _Asked(cmdId, targetDeviceId, episodeId, isYoutube, handoff: false);
+    return _outcome(cmdId);
+  }
+
+  /// Go on from [seconds] on the speaker or TV that has this episode. False
+  /// when none does.
+  bool speakerPlaysFrom(int episodeId, bool isYoutube, double seconds) {
+    final having = devices.value
+        .where((d) => d.isSpeaker && d.episodeId != 0 && d.episodeId == episodeId && d.isYoutube == isYoutube)
+        .toList();
+    if (having.isEmpty) return false;
+    final device = having.firstWhere((d) => d.playing, orElse: () => having.first);
+    sendCommand(device.deviceId, 'seek', {'position_sec': seconds < 0 ? 0 : seconds});
+    if (!device.playing) sendCommand(device.deviceId, 'play');
+    return true;
   }
 
   Future<String?> _outcome(String cmdId) {
@@ -606,13 +644,14 @@ class NowPlayingService {
     final live = _audioPlayerService.playPosition?.valueOrNull;
     final positionSec =
         live?.position.inSeconds.toDouble() ?? _reportedPositionSec;
-    final cmdId = _pendingHandoffCmdId = sendCommand(targetDeviceId, 'play_episode', {
+    final cmdId = sendCommand(targetDeviceId, 'play_episode', {
       'episode_id': episodeId,
       'is_youtube': _reportedIsYoutube,
       'position_sec': positionSec,
       // So a speaker goes on with the same playlist.
       'playlist_id': ?_pinepodsAudioService.currentPlaylistId,
     });
+    _asked = _Asked(cmdId, targetDeviceId, episodeId, _reportedIsYoutube, handoff: true);
     return _outcome(cmdId);
   }
 
@@ -645,6 +684,7 @@ class NowPlayingService {
             })
             .where((d) => d.deviceId != _deviceId)
             .toList();
+        _startedAfterAll();
         break;
       case 'command':
         final action = msg['action'] as String?;
@@ -657,10 +697,17 @@ class NowPlayingService {
         break;
       case 'ack':
         final cmdId = msg['cmd_id'] as String?;
-        final handoff = cmdId != null && cmdId == _pendingHandoffCmdId;
-        if (handoff) _pendingHandoffCmdId = null;
-        if (msg['ok'] == true && handoff) {
-          unawaited(_applyCommand('pause', const {}));
+        final asked = _asked?.cmdId == cmdId ? _asked : null;
+        if (msg['reason'] == 'offline') {
+          // Or a speaker that takes long to start.
+          asked?.unsure = true;
+        } else if (asked != null) {
+          _asked = null;
+        }
+        if (msg['ok'] == true && asked != null && asked.handoff) {
+          final speaker = devices.value.any((d) => d.deviceId == msg['target_device_id'] && d.isSpeaker);
+          // The mini player is the speaker's now; the episode isn't in two places.
+          unawaited(speaker ? _audioPlayerService.stop() : _applyCommand('pause', const {}));
         }
         String? error;
         if (msg['ok'] == false) {
@@ -674,6 +721,25 @@ class NowPlayingService {
         }
         _waiting.remove(cmdId)?.complete(error);
         break;
+    }
+  }
+
+  /// Settles what was sent to a speaker when its answer said otherwise or never
+  /// came, but the speaker has the episode.
+  void _startedAfterAll() {
+    final asked = _asked;
+    if (asked == null || !asked.unsure || DateTime.now().difference(asked.at) > _Asked.within) return;
+    final started = devices.value.any((d) =>
+        d.deviceId == asked.target && d.isSpeaker && d.playing && d.episodeId == asked.episodeId && d.isYoutube == asked.isYoutube);
+    if (!started) return;
+    _asked = null;
+    lastCommandError.value = null;
+    _waiting.remove(asked.cmdId)?.complete(null);
+    if (asked.handoff &&
+        _audioPlayerService.nowPlaying != null &&
+        _reportedEpisodeId == asked.episodeId &&
+        _reportedIsYoutube == asked.isYoutube) {
+      unawaited(_audioPlayerService.stop());
     }
   }
 

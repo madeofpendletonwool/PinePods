@@ -42,7 +42,9 @@ pub struct Item {
     /// For the device: only from a public feed.
     pub device_artwork: Option<String>,
     pub duration: f64,
-    /// Where the user left off, never within the start they skip.
+    /// Where the user left off.
+    pub left_off: f64,
+    /// Where to start: there, but not within the start they skip.
     pub resume: f64,
     pub start_skip: f64,
     pub end_skip: f64,
@@ -120,6 +122,8 @@ pub async fn resolve(state: &AppState, user_id: i32, episode_id: i32, is_youtube
             Err(_) => return Ok(Err("unplayable")),
         },
         (None, None) if is_youtube => return Ok(Err("not_downloaded")),
+        // Some feeds have posts without audio.
+        (None, None) if !url.starts_with("http") => return Ok(Err("unplayable")),
         (None, None) => {
             let login = http::feed_credentials_for(&url, &feed_url, username.as_deref(), password.as_deref()).map(|(u, p)| (u.to_string(), p.to_string()));
             Origin::Remote { url: url.clone(), login }
@@ -154,6 +158,7 @@ pub async fn resolve(state: &AppState, user_id: i32, episode_id: i32, is_youtube
         device_artwork: (public_feed && artwork.starts_with("http")).then(|| artwork.clone()),
         artwork,
         duration,
+        left_off,
         resume: if at_end { 0.0 } else { left_off }.max(start_skip),
         start_skip,
         end_skip: f64::from(end_skip.max(0)),

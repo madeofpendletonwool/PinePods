@@ -246,6 +246,7 @@ pub struct UpdateCastDevice {
         (status = 200, description = "The settings now", body = CastSettings),
         (status = 401, description = "Invalid or missing API key"),
         (status = 403, description = "Not an admin"),
+        (status = 404, description = "No such device"),
     ),
 )]
 pub async fn update_cast_device(
@@ -255,6 +256,9 @@ pub async fn update_cast_device(
     Json(request): Json<UpdateCastDevice>,
 ) -> AppResult<Json<CastSettings>> {
     require_admin(&state, &headers).await?;
+    if !db::devices(&state.db_pool).await?.iter().any(|d| d.id == id) {
+        return Err(AppError::not_found("No such device"));
+    }
     if let Some(name) = &request.name {
         let name = cast::driver::clean_text(name, 100);
         db::rename_device(&state.db_pool, id, (!name.is_empty()).then_some(name.as_str())).await?;
@@ -403,18 +407,27 @@ async fn pass_on(url: &str, login: Option<&(String, String)>, announced: &str, m
         AppError::external_error("The episode couldn't be fetched")
     };
     url_guard::ensure_safe_public_url_async(url).await.map_err(failed)?;
-    let mut request = MEDIA_CLIENT.request(method, url).header(header::ACCEPT_ENCODING, "identity");
-    if let Some((user, password)) = login {
-        request = request.basic_auth(user, Some(password));
-    }
-    for name in [header::RANGE, header::IF_RANGE] {
-        if let Some(value) = headers.get(&name) {
-            request = request.header(name, value);
+    let ask = async |method: Method| {
+        let mut request = MEDIA_CLIENT.request(method, url).header(header::ACCEPT_ENCODING, "identity");
+        if let Some((user, password)) = login {
+            request = request.basic_auth(user, Some(password));
         }
+        for name in [header::RANGE, header::IF_RANGE] {
+            if let Some(value) = headers.get(&name) {
+                request = request.header(name, value);
+            }
+        }
+        request.send().await.map_err(|e| failed(e.without_url().to_string()))
+    };
+    let usable = |status: StatusCode| matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT | StatusCode::RANGE_NOT_SATISFIABLE);
+    let head = method == Method::HEAD;
+    let mut upstream = ask(method).await?;
+    if head && !usable(upstream.status()) {
+        // Some hosts refuse to be asked about a file they do send.
+        upstream = ask(Method::GET).await?;
     }
-    let upstream = request.send().await.map_err(|e| failed(e.without_url().to_string()))?;
     let status = upstream.status();
-    if !matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT | StatusCode::RANGE_NOT_SATISFIABLE) {
+    if !usable(status) {
         return Err(failed(format!("HTTP {status}")));
     }
     let kind = crate::services::http::content_type_of(&upstream);
@@ -430,5 +443,6 @@ async fn pass_on(url: &str, login: Option<&(String, String)>, announced: &str, m
             response = response.header(name, value);
         }
     }
-    response.body(Body::from_stream(upstream.bytes_stream())).map_err(|e| failed(e.to_string()))
+    let body = if head { Body::empty() } else { Body::from_stream(upstream.bytes_stream()) };
+    response.body(body).map_err(|e| failed(e.to_string()))
 }

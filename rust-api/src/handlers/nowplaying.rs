@@ -157,8 +157,16 @@ pub struct SpeakerCommand {
     pub reply: oneshot::Sender<Result<(), &'static str>>,
 }
 
-/// How long the sender of a command waits for a speaker to carry it out.
-const SPEAKER_TIMEOUT: Duration = Duration::from_secs(45);
+struct SpeakerReply(oneshot::Receiver<Result<(), &'static str>>);
+
+impl SpeakerReply {
+    async fn result(self, within: Duration) -> Result<(), &'static str> {
+        match tokio::time::timeout(within, self.0).await {
+            Ok(Ok(result)) => result,
+            _ => Err("offline"),
+        }
+    }
+}
 
 #[derive(Clone)]
 enum Route {
@@ -216,21 +224,17 @@ impl NowPlayingManager {
         self.remove(user_id, device_id, conn_id).await
     }
 
-    /// Hand a command to a speaker on this instance and wait for the result. `None` when
-    /// `device_id` isn't one.
-    pub async fn command_speaker(&self, user_id: i32, device_id: &str, action: String, args: Value) -> Option<Result<(), &'static str>> {
+    /// Hand a command to a speaker on this instance; its [`SpeakerReply`] comes later. `None`
+    /// when `device_id` isn't one.
+    async fn command_speaker(&self, user_id: i32, device_id: &str, action: String, args: Value) -> Option<SpeakerReply> {
         let tx = match self.connections.read().await.get(&user_id)?.get(device_id)?.route.clone() {
             Route::Speaker(tx) => tx,
             Route::Socket(_) => return None,
         };
         let (reply, result) = oneshot::channel();
-        if tx.send(SpeakerCommand { user_id, action, args, reply }).is_err() {
-            return Some(Err("offline"));
-        }
-        Some(match tokio::time::timeout(SPEAKER_TIMEOUT, result).await {
-            Ok(Ok(result)) => result,
-            _ => Err("offline"),
-        })
+        // One that's gone drops `reply`, which is an answer too.
+        let _ = tx.send(SpeakerCommand { user_id, action, args, reply });
+        Some(SpeakerReply(result))
     }
 
     async fn add_route(&self, user_id: i32, device_id: String, route: Route) -> u64 {
@@ -571,10 +575,8 @@ async fn handle_now_playing_socket(
                             args,
                             cmd_id,
                         }) => {
-                            // Off the reader: a speaker answers when it has done it.
-                            let (state, from, tx) = (reader_state.clone(), reader_device.clone(), reader_tx.clone());
-                            tokio::spawn(async move {
-                                let result = deliver(&state, user_id, &from, &target_device_id, &action, args).await;
+                            let (tx, target) = (reader_tx.clone(), target_device_id.clone());
+                            let ack = move |result: Result<&'static str, &'static str>| {
                                 let _ = tx.send(to_ws(&ServerMsg::Ack {
                                     ok: result.is_ok(),
                                     detail: match result {
@@ -585,9 +587,18 @@ async fn handle_now_playing_socket(
                                     .to_string(),
                                     reason: result.err(),
                                     cmd_id,
-                                    target_device_id,
+                                    target_device_id: target,
                                 }));
-                            });
+                            };
+                            // Handed over here, so commands arrive in the order they came in.
+                            match deliver(&reader_state, user_id, &reader_device, &target_device_id, &action, args).await {
+                                Delivery::Done(result) => ack(result),
+                                // A speaker answers when it has done it.
+                                Delivery::Speaker(reply) => {
+                                    let within = reader_state.cast.config().answer_within;
+                                    tokio::spawn(async move { ack(reply.result(within).await.map(|()| "done")) });
+                                }
+                            }
                         }
                         Err(_) => { /* ignore malformed frames */ }
                     }
@@ -623,23 +634,28 @@ async fn handle_now_playing_socket(
     }
 }
 
+enum Delivery {
+    Done(Result<&'static str, &'static str>),
+    Speaker(SpeakerReply),
+}
+
 /// Hand a command to the user's device, wherever it's connected.
-async fn deliver(state: &AppState, user_id: i32, from: &str, target: &str, action: &str, args: Value) -> Result<&'static str, &'static str> {
-    if let Some(result) = state.now_playing_manager.command_speaker(user_id, target, action.to_string(), args.clone()).await {
-        return result.map(|()| "done");
+async fn deliver(state: &AppState, user_id: i32, from: &str, target: &str, action: &str, args: Value) -> Delivery {
+    if let Some(reply) = state.now_playing_manager.command_speaker(user_id, target, action.to_string(), args.clone()).await {
+        return Delivery::Speaker(reply);
     }
     let relay = to_ws(&ServerMsg::Command { from_device_id: from.to_string(), action: action.to_string(), args: args.clone() });
     if state.now_playing_manager.send_to_device(user_id, target, relay).await {
-        return Ok("relayed");
+        return Delivery::Done(Ok("relayed"));
     }
     // Target isn't on this instance — fan the command out over pub/sub so whichever replica
     // holds it delivers. Another replica merely *listening* doesn't mean it holds the target:
     // also require the target to still be present (every live device keeps a snapshot).
     let other_instance = publish_command(state, user_id, target, from, action, &args).await;
     if other_instance && state.redis_client.now_playing_exists(user_id, target).await.unwrap_or(false) {
-        Ok("relayed to another instance")
+        Delivery::Done(Ok("relayed to another instance"))
     } else {
-        Err("offline")
+        Delivery::Done(Err("offline"))
     }
 }
 
@@ -831,14 +847,11 @@ async fn run_nowplaying_bridge(state: &AppState) -> crate::error::AppResult<()> 
                 args,
                 ..
             } => {
-                let state = state.clone();
-                tokio::spawn(async move {
-                    let speaker = state.now_playing_manager.command_speaker(user_id, &target_device_id, action.clone(), args.clone()).await;
-                    if speaker.is_none() {
-                        let relay = to_ws(&ServerMsg::Command { from_device_id, action, args });
-                        let _ = state.now_playing_manager.send_to_device(user_id, &target_device_id, relay).await;
-                    }
-                });
+                let speaker = state.now_playing_manager.command_speaker(user_id, &target_device_id, action.clone(), args.clone()).await;
+                if speaker.is_none() {
+                    let relay = to_ws(&ServerMsg::Command { from_device_id, action, args });
+                    let _ = state.now_playing_manager.send_to_device(user_id, &target_device_id, relay).await;
+                }
             }
         }
     }
@@ -895,12 +908,12 @@ mod tests {
                 let _ = c.reply.send(if c.action == "pause" { Ok(()) } else { Err("in_use") });
             }
         });
-        assert_eq!(mgr.command_speaker(1, "S", "pause".into(), Value::Null).await, Some(Ok(())));
-        assert_eq!(mgr.command_speaker(1, "S", "play".into(), Value::Null).await, Some(Err("in_use")));
-        assert_eq!(mgr.command_speaker(2, "S", "pause".into(), Value::Null).await, None);
+        assert_eq!(mgr.command_speaker(1, "S", "pause".into(), Value::Null).await.unwrap().result(Duration::from_secs(5)).await, Ok(()));
+        assert_eq!(mgr.command_speaker(1, "S", "play".into(), Value::Null).await.unwrap().result(Duration::from_secs(5)).await, Err("in_use"));
+        assert!(mgr.command_speaker(2, "S", "pause".into(), Value::Null).await.is_none());
         assert!(!mgr.send_to_device(1, "S", txt("cmd")).await, "speakers take no frames");
         assert!(mgr.remove_speaker(1, "S", conn).await);
-        assert_eq!(mgr.command_speaker(1, "S", "pause".into(), Value::Null).await, None);
+        assert!(mgr.command_speaker(1, "S", "pause".into(), Value::Null).await.is_none());
     }
 
     #[test]

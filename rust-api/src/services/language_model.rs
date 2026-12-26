@@ -32,6 +32,8 @@ pub struct LanguageModel {
 pub enum ModelError {
     /// The model's server is gone.
     Unreachable,
+    /// It's there, but took too long.
+    Timeout,
     /// The prompt doesn't fit the model.
     TooLong,
     /// The remote server refused (key, model name, balance).
@@ -94,6 +96,7 @@ impl LanguageModel {
                         }
                         ModelError::Unreachable
                     }
+                    ChatFailure::Timeout => ModelError::Timeout,
                     ChatFailure::Status(status) => ModelError::Refused(status),
                     ChatFailure::BadReply => ModelError::Failed,
                 }

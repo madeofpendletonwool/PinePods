@@ -80,6 +80,7 @@ Future<void> _play(BuildContext context, ListeningNote note, double seconds) asy
   final audio = GlobalServices.pinepodsAudioService;
   final target = note.target;
   if (audio == null || target == null || target.isPodcast) return;
+  if (audio.speakerPlaysFrom(target.id, target.isYoutube, seconds)) return;
   if (target == playingNoteTarget() && player.nowPlaying != null) {
     await player.seek(position: seconds.floor());
     await player.play();
@@ -450,7 +451,7 @@ class _NoteTileState extends State<NoteTile> {
                     },
                     child: Text(note.isClip ? l.clips_edit : l.listening_notes_edit),
                   ),
-                  if (note.isHighlight && note.available && !note.pending && _store.clips)
+                  if (note.isHighlight && (note.available || (note.share?.isLive ?? false)) && !note.pending && _store.clips)
                     PopupMenuItem(
                       value: () => note.isClip ? showClipShare(this.context, note) : clipFromHighlight(this.context, note),
                       child: Text(note.isClip ? l.clips_share : l.clips_make_from_highlight),

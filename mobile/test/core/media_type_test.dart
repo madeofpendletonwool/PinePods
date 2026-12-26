@@ -36,6 +36,11 @@ void main() {
     });
   });
 
+  test('streamTypeAt goes by the address in the feed', () {
+    expect(streamTypeAt(_stream, feedUrl: 'https://a/ep.m4a', isVideo: false), 'audio/mp4');
+    expect(streamTypeAt('https://a/ep.m4a', feedUrl: 'https://a/ep.m4a', isVideo: false), isNull);
+  });
+
   test('downloads keep an extension the players accept', () {
     String? extension(String url, {bool isVideo = false}) => downloadExtension(_episode(contentUrl: url, isVideo: isVideo));
     expect(extension('https://a/ep.mp3'), '.mp3');

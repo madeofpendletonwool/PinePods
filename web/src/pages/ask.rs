@@ -339,9 +339,15 @@ fn ask_page() -> Html {
                 episode_id: scope_episode,
                 thread_id: turns.last().map(|q| q.thread_id),
             };
+            let here = *shown.borrow();
             spawn_local(async move {
                 let result = ask_req::call_ask(&request).await;
                 sending.set(false);
+                // Whoever has gone elsewhere isn't pulled back; the question is in the history.
+                let on_page = web_sys::window().and_then(|w| w.location().pathname().ok()).is_some_and(|p| p.ends_with("/ask"));
+                if result.is_ok() && (!on_page || *shown.borrow() != here) {
+                    return;
+                }
                 match result {
                     Ok(started) => {
                         typed.set(String::new());

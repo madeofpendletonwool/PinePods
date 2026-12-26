@@ -392,7 +392,7 @@ fn volume_maximum(scpd: &Node) -> Option<f64> {
 #[async_trait::async_trait]
 impl Driver for Renderer {
     async fn status(&mut self) -> DriverResult<Status> {
-        let (state, failed) = self.state().await?;
+        let (mut state, mut failed) = self.state().await?;
         self.read_volume().await;
         let (volume, muted) = (self.volume, self.muted);
         let status = |doing, position, duration| Ok(Status { doing, position, duration, volume, muted });
@@ -409,6 +409,11 @@ impl Driver for Renderer {
             if foreign(set.text_of("CurrentURI")) || set.text_of("CurrentURI").is_empty() {
                 return status(if busy { Doing::Other } else { Doing::Ours(Play::Stopped) }, None, None);
             }
+        }
+        // Back at 0: it may have stopped since it was asked for its state.
+        let at_start = parse_clock(info.text_of("RelTime")).is_some_and(|p| p < 1.0);
+        if at_start && state == "PLAYING" && self.loaded.as_ref().is_some_and(|l| l.position > SEEK_SLACK) {
+            (state, failed) = self.state().await?;
         }
         let loaded = self.loaded.as_mut().unwrap();
         if let Some(d) = parse_clock(info.text_of("TrackDuration")).filter(|d| *d > 0.0) {
@@ -429,14 +434,16 @@ impl Driver for Renderer {
                 if loaded.duration > 0.0 && reached + END_SLACK >= loaded.duration { Play::Finished } else { Play::Stopped }
             }
         };
+        // Not every renderer says where it is.
+        let told = parse_clock(info.text_of("RelTime"));
         if matches!(play, Play::Playing | Play::Paused) {
             loaded.started = true;
-            if let Some(p) = parse_clock(info.text_of("RelTime")) {
+            if let Some(p) = told {
                 loaded.position = p;
                 loaded.seen = Instant::now();
             }
         }
-        let position = (loaded.started && matches!(play, Play::Playing | Play::Paused)).then_some(loaded.position);
+        let position = told.filter(|_| matches!(play, Play::Playing | Play::Paused));
         status(Doing::Ours(play), position, duration)
     }
 
@@ -457,6 +464,8 @@ impl Driver for Renderer {
         let mut deadline = Instant::now() + START_TIMEOUT;
         let mut playing = false;
         let mut asked: Option<Instant> = None;
+        // Seeks after which it still said 0. Some say that wherever they are.
+        let mut zeros = 0;
         loop {
             let (state, failed) = self.state().await?;
             if failed || Instant::now() > deadline {
@@ -474,6 +483,10 @@ impl Driver for Renderer {
                             if asked.elapsed() < if at > 0.0 { Duration::from_secs(1) } else { Duration::from_secs(3) } {
                                 tokio::time::sleep(Duration::from_millis(300)).await;
                                 continue;
+                            }
+                            zeros = if at > 0.0 { 0 } else { zeros + 1 };
+                            if zeros == 3 {
+                                return Ok(());
                             }
                         }
                         _ => return Ok(()),

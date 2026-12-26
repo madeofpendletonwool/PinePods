@@ -19,6 +19,7 @@ use crate::database::{ListenClient, ProgressWrite, TimeSaved, WriteRule};
 use crate::error::AppResult;
 use crate::handlers::nowplaying::{publish_speaker, withdraw_speaker, SpeakerCommand};
 use crate::models::{NowPlayingSnapshot, SleepTimer};
+use crate::services::episode_aliases::current_ids;
 use crate::services::sync::SyncOrigin;
 use crate::AppState;
 
@@ -29,6 +30,16 @@ const REFRESH_EVERY: Duration = Duration::from_secs(15);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long a device may take from accepting an episode to playing it.
 const START_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// A device that stopped while nothing was heard from it may have finished an episode with this
+/// much left, not one with more.
+const NEAR_END: f64 = 120.0;
+
+/// A device that says it plays but hasn't moved for this long is waiting for data.
+const WAITING: Duration = Duration::from_secs(5);
+
+/// How many episodes that can't be played are passed over before giving up.
+const PASS_OVER: usize = 5;
 
 /// How long a device may go on reporting the place it was moved from.
 const SETTLE: Duration = Duration::from_secs(3);
@@ -67,15 +78,35 @@ struct Now {
     duration: f64,
     tracker: Tracker,
     paused_since: Option<Instant>,
+    /// When it last got anywhere.
+    advanced: Instant,
+    /// The first position it reported, and when.
+    first: Option<(f64, Instant)>,
+    /// The positions it reports move. Some renderers always say 0:00:00.
+    ticks: bool,
     /// Just moved here; the device may still report the old place for a moment.
     moved: Option<(f64, Instant)>,
-    /// Carried over from before this process; nothing was heard from the device yet.
+    /// Carried over from before this process, or from before the device went away; nothing was
+    /// heard from it since.
     restored: bool,
+    /// The device didn't answer the last time.
+    silent: bool,
+    /// The last position recorded.
+    recorded: f64,
 }
 
 impl Now {
     fn move_to(&mut self, position: f64) {
-        (self.position, self.at, self.moved) = (position, Instant::now(), Some((position, Instant::now())));
+        let now = Instant::now();
+        (self.position, self.at, self.advanced, self.moved) = (position, now, now, Some((position, now)));
+    }
+
+    /// The position in a report, if it can be believed.
+    fn heard(&mut self, reported: Option<f64>) -> Option<f64> {
+        let position = reported?;
+        let (first, at) = *self.first.get_or_insert_with(|| (position, Instant::now()));
+        self.ticks |= (position - first).abs() >= 0.5;
+        (self.ticks || (position >= 1.0 && at.elapsed() < WAITING)).then_some(position)
     }
 
     /// Whether a reported position is still the one from before the last move.
@@ -101,6 +132,8 @@ struct Actor {
     published: HashMap<i32, NowPlayingSnapshot>,
     published_at: Option<Instant>,
     now: Option<Now>,
+    /// Handed to the device but not playing yet, with the device's session.
+    loading: Option<(Content, Option<String>)>,
     /// Another app is playing on it.
     other: bool,
     online: Arc<std::sync::atomic::AtomicBool>,
@@ -124,6 +157,7 @@ pub fn spawn(hub: CastHub, state: AppState, device: Device, users: Vec<i32>) -> 
         published: HashMap::new(),
         published_at: None,
         now: None,
+        loading: None,
         other: false,
         online: online.clone(),
         failing_since: None,
@@ -190,31 +224,46 @@ struct Next {
     playlist_id: Option<i32>,
     /// From the queue: it becomes the queue's first episode.
     from_queue: bool,
+    /// The queue after skipping to it.
+    order: Vec<(i32, Option<bool>)>,
 }
 
 /// What follows an episode, in the order every app uses: the playlist it was started from, the
-/// next episode of a podcast that plays on, the queue.
-async fn next_after(state: &AppState, s: &Session, podcast_id: i32) -> AppResult<Option<Next>> {
+/// next episode of a podcast that plays on, the queue. With `skip` someone asked for it: it goes
+/// on from the episode's place in the queue, and what was passed goes to the end. Nothing in
+/// `passed`, the episode itself included, comes again.
+async fn next_after(state: &AppState, s: &Session, podcast_id: i32, skip: bool, passed: &[(i32, bool)]) -> AppResult<Option<Next>> {
     let db = &state.db_pool;
     if let Some(playlist) = s.playlist_id {
-        if let Some(e) = db.get_next_playlist_episode(s.episode_id, playlist, s.user_id).await? {
-            return Ok(Some(Next { episode_id: e.episodeid, is_youtube: e.is_youtube, playlist_id: Some(playlist), from_queue: false }));
+        if let Some(e) = db.get_next_playlist_episode(s.episode_id, playlist, s.user_id).await?.filter(|e| !passed.contains(&(e.episodeid, e.is_youtube))) {
+            return Ok(Some(Next { episode_id: e.episodeid, is_youtube: e.is_youtube, playlist_id: Some(playlist), from_queue: false, order: Vec::new() }));
         }
     }
     if !s.is_youtube && db.get_auto_play_next_status(podcast_id, s.user_id).await? == Some(true) {
-        if let Some(e) = db.get_next_podcast_episode(s.episode_id, s.user_id).await? {
-            return Ok(Some(Next { episode_id: e.episodeid, is_youtube: e.is_youtube, playlist_id: None, from_queue: false }));
+        if let Some(e) = db.get_next_podcast_episode(s.episode_id, s.user_id).await?.filter(|e| !passed.contains(&(e.episodeid, e.is_youtube))) {
+            return Ok(Some(Next { episode_id: e.episodeid, is_youtube: e.is_youtube, playlist_id: None, from_queue: false, order: Vec::new() }));
         }
     }
-    if !db.get_auto_play_queue(s.user_id).await? {
+    if !skip && !db.get_auto_play_queue(s.user_id).await? {
         return Ok(None);
     }
     let mut queue = db.get_queued_episodes(s.user_id).await?;
     queue.sort_by_key(|e| e.queueposition.unwrap_or(i32::MAX));
-    Ok(queue
-        .into_iter()
-        .find(|e| !e.completed && (e.episodeid, e.is_youtube) != (s.episode_id, s.is_youtube))
-        .map(|e| Next { episode_id: e.episodeid, is_youtube: e.is_youtube, playlist_id: None, from_queue: true }))
+    let current = queue.iter().position(|e| (e.episodeid, e.is_youtube) == (s.episode_id, s.is_youtube));
+    let from = if skip { current.map_or(0, |at| at + 1) } else { 0 };
+    let next = (0..queue.len()).map(|i| (from + i) % queue.len()).find(|i| !passed.contains(&(queue[*i].episodeid, queue[*i].is_youtube)) && !queue[*i].completed);
+    Ok(next.map(|at| {
+        let (episode_id, is_youtube) = (queue[at].episodeid, queue[at].is_youtube);
+        queue.rotate_left(at);
+        let order = if skip { queue.iter().map(|e| (e.episodeid, Some(e.is_youtube))).collect() } else { Vec::new() };
+        Next { episode_id, is_youtube, playlist_id: None, from_queue: true, order }
+    }))
+}
+
+/// Whether the user's phone or browser is playing the same episode.
+async fn playing_in_an_app(state: &AppState, s: &Session) -> bool {
+    let devices = state.redis_client.get_now_playing_devices(s.user_id).await.unwrap_or_default();
+    devices.iter().any(|d| d.playing && (d.episode_id, d.is_youtube) == (s.episode_id, s.is_youtube) && !d.device_id.starts_with("cast:"))
 }
 
 struct Start {
@@ -256,7 +305,8 @@ impl Actor {
                 }
                 _ = tokio::time::sleep_until(due) => {
                     self.tick().await;
-                    let every = if self.now.is_some() { self.hub.config().poll } else { self.hub.config().idle_poll };
+                    let gone = self.failing_since.is_some_and(|at| at.elapsed() >= self.hub.config().offline_after);
+                    let every = if self.now.is_some() && !gone { self.hub.config().poll } else { self.hub.config().idle_poll };
                     due = tokio::time::Instant::now() + every;
                 }
             }
@@ -272,8 +322,9 @@ impl Actor {
                 Kind::Cast => Box::new(Chromecast::connect(&self.device.address).await?),
                 Kind::Upnp => Box::new(Renderer::connect(&self.device.address).await?),
             };
-            if let Some(now) = &self.now {
-                driver.adopt(now.content.clone(), now.session.app_session.clone());
+            let ours = self.now.as_ref().map(|n| (n.content.clone(), n.session.app_session.clone())).or(self.loading.clone());
+            if let Some((content, app_session)) = ours {
+                driver.adopt(content, app_session);
             }
             self.driver = Some(driver);
         }
@@ -301,11 +352,21 @@ impl Actor {
             Err(e) => {
                 self.driver = None;
                 let since = *self.failing_since.get_or_insert_with(Instant::now);
+                if let Some(now) = self.now.as_mut() {
+                    now.silent = true;
+                }
                 if since.elapsed() < self.hub.config().offline_after {
                     return self.publish(false).await;
                 }
-                if self.now.is_some() {
+                // It may still be playing, or be back soon.
+                if let Some(now) = self.now.as_mut().filter(|n| !n.restored) {
                     info!("{} went away ({e})", self.device.name);
+                    // From here on there's no telling where it is.
+                    (now.restored, now.play) = (true, Play::Buffering);
+                    let report = now.tracker.report();
+                    self.record(report, false).await;
+                }
+                if self.now.is_some() && since.elapsed() >= self.hub.config().release_after {
                     self.end(false).await;
                 }
                 self.other = false;
@@ -322,9 +383,12 @@ impl Actor {
         };
         self.other = false;
         let restored = std::mem::take(&mut now.restored);
+        let silent = std::mem::take(&mut now.silent);
         if let Some(d) = status.duration {
             now.duration = d;
         }
+        let clock = now.position_now();
+        let position = now.heard(status.position);
         let play = match status.doing {
             Doing::Ours(play) => play,
             Doing::Other => {
@@ -338,28 +402,45 @@ impl Actor {
         match play {
             Play::Finished => return self.finished(!restored).await,
             Play::Stopped | Play::Failed => {
-                // It may have reached the end while the server was away.
-                let away = unix_now() - now.session.updated_at as f64;
-                let reached = f64::from(now.session.position) + away * now.session.speed;
-                if restored && now.duration > 0.0 && reached >= now.duration - 5.0 {
-                    return self.finished(false).await;
+                // It may have reached the end while nothing was heard from it.
+                if restored {
+                    let away = unix_now() - now.session.updated_at as f64;
+                    let left = now.duration - f64::from(now.session.position);
+                    if now.duration > 0.0 && left <= NEAR_END && away * now.session.speed >= left - 5.0 {
+                        return self.finished(false).await;
+                    }
+                } else if (silent || !now.ticks) && now.play == Play::Playing && now.duration > 0.0 && clock >= now.duration - 5.0 {
+                    return self.finished(true).await;
                 }
                 return self.end(false).await;
             }
             _ => {}
         }
         now.play = play;
-        if status.position.is_some_and(|p| now.is_stale(p)) {
+        if position.is_some_and(|p| now.is_stale(p)) {
             return;
         }
-        if let Some(position) = status.position {
-            now.position = position;
-            now.at = Instant::now();
+        // Without a position that moved before there's no telling that it doesn't now.
+        if play != Play::Playing || !now.ticks || position.is_none_or(|p| (p - now.position).abs() >= 0.5) {
+            now.advanced = Instant::now();
         }
+        (now.position, now.at) = (position.unwrap_or(clock), Instant::now());
+        let waited = now.advanced.elapsed();
+        if waited >= self.hub.config().stuck_after {
+            info!("{} got stuck; letting it go", self.device.name);
+            return self.end(true).await;
+        }
+        let play = if waited >= WAITING { Play::Buffering } else { play };
+        now.play = play;
         let (playing, speed) = (play == Play::Playing, now.session.speed);
         let position = now.position;
         // While it buffers there's no telling where it is.
-        let report = if play == Play::Buffering { None } else { now.tracker.observe(unix_now(), position, playing, speed) };
+        let report = if play == Play::Buffering {
+            now.tracker.waited(unix_now());
+            None
+        } else {
+            now.tracker.observe(unix_now(), position, playing, speed)
+        };
         if playing {
             now.paused_since = None;
         } else if play == Play::Paused {
@@ -431,13 +512,21 @@ impl Actor {
         let number = |key: &str| args[key].as_f64().filter(|v| v.is_finite());
         match action {
             "play_episode" => {
+                let mut episode_id = args["episode_id"].as_i64().and_then(|id| i32::try_from(id).ok()).ok_or("invalid")?;
+                let is_youtube = args["is_youtube"].as_bool().unwrap_or(false);
+                if !is_youtube {
+                    // An app may still know it by the id it had before it was merged.
+                    let merged = current_ids(&self.state.merged_episodes, &self.state.db_pool, &[episode_id]).await.unwrap_or_default();
+                    episode_id = merged.get(&episode_id).copied().unwrap_or(episode_id);
+                }
                 let start = Start {
                     user_id,
-                    episode_id: args["episode_id"].as_i64().and_then(|id| i32::try_from(id).ok()).ok_or("invalid")?,
-                    is_youtube: args["is_youtube"].as_bool().unwrap_or(false),
+                    episode_id,
+                    is_youtube,
                     position: number("position_sec").filter(|p| *p >= 0.0),
                     playlist_id: args["playlist_id"].as_i64().and_then(|id| i32::try_from(id).ok()),
-                    sleep: None,
+                    // The timer is the listener's, not the episode's.
+                    sleep: self.now.as_ref().and_then(|n| n.session.sleep.filter(|s| !matches!(s, SleepTimer::Minutes { ends_at } if unix_now() >= *ends_at as f64))),
                     anchor: !args["playlist_id"].is_i64(),
                 };
                 return self.start(start).await;
@@ -480,7 +569,12 @@ impl Actor {
             "play" => {
                 self.act(action, |d| Box::pin(async move { d.play().await })).await?;
                 if let Some(now) = self.now.as_mut() {
-                    (now.play, now.at, now.paused_since) = (Play::Playing, Instant::now(), None);
+                    (now.play, now.at, now.advanced, now.paused_since) = (Play::Playing, Instant::now(), Instant::now(), None);
+                    // One that ran out while it was paused has nothing left to stop.
+                    if matches!(now.session.sleep, Some(SleepTimer::Minutes { ends_at }) if unix_now() >= ends_at as f64) {
+                        now.session.sleep = None;
+                        self.save().await;
+                    }
                 }
             }
             "pause" => {
@@ -510,21 +604,14 @@ impl Actor {
                 self.save().await;
             }
             "next" => {
-                let next = next_after(&self.state, &now.session, now.item.podcast_id).await.unwrap_or_else(|e| {
-                    warn!("Finding the next episode failed: {e}");
-                    None
-                });
-                let (sleep, next) = (now.session.sleep, next.ok_or("nothing_next")?);
-                self.start(Start {
-                    user_id,
-                    episode_id: next.episode_id,
-                    is_youtube: next.is_youtube,
-                    position: None,
-                    playlist_id: next.playlist_id,
-                    sleep,
-                    anchor: next.from_queue,
-                })
-                .await?;
+                let (session, podcast_id) = (now.session.clone(), now.item.podcast_id);
+                let sleep = session.sleep;
+                let order = self.start_next(session, podcast_id, sleep, true).await?;
+                if !order.is_empty() {
+                    if let Err(e) = self.state.db_pool.reorder_queue(user_id, order).await {
+                        warn!("Moving the skipped episode failed: {e}");
+                    }
+                }
             }
             _ => return Err("unsupported"),
         }
@@ -540,7 +627,7 @@ impl Actor {
         };
         let mut item = source::resolve(&self.state, start.user_id, start.episode_id, start.is_youtube, self.device.video).await.map_err(failed)??;
         if let Some(position) = start.position {
-            item.resume = position.max(item.start_skip);
+            item.resume = position;
         }
         if item.duration > 0.0 && item.resume >= item.duration - 2.0 {
             item.resume = item.start_skip;
@@ -567,6 +654,11 @@ impl Actor {
             }
             return Err(code);
         }
+        // Started somewhere else than where the user left off: that's their place now.
+        if let Some(now) = self.now.as_mut() {
+            let report = now.tracker.report();
+            self.record(report, false).await;
+        }
         let db = &self.state.db_pool;
         let follow_up = async {
             db.increment_played(start.user_id).await?;
@@ -580,6 +672,40 @@ impl Actor {
             warn!("Updating the queue for a speaker failed: {e}");
         }
         Ok(())
+    }
+
+    /// Start what follows the episode of `session`, passing over what can't be played. Returns
+    /// the queue as it is after a skip.
+    async fn start_next(&mut self, mut session: Session, mut podcast_id: i32, sleep: Option<SleepTimer>, skip: bool) -> Result<Vec<(i32, Option<bool>)>, &'static str> {
+        let user_id = session.user_id;
+        let mut passed = vec![(session.episode_id, session.is_youtube)];
+        let mut failure = "nothing_next";
+        while passed.len() <= PASS_OVER {
+            let next = next_after(&self.state, &session, podcast_id, skip, &passed).await.unwrap_or_else(|e| {
+                warn!("Finding the next episode failed: {e}");
+                None
+            });
+            let Some(next) = next else { break };
+            let start = Start {
+                user_id,
+                episode_id: next.episode_id,
+                is_youtube: next.is_youtube,
+                position: None,
+                playlist_id: next.playlist_id,
+                sleep,
+                anchor: next.from_queue,
+            };
+            match self.start(start).await {
+                Ok(()) => return Ok(next.order),
+                // The episode's fault, not the device's or the server's.
+                Err(code @ ("unplayable" | "not_found" | "not_downloaded")) => failure = code,
+                Err(code) => return Err(code),
+            }
+            passed.push((next.episode_id, next.is_youtube));
+            (session.episode_id, session.is_youtube, session.playlist_id) = (next.episode_id, next.is_youtube, next.playlist_id);
+            podcast_id = self.state.db_pool.get_podcast_id_from_episode(next.episode_id, user_id, next.is_youtube).await.ok().flatten().unwrap_or(0);
+        }
+        Err(failure)
     }
 
     /// Hand the device an episode and wait until it plays.
@@ -627,18 +753,13 @@ impl Actor {
             Err("refused") => return Err(refused().await),
             Err(code) => return Err(code),
         }
-        let deadline = Instant::now() + START_TIMEOUT;
-        let status = loop {
-            match self.look().await {
-                Ok(s) => match s.doing {
-                    Doing::Ours(Play::Playing | Play::Paused) => break s,
-                    Doing::Ours(Play::Buffering) if Instant::now() < deadline => {}
-                    _ => return Err(refused().await),
-                },
-                Err(_) if Instant::now() < deadline => self.driver = None,
-                Err(_) => return Err("offline"),
-            }
-            tokio::time::sleep(Duration::from_millis(300)).await;
+        self.loading = Some((content.clone(), self.driver.as_ref().and_then(|d| d.app_session())));
+        let started = self.await_start(through_us.then_some(content.token_hash.as_str())).await;
+        self.loading = None;
+        let status = match started {
+            Ok(status) => status,
+            Err("unplayable") => return Err(refused().await),
+            Err(code) => return Err(code),
         };
         session.app_session = self.driver.as_ref().and_then(|d| d.app_session());
         let position = status.position.filter(|p| *p > 0.0).unwrap_or(item.resume);
@@ -654,12 +775,46 @@ impl Actor {
             duration: status.duration.unwrap_or(item.duration),
             tracker: Tracker::new(position, playing, unix_now()),
             paused_since: None,
+            advanced: Instant::now(),
+            first: None,
+            ticks: self.device.kind == Kind::Cast,
             moved: None,
             restored: false,
+            silent: false,
+            recorded: item.left_off,
         });
         self.other = false;
         self.save().await;
         Ok(())
+    }
+
+    /// Wait until the device plays what it was given. Some say so before they have any of it, so
+    /// one that plays from this server must have asked for the link with the key hashed as `link`.
+    async fn await_start(&mut self, link: Option<&str>) -> Result<Status, &'static str> {
+        let deadline = Instant::now() + START_TIMEOUT;
+        loop {
+            match self.look().await {
+                Ok(s) => match s.doing {
+                    Doing::Ours(Play::Playing | Play::Paused) => {
+                        let fetched = match link {
+                            Some(hash) => self.hub.was_fetched(&self.state, hash).await,
+                            None => true,
+                        };
+                        if fetched {
+                            return Ok(s);
+                        }
+                        if Instant::now() > deadline {
+                            return Err("unplayable");
+                        }
+                    }
+                    Doing::Ours(Play::Buffering) if Instant::now() < deadline => {}
+                    _ => return Err("unplayable"),
+                },
+                Err(_) if Instant::now() < deadline => self.driver = None,
+                Err(_) => return Err("offline"),
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
     }
 
     async fn server_address(&mut self) -> Option<String> {
@@ -689,8 +844,13 @@ impl Actor {
             duration: f64::from(session.duration),
             tracker: Tracker::new(position, true, session.updated_at as f64),
             paused_since: None,
+            advanced: Instant::now(),
+            first: None,
+            ticks: self.device.kind == Kind::Cast,
             moved: None,
             restored: true,
+            silent: false,
+            recorded: position,
             session,
             item,
         });
@@ -705,27 +865,12 @@ impl Actor {
         self.record(report, true).await;
         let Some(now) = self.now.as_ref() else { return };
         let (session, podcast_id) = (now.session.clone(), now.item.podcast_id);
-        let sleep = after_episode(session.sleep);
-        let next = match sleep {
-            Some(_) if go_on => next_after(&self.state, &session, podcast_id).await.unwrap_or_else(|e| {
-                warn!("Finding the next episode failed: {e}");
-                None
-            }),
-            _ => None,
-        };
-        let Some(next) = next else { return self.release(true).await };
-        let start = Start {
-            user_id: session.user_id,
-            episode_id: next.episode_id,
-            is_youtube: next.is_youtube,
-            position: None,
-            playlist_id: next.playlist_id,
-            sleep: sleep.flatten(),
-            anchor: next.from_queue,
-        };
+        let Some(sleep) = after_episode(session.sleep).filter(|_| go_on) else { return self.release(true).await };
         // Nothing of the finished one is left to record.
         self.now = None;
-        let _ = self.start(start).await;
+        if self.start_next(session, podcast_id, sleep, false).await.is_err() {
+            self.release(true).await;
+        }
     }
 
     /// Record where the episode was left and forget it.
@@ -757,13 +902,24 @@ impl Actor {
 
     async fn record(&mut self, r: Report, finished: bool) {
         let Some(now) = self.now.as_mut() else { return };
+        // Nothing happened here since the last time, but the user may have listened elsewhere.
+        let played = r.listened + r.silence_skipped + r.ads_skipped >= 0.5;
+        if !finished && !played && (r.position - now.recorded).abs() < 1.0 {
+            return;
+        }
+        // An app that plays it too has the listener's place; both writing would throw it about.
+        let theirs = playing_in_an_app(&self.state, &now.session).await;
+        let finished = finished && !theirs;
+        if !theirs {
+            now.recorded = r.position;
+        }
         let write = ProgressWrite {
             listened: r.listened.round() as i32,
             finished,
             duration: (now.duration >= 1.0).then_some(now.duration.round() as i32),
             client: ListenClient::Speaker,
             saved: TimeSaved { speed: r.speed_saved.round() as i32, silence: r.silence_skipped.round() as i32, ads: r.ads_skipped.round() as i32 },
-            ..ProgressWrite::now(now.session.episode_id, now.session.is_youtube, r.position.max(0.0) as i32, WriteRule::Newest)
+            ..ProgressWrite::now(now.session.episode_id, now.session.is_youtube, r.position.max(0.0) as i32, if theirs { WriteRule::ListenOnly } else { WriteRule::Newest })
         };
         now.session.position = r.position.max(0.0) as i32;
         let (user_id, listened) = (now.session.user_id, write.listened);
@@ -928,6 +1084,7 @@ mod tests {
             artwork: String::new(),
             device_artwork: None,
             duration: 600.0,
+            left_off: 0.0,
             resume: 0.0,
             start_skip: 0.0,
             end_skip: 30.0,

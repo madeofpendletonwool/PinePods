@@ -334,7 +334,9 @@ fn hear(heard: &Mutex<Heard>, tx: &mpsc::UnboundedSender<Frame>, frame: Frame) -
                 // A status only carries what changed about the media.
                 let mut m = h.media.take().filter(|m| m.session == session).unwrap_or_default();
                 m.session = session;
-                m.state = s["playerState"].as_str().unwrap_or_default().to_string();
+                // The next one loading is told beside the end of the one before.
+                let loading = s["extendedStatus"]["playerState"] == "LOADING";
+                m.state = if loading { "LOADING" } else { s["playerState"].as_str().unwrap_or_default() }.to_string();
                 m.idle_reason = s["idleReason"].as_str().unwrap_or_default().to_string();
                 if let Some(content) = s["media"]["contentId"].as_str() {
                     m.content = content.to_string();

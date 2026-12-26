@@ -52,13 +52,28 @@ pub struct Player {
     pub offline: bool,
     /// Seeks it says yes to and forgets, as renderers do that aren't ready yet.
     pub forgets_seeks: u32,
+    /// Looks at it after a load that still find it loading.
+    pub slow_loads: u32,
+    /// Looks at it after a load that it answers with an error.
+    pub busy_loads: u32,
+    /// Reaches the end between being asked for its state and for its position.
+    pub ends_mid_look: bool,
+    /// Says it plays before it has fetched anything, and goes on saying so.
+    pub claims_to_play: bool,
+    /// Gets no more data, but goes on saying it plays.
+    pub stuck: bool,
+    /// Always says it's at 0:00:00.
+    pub no_clock: bool,
+    /// Takes this long to answer `Play`.
+    pub dawdles: std::time::Duration,
+    busy: u32,
     base: f64,
     since: Option<Instant>,
 }
 
 impl Player {
     pub fn position(&self) -> f64 {
-        let moved = if self.state == State::Playing { self.since.map_or(0.0, |s| s.elapsed().as_secs_f64() * self.speed) } else { 0.0 };
+        let moved = if self.state == State::Playing && !self.stuck { self.since.map_or(0.0, |s| s.elapsed().as_secs_f64() * self.speed) } else { 0.0 };
         self.base + moved
     }
 
@@ -74,6 +89,7 @@ impl Player {
         self.session += 1;
         self.ended = "";
         self.other_app = false;
+        self.busy = self.busy_loads;
         self.set(position, State::Playing);
     }
 
@@ -262,6 +278,11 @@ fn media_status(p: &mut Player) -> Value {
     };
     if p.session == 0 {
         return json!({ "type": "MEDIA_STATUS", "status": [] });
+    }
+    if p.slow_loads > 0 {
+        p.slow_loads -= 1;
+        let loading = json!({ "playerState": "LOADING", "mediaSessionId": p.session, "media": { "contentId": p.url } });
+        return json!({ "type": "MEDIA_STATUS", "status": [{ "mediaSessionId": p.session, "playerState": "IDLE", "currentTime": 0, "media": { "contentId": p.url }, "extendedStatus": loading }] });
     }
     let mut status = json!({ "mediaSessionId": p.session, "playerState": state, "currentTime": p.position(), "playbackRate": p.speed });
     if p.state == State::Idle {
@@ -490,13 +511,17 @@ async fn upnp_request(AxumState(s): AxumState<Renderer>, uri: axum::http::Uri, h
             }
         };
         if let Some(url) = url {
-            if !fetch(&s.player, &url).await {
+            if !fetch(&s.player, &url).await && !s.player.lock().unwrap().claims_to_play {
                 return fault(716, "Resource not found");
             }
             let mut p = s.player.lock().unwrap();
             let (info, duration) = (p.info.clone(), p.duration);
             p.load(&url, &info, duration, 0.0, 1.0);
         }
+    }
+    let dawdles = s.player.lock().unwrap().dawdles;
+    if action == "Play" {
+        tokio::time::sleep(dawdles).await;
     }
     let mut p = s.player.lock().unwrap();
     p.settle();
@@ -536,6 +561,10 @@ async fn upnp_request(AxumState(s): AxumState<Renderer>, uri: axum::http::Uri, h
             }
             vec![]
         }
+        "GetTransportInfo" if p.busy > 0 => {
+            p.busy -= 1;
+            return fault(501, "Action Failed");
+        }
         "GetTransportInfo" => {
             let state = match p.state {
                 State::Idle => "STOPPED",
@@ -544,7 +573,11 @@ async fn upnp_request(AxumState(s): AxumState<Renderer>, uri: axum::http::Uri, h
             };
             vec![("CurrentTransportState", state.into()), ("CurrentTransportStatus", "OK".into()), ("CurrentSpeed", "1".into())]
         }
-        "GetPositionInfo" => vec![("Track", "1".into()), ("TrackDuration", clock(p.duration)), ("TrackURI", p.url.clone()), ("RelTime", clock(at)), ("AbsTime", "NOT_IMPLEMENTED".into())],
+        "GetPositionInfo" if p.ends_mid_look && p.state == State::Playing => {
+            p.set(0.0, State::Idle);
+            vec![("Track", "1".into()), ("TrackDuration", clock(p.duration)), ("TrackURI", p.url.clone()), ("RelTime", clock(0.0)), ("AbsTime", "NOT_IMPLEMENTED".into())]
+        }
+        "GetPositionInfo" => vec![("Track", "1".into()), ("TrackDuration", clock(p.duration)), ("TrackURI", p.url.clone()), ("RelTime", clock(if p.no_clock { 0.0 } else { at })), ("AbsTime", "NOT_IMPLEMENTED".into())],
         "GetMediaInfo" => vec![("NrTracks", "1".into()), ("CurrentURI", p.url.clone())],
         "GetVolume" => vec![("CurrentVolume", ((p.volume / 2.0) as u32).to_string())],
         "SetVolume" => {

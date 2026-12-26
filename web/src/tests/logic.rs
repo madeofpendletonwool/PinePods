@@ -186,6 +186,18 @@ mod progress {
     }
 
     #[wasm_bindgen_test]
+    fn a_chosen_start_counts_once_and_for_that_episode_only() {
+        start_at(7, false, 435.7);
+        assert_eq!(take_start(7, false), Some(435.7));
+        assert_eq!(take_start(7, false), None, "playing it later resumes where it was left");
+        start_at(7, false, 435.7);
+        assert_eq!(take_start(8, false), None);
+        assert_eq!(take_start(7, false), None, "something else was started since");
+        start_at(7, false, 0.0);
+        assert_eq!(take_start(7, true), None);
+    }
+
+    #[wasm_bindgen_test]
     fn time_saved_by_speed_and_skips_is_reported() {
         let mut t = Tracker::default();
         let fast = |position: f64| Sample { rate: 1.5, ..playing(position) };
@@ -562,11 +574,21 @@ fn auto_transcribe_without_a_mode_means_new_episodes() {
 
 mod clips {
     use super::*;
-    use crate::components::clips::{to_line_start, with_line};
+    use crate::components::clips::{to_line_start, with_end, with_line, with_start};
     use crate::requests::notes_req::{ClipShare, NotesPage, TranscriptLine};
 
     fn line(start: f64, end: f64) -> TranscriptLine {
         TranscriptLine { start, end, text: String::new() }
+    }
+
+    #[wasm_bindgen_test]
+    fn typed_times_past_the_other_end_move_the_clip() {
+        let clip = (20.0, 50.0);
+        assert_eq!(with_start(clip, 30.0), (30.0, 50.0));
+        assert_eq!(with_start(clip, 300.0), (300.0, 330.0));
+        assert_eq!(with_end(clip, 40.0), (20.0, 40.0));
+        assert_eq!(with_end(clip, 15.0), (0.0, 15.0));
+        assert_eq!(with_end((300.0, 330.0), 100.0), (70.0, 100.0));
     }
 
     #[wasm_bindgen_test]
@@ -675,4 +697,85 @@ fn auto_queue_phrases_are_one_per_line() {
     use crate::components::auto_queue_filter::phrases_from_text;
     assert_eq!(phrases_from_text(" best of \n\nrerun, part 2\r\n"), ["best of", "rerun, part 2"]);
     assert!(phrases_from_text(" \n").is_empty());
+}
+
+#[wasm_bindgen_test]
+fn a_time_goes_to_the_speaker_that_has_the_episode() {
+    use crate::requests::now_playing::{speaker_with, NowPlayingDevice};
+    let device = |id: &str, kind: &str, episode_id: i32, playing: bool| NowPlayingDevice {
+        device_id: id.into(),
+        device_type: kind.into(),
+        episode_id,
+        playing,
+        ..Default::default()
+    };
+    let devices = [device("phone", "iOS", 5, true), device("a", "Speaker", 5, false), device("b", "TV", 5, true), device("c", "Speaker", 0, false)];
+    let id = |episode, youtube| speaker_with(&devices, episode, youtube).map(|d| d.device_id.as_str());
+    assert_eq!(id(5, false), Some("b"));
+    assert_eq!(id(5, true), None, "a video with the same number");
+    assert_eq!((id(6, false), id(0, false)), (None, None));
+}
+
+#[wasm_bindgen_test]
+fn an_episode_stops_here_once_the_speaker_it_was_sent_to_has_it() {
+    use crate::components::audio::AudioPlayerProps;
+    use crate::components::context::UIState;
+    use crate::requests::now_playing::{answers_lost, handle_inbound, send_command, send_playback_to};
+    use yewdux::Dispatch;
+    let ui = Dispatch::<UIState>::global();
+    let playing = |episode: i32| {
+        ui.reduce_mut(|s| {
+            s.currently_playing = Some(AudioPlayerProps {
+                episode: Default::default(),
+                src: String::new(),
+                title: String::new(),
+                description: String::new(),
+                release_date: String::new(),
+                artwork_url: String::new(),
+                duration: String::new(),
+                episode_id: episode,
+                duration_sec: 100.0,
+                start_pos_sec: 0.0,
+                end_pos_sec: 0.0,
+                offline: false,
+                is_youtube: false,
+                is_video: false,
+            });
+            s.audio_playing = Some(true);
+        })
+    };
+    let list = |episode: i32| handle_inbound(&format!(r#"{{"type":"devices","devices":[{{"device_id":"cast:1","device_type":"Speaker","episode_id":{episode},"playing":true}}]}}"#));
+    let here = || ui.get().currently_playing.is_some();
+
+    // The connection drops before the answer.
+    playing(5);
+    list(0);
+    send_playback_to("cast:1");
+    list(5);
+    assert!(here(), "the answer is still to come");
+    answers_lost();
+    list(6);
+    assert!(here(), "something else is on it");
+    list(5);
+    assert!(!here());
+
+    // The answer came before the speaker got going.
+    playing(5);
+    list(0);
+    send_playback_to("cast:1");
+    let id = send_command("cast:1", "pause", serde_json::Value::Null).parse::<u64>().unwrap() - 1;
+    let failed = |reason: &str| handle_inbound(&format!(r#"{{"type":"ack","ok":false,"detail":"","cmd_id":"{id}","target_device_id":"cast:1","reason":"{reason}"}}"#));
+    failed("offline");
+    assert!(here());
+    list(5);
+    assert!(!here());
+
+    // Another episode was started here meanwhile.
+    playing(5);
+    send_playback_to("cast:1");
+    answers_lost();
+    playing(7);
+    list(5);
+    assert!(here());
+    ui.reduce_mut(|s| s.currently_playing = None);
 }

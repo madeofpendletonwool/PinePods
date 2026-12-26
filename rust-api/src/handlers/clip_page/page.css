@@ -10,6 +10,8 @@ h1 { font-size: 1.4rem; line-height: 1.25; margin: 1.15rem 0 .4rem; overflow-wra
 p { margin: 0; overflow-wrap: anywhere; }
 .podcast { font-weight: 600; }
 .episode, .from, .gone { color: var(--soft); }
+/* Time runs left to right in every language. */
+.player, .times { direction: ltr; }
 .player { display: flex; align-items: center; gap: .9rem; margin: 1.25rem 0 .35rem; }
 .player button { flex: none; width: 3.4rem; height: 3.4rem; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); cursor: pointer; display: grid; place-items: center; }
 .player button:hover { filter: brightness(1.08); }

@@ -235,13 +235,58 @@ fn plain(text: &str, max: usize) -> String {
         std::sync::LazyLock::new(|| regex::Regex::new(r"\s*[\[(](?:\d+(?:\s*[,–-]\s*)?)+[\])]").expect("a valid pattern"));
     let text = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>();
     let text = NUMBERS.replace_all(&text, |c: &regex::Captures| if c[0].contains('[') { String::new() } else { c[0].to_string() });
-    clip(&text.split_whitespace().collect::<Vec<_>>().join(" "), max)
+    shorten(&text.split_whitespace().collect::<Vec<_>>().join(" "), max)
+}
+
+/// `text` in at most `max` characters, ending with a sentence if one ends late enough, or else a word.
+fn shorten(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let cut = clip(text, max - 1);
+    let sentence = cut.char_indices().rev().find(|(i, c)| {
+        let end = i + c.len_utf8();
+        matches!(c, '。' | '？' | '！' | '।') || matches!(c, '.' | '?' | '!' | '؟') && text[end..].starts_with(' ')
+    });
+    match sentence {
+        Some((i, c)) if i > cut.len() / 3 => cut[..i + c.len_utf8()].to_string(),
+        _ => format!("{}…", cut.rsplit_once(' ').map_or(cut.as_str(), |(words, _)| words)),
+    }
+}
+
+/// A reply's JSON. One that ran out of tokens (quick in scripts that take many) is cut back to the
+/// last item it finished.
+fn read_json(reply: &str) -> Option<Value> {
+    extract_json(reply).or_else(|| extract_json(&unfinished(reply)?))
+}
+
+/// `reply` up to its last complete list item, with the list and object around it closed.
+fn unfinished(reply: &str) -> Option<String> {
+    let start = reply.find('{')?;
+    let (mut open, mut in_string, mut escaped, mut cut) = (Vec::new(), false, false, None);
+    for (i, c) in reply[start..].char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if in_string => escaped = true,
+            '"' => in_string = !in_string,
+            _ if in_string => {}
+            '{' | '[' => open.push(c),
+            '}' | ']' => {
+                open.pop()?;
+                if c == '}' && open == ['{', '['] {
+                    cut = Some(start + i + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    cut.map(|at| format!("{}]}}", &reply[start..at]))
 }
 
 /// The claims of a reply that cite lines which were sent, and those lines in order of appearance.
 /// Everything else is dropped. None when the reply can't be read at all.
 pub fn read_answer(reply: &str, excerpts: &Excerpts) -> Option<(Vec<Claim>, Vec<CitedLine>)> {
-    let value = extract_json(reply)?;
+    let value = read_json(reply)?;
     let items = value.get("answer").unwrap_or(&value).as_array()?;
     let mut cited: Vec<usize> = Vec::new();
     let mut claims: Vec<Claim> = Vec::new();
@@ -281,7 +326,7 @@ pub type RawPoint = (String, usize);
 
 /// The points of a reply that name one of `lines` lines, in order.
 pub fn read_points(reply: &str, lines: usize) -> Option<Vec<RawPoint>> {
-    let value = extract_json(reply)?;
+    let value = read_json(reply)?;
     let points = value.get("points")?.as_array()?;
     let mut out: Vec<RawPoint> = Vec::new();
     for p in points {
@@ -298,7 +343,7 @@ pub fn read_points(reply: &str, lines: usize) -> Option<Vec<RawPoint>> {
 
 pub fn read_summary(reply: &str, lines: usize) -> Option<(String, Vec<RawPoint>)> {
     let points = read_points(reply, lines)?;
-    let summary = plain(extract_json(reply)?.get("summary")?.as_str()?, 1500);
+    let summary = plain(read_json(reply)?.get("summary")?.as_str()?, 1500);
     (!summary.is_empty()).then_some((summary, points))
 }
 
@@ -334,6 +379,30 @@ mod tests {
         assert_eq!(read_answer(r#"{"answer": []}"#, &excerpts(3)), Some((vec![], vec![])));
         assert_eq!(read_answer("I think it was Ann.", &excerpts(3)), None);
         assert_eq!(read_answer("<think>[1] {}</think>{\"answer\": []}", &excerpts(3)), Some((vec![], vec![])));
+    }
+
+    #[test]
+    fn long_sentences_end_where_words_do() {
+        assert_eq!(shorten("One two.", 8), "One two.");
+        assert_eq!(shorten("One two three. Four five six.", 20), "One two three.");
+        assert_eq!(shorten("A. In version 3.5 they changed", 21), "A. In version 3.5…");
+        assert_eq!(shorten("一二三四五六七八。九十", 10), "一二三四五六七八。");
+        assert_eq!(shorten("abcdefghij", 5), "abcd…");
+        let long = format!(r#"{{"answer": [{{"text": "{}", "sources": [1]}}]}}"#, "word ".repeat(300));
+        assert!(read_answer(&long, &excerpts(1)).unwrap().0[0].text.ends_with("word…"));
+    }
+
+    #[test]
+    fn a_reply_that_was_cut_off_keeps_what_it_finished() {
+        let whole = r#"{"answer": [{"text": "A \"}\" b.", "sources": [1]}, {"text": "C.", "sources": [2]}]}"#;
+        let texts = |reply: &str| read_answer(reply, &excerpts(3)).map(|(c, _)| c.into_iter().map(|c| c.text).collect::<Vec<_>>());
+        let at = whole.find("C.").unwrap();
+        assert_eq!(texts(&whole[..at]).unwrap(), ["A \"}\" b."]);
+        assert_eq!(texts(&whole[..whole.len() - 1]).unwrap(), ["A \"}\" b.", "C."]);
+        assert_eq!(texts(&whole[..30]), None);
+
+        let summary = r#"{"summary": "About bread.", "points": [{"text": "A", "line": 1}, {"text": "B", "li"#;
+        assert_eq!(read_summary(summary, 3), Some(("About bread.".into(), vec![("A".into(), 1)])));
     }
 
     #[test]

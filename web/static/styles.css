@@ -48,7 +48,7 @@ body {
     padding: 0 20px;
 }
 
-body.audio-player-active .main-container {
+body:is(.audio-player-active, .speaker-bar-active) .main-container {
     padding-bottom: 68px;
 }
 
@@ -6987,7 +6987,7 @@ body {
 .sb-bottom { padding: 4px 8px 8px; margin-top: auto; display: flex; flex-direction: column; gap: 2px; }
 
 /* Lift sign-out + version above the mini player when audio is active */
-body.audio-player-active .sb-bottom {
+body:is(.audio-player-active, .speaker-bar-active) .sb-bottom {
     margin-bottom: 74px;
 }
 
@@ -14257,7 +14257,7 @@ button.pm-btn--sm { height: 34px; padding: 0 14px; font-size: 13px; }
     pointer-events: auto;
 }
 /* Above the player bar while it shows. */
-body.audio-player-active .demo-banner { bottom: calc(72px + 0.75rem + env(safe-area-inset-bottom)); }
+body:is(.audio-player-active, .speaker-bar-active) .demo-banner { bottom: calc(72px + 0.75rem + env(safe-area-inset-bottom)); }
 .demo-banner > i { color: var(--link-color); font-size: 16px; flex-shrink: 0; }
 .demo-banner-time { font-weight: 600; white-space: nowrap; }
 .demo-banner-limits { color: var(--text-secondary-color); }

@@ -20,7 +20,6 @@ use crate::AppState;
 const MAX_PARTS: usize = 20;
 /// Episodes one "catch me up" covers.
 pub const CATCH_UP_EPISODES: i64 = 5;
-const SUMMARY_TIMEOUT: Duration = Duration::from_secs(90 * 60);
 /// How long a failure is reported before the summary can simply be asked for again.
 const KEEP_FAILED: Duration = Duration::from_secs(600);
 
@@ -104,14 +103,7 @@ pub async fn summary_view(state: &AppState, user_id: i32, episode_id: i32) -> Ap
     let Some(t) = transcript(state, user_id, episode_id).await? else { return Ok(view) };
     let key = key(&t, user_id);
     view.source = Some(t.source);
-    if let Some(stored) = state.db_pool.get_summary(episode_id, key.1, &t.version).await? {
-        let stored: StoredSummary = serde_json::from_str(&stored)?;
-        view.status = SummaryStatus::Ready;
-        view.progress = 1.0;
-        view.summary = Some(stored.summary);
-        view.points = stored.points;
-        return Ok(view);
-    }
+    // Before looking for a stored one: a job that ends in between has stored it by then.
     view.status = SummaryStatus::None;
     if let Some(job) = lock(&state.ask.summaries).get(&key).filter(|j| j.version == t.version) {
         match job.failed {
@@ -126,6 +118,15 @@ pub async fn summary_view(state: &AppState, user_id: i32, episode_id: i32) -> Ap
                 view.stage = Some(job.stage);
             }
         }
+    }
+    if let Some(stored) = state.db_pool.get_summary(episode_id, key.1, &t.version).await? {
+        let stored: StoredSummary = serde_json::from_str(&stored)?;
+        view.status = SummaryStatus::Ready;
+        view.stage = None;
+        view.error = None;
+        view.progress = 1.0;
+        view.summary = Some(stored.summary);
+        view.points = stored.points;
     }
     Ok(view)
 }
@@ -160,10 +161,7 @@ async fn start(state: &AppState, user_id: i32, episode_ids: &[i32]) -> AppResult
     tokio::spawn(async move {
         for (key, t) in wanted {
             let began = Instant::now();
-            let result = match tokio::time::timeout(SUMMARY_TIMEOUT, summarise(&state, user_id, key, &t)).await {
-                Ok(result) => result,
-                Err(_) => Err(Failure::Timeout),
-            };
+            let result = summarise(&state, user_id, key, &t).await;
             let mut jobs = lock(&state.ask.summaries);
             // A newer transcript's job may have taken this one's place.
             if !jobs.get(&key).is_some_and(|j| j.version == t.version) {

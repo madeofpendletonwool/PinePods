@@ -181,6 +181,8 @@ pub async fn audio(db: &DatabasePool, user_id: i32, clip: &ListeningNote, asker:
         failed.retain(|_, t| t.elapsed() < RETRY_AFTER);
         match &result {
             Ok(_) => failed.remove(&key),
+            // Only the server was busy: the next one can try.
+            Err(AppError::TooManyRequests(_)) => None,
             Err(_) => failed.insert(key, Instant::now()),
         };
         result
@@ -208,12 +210,44 @@ async fn cut(db: &DatabasePool, user_id: i32, clip: &ListeningNote) -> AppResult
         Err(e) => warn!("Reading the waveform of a clip failed: {}", e),
     }
     // Deleted or changed while it was being cut.
-    if db.get_note(user_id, clip.note_id).await?.is_none_or(|now| (now.start, now.end) != (clip.start, clip.end) || now.title.is_none()) {
-        remove(&path).await;
-        return Err(AppError::not_found("The clip was changed or deleted"));
+    match db.get_note(user_id, clip.note_id).await? {
+        Some(now) if (now.start, now.end) == (clip.start, clip.end) && now.title.is_some() => {
+            if now.title != clip.title {
+                retitle(&path, &now).await;
+            }
+        }
+        _ => {
+            remove(&path).await;
+            return Err(AppError::not_found("The clip was changed or deleted"));
+        }
     }
     keep_within_limit().await;
     Ok(path)
+}
+
+/// Put a clip's title in audio cut before it was renamed. Visitors shouldn't find the old one there.
+async fn retitle(audio: &Path, clip: &ListeningNote) {
+    let made = highlight_audio::retitled(audio, clip.title.as_deref().unwrap_or_default(), &clip.podcast_name).await;
+    let kept = match made {
+        Ok(bytes) => put(audio, &bytes).await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = kept {
+        warn!("Renaming the audio of clip {} failed: {}", clip.note_id, e);
+        remove(audio).await;
+    }
+}
+
+/// After only a clip's title changed: its audio gets the new one, and a video with the old one
+/// isn't finished.
+pub async fn renamed(clip: &ListeningNote) {
+    stop_videos(clip);
+    for from_server in [true, false] {
+        let path = audio_path(clip, from_server);
+        if exists(&path).await {
+            retitle(&path, clip).await;
+        }
+    }
 }
 
 async fn remove(audio: &Path) {
@@ -403,10 +437,15 @@ pub async fn video(state: &AppState, user_id: i32, clip: &ListeningNote, shape: 
     let note_id = clip.note_id;
     let task = tokio::spawn(async move {
         let started = Instant::now();
-        let result = match tokio::time::timeout(VIDEO_TIMEOUT, render(&state, user_id, &clip, shape, lines, &target, &done)).await {
-            Ok(result) => result.map_err(|e| e.to_string()),
-            Err(_) => Err("it took too long".to_string()),
-        };
+        let result = async {
+            // Waiting for others' videos doesn't count.
+            let _slot = VIDEO_SLOT.acquire().await.map_err(|e| e.to_string())?;
+            match tokio::time::timeout(VIDEO_TIMEOUT, render(&state, user_id, &clip, shape, lines, &target, &done)).await {
+                Ok(result) => result.map_err(|e| e.to_string()),
+                Err(_) => Err("it took too long".to_string()),
+            }
+        }
+        .await;
         {
             let mut jobs = lock(&JOBS);
             match &result {
@@ -452,7 +491,6 @@ async fn render(
     target: &Path,
     progress: &AtomicU8,
 ) -> AppResult<()> {
-    let _slot = VIDEO_SLOT.acquire().await.map_err(|e| AppError::internal(e.to_string()))?;
     let audio = audio(&state.db_pool, user_id, clip, Asker::Owner).await?;
     let work = WorkDir(dir().join(format!("work-{}", uuid::Uuid::new_v4().simple())));
     tokio::fs::create_dir_all(&work.0).await?;
@@ -470,20 +508,22 @@ async fn render(
     Ok(())
 }
 
+fn stop_videos(clip: &ListeningNote) {
+    let prefix = prefix(clip);
+    lock(&JOBS).retain(|path, job| {
+        let ours = job.note_id == clip.note_id && path.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&prefix));
+        if let (true, Some(task)) = (ours, &job.task) {
+            task.abort();
+        }
+        !ours
+    });
+}
+
 /// Delete everything made from a clip and stop what is being made, after it was deleted, cut
 /// anew or turned back into a highlight.
 pub async fn forget(clip: &ListeningNote) {
+    stop_videos(clip);
     let prefix = prefix(clip);
-    {
-        let mut jobs = lock(&JOBS);
-        jobs.retain(|path, job| {
-            let ours = job.note_id == clip.note_id && path.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&prefix));
-            if let (true, Some(task)) = (ours, &job.task) {
-                task.abort();
-            }
-            !ours
-        });
-    }
     for file in files().await.into_iter().filter(|f| f.name.starts_with(&prefix)) {
         file.remove().await;
     }

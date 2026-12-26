@@ -424,6 +424,7 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
     }
 
     try {
+      if (_audioService!.speakerPlaysFrom(_episode!.episodeId, _episode!.isYoutube, timestamp.inSeconds.toDouble())) return;
       final audioPlayerService = Provider.of<AudioPlayerService>(context, listen: false);
       
       // Check if this episode is currently playing
@@ -449,6 +450,14 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
       
     } catch (e) {
       _showSnackBar(L.current.failed_to_jump_to_timestamp(e.toString()), Colors.red);
+    }
+  }
+
+  Future<void> _playFrom(double seconds) async {
+    try {
+      await _audioService?.playFrom(_episode!, seconds);
+    } catch (e) {
+      if (mounted) _showSnackBar(L.current.failed_to_jump_to_timestamp(e.toString()), Colors.red);
     }
   }
 
@@ -867,7 +876,7 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
                             EpisodeSummarySection(
                               episodeId: _episode!.episodeId,
                               title: _episode!.episodeTitle,
-                              onPlayFrom: (t) => _handleTimestampTap(Duration(milliseconds: (t * 1000).round())),
+                              onPlayFrom: _playFrom,
                             ),
                           if (_userId != null && _episode!.episodeId > 0)
                             NotesSection(
