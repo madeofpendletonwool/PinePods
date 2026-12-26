@@ -46,6 +46,7 @@ pub fn ai_settings() -> Html {
     let asr_model = use_state(String::new);
     let asr_language = use_state(String::new);
     let asr_chunk_seconds = use_state(|| "600".to_string());
+    let asr_at_once = use_state(|| "1".to_string());
     let saving = use_state(|| false);
     let refresh = use_state(|| 0u32);
 
@@ -74,6 +75,7 @@ pub fn ai_settings() -> Html {
         let asr_model = asr_model.clone();
         let asr_language = asr_language.clone();
         let asr_chunk_seconds = asr_chunk_seconds.clone();
+        let asr_at_once = asr_at_once.clone();
         let server_name = server_name.clone();
         let api_key = api_key.clone();
         use_effect_with((api_key.clone(), *refresh), move |_| {
@@ -97,6 +99,7 @@ pub fn ai_settings() -> Html {
                         asr_model.set(s.transcription_remote_model.clone().unwrap_or_default());
                         asr_language.set(s.transcription_language.clone().unwrap_or_default());
                         asr_chunk_seconds.set(s.transcription_chunk_seconds.unwrap_or(600).to_string());
+                        asr_at_once.set(s.transcription_at_once.unwrap_or(1).to_string());
                         is_admin.set(true);
                     }
                     let remote = None; // local + whisper listing; remote enumerated on demand
@@ -170,6 +173,7 @@ pub fn ai_settings() -> Html {
         let asr_model = asr_model.clone();
         let asr_language = asr_language.clone();
         let asr_chunk_seconds = asr_chunk_seconds.clone();
+        let asr_at_once = asr_at_once.clone();
         let saving = saving.clone();
         let refresh = refresh.clone();
         let saved_msg = i18n.t("ai_settings.saved").to_string();
@@ -192,6 +196,7 @@ pub fn ai_settings() -> Html {
                 transcription_remote_model: Some(asr_model.trim().to_string()),
                 transcription_language: Some(asr_language.trim().to_string()),
                 transcription_chunk_seconds: asr_chunk_seconds.trim().parse().ok(),
+                transcription_at_once: asr_at_once.trim().parse().ok(),
             };
             let (saving, refresh) = (saving.clone(), refresh.clone());
             let (saved_msg, err_msg) = (saved_msg.clone(), err_msg.clone());
@@ -517,6 +522,8 @@ pub fn ai_settings() -> Html {
                     Some(i18n.t("ai_settings.transcription_language_desc")), "en", &asr_language) }
                 { text_row(i18n.t("ai_settings.transcription_chunk_seconds"),
                     Some(i18n.t("ai_settings.transcription_chunk_seconds_desc")), "600", &asr_chunk_seconds) }
+                { text_row(i18n.t("ai_settings.transcription_at_once"),
+                    Some(i18n.t("ai_settings.transcription_at_once_desc")), "1", &asr_at_once) }
             } else {
                 <div class="settings-row">
                     <div>
