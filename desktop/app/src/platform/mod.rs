@@ -147,6 +147,7 @@ pub fn init(
         async {}
     })
     .detach();
+    quit_when_asked(cx);
     let mut launches = launches;
     cx.spawn(async move |cx| {
         while let Some(launch) = launches.next().await {
@@ -168,6 +169,43 @@ pub fn init(
         })
         .detach();
     }
+}
+
+/// Logging out or shutting down ends the app with a signal, which would otherwise
+/// skip saving where playback was.
+#[cfg(unix)]
+fn quit_when_asked(cx: &mut App) {
+    let signal = {
+        let _guard = crate::runtime::RUNTIME.enter();
+        end_signal()
+    };
+    match signal {
+        Ok(signal) => cx
+            .spawn(async move |cx| {
+                signal.await;
+                tracing::info!("asked to end; quitting");
+                cx.update(|cx| cx.quit());
+            })
+            .detach(),
+        Err(e) => tracing::warn!("couldn't listen for the end of the session: {e}"),
+    }
+}
+
+#[cfg(not(unix))]
+fn quit_when_asked(_: &mut App) {}
+
+/// Resolves when the system (or Ctrl-C) asks this process to end.
+#[cfg(unix)]
+fn end_signal() -> std::io::Result<impl Future<Output = ()> + Send> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    Ok(async move {
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+    })
 }
 
 /// Whether the app stays running once its window closes: only when asked to, and
@@ -253,7 +291,7 @@ pub fn show_window(cx: &mut App) {
     });
 }
 
-fn with_main_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App) + 'static) {
+pub fn with_main_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App) + 'static) {
     cx.defer(move |cx| {
         if let Some(window) = main_window(cx) {
             window.update(cx, |_, window, cx| f(window, cx)).ok();
@@ -431,6 +469,20 @@ fn shorten(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::{next_speed, shorten};
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_request_to_end_is_noticed() {
+        let signal = super::end_signal().unwrap();
+        let pid = std::process::id().to_string();
+        let sent = std::process::Command::new("kill")
+            .args(["-TERM", &pid])
+            .status();
+        assert!(sent.unwrap().success());
+        tokio::time::timeout(std::time::Duration::from_secs(5), signal)
+            .await
+            .unwrap();
+    }
 
     #[test]
     fn speeds_step_through_the_player_bar_choices() {
