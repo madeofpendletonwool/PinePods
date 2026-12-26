@@ -6,6 +6,7 @@ use crate::components::context::{AppState, UIState};
 use crate::components::gen_components::FallbackImage;
 use crate::components::gen_funcs::{format_date, format_time_rm_hour};
 use crate::requests::episode::Episode;
+use crate::requests::now_playing::speaker_plays_from;
 use crate::requests::search_pods::{call_search_transcripts, TranscriptHit, TranscriptSearchPage};
 use crate::components::i18n::use_translation;
 use std::collections::HashSet;
@@ -54,10 +55,14 @@ pub fn highlight_terms(text: &str, terms: &[String]) -> Html {
     html! { <>{ for parts }</> }
 }
 
-/// Play `episode` from `seconds`: seek when it's already loaded, otherwise start it there.
+/// Play `episode` from `seconds`: seek when it's already loaded, here or on a speaker,
+/// otherwise start it there.
 pub fn play_from(episode: Episode, seconds: f64, e: MouseEvent) {
+    if speaker_plays_from(episode.episodeid, episode.is_youtube, seconds) {
+        return;
+    }
     let ui = Dispatch::<UIState>::global();
-    let loaded = ui.get().currently_playing.as_ref().is_some_and(|c| c.episode_id == episode.episodeid);
+    let loaded = ui.get().currently_playing.as_ref().is_some_and(|c| c.episode_id == episode.episodeid && c.is_youtube == episode.is_youtube);
     if loaded {
         ui.reduce_mut(|state| {
             if let Some(media) = state.media_element.as_ref() {
@@ -75,8 +80,7 @@ pub fn play_from(episode: Episode, seconds: f64, e: MouseEvent) {
     let app = Dispatch::<AppState>::global().get();
     let (Some(auth), Some(user)) = (app.auth_details.as_ref(), app.user_details.as_ref()) else { return };
     let Some(api_key) = auth.api_key.clone() else { return };
-    let mut episode = episode;
-    episode.listenduration = seconds.max(0.0) as i32;
+    crate::components::progress::start_at(episode.episodeid, episode.is_youtube, seconds);
     on_play_click(episode, api_key, user.UserID, auth.server_name.clone(), ui.clone(), ui.get(), false, false, None).emit(e);
 }
 
@@ -270,10 +274,10 @@ fn render_hit(
             expanded.set(set);
         })
     };
-    let source_label = if hit.source == "generated" {
-        i18n.t("search.transcripts_source_ai")
-    } else {
-        i18n.t("search.transcripts_source_feed")
+    let source_label = match hit.source.as_str() {
+        "generated" => i18n.t("search.transcripts_source_ai"),
+        "upload" => i18n.t("search.transcripts_source_upload"),
+        _ => i18n.t("search.transcripts_source_feed"),
     };
     let mentions = if hit.mentions == 1 {
         i18n.t("search.transcripts_one_mention")

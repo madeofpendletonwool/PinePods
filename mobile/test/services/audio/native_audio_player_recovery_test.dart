@@ -189,6 +189,25 @@ void main() {
       expect(service.adRanges, [ranges, ranges]);
     });
 
+    test('in the background it restarts where native failed, not at the last look', () async {
+      const ranges = [
+        {'start': 90.0, 'end': 120.0}
+      ];
+      alive = {'http://10.0.0.2'};
+      final url = '$stream&type=youtube';
+      await service.playEpisode(episode: buildEpisode()..contentUrl = url, resume: false);
+      await service.applyEpisodeSkipSegments(silenceEnabled: false, silenceRanges: const [], adRanges: ranges);
+      await service.suspend();
+      nativeEvents.add({'type': 'playbackState', 'state': 'playing', 'position': 61000, 'duration': 600000});
+      await pumpEventQueue();
+      calls.clear();
+      nativeEvents.add({'type': 'error', 'code': 2001, 'message': 'network', 'position': 69500});
+      await pumpEventQueue(times: 200);
+      expect(calls, contains('playEpisode'));
+      expect(service.nowPlaying!.position, 69500);
+      expect(service.adRanges, [ranges, ranges]);
+    });
+
     test('with neither address working it is an error', () async {
       alive = {};
       await playThenFail(stream);

@@ -23,6 +23,8 @@ pub(super) fn user_episode_rows_pg(episodes: &str) -> Vec<String> {
         format!(r#"DELETE FROM "UserEpisodeHistory" WHERE userid = $1 AND episodeid IN ({episodes})"#),
         format!(r#"DELETE FROM "UserEpisodeState" WHERE userid = $1 AND episodeid IN ({episodes})"#),
         format!(r#"DELETE FROM "DownloadedEpisodes" WHERE userid = $1 AND episodeid IN ({episodes})"#),
+        format!(r#"DELETE FROM "EpisodeTranscripts" WHERE userid = $1 AND episodeid IN ({episodes})"#),
+        format!(r#"DELETE FROM "EpisodeSummaries" WHERE userid = $1 AND episodeid IN ({episodes})"#),
         format!(r#"DELETE FROM "SavedEpisodes" WHERE userid = $1 AND episodeid IN ({episodes})"#),
         format!(r#"DELETE FROM "EpisodeQueue" WHERE userid = $1 AND is_youtube = FALSE AND episodeid IN ({episodes})"#),
     ]
@@ -37,6 +39,8 @@ pub(super) fn user_episode_rows_mysql(episodes: &str) -> Vec<String> {
         format!("DELETE FROM UserEpisodeHistory WHERE UserID = ? AND EpisodeID IN ({episodes})"),
         format!("DELETE FROM UserEpisodeState WHERE UserID = ? AND EpisodeID IN ({episodes})"),
         format!("DELETE FROM DownloadedEpisodes WHERE UserID = ? AND EpisodeID IN ({episodes})"),
+        format!("DELETE FROM EpisodeTranscripts WHERE UserID = ? AND EpisodeID IN ({episodes})"),
+        format!("DELETE FROM EpisodeSummaries WHERE UserID = ? AND EpisodeID IN ({episodes})"),
         format!("DELETE FROM SavedEpisodes WHERE UserID = ? AND EpisodeID IN ({episodes})"),
         format!("DELETE FROM EpisodeQueue WHERE UserID = ? AND is_youtube = 0 AND EpisodeID IN ({episodes})"),
     ]
@@ -111,30 +115,57 @@ pub(crate) fn clean_categories(
         .collect()
 }
 
-// A new subscription starts with auto-queue on when its user asked for that by default. Runs in
-// the subscription's transaction: a new subscribed row, or a kept-for-episodes row being subscribed.
-dialect_fn!([apply_auto_queue_default_pg, apply_auto_queue_default_lite]
+// A new subscription starts with the options its user turned on for new podcasts. Runs in the
+// subscription's transaction: a new subscribed row, or a kept-for-episodes row being subscribed.
+dialect_fn!([apply_new_podcast_defaults_pg, apply_new_podcast_defaults_lite]
     async fn(conn: &mut q::Conn, podcast_id: i32, user_id: i32) -> AppResult<()> {
+    let defaults: Option<(bool, bool, bool, bool, bool)> = q::query_as(
+        r#"SELECT autodownloadnewpodcasts, autoqueuenewpodcasts, notifynewpodcasts, autoplaynextnewpodcasts, trimsilencenewpodcasts
+           FROM "UserSettings" WHERE userid = $1"#,
+    )
+    .bind(user_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((download, queue, notify, play_next, trim)) = defaults else { return Ok(()) };
+    if !(download || queue || notify || play_next || trim) {
+        return Ok(());
+    }
     q::query(
-        r#"UPDATE "Podcasts" SET autoqueue = TRUE
-           WHERE podcastid = $1
-             AND EXISTS (SELECT 1 FROM "UserSettings" WHERE userid = $2 AND autoqueuenewpodcasts = TRUE)"#,
+        r#"UPDATE "Podcasts" SET
+               autodownload = (COALESCE(autodownload, FALSE) OR $2),
+               autoqueue = (COALESCE(autoqueue, FALSE) OR $3),
+               notificationsenabled = (COALESCE(notificationsenabled, FALSE) OR $4),
+               autoplaynext = (COALESCE(autoplaynext, FALSE) OR $5),
+               trimsilence = (COALESCE(trimsilence, FALSE) OR $6)
+           WHERE podcastid = $1"#,
     )
     .bind(podcast_id)
-    .bind(user_id)
+    .bind(download)
+    .bind(queue)
+    .bind(notify)
+    .bind(play_next)
+    .bind(trim)
     .execute(&mut *conn)
     .await?;
     Ok(())
 });
 
-async fn apply_auto_queue_default_mysql(conn: &mut sqlx::MySqlConnection, podcast_id: i32, user_id: i32) -> AppResult<()> {
+// One statement, because a plain SELECT would start the transaction's snapshot and MariaDB then
+// refuses to touch rows changed since (error 1020), such as UserStats when two feeds are added at once.
+async fn apply_new_podcast_defaults_mysql(conn: &mut sqlx::MySqlConnection, podcast_id: i32, user_id: i32) -> AppResult<()> {
     sqlx::query(
-        "UPDATE Podcasts SET AutoQueue = TRUE
-         WHERE PodcastID = ?
-           AND EXISTS (SELECT 1 FROM UserSettings WHERE UserID = ? AND AutoQueueNewPodcasts = TRUE)",
+        "UPDATE Podcasts p JOIN UserSettings s ON s.UserID = ? SET
+             p.AutoDownload = (COALESCE(p.AutoDownload, 0) OR s.AutoDownloadNewPodcasts),
+             p.AutoQueue = (COALESCE(p.AutoQueue, 0) OR s.AutoQueueNewPodcasts),
+             p.NotificationsEnabled = (COALESCE(p.NotificationsEnabled, 0) OR s.NotifyNewPodcasts),
+             p.AutoPlayNext = (COALESCE(p.AutoPlayNext, 0) OR s.AutoPlayNextNewPodcasts),
+             p.TrimSilence = (COALESCE(p.TrimSilence, 0) OR s.TrimSilenceNewPodcasts)
+         WHERE p.PodcastID = ?
+           AND (s.AutoDownloadNewPodcasts OR s.AutoQueueNewPodcasts OR s.NotifyNewPodcasts
+                OR s.AutoPlayNextNewPodcasts OR s.TrimSilenceNewPodcasts)",
     )
-    .bind(podcast_id)
     .bind(user_id)
+    .bind(podcast_id)
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -189,6 +220,9 @@ impl DatabasePool {
         origin: crate::services::sync::SyncOrigin,
         subscribed: bool,
     ) -> AppResult<(i32, Option<i32>)> {
+        if subscribed && podcast_values.pod_feed_url == crate::services::episode_link::SINGLE_EPISODES_FEED {
+            return Err(AppError::bad_request("Single episodes can't be subscribed to"));
+        }
         let log = subscribed
             && crate::services::sync::events::should_log(self, podcast_values.user_id, origin).await
             && !crate::services::sync::FeedSharing::of(self, podcast_values.user_id).await
@@ -260,7 +294,7 @@ impl DatabasePool {
                 
                 // Update UserStats table
                 if subscribed {
-                    q::pick(apply_auto_queue_default_pg, apply_auto_queue_default_lite)(&mut tx, podcast_id, podcast_values.user_id).await?;
+                    q::pick(apply_new_podcast_defaults_pg, apply_new_podcast_defaults_lite)(&mut tx, podcast_id, podcast_values.user_id).await?;
                     q::query(r#"UPDATE "UserStats" SET podcastsadded = podcastsadded + 1 WHERE userid = $1"#)
                         .bind(podcast_values.user_id)
                         .execute(&mut *tx)
@@ -353,7 +387,7 @@ impl DatabasePool {
                 
                 // Update UserStats table
                 if subscribed {
-                    apply_auto_queue_default_mysql(&mut tx, podcast_id, podcast_values.user_id).await?;
+                    apply_new_podcast_defaults_mysql(&mut tx, podcast_id, podcast_values.user_id).await?;
                     sqlx::query("UPDATE UserStats SET PodcastsAdded = PodcastsAdded + 1 WHERE UserID = ?")
                         .bind(podcast_values.user_id)
                         .execute(&mut *tx)
@@ -420,7 +454,7 @@ impl DatabasePool {
                     .await?
                     .rows_affected() > 0;
                 if flipped {
-                    q::pick(apply_auto_queue_default_pg, apply_auto_queue_default_lite)(&mut tx, podcast_id, user_id).await?;
+                    q::pick(apply_new_podcast_defaults_pg, apply_new_podcast_defaults_lite)(&mut tx, podcast_id, user_id).await?;
                     q::query(r#"UPDATE "UserStats" SET podcastsadded = podcastsadded + 1 WHERE userid = $1"#)
                         .bind(user_id)
                         .execute(&mut *tx)
@@ -439,7 +473,7 @@ impl DatabasePool {
                     .await?
                     .rows_affected() > 0;
                 if flipped {
-                    apply_auto_queue_default_mysql(&mut tx, podcast_id, user_id).await?;
+                    apply_new_podcast_defaults_mysql(&mut tx, podcast_id, user_id).await?;
                     sqlx::query("UPDATE UserStats SET PodcastsAdded = PodcastsAdded + 1 WHERE UserID = ?")
                         .bind(user_id)
                         .execute(&mut *tx)
@@ -561,6 +595,9 @@ impl DatabasePool {
         password: Option<&str>,
         origin: crate::services::sync::SyncOrigin,
     ) -> AppResult<i32> {
+        if podcast_values.pod_feed_url == crate::services::episode_link::SINGLE_EPISODES_FEED {
+            return Err(AppError::bad_request("Single episodes can't be subscribed to"));
+        }
         let log = crate::services::sync::events::should_log(self, podcast_values.user_id, origin).await
             && !crate::services::sync::FeedSharing::of(self, podcast_values.user_id).await
                 .by_feed(&podcast_values.pod_feed_url, username, password, false);
@@ -610,7 +647,7 @@ impl DatabasePool {
                 .await?;
                 
                 let podcast_id: i32 = row.try_get("podcastid")?;
-                q::pick(apply_auto_queue_default_pg, apply_auto_queue_default_lite)(&mut tx, podcast_id, podcast_values.user_id).await?;
+                q::pick(apply_new_podcast_defaults_pg, apply_new_podcast_defaults_lite)(&mut tx, podcast_id, podcast_values.user_id).await?;
                 
                 // Update UserStats table
                 q::query(r#"UPDATE "UserStats" SET podcastsadded = podcastsadded + 1 WHERE userid = $1"#)
@@ -672,7 +709,7 @@ impl DatabasePool {
                 .await?;
                 
                 let podcast_id = result.last_insert_id() as i32;
-                apply_auto_queue_default_mysql(&mut tx, podcast_id, podcast_values.user_id).await?;
+                apply_new_podcast_defaults_mysql(&mut tx, podcast_id, podcast_values.user_id).await?;
                 
                 // Update UserStats table
                 sqlx::query("UPDATE UserStats SET PodcastsAdded = PodcastsAdded + 1 WHERE UserID = ?")
@@ -753,11 +790,7 @@ impl DatabasePool {
         let Some(files) = files else { return Ok(false) };
         // The download rows are gone with the podcast, so their files go too.
         for path in files {
-            if tokio::fs::metadata(&path).await.is_ok() {
-                if let Err(e) = tokio::fs::remove_file(&path).await {
-                    warn!("Could not remove downloaded file {} of removed podcast {}: {}", path, podcast_id, e);
-                }
-            }
+            self.remove_download_file(Some(&path)).await;
         }
         Ok(true)
     }
@@ -989,9 +1022,9 @@ impl DatabasePool {
                         (SELECT COUNT(*) FROM "Episodes" e
                          WHERE e.feedid = "Podcasts".feedid
                            AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" s
-                                           WHERE s.userid = $1 AND s.episodeid = e.episodeid AND s.completed = TRUE))
+                                           WHERE s.userid = $1 AND s.episodeid = e.episodeid AND (s.completed = TRUE OR s.hidden = TRUE)))
                         + (SELECT COUNT(*) FROM "YouTubeVideos" v
-                           WHERE v.podcastid = "Podcasts".podcastid AND COALESCE(v.completed, FALSE) = FALSE) as unplayed_count
+                           WHERE v.podcastid = "Podcasts".podcastid AND COALESCE(v.completed, FALSE) = FALSE AND v.hidden = FALSE) as unplayed_count
                     FROM "Podcasts"
                     WHERE userid = $1 AND COALESCE(displaypodcast, TRUE) = TRUE AND subscribed = TRUE
                     ORDER BY podcastname"#
@@ -1058,9 +1091,9 @@ impl DatabasePool {
                         (SELECT COUNT(*) FROM Episodes e
                          WHERE e.FeedID = Podcasts.FeedID
                            AND NOT EXISTS (SELECT 1 FROM UserEpisodeState s
-                                           WHERE s.UserID = ? AND s.EpisodeID = e.EpisodeID AND s.Completed = 1))
+                                           WHERE s.UserID = ? AND s.EpisodeID = e.EpisodeID AND (s.Completed = 1 OR s.Hidden = 1)))
                         + (SELECT COUNT(*) FROM YouTubeVideos v
-                           WHERE v.PodcastID = Podcasts.PodcastID AND COALESCE(v.Completed, 0) = 0) as unplayed_count
+                           WHERE v.PodcastID = Podcasts.PodcastID AND COALESCE(v.Completed, 0) = 0 AND v.Hidden = 0) as unplayed_count
                     FROM Podcasts
                     WHERE UserID = ? AND COALESCE(DisplayPodcast, 1) = 1 AND Subscribed = 1
                     ORDER BY PodcastName"
@@ -1576,6 +1609,7 @@ impl DatabasePool {
         username: Option<&str>,
         password: Option<&str>,
     ) -> AppResult<(std::collections::HashMap<String, String>, String)> {
+        use crate::services::http::{text_up_to, MAX_FEED_BYTES};
         debug!("Fetching podcast values from feed URL: {}", feed_url);
 
         // SSRF guard: feed_url is attacker-controlled (add_podcast request body).
@@ -1597,8 +1631,9 @@ impl DatabasePool {
             })?;
         debug!("Received response with status: {}", response.status());
 
+        let too_big = || AppError::bad_request("The feed is too large");
         let content = if response.status().is_success() {
-            response.text().await?
+            text_up_to(response, MAX_FEED_BYTES).await?.ok_or_else(too_big)?
         } else if matches!(response.status().as_u16(), 403 | 406) {
             // The host may be blocking podcast client User-Agents; retry with a browser one.
             debug!("Got {}, retrying with browser User-Agent", response.status());
@@ -1613,7 +1648,7 @@ impl DatabasePool {
                 warn!("Browser UA request also failed with status: {}", retry.status());
                 return Err(AppError::bad_request(&format!("Feed request failed: HTTP {}", response.status())));
             }
-            retry.text().await?
+            text_up_to(retry, MAX_FEED_BYTES).await?.ok_or_else(too_big)?
         } else {
             return Err(AppError::bad_request(&format!("Feed request failed: HTTP {}", response.status())));
         };
@@ -2123,6 +2158,14 @@ impl DatabasePool {
 
     // Get podcast values from feed - for get_podcast_details_dynamic when podcast is not added
     pub async fn get_podcast_values_from_feed(&self, feed_url: &str, user_id: i32, _display_only: bool) -> AppResult<serde_json::Value> {
+        if feed_url == crate::services::episode_link::SINGLE_EPISODES_FEED {
+            let count = self.single_episodes_as_feed(user_id).await?.len();
+            return Ok(serde_json::json!({
+                "pod_title": crate::services::episode_link::SINGLE_EPISODES_NAME,
+                "pod_feed_url": feed_url,
+                "pod_episode_count": count,
+            }));
+        }
         // Use the real get_podcast_values function that exists in the codebase
         let podcast_values = self.get_podcast_values(feed_url, user_id, None, None).await?;
         

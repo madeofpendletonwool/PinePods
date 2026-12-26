@@ -1,3 +1,4 @@
+use crate::components::triage::HideEpisodeButton;
 use crate::components::app_drawer::App_drawer;
 use crate::components::audio::on_play_click;
 use crate::components::audio::AudioPlayer;
@@ -6,12 +7,16 @@ use crate::components::context::{AppState, EpisodeDetailState, EpisodeNavigation
 use crate::components::gen_components::{empty_message, FallbackImage, Search_nav, UseScrollToTop};
 use crate::components::gen_funcs::format_error_message;
 use crate::components::gen_funcs::{
-    format_datetime, format_time, match_date_format, parse_date, sanitize_html_with_blank_target,
+    format_datetime, format_time, match_date_format, parse_date, save_bytes, sanitize_html_with_blank_target,
 };
+use crate::components::ask::EpisodeSummary;
+use crate::components::listening_notes::{open_new, use_item_notes, NotesSection, NotesState};
 use crate::components::loading::Loading;
 use crate::components::people::{AddPeopleSheet, PeopleLayout, PeopleStrip};
 use crate::components::safehtml::SafeHtml;
 use crate::components::transcript_hits::{highlight_terms, play_from};
+use crate::components::transcript_upload::{is_upload, uploaded_transcript_entry, TranscriptUpload};
+use crate::requests::notes_req::NoteTarget;
 use crate::requests::people_req::{call_get_episode_people, CreditedPerson};
 use crate::requests::pod_req;
 use crate::requests::pod_req::{
@@ -37,6 +42,8 @@ use wasm_bindgen_futures::{spawn_local, JsFuture};
 use web_sys::UrlSearchParams;
 use web_sys::{window, Headers, Request, RequestInit, Response};
 use yew::prelude::*;
+use crate::components::episode_edit_modal::EpisodeEditModal;
+use crate::requests::episode_details_req::EpisodeDetails;
 use crate::components::modal::{CopyField, Modal, ModalSize};
 use yew::{function_component, html, Html};
 use yew_router::history::BrowserHistory;
@@ -219,6 +226,12 @@ pub struct TranscriptInlineProps {
     /// Start with this text in the find box.
     #[prop_or_default]
     pub initial_query: Option<String>,
+    /// Makes a highlight of the lines from one time to another; without it lines can't be picked.
+    #[prop_or_default]
+    pub on_highlight: Option<Callback<(f64, f64)>>,
+    /// The same to make a clip of them.
+    #[prop_or_default]
+    pub on_clip: Option<Callback<(f64, f64)>>,
 }
 
 /// One timed transcript cue parsed from SRT/VTT.
@@ -277,6 +290,8 @@ fn parse_transcript_cues(content: &str) -> Vec<TranscriptCue> {
 /// can be shown inline inside the episode page's Transcript tab.
 #[function_component(TranscriptInline)]
 pub fn transcript_inline(props: &TranscriptInlineProps) -> Html {
+    // The first and last cue picked for a highlight.
+    let picked = use_state(|| None::<(usize, usize)>);
     let transcript_content = use_state(|| None::<String>);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
@@ -378,11 +393,13 @@ pub fn transcript_inline(props: &TranscriptInlineProps) -> Html {
         });
     }
 
+    // An uploaded file is text, whatever it looks like.
+    let plain_text = props.transcripts.iter().any(is_upload);
     let content_ref = use_node_ref();
     use_effect_with(
-        (content_ref.clone(), transcript_content.clone()),
-        move |(content_ref, content)| {
-            if let Some(content) = content.as_ref() {
+        (content_ref.clone(), transcript_content.clone(), plain_text),
+        move |(content_ref, content, plain_text)| {
+            if let (Some(content), false) = (content.as_ref(), *plain_text) {
                 if content.contains('<') && content.contains('>') {
                     if let Some(element) = content_ref.cast::<web_sys::HtmlElement>() {
                         element.set_inner_html(&sanitize_html_with_blank_target(content));
@@ -534,6 +551,42 @@ pub fn transcript_inline(props: &TranscriptInlineProps) -> Html {
     };
 
     // A deep link from search: where it landed, and a way to play from there.
+    let highlight_bar = match (*picked, &props.on_highlight) {
+        (Some((first, last)), Some(on_highlight)) if last < cues.len() => {
+            let save = {
+                let (on_highlight, picked) = (on_highlight.clone(), picked.clone());
+                let (start, end) = (cues[first].start, cues[last].end);
+                Callback::from(move |_: MouseEvent| {
+                    picked.set(None);
+                    on_highlight.emit((start, end));
+                })
+            };
+            let clip = props.on_clip.clone().map(|on_clip| {
+                let picked = picked.clone();
+                let (start, end) = (cues[first].start, cues[last].end);
+                Callback::from(move |_: MouseEvent| {
+                    picked.set(None);
+                    on_clip.emit((start, end));
+                })
+            });
+            let cancel = {
+                let picked = picked.clone();
+                Callback::from(move |_: MouseEvent| picked.set(None))
+            };
+            html! {
+                <div class="ln-pick-bar">
+                    <span>{ i18n.t("notes.lines_picked").replace("{count}", &(last - first + 1).to_string()) }</span>
+                    <button type="button" class="inbox-tool" onclick={cancel}>{ i18n.t("common.cancel") }</button>
+                    <button type="button" class="inbox-tool" onclick={save}><i class="ph ph-highlighter"></i>{ i18n.t("notes.make_highlight") }</button>
+                    if let Some(onclick) = clip {
+                        <button type="button" class="inbox-tool" {onclick}><i class="ph ph-scissors"></i>{ i18n.t("clips.make") }</button>
+                    }
+                </div>
+            }
+        }
+        _ => html! {},
+    };
+
     let jump_banner = match (props.focus_time, focus_cue) {
         (Some(t), Some(i)) if !playing_here => {
             let seek = seek.clone();
@@ -566,6 +619,7 @@ pub fn transcript_inline(props: &TranscriptInlineProps) -> Html {
                             <>
                             { jump_banner }
                             { find_bar }
+                            { highlight_bar }
                             <div class="ep-transcript-cues">
                                 { for cues.iter().enumerate().map(|(i, cue)| {
                                     let is_ad = ad_ranges.iter().any(|(s, e)| cue.start < *e && cue.end > *s);
@@ -578,20 +632,36 @@ pub fn transcript_inline(props: &TranscriptInlineProps) -> Html {
                                         (current_cue == Some(i)).then_some("is-current"),
                                         (focus_cue == Some(i)).then_some("is-focus"),
                                         (found_cue == Some(i)).then_some("is-found"),
+                                        picked.is_some_and(|(first, last)| (first..=last).contains(&i)).then_some("is-picked"),
                                     );
+                                    // The first press picks a line; one on another line stretches to it.
+                                    let pick = {
+                                        let picked = picked.clone();
+                                        Callback::from(move |_: MouseEvent| picked.set(Some(match *picked {
+                                            Some((first, _)) if i >= first => (first, i),
+                                            Some((_, last)) => (i, last),
+                                            None => (i, i),
+                                        })))
+                                    };
                                     html! {
                                         <div class={cls} id={format!("ep-cue-{i}")} key={i}>
                                             <button class="ep-transcript-cue-ts" {onclick} title={i18n.t("episode.transcript_jump_here")}>
                                                 { format_time(start as i32) }
                                             </button>
                                             <span class="ep-transcript-cue-text">{ highlight_terms(&cue.text, &find_terms) }</span>
+                                            if props.on_highlight.is_some() {
+                                                <button type="button" class="ln-icon-btn ln-pick" onclick={pick}
+                                                    title={i18n.t("notes.pick_line")} aria-label={i18n.t("notes.pick_line")}>
+                                                    <i class="ph ph-highlighter"></i>
+                                                </button>
+                                            }
                                         </div>
                                     }
                                 }) }
                             </div>
                             </>
                         }
-                    } else if content.contains('<') && content.contains('>') {
+                    } else if !plain_text && content.contains('<') && content.contains('>') {
                         html! { <div class="transcript-content" ref={content_ref}/> }
                     } else {
                         html! {
@@ -640,6 +710,7 @@ pub fn transcript_modal(props: &TranscriptModalProps) -> Html {
 
                 let url = transcript.url.clone();
                 let mime_type = transcript.mime_type.clone();
+                let as_is = is_upload(&transcript) && mime_type == "text/plain";
 
                 spawn_local(async move {
                     let speaker_regex = Regex::new(r"<v\s+[^>]+>").unwrap();
@@ -682,6 +753,7 @@ pub fn transcript_modal(props: &TranscriptModalProps) -> Html {
                                                         // Basic parsing to clean up the transcript text
                                                         let cleaned_text = match mime_type.as_str()
                                                         {
+                                                            _ if as_is => content.to_string(),
                                                             "text/html" => {
                                                                 // For HTML content, we'll sanitize but preserve formatting
                                                                 let div = web_sys::window()
@@ -777,12 +849,13 @@ pub fn transcript_modal(props: &TranscriptModalProps) -> Html {
         });
     }
 
+    let plain_text = props.transcripts.iter().any(is_upload);
     let content_ref = use_node_ref();
 
     use_effect_with(
-        (content_ref.clone(), transcript_content.clone()),
-        move |(content_ref, content)| {
-            if let Some(content) = content.as_ref() {
+        (content_ref.clone(), transcript_content.clone(), plain_text),
+        move |(content_ref, content, plain_text)| {
+            if let (Some(content), false) = (content.as_ref(), *plain_text) {
                 if content.contains('<') && content.contains('>') {
                     if let Some(element) = content_ref.cast::<web_sys::HtmlElement>() {
                         element.set_inner_html(&sanitize_html_with_blank_target(content));
@@ -810,7 +883,7 @@ pub fn transcript_modal(props: &TranscriptModalProps) -> Html {
                         <div class="space-y-4 item_container-text prose dark:prose-invert max-w-none">
                             {
                                 // If the content contains HTML tags, render it safely
-                                if content.contains('<') && content.contains('>') {
+                                if !plain_text && content.contains('<') && content.contains('>') {
                                     html! {
                                         <div class="transcript-content" ref={content_ref}/>
                                     }
@@ -845,6 +918,7 @@ enum EpisodeTab {
     Chapters,
     Transcript,
     People,
+    MyNotes,
 }
 
 /// Build the internal `Transcript` entry that renders a stored AI transcript through the same
@@ -921,11 +995,17 @@ pub struct TranscriptTabProps {
     pub prefer_source: Option<String>,
     #[prop_or_default]
     pub episode_title: String,
+    /// A library episode: the user can upload a transcript of their own.
+    #[prop_or_default]
+    pub can_upload: bool,
+    /// Where highlights made from transcript lines go.
+    #[prop_or_default]
+    pub notes_target: Option<NoteTarget>,
 }
 
 /// Unified transcript view for the episode's Transcript tab (#726): shows the built-in transcript
-/// if present, an AI transcript if one exists, a source selector when both are available, and a
-/// button to generate (or regenerate) an AI transcript when the sidecar is connected.
+/// if present, an AI transcript if one exists, the user's own upload, a source selector when there
+/// is a choice, and buttons to upload one or to generate (or regenerate) an AI transcript.
 #[function_component(TranscriptTab)]
 pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
     let (i18n, _) = use_translation();
@@ -933,14 +1013,21 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
     let user_id = app.user_details.as_ref().map(|ud| ud.UserID);
 
     let ai_transcript = use_state(|| Option::<StoredTranscript>::None);
+    let uploaded = use_state(|| Option::<StoredTranscript>::None);
+    let upload_supported = use_state(|| false);
+    let clips = use_selector(|s: &NotesState| s.clips);
+    // How often the upload changed here: reloads it, and shows it over a search hit's source.
+    let upload_changes = use_state(|| 0u32);
     // None until the listener picks a source.
     let selected = use_state(|| Option::<usize>::None);
     let submitting = use_state(|| false);
     let episode_id = props.episode_id;
 
-    // Load any stored AI transcript for this episode.
+    // Load the stored transcripts of this episode.
     {
         let ai_transcript = ai_transcript.clone();
+        let uploaded = uploaded.clone();
+        let upload_supported = upload_supported.clone();
         let server_name = props.server_name.clone();
         let api_key = props.api_key.clone();
         use_effect_with((episode_id, user_id), move |(episode_id, user_id)| {
@@ -948,7 +1035,9 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
             if let Some(user_id) = *user_id {
                 wasm_bindgen_futures::spawn_local(async move {
                     if let Ok(t) = call_get_episode_transcript(&server_name, &Some(api_key), user_id, episode_id).await {
-                        ai_transcript.set(t);
+                        ai_transcript.set(t.generated);
+                        uploaded.set(t.uploaded);
+                        upload_supported.set(t.can_upload);
                     }
                 });
             }
@@ -971,7 +1060,7 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
             let episode_id = *episode_id;
             if let Some(user_id) = *user_id {
                 wasm_bindgen_futures::spawn_local(async move {
-                    if let Ok(info) = call_get_episode_skip_segments(&server_name, &Some(api_key), user_id, episode_id).await {
+                    if let Ok(info) = call_get_episode_skip_segments(&server_name, &Some(api_key), user_id, episode_id, false).await {
                         ad_segments.set(info.segments.into_iter().filter(|s| s.kind == "ad").collect());
                         ad_audio.set(info.ad_audio);
                     }
@@ -1007,7 +1096,8 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
     let ai_complete = status.as_deref() == Some("complete");
     let is_running = matches!(status.as_deref(), Some("running") | Some("pending"));
 
-    // Assemble selectable sources: built-in feed transcript(s) + the AI one (if complete).
+    // Assemble selectable sources: built-in feed transcript(s), the AI one (if complete) and the
+    // user's own.
     let mut sources: Vec<(String, Transcript)> = Vec::new();
     for t in &props.feed_transcripts {
         let label = t
@@ -1020,6 +1110,11 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
     if ai_complete {
         sources.push((i18n.t("episode.transcript_ai").to_string(), ai_transcript_entry(episode_id)));
     }
+    let ai_idx = ai_complete.then(|| sources.len() - 1);
+    if let Some(t) = uploaded.as_ref() {
+        sources.push((i18n.t("episode.transcript_uploaded_source"), uploaded_transcript_entry(episode_id, t)));
+    }
+    let upload_idx = uploaded.as_ref().map(|_| sources.len() - 1);
 
     let on_transcribe = {
         let server_name = props.server_name.clone();
@@ -1038,8 +1133,14 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
         })
     };
 
-    // A search hit in the AI transcript opens that one.
-    let preferred = if props.prefer_source.as_deref() == Some("generated") && ai_complete { sources.len().saturating_sub(1) } else { 0 };
+    // A search hit opens the transcript it was found in; else the one the user went to the trouble
+    // of uploading comes first.
+    let preferred = match props.prefer_source.as_deref().filter(|_| *upload_changes == 0) {
+        Some("generated") => ai_idx,
+        Some("feed") => None,
+        _ => upload_idx,
+    }
+    .unwrap_or(0);
     let sel_idx = (*selected).unwrap_or(preferred).min(sources.len().saturating_sub(1));
 
     // Source selector — only when there's a real choice.
@@ -1061,6 +1162,7 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
     let content = if let Some((_, t)) = sources.get(sel_idx) {
         html! {
             <TranscriptInline
+                key={format!("{}#{}", t.url, *upload_changes)}
                 transcripts={vec![t.clone()]}
                 server_name={props.server_name.clone()}
                 api_key={props.api_key.clone()}
@@ -1069,6 +1171,35 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
                 on_seek={props.on_seek.clone()}
                 focus_time={props.focus_time}
                 initial_query={props.initial_query.clone()}
+                on_highlight={props.notes_target.map(|target| Callback::from(move |(start, end): (f64, f64)| {
+                    open_new(target, Some(start), Some(end));
+                }))}
+                on_clip={props.notes_target.filter(|_| *clips).map(|target| Callback::from(move |(start, end): (f64, f64)| {
+                    crate::components::clips::create(target, start, end, false);
+                }))}
+            />
+        }
+    } else {
+        html! { <p class="ep-ai-transcript-status">{ i18n.t("episode.no_transcript") }</p> }
+    };
+
+    let upload = if props.can_upload && *upload_supported {
+        let on_change = {
+            let (uploaded, selected, upload_changes) = (uploaded.clone(), selected.clone(), upload_changes.clone());
+            Callback::from(move |t: Option<StoredTranscript>| {
+                uploaded.set(t);
+                selected.set(None);
+                upload_changes.set(*upload_changes + 1);
+            })
+        };
+        html! {
+            <TranscriptUpload
+                {episode_id}
+                server_name={props.server_name.clone()}
+                api_key={props.api_key.clone()}
+                has_upload={uploaded.is_some()}
+                button_class="ep-ai-transcript-btn ep-transcript-gen"
+                {on_change}
             />
         }
     } else {
@@ -1097,7 +1228,7 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
 
     let detect_choice = use_state(|| false);
     // Nothing to show at all (no transcript and can't generate) — render empty.
-    if sources.is_empty() && !props.ai_available {
+    if sources.is_empty() && !props.ai_available && !props.can_upload {
         return html! {};
     }
 
@@ -1274,6 +1405,7 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
             { selector }
             { content }
             { download }
+            { upload }
             { action }
             { detect_action }
             { detect_choice_panel }
@@ -1346,25 +1478,7 @@ fn transcript_file_name(title: &str, episode_id: i32, ext: &str) -> String {
 
 /// Hand `content` to the browser as a download named `file_name`.
 fn save_text_file(file_name: &str, content: &str) {
-    let parts = js_sys::Array::new();
-    parts.push(&JsValue::from_str(content));
-    let options = web_sys::BlobPropertyBag::new();
-    options.set_type("text/plain;charset=utf-8");
-    let Ok(blob) = web_sys::Blob::new_with_str_sequence_and_options(&parts, &options) else { return };
-    let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else { return };
-    if let Some(document) = web_sys::window().and_then(|w| w.document()) {
-        if let Ok(a) = document.create_element("a") {
-            let a: web_sys::HtmlAnchorElement = a.unchecked_into();
-            a.set_href(&url);
-            a.set_download(file_name);
-            a.click();
-        }
-    }
-    // Firefox cancels the download if the URL goes away in the same tick.
-    gloo_timers::callback::Timeout::new(1_000, move || {
-        let _ = web_sys::Url::revoke_object_url(&url);
-    })
-    .forget();
+    save_bytes(file_name, "text/plain;charset=utf-8", content.as_bytes());
 }
 
 #[derive(Properties, PartialEq)]
@@ -1379,10 +1493,12 @@ pub struct MobileTranscriptActionsProps {
     pub on_view: Callback<Vec<Transcript>>,
     #[prop_or_default]
     pub episode_title: String,
+    #[prop_or_default]
+    pub can_upload: bool,
 }
 
-/// AI transcript actions for the mobile transcript section: view the AI transcript in the same
-/// modal used for feed transcripts, and generate/regenerate one.
+/// Transcript actions for the mobile transcript section: view the AI or uploaded transcript in the
+/// same modal used for feed transcripts, generate/regenerate one, and upload one.
 #[function_component(MobileTranscriptActions)]
 pub fn mobile_transcript_actions(props: &MobileTranscriptActionsProps) -> Html {
     let (i18n, _) = use_translation();
@@ -1390,11 +1506,15 @@ pub fn mobile_transcript_actions(props: &MobileTranscriptActionsProps) -> Html {
     let user_id = app.user_details.as_ref().map(|ud| ud.UserID);
 
     let ai_transcript = use_state(|| Option::<StoredTranscript>::None);
+    let uploaded = use_state(|| Option::<StoredTranscript>::None);
+    let upload_supported = use_state(|| false);
     let submitting = use_state(|| false);
     let episode_id = props.episode_id;
 
     {
         let ai_transcript = ai_transcript.clone();
+        let uploaded = uploaded.clone();
+        let upload_supported = upload_supported.clone();
         let server_name = props.server_name.clone();
         let api_key = props.api_key.clone();
         use_effect_with((episode_id, user_id), move |(episode_id, user_id)| {
@@ -1402,7 +1522,9 @@ pub fn mobile_transcript_actions(props: &MobileTranscriptActionsProps) -> Html {
             if let Some(user_id) = *user_id {
                 wasm_bindgen_futures::spawn_local(async move {
                     if let Ok(t) = call_get_episode_transcript(&server_name, &Some(api_key), user_id, episode_id).await {
-                        ai_transcript.set(t);
+                        ai_transcript.set(t.generated);
+                        uploaded.set(t.uploaded);
+                        upload_supported.set(t.can_upload);
                     }
                 });
             }
@@ -1414,7 +1536,8 @@ pub fn mobile_transcript_actions(props: &MobileTranscriptActionsProps) -> Html {
     let ai_complete = status.as_deref() == Some("complete");
     let is_running = matches!(status.as_deref(), Some("running") | Some("pending"));
 
-    if !props.ai_available && !ai_complete {
+    let can_upload = props.can_upload && *upload_supported;
+    if !props.ai_available && !ai_complete && !can_upload {
         return html! {};
     }
 
@@ -1459,8 +1582,30 @@ pub fn mobile_transcript_actions(props: &MobileTranscriptActionsProps) -> Html {
         })
     };
 
+    let view_uploaded = uploaded.as_ref().map(|t| {
+        let on_view = props.on_view.clone();
+        let entry = uploaded_transcript_entry(episode_id, t);
+        Callback::from(move |_: MouseEvent| on_view.emit(vec![entry.clone()]))
+    });
+    let on_upload_change = { let uploaded = uploaded.clone(); Callback::from(move |t| uploaded.set(t)) };
+
     html! {
         <>
+            if let Some(onclick) = view_uploaded {
+                <button class="ep-mobile-transcript-btn" {onclick}>
+                    <i class="ph ph-scroll"></i>{ i18n.t("episode.view_uploaded_transcript") }
+                </button>
+            }
+            if can_upload {
+                <TranscriptUpload
+                    {episode_id}
+                    server_name={props.server_name.clone()}
+                    api_key={props.api_key.clone()}
+                    has_upload={uploaded.is_some()}
+                    button_class="ep-mobile-transcript-btn"
+                    on_change={on_upload_change}
+                />
+            }
             { if ai_complete {
                 html! {
                     <>
@@ -1503,8 +1648,20 @@ pub fn mobile_transcript_actions(props: &MobileTranscriptActionsProps) -> Html {
     }
 }
 
+/// The page needs to know who is signed in. After a reload that isn't restored yet when this first
+/// renders.
 #[function_component(Episode)]
-pub fn epsiode() -> Html {
+pub fn episode() -> Html {
+    let signed_in = use_selector(|state: &AppState| state.auth_details.is_some() && state.user_details.is_some());
+    if *signed_in {
+        html! { <EpisodePage /> }
+    } else {
+        html! { <Loading /> }
+    }
+}
+
+#[function_component(EpisodePage)]
+fn episode_page() -> Html {
     let (i18n, _) = use_translation();
     let (_state, dispatch) = use_store::<AppState>();
     let (episode_detail_state, _) = use_store::<EpisodeDetailState>();
@@ -1980,6 +2137,12 @@ pub fn epsiode() -> Html {
     }
 
     let active_tab = use_state(|| EpisodeTab::Notes);
+    let my_notes = use_item_notes(match &*page_state {
+        PageState::Ok(episode) if *ep_in_db && episode.episodeid > 0 => {
+            Some(NoteTarget::of_episode(episode.episodeid, episode.is_youtube))
+        }
+        _ => None,
+    });
     // Opened from a transcript search hit: start on the transcript.
     {
         let active_tab = active_tab.clone();
@@ -2025,6 +2188,7 @@ pub fn epsiode() -> Html {
     enum ModalState {
         Hidden,
         ShowShare,
+        Edit,
     }
 
     let on_close_modal = {
@@ -2141,6 +2305,29 @@ pub fn epsiode() -> Html {
         }
     };
 
+    let on_details_saved = {
+        let page_state = page_state.clone();
+        let modal_state = modal_state.clone();
+        Callback::from(move |details: EpisodeDetails| {
+            if let PageState::Ok(episode) = &*page_state {
+                let mut episode = episode.clone();
+                episode.episodetitle = details.title;
+                episode.episodedescription = details.description;
+                episode.episodepubdate = details.pub_date;
+                episode.episodeartwork = details.artwork_url;
+                page_state.set(PageState::Ok(episode));
+            }
+            modal_state.set(ModalState::Hidden);
+        })
+    };
+    // Only local podcasts' episodes can be edited: a feed's are shared by its subscribers.
+    let can_edit = *ep_in_db
+        && matches!(&*page_state, PageState::Ok(e) if !e.is_youtube && e.episodeurl.starts_with("local://"));
+    let open_edit = {
+        let modal_state = modal_state.clone();
+        Callback::from(move |_: MouseEvent| modal_state.set(ModalState::Edit))
+    };
+
     let page_state = page_state.clone();
     html! {
         <>
@@ -2153,6 +2340,16 @@ pub fn epsiode() -> Html {
             {
                 match *modal_state {
                 ModalState::ShowShare => share_url_modal,
+                ModalState::Edit => match &*page_state {
+                    PageState::Ok(episode) => html! {
+                        <EpisodeEditModal
+                            episode_id={episode.episodeid}
+                            on_close={let modal_state = modal_state.clone(); move |_| modal_state.set(ModalState::Hidden)}
+                            on_saved={on_details_saved.clone()}
+                        />
+                    },
+                    _ => html! {},
+                },
                 _ => html! {},
                 }
             }
@@ -2720,6 +2917,7 @@ pub fn epsiode() -> Html {
                                                                 html! { <i class="ph ph-check-fat"></i> }
                                                             }}
                                                         </button>
+                                                        <HideEpisodeButton episode={episode.clone()} class="ep-mobile-action-btn" active_class="ep-mobile-active" compact={true} />
                                                         </>
                                                     }
                                                 } else { html! {} }}
@@ -2730,6 +2928,15 @@ pub fn epsiode() -> Html {
                                                 >
                                                     <i class="ph ph-share-network"></i>
                                                 </button>
+                                                if can_edit {
+                                                    <button
+                                                        onclick={open_edit.clone()}
+                                                        class="ep-mobile-action-btn"
+                                                        title={i18n.t("episode_edit.title").to_string()}
+                                                    >
+                                                        <i class="ph ph-pencil-simple"></i>
+                                                    </button>
+                                                }
                                             </div>
                                         }
                                     } else {
@@ -2760,7 +2967,8 @@ pub fn epsiode() -> Html {
                                     { {
                                         let feed = audio_state.episode_page_transcript.clone().unwrap_or_default();
                                         let has_feed = !feed.is_empty();
-                                        if has_feed || *ai_available {
+                                        let can_upload = *ep_in_db && !episode.is_youtube;
+                                        if has_feed || *ai_available || can_upload {
                                             // Opens the shared transcript modal with the chosen source(s).
                                             let on_view = Callback::from(move |sources: Vec<Transcript>| {
                                                 Dispatch::<EpisodeDetailState>::global().reduce_mut(move |s| {
@@ -2792,6 +3000,7 @@ pub fn epsiode() -> Html {
                                                         ads_available={*ads_available}
                                                         on_view={on_view.clone()}
                                                         episode_title={episode.episodetitle.clone()}
+                                                        {can_upload}
                                                     />
                                                 </div>
                                                 if let Some(show_modal) = episode_detail_state.show_transcript_modal {
@@ -2813,6 +3022,15 @@ pub fn epsiode() -> Html {
                                         } else { html! {} }
                                     } }
 
+                                    // ── Summary ──
+                                    { if *ep_in_db && !episode.is_youtube {
+                                        let play = episode.clone();
+                                        html! {
+                                            <EpisodeSummary episode_id={episode.episodeid}
+                                                on_seek={Callback::from(move |(t, e): (f64, MouseEvent)| play_from(play.clone(), t, e))} />
+                                        }
+                                    } else { html! {} }}
+
                                     // ── Description ──
                                     <div class="ep-mobile-desc episode-single-desc episode-description">
                                         <div class="item_container-text episode-description-container">
@@ -2830,6 +3048,11 @@ pub fn epsiode() -> Html {
                                             />
                                         </div>
                                     </div>
+
+                                    // ── My notes ──
+                                    { if *ep_in_db {
+                                        html! { <NotesSection target={NoteTarget::of_episode(episode.episodeid, episode.is_youtube)} /> }
+                                    } else { html! {} }}
                                 </div>
                             }
                         } else {
@@ -2897,6 +3120,7 @@ pub fn epsiode() -> Html {
                                                                     { if *completion_status { html! { <i class="ph ph-x-circle"></i> } } else { html! { <i class="ph ph-check-fat"></i> } } }
                                                                     <span>{ if *completion_status { &i18n_mark_episode_incomplete } else { &i18n_mark_episode_complete } }</span>
                                                                 </button>
+                                                                <HideEpisodeButton episode={episode.clone()} class="ep-action" active_class="is-active" />
                                                                 </>
                                                             }
                                                         } else {
@@ -2907,6 +3131,12 @@ pub fn epsiode() -> Html {
                                                 } else {
                                                     html! { <span class="ep-actions-note item_container-text">{ &i18n_this_item_contains_no_media }</span> }
                                                 } }
+                                                if can_edit {
+                                                    <button class="ep-action" onclick={open_edit.clone()} title={i18n.t("episode_edit.title").to_string()}>
+                                                        <i class="ph ph-pencil-simple"></i>
+                                                        <span>{ i18n.t("episode_edit.title") }</span>
+                                                    </button>
+                                                }
                                                 <button class="ep-action" onclick={create_share_link.clone()} title={i18n_share_episode.clone()}>
                                                     <i class="ph ph-share-network"></i>
                                                     <span>{ &i18n_share_episode }</span>
@@ -2937,14 +3167,24 @@ pub fn epsiode() -> Html {
                                         </div>
                                     </div>
 
+                                    // ===== SUMMARY =====
+                                    { if *ep_in_db && !episode.is_youtube {
+                                        let play = episode.clone();
+                                        html! {
+                                            <EpisodeSummary episode_id={episode.episodeid}
+                                                on_seek={Callback::from(move |(t, e): (f64, MouseEvent)| play_from(play.clone(), t, e))} />
+                                        }
+                                    } else { html! {} }}
+
                                     // ===== TABBED BODY (notes / chapters / transcript / people) =====
                                     {{
                                         let chapter_count = audio_state.episode_page_chapters.as_ref().map_or(0, |c| c.len());
                                         let has_chapters = chapter_count > 0;
                                         let has_feed_transcript = audio_state.episode_page_transcript.as_ref().map_or(false, |t| !t.is_empty());
-                                        // The Transcript tab is available if there's a built-in transcript OR a
-                                        // transcription backend is available (so the user can generate one).
-                                        let has_transcript = has_feed_transcript || *ai_available;
+                                        // The Transcript tab is available if there's a built-in transcript, or the
+                                        // user can generate or upload one.
+                                        let can_upload = *ep_in_db && !episode.is_youtube;
+                                        let has_transcript = has_feed_transcript || *ai_available || can_upload;
                                         // Always offered for library episodes, so people can be added when none are listed.
                                         let has_people = *ep_in_db && !episode.is_youtube && episode_people_loaded;
                                         let people_count = episode_people_rc.len();
@@ -2952,6 +3192,7 @@ pub fn epsiode() -> Html {
                                             EpisodeTab::Chapters if has_chapters => EpisodeTab::Chapters,
                                             EpisodeTab::Transcript if has_transcript => EpisodeTab::Transcript,
                                             EpisodeTab::People if has_people => EpisodeTab::People,
+                                            EpisodeTab::MyNotes if my_notes.is_some() => EpisodeTab::MyNotes,
                                             _ => EpisodeTab::Notes,
                                         };
                                         let tab_btn = |tab: EpisodeTab, icon: &'static str, label: String, badge: Option<usize>| -> Html {
@@ -2973,6 +3214,7 @@ pub fn epsiode() -> Html {
                                                 { if has_chapters { tab_btn(EpisodeTab::Chapters, "ph-list-numbers", i18n.t("audio.chapters").to_string(), Some(chapter_count)) } else { html! {} } }
                                                 { if has_transcript { tab_btn(EpisodeTab::Transcript, "ph-scroll", i18n_transcript.clone(), None) } else { html! {} } }
                                                 { if has_people { tab_btn(EpisodeTab::People, "ph-users-three", i18n_in_this_episode.clone(), (people_count > 0).then_some(people_count)) } else { html! {} } }
+                                                { if let Some(mine) = &my_notes { tab_btn(EpisodeTab::MyNotes, "ph-note-pencil", i18n.t("notes.my_notes").to_string(), (!mine.is_empty()).then_some(mine.len())) } else { html! {} } }
                                             </div>
 
                                             { match effective_tab {
@@ -3100,8 +3342,13 @@ pub fn epsiode() -> Html {
                                                         focus_time={transcript_link.0}
                                                         initial_query={transcript_link.1.clone()}
                                                         prefer_source={transcript_link.2.clone()}
+                                                        notes_target={my_notes.is_some().then(|| NoteTarget::of_episode(episode.episodeid, episode.is_youtube))}
                                                         episode_title={episode.episodetitle.clone()}
+                                                        {can_upload}
                                                     />
+                                                },
+                                                EpisodeTab::MyNotes => html! {
+                                                    <NotesSection target={NoteTarget::of_episode(episode.episodeid, episode.is_youtube)} />
                                                 },
                                                 EpisodeTab::People => html! {
                                                     <div class="ep-pane">

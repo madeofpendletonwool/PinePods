@@ -28,6 +28,8 @@ pub struct Fixture {
     pub extra_headers: Vec<(String, String)>,
     /// Wait this long before answering.
     pub delay: Option<std::time::Duration>,
+    /// Answer HEAD with 403, as some hosts do.
+    pub no_head: bool,
 }
 
 impl Fixture {
@@ -39,6 +41,7 @@ impl Fixture {
             etag: None,
             extra_headers: Vec::new(),
             delay: None,
+            no_head: false,
         }
     }
     pub fn status(mut self, status: u16) -> Self {
@@ -51,6 +54,10 @@ impl Fixture {
     }
     pub fn header(mut self, k: &str, v: &str) -> Self {
         self.extra_headers.push((k.to_string(), v.to_string()));
+        self
+    }
+    pub fn no_head(mut self) -> Self {
+        self.no_head = true;
         self
     }
     pub fn delay(mut self, d: std::time::Duration) -> Self {
@@ -186,6 +193,10 @@ async fn respond(
             .body(Body::from(format!("no fixture registered for {path}")))
             .unwrap();
     };
+
+    if f.no_head && method == Method::HEAD {
+        return Response::builder().status(StatusCode::FORBIDDEN).body(Body::empty()).unwrap();
+    }
 
     if let Some(d) = f.delay {
         {

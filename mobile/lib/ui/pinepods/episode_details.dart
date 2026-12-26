@@ -17,6 +17,9 @@ import 'package:pinepods_mobile/ui/widgets/episode_description.dart';
 import 'package:pinepods_mobile/ui/pinepods/podcast_details.dart';
 import 'package:pinepods_mobile/ui/pinepods/podcast_nav.dart';
 import 'package:pinepods_mobile/ui/pinepods/episode_ai_section.dart';
+import 'package:pinepods_mobile/ui/pinepods/ask.dart';
+import 'package:pinepods_mobile/ui/pinepods/listening_notes.dart';
+import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/ui/pinepods/people/add_people_sheet.dart';
 import 'package:pinepods_mobile/ui/pinepods/people/people_widgets.dart';
 import 'package:pinepods_mobile/ui/utils/player_utils.dart';
@@ -61,6 +64,7 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
   // episode but the audio system hasn't yet acknowledged it as now-playing.
   bool _isStartingPlayback = false;
   Color? _artColor;
+  Brightness? _artBrightness;
   AudioPlayerService? _audioPlayerService;
   StreamSubscription? _episodeSub;
   StreamSubscription? _stateSub;
@@ -84,6 +88,11 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // The theme can change while the page is open; the colour is tuned to its background.
+    final background = Theme.of(context).scaffoldBackgroundColor;
+    if (_artBrightness != null && _artBrightness != ThemeData.estimateBrightnessForColor(background)) {
+      _resolveArtColor();
+    }
     if (_audioPlayerService != null) return;
     _resolveArtColor();
     final aps = Provider.of<AudioPlayerService>(context, listen: false);
@@ -415,6 +424,7 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
     }
 
     try {
+      if (_audioService!.speakerPlaysFrom(_episode!.episodeId, _episode!.isYoutube, timestamp.inSeconds.toDouble())) return;
       final audioPlayerService = Provider.of<AudioPlayerService>(context, listen: false);
       
       // Check if this episode is currently playing
@@ -443,6 +453,14 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
     }
   }
 
+  Future<void> _playFrom(double seconds) async {
+    try {
+      await _audioService?.playFrom(_episode!, seconds);
+    } catch (e) {
+      if (mounted) _showSnackBar(L.current.failed_to_jump_to_timestamp(e.toString()), Colors.red);
+    }
+  }
+
   // Re-supply the native player with this episode's skip segments after a
   // review/detect change — but only if it is the one currently playing, so we
   // never push a different episode's ad ranges onto the active player.
@@ -454,7 +472,7 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
     final podcastId = _episode!.podcastId;
     if (podcastId == null || _userId == null) return;
     await _audioService?.refreshSkipSegments(
-        _episode!.episodeId, _userId!, podcastId);
+        _episode!.episodeId, _userId!, podcastId, isYoutube: _episode!.isYoutube);
   }
 
   String _formatDuration(Duration duration) {
@@ -854,6 +872,19 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
                               content: _episode!.episodeDescription,
                               onTimestampTap: _handleTimestampTap,
                             ),
+                          if (_userId != null && _episode!.episodeId > 0 && !_episode!.isYoutube)
+                            EpisodeSummarySection(
+                              episodeId: _episode!.episodeId,
+                              title: _episode!.episodeTitle,
+                              onPlayFrom: _playFrom,
+                            ),
+                          if (_userId != null && _episode!.episodeId > 0)
+                            NotesSection(
+                              target: NoteTarget.episode(_episode!.episodeId, isYoutube: _episode!.isYoutube),
+                              title: _episode!.episodeTitle,
+                              podcastName: _episode!.podcastName,
+                              artwork: _episode!.episodeArtwork,
+                            ),
                           // AI features (#726 transcript / #790 ad-block). Self-hides unless
                           // the server reports the AI sidecar as available.
                           if (_userId != null)
@@ -887,11 +918,12 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
     final settings = Provider.of<SettingsBloc>(context, listen: false).currentSettings;
     if (!settings.artworkAccentColors || _episode == null) return;
     final brightness = ThemeData.estimateBrightnessForColor(Theme.of(context).scaffoldBackgroundColor);
+    _artBrightness = brightness;
     final url = _episode!.episodeArtwork;
     _artColor = ArtworkColors.cached(url, null, brightness);
     if (_artColor != null) return;
     ArtworkColors.resolve(url, null, brightness).then((color) {
-      if (!mounted || color == null || url != _episode?.episodeArtwork) return;
+      if (!mounted || color == null || url != _episode?.episodeArtwork || brightness != _artBrightness) return;
       setState(() => _artColor = color);
     });
   }

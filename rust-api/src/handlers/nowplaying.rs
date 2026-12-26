@@ -45,14 +45,27 @@
 //! - `{"type":"command","from_device_id":"…","action":"…","args":{…}}` — apply to
 //!   the local player; ignore unknown actions.
 //! - `{"type":"ack","ok":true,"detail":"relayed","cmd_id":"…","target_device_id":"…"}`
-//!   — `ok:false` means the target is offline. Delivery is not execution.
+//!   — `ok:false` means the target is offline. Delivery is not execution, except for a
+//!   speaker (below), where the ack is the command's result and `reason` says why it failed.
 //!
 //! ## Actions (args)
 //! `play`, `pause`, `seek {position_sec}`, `skip_forward {seconds=30}`,
 //! `skip_back {seconds=15}`, `set_speed {speed}`,
 //! `play_episode {episode_id, is_youtube, position_sec?}` — start an episode on the
 //! target; with `position_sec` resume exactly there (handoff), otherwise from the
-//! server-stored listen position.
+//! server-stored listen position. `playlist_id` continues with that playlist.
+//!
+//! Only devices that list them in `capabilities`: `stop`, `next`,
+//! `volume_set {volume_level}` (0-100), `volume_mute {muted}`,
+//! `sleep_timer {mode, minutes?, episodes?}` with `mode` one of `off`, `minutes`,
+//! `end_of_episode`, `episodes`.
+//!
+//! ## Speakers
+//! A device doesn't have to be a PinePods client. The server can register a speaker or TV
+//! it controls itself ([`NowPlayingManager::add_speaker`]) under a user. It then sits in the
+//! same device list, takes the same commands, and reports through [`publish_speaker`].
+//! A speaker several users may use shows `in_use` to everyone but the user playing on it,
+//! without saying who or what.
 
 use axum::{
     extract::{
@@ -69,7 +82,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::{mpsc, oneshot, RwLock};
 
 use crate::{
     error::AppError,
@@ -135,11 +148,46 @@ pub async fn now_playing_devices(
 
 // ============================ Connection registry ============================
 
+/// A command for a speaker the server controls. `reply` carries the result: an error is a
+/// short code the apps translate (`in_use`, `offline`, `unplayable`, ...).
+pub struct SpeakerCommand {
+    pub user_id: i32,
+    pub action: String,
+    pub args: Value,
+    pub reply: oneshot::Sender<Result<(), &'static str>>,
+}
+
+struct SpeakerReply(oneshot::Receiver<Result<(), &'static str>>);
+
+impl SpeakerReply {
+    async fn result(self, within: Duration) -> Result<(), &'static str> {
+        match tokio::time::timeout(within, self.0).await {
+            Ok(Ok(result)) => result,
+            _ => Err("offline"),
+        }
+    }
+}
+
+#[derive(Clone)]
+enum Route {
+    Socket(mpsc::UnboundedSender<Message>),
+    Speaker(mpsc::UnboundedSender<SpeakerCommand>),
+}
+
 struct DeviceConn {
     /// Unique per socket, so a stale socket's teardown can't evict the newer
     /// connection that replaced it under the same `device_id`.
     conn_id: u64,
-    tx: mpsc::UnboundedSender<Message>,
+    route: Route,
+}
+
+impl DeviceConn {
+    fn send(&self, msg: Message) -> bool {
+        match &self.route {
+            Route::Socket(tx) => tx.send(msg).is_ok(),
+            Route::Speaker(_) => false,
+        }
+    }
 }
 
 type DeviceSenders = HashMap<String, DeviceConn>;
@@ -163,6 +211,33 @@ impl NowPlayingManager {
     /// already had a live socket (reconnect racing the old teardown, or two
     /// players sharing an id), the old one is told to close with [`CLOSE_REPLACED`].
     async fn add(&self, user_id: i32, device_id: String, tx: mpsc::UnboundedSender<Message>) -> u64 {
+        self.add_route(user_id, device_id, Route::Socket(tx)).await
+    }
+
+    /// Register a speaker the server controls as one of the user's devices.
+    pub async fn add_speaker(&self, user_id: i32, device_id: String, tx: mpsc::UnboundedSender<SpeakerCommand>) -> u64 {
+        self.add_route(user_id, device_id, Route::Speaker(tx)).await
+    }
+
+    /// Unregister a speaker added as `conn_id`.
+    pub async fn remove_speaker(&self, user_id: i32, device_id: &str, conn_id: u64) -> bool {
+        self.remove(user_id, device_id, conn_id).await
+    }
+
+    /// Hand a command to a speaker on this instance; its [`SpeakerReply`] comes later. `None`
+    /// when `device_id` isn't one.
+    async fn command_speaker(&self, user_id: i32, device_id: &str, action: String, args: Value) -> Option<SpeakerReply> {
+        let tx = match self.connections.read().await.get(&user_id)?.get(device_id)?.route.clone() {
+            Route::Speaker(tx) => tx,
+            Route::Socket(_) => return None,
+        };
+        let (reply, result) = oneshot::channel();
+        // One that's gone drops `reply`, which is an answer too.
+        let _ = tx.send(SpeakerCommand { user_id, action, args, reply });
+        Some(SpeakerReply(result))
+    }
+
+    async fn add_route(&self, user_id: i32, device_id: String, route: Route) -> u64 {
         let conn_id = self.next_conn_id.fetch_add(1, Ordering::Relaxed);
         let previous = self
             .connections
@@ -170,9 +245,9 @@ impl NowPlayingManager {
             .await
             .entry(user_id)
             .or_default()
-            .insert(device_id, DeviceConn { conn_id, tx });
+            .insert(device_id, DeviceConn { conn_id, route });
         if let Some(previous) = previous {
-            let _ = previous.tx.send(Message::Close(Some(CloseFrame {
+            let _ = previous.send(Message::Close(Some(CloseFrame {
                 code: CLOSE_REPLACED,
                 reason: "replaced by a newer connection for this device".into(),
             })));
@@ -206,7 +281,7 @@ impl NowPlayingManager {
         conns
             .get(&user_id)
             .and_then(|devs| devs.get(device_id))
-            .map(|c| c.tx.send(msg).is_ok())
+            .map(|c| c.send(msg))
             .unwrap_or(false)
     }
 
@@ -216,7 +291,7 @@ impl NowPlayingManager {
         if let Some(devs) = conns.get(&user_id) {
             for (device_id, c) in devs.iter() {
                 if device_id != except_device {
-                    let _ = c.tx.send(msg.clone());
+                    c.send(msg.clone());
                 }
             }
         }
@@ -275,6 +350,9 @@ enum ServerMsg {
     Ack {
         ok: bool,
         detail: String,
+        /// Why a speaker couldn't do it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<&'static str>,
         cmd_id: Option<String>,
         target_device_id: String,
     },
@@ -457,8 +535,8 @@ async fn handle_now_playing_socket(
                                 duration_sec,
                                 playing,
                                 speed,
-                                updated_at: 0, // stamped by upsert
                                 capabilities: reader_caps.clone(),
+                                ..Default::default()
                             };
                             let _ = reader_state
                                 .redis_client
@@ -497,50 +575,30 @@ async fn handle_now_playing_socket(
                             args,
                             cmd_id,
                         }) => {
-                            let relay = to_ws(&ServerMsg::Command {
-                                from_device_id: reader_device.clone(),
-                                action: action.clone(),
-                                args: args.clone(),
-                            });
-                            let delivered = reader_state
-                                .now_playing_manager
-                                .send_to_device(user_id, &target_device_id, relay)
-                                .await;
-                            let (ok, detail) = if delivered {
-                                (true, "relayed")
-                            } else {
-                                // Target isn't on this instance — fan the command out
-                                // over pub/sub so whichever replica holds it delivers.
-                                let other_instance = publish_command(
-                                    &reader_state,
-                                    user_id,
-                                    &target_device_id,
-                                    &reader_device,
-                                    &action,
-                                    &args,
-                                )
-                                .await;
-                                // Another replica merely *listening* doesn't mean it
-                                // holds the target: also require the target to still be
-                                // present (every live socket keeps a snapshot).
-                                let present = other_instance
-                                    && reader_state
-                                        .redis_client
-                                        .now_playing_exists(user_id, &target_device_id)
-                                        .await
-                                        .unwrap_or(false);
-                                if present {
-                                    (true, "relayed to another instance")
-                                } else {
-                                    (false, "device offline")
-                                }
+                            let (tx, target) = (reader_tx.clone(), target_device_id.clone());
+                            let ack = move |result: Result<&'static str, &'static str>| {
+                                let _ = tx.send(to_ws(&ServerMsg::Ack {
+                                    ok: result.is_ok(),
+                                    detail: match result {
+                                        Ok(detail) => detail,
+                                        Err("offline") => "device offline",
+                                        Err(_) => "refused by the device",
+                                    }
+                                    .to_string(),
+                                    reason: result.err(),
+                                    cmd_id,
+                                    target_device_id: target,
+                                }));
                             };
-                            let _ = reader_tx.send(to_ws(&ServerMsg::Ack {
-                                ok,
-                                detail: detail.to_string(),
-                                cmd_id,
-                                target_device_id,
-                            }));
+                            // Handed over here, so commands arrive in the order they came in.
+                            match deliver(&reader_state, user_id, &reader_device, &target_device_id, &action, args).await {
+                                Delivery::Done(result) => ack(result),
+                                // A speaker answers when it has done it.
+                                Delivery::Speaker(reply) => {
+                                    let within = reader_state.cast.config().answer_within;
+                                    tokio::spawn(async move { ack(reply.result(within).await.map(|()| "done")) });
+                                }
+                            }
                         }
                         Err(_) => { /* ignore malformed frames */ }
                     }
@@ -576,6 +634,44 @@ async fn handle_now_playing_socket(
     }
 }
 
+enum Delivery {
+    Done(Result<&'static str, &'static str>),
+    Speaker(SpeakerReply),
+}
+
+/// Hand a command to the user's device, wherever it's connected.
+async fn deliver(state: &AppState, user_id: i32, from: &str, target: &str, action: &str, args: Value) -> Delivery {
+    if let Some(reply) = state.now_playing_manager.command_speaker(user_id, target, action.to_string(), args.clone()).await {
+        return Delivery::Speaker(reply);
+    }
+    let relay = to_ws(&ServerMsg::Command { from_device_id: from.to_string(), action: action.to_string(), args: args.clone() });
+    if state.now_playing_manager.send_to_device(user_id, target, relay).await {
+        return Delivery::Done(Ok("relayed"));
+    }
+    // Target isn't on this instance — fan the command out over pub/sub so whichever replica
+    // holds it delivers. Another replica merely *listening* doesn't mean it holds the target:
+    // also require the target to still be present (every live device keeps a snapshot).
+    let other_instance = publish_command(state, user_id, target, from, action, &args).await;
+    if other_instance && state.redis_client.now_playing_exists(user_id, target).await.unwrap_or(false) {
+        Delivery::Done(Ok("relayed to another instance"))
+    } else {
+        Delivery::Done(Err("offline"))
+    }
+}
+
+/// Show a speaker's state to the user's devices.
+pub async fn publish_speaker(state: &AppState, user_id: i32, snapshot: NowPlayingSnapshot) {
+    let device_id = snapshot.device_id.clone();
+    let _ = state.redis_client.upsert_now_playing(user_id, snapshot).await;
+    notify_devices_changed(state, user_id, &device_id).await;
+}
+
+/// Take a speaker off the user's device list.
+pub async fn withdraw_speaker(state: &AppState, user_id: i32, device_id: &str) {
+    let _ = state.redis_client.remove_now_playing(user_id, device_id).await;
+    notify_devices_changed(state, user_id, device_id).await;
+}
+
 /// The snapshot a connected device has before it reports any playback.
 fn idle_snapshot(
     device_id: &str,
@@ -587,16 +683,9 @@ fn idle_snapshot(
         device_id: device_id.to_string(),
         device_name: device_name.to_string(),
         device_type: device_type.to_string(),
-        episode_id: 0,
-        is_youtube: false,
-        title: String::new(),
-        artwork_url: String::new(),
-        position_sec: 0.0,
-        duration_sec: 0.0,
-        playing: false,
         speed: 1.0,
-        updated_at: 0,
         capabilities: capabilities.to_vec(),
+        ..Default::default()
     }
 }
 
@@ -758,15 +847,11 @@ async fn run_nowplaying_bridge(state: &AppState) -> crate::error::AppResult<()> 
                 args,
                 ..
             } => {
-                let relay = to_ws(&ServerMsg::Command {
-                    from_device_id,
-                    action,
-                    args,
-                });
-                let _ = state
-                    .now_playing_manager
-                    .send_to_device(user_id, &target_device_id, relay)
-                    .await;
+                let speaker = state.now_playing_manager.command_speaker(user_id, &target_device_id, action.clone(), args.clone()).await;
+                if speaker.is_none() {
+                    let relay = to_ws(&ServerMsg::Command { from_device_id, action, args });
+                    let _ = state.now_playing_manager.send_to_device(user_id, &target_device_id, relay).await;
+                }
             }
         }
     }
@@ -811,6 +896,24 @@ mod tests {
         // After removal the device is no longer addressable.
         assert!(mgr.remove(1, "B", b_conn).await);
         assert!(!mgr.send_to_device(1, "B", txt("cmd")).await);
+    }
+
+    #[tokio::test]
+    async fn a_speaker_answers_with_the_result() {
+        let mgr = Arc::new(NowPlayingManager::new());
+        let (tx, mut rx) = mpsc::unbounded_channel::<SpeakerCommand>();
+        let conn = mgr.add_speaker(1, "S".to_string(), tx).await;
+        tokio::spawn(async move {
+            while let Some(c) = rx.recv().await {
+                let _ = c.reply.send(if c.action == "pause" { Ok(()) } else { Err("in_use") });
+            }
+        });
+        assert_eq!(mgr.command_speaker(1, "S", "pause".into(), Value::Null).await.unwrap().result(Duration::from_secs(5)).await, Ok(()));
+        assert_eq!(mgr.command_speaker(1, "S", "play".into(), Value::Null).await.unwrap().result(Duration::from_secs(5)).await, Err("in_use"));
+        assert!(mgr.command_speaker(2, "S", "pause".into(), Value::Null).await.is_none());
+        assert!(!mgr.send_to_device(1, "S", txt("cmd")).await, "speakers take no frames");
+        assert!(mgr.remove_speaker(1, "S", conn).await);
+        assert!(mgr.command_speaker(1, "S", "pause".into(), Value::Null).await.is_none());
     }
 
     #[test]

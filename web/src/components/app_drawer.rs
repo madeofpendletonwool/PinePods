@@ -44,6 +44,9 @@ pub fn app_drawer() -> Html {
     let i18n_home = i18n.t("navigation.home").to_string();
     let i18n_feed = i18n.t("app_drawer.feed").to_string();
     let i18n_inbox = i18n.t("app_drawer.inbox").to_string();
+    let ask_ready = crate::components::ask::use_ask_ready();
+    let i18n_ask = i18n.t("ask.title").to_string();
+    let i18n_notes = i18n.t("app_drawer.notes").to_string();
     let i18n_search = i18n.t("navigation.search").to_string();
     let i18n_collections = i18n.t("navigation.collections").to_string();
     let i18n_playlists = i18n.t("navigation.playlists").to_string();
@@ -210,6 +213,8 @@ pub fn app_drawer() -> Html {
         "/people_subs",
         "/feed",
         "/inbox",
+        "/notes",
+        "/ask",
         "/playlists",
     ]
     .iter()
@@ -295,6 +300,7 @@ pub fn app_drawer() -> Html {
                     { inbox_item }
                     { nav_item(Route::Collections, "ph-bookmark-simple", &i18n_collections) }
                     { nav_item(Route::Playlists, "ph-list-checks", &i18n_playlists) }
+                    { nav_item(Route::Notes, "ph-note-pencil", &i18n_notes) }
                     { nav_item(Route::PodHistory, "ph-clock-counter-clockwise", &i18n_history) }
                     { nav_item(Route::Downloads, "ph-download-simple", &i18n_server_downloads) }
                     { local_download_link }
@@ -302,6 +308,9 @@ pub fn app_drawer() -> Html {
                     { nav_item(Route::Podcasts, "ph-microphone-stage", &i18n_podcasts) }
                     { nav_item(Route::SubscribedPeople, "ph-user", &i18n_subscribed_people) }
                     { nav_item(Route::Search, "ph-magnifying-glass", &i18n_search) }
+                    if ask_ready {
+                        { nav_item(Route::Ask, "ph-chats-circle", &i18n_ask) }
+                    }
                     if features.search {
                         <div class="sb-section">{&i18n_explore}</div>
                         { nav_item(Route::Discover, "ph-compass", &i18n_discover) }

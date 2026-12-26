@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// Condition that "delete when finished" removes download `de` of podcast `p` and user `u` once
+/// its episode was completed at `completed_at`, after the hour's grace.
+fn deleted_when_finished(mysql: bool, completed_at: &str) -> String {
+    let enabled = if mysql {
+        "COALESCE(p.AutoDeleteOnComplete, u.AutoDeleteOnComplete, 0) = 1"
+    } else {
+        "COALESCE(p.autodeleteoncomplete, u.autodeleteoncomplete, FALSE)"
+    };
+    format!(
+        "{enabled} AND p.FeedURL NOT LIKE 'local://%'
+         AND ({completed_at} IS NULL OR {completed_at} >= de.DownloadedDate)"
+    )
+}
+
 impl DatabasePool {
     // Get downloaded episodes - matches Python download_episode_list function
     pub async fn download_episode_list(&self, user_id: i32) -> AppResult<Vec<crate::handlers::podcasts::DownloadedEpisode>> {
@@ -273,17 +287,18 @@ impl DatabasePool {
                 // Terms are bound from $2 and shared by both UNION branches.
                 let ep_search = pg_term_clauses("e.episodetitle", "ep.podcastname", 2, terms.len());
                 let yt_search = pg_term_clauses("yv.videotitle", "yp.podcastname", 2, terms.len());
+                let ep_open = "NOT EXISTS (SELECT 1 FROM \"UserEpisodeState\" ues WHERE ues.episodeid = e.episodeid AND ues.userid = de.userid AND (ues.completed = TRUE OR ues.hidden = TRUE))";
                 let ep_done = "COALESCE((SELECT ues.completed FROM \"UserEpisodeState\" ues WHERE ues.episodeid = e.episodeid AND ues.userid = de.userid), FALSE)";
                 let ep_filter = match filter {
                     "completed"   => format!(" AND {ep_done} = TRUE"),
-                    "in_progress" => format!(" AND {ep_done} = FALSE AND ueh.listenduration IS NOT NULL AND ueh.listenduration > 0"),
-                    "unplayed"    => format!(" AND {ep_done} = FALSE AND COALESCE(ueh.listenduration, 0) = 0"),
+                    "in_progress" => format!(" AND {ep_open} AND ueh.listenduration IS NOT NULL AND ueh.listenduration > 0"),
+                    "unplayed"    => format!(" AND {ep_open} AND COALESCE(ueh.listenduration, 0) = 0"),
                     _             => String::new(),
                 };
                 let yt_filter = match filter {
                     "completed"   => " AND yv.completed = TRUE",
-                    "in_progress" => " AND yv.completed = FALSE AND yv.listenposition IS NOT NULL AND yv.listenposition > 0",
-                    "unplayed"    => " AND yv.completed = FALSE AND COALESCE(yv.listenposition, 0) = 0",
+                    "in_progress" => " AND yv.completed = FALSE AND yv.hidden = FALSE AND yv.listenposition IS NOT NULL AND yv.listenposition > 0",
+                    "unplayed"    => " AND yv.completed = FALSE AND yv.hidden = FALSE AND COALESCE(yv.listenposition, 0) = 0",
                     _             => "",
                 };
                 let sql = format!(
@@ -338,17 +353,18 @@ impl DatabasePool {
                 // `?` can't be reused: each branch binds user id, then every term twice.
                 let ep_search = mysql_term_clauses("Episodes.EpisodeTitle", "ep.PodcastName", terms.len());
                 let yt_search = mysql_term_clauses("YouTubeVideos.VideoTitle", "yp.PodcastName", terms.len());
+                let ep_open = "NOT EXISTS (SELECT 1 FROM UserEpisodeState ues WHERE ues.EpisodeID = Episodes.EpisodeID AND ues.UserID = DownloadedEpisodes.UserID AND (ues.Completed = 1 OR ues.Hidden = 1))";
                 let ep_done = "COALESCE((SELECT ues.Completed FROM UserEpisodeState ues WHERE ues.EpisodeID = Episodes.EpisodeID AND ues.UserID = DownloadedEpisodes.UserID), 0)";
                 let ep_filter = match filter {
                     "completed"   => format!(" AND {ep_done} = 1"),
-                    "in_progress" => format!(" AND {ep_done} = 0 AND UserEpisodeHistory.ListenDuration IS NOT NULL AND UserEpisodeHistory.ListenDuration > 0"),
-                    "unplayed"    => format!(" AND {ep_done} = 0 AND COALESCE(UserEpisodeHistory.ListenDuration, 0) = 0"),
+                    "in_progress" => format!(" AND {ep_open} AND UserEpisodeHistory.ListenDuration IS NOT NULL AND UserEpisodeHistory.ListenDuration > 0"),
+                    "unplayed"    => format!(" AND {ep_open} AND COALESCE(UserEpisodeHistory.ListenDuration, 0) = 0"),
                     _             => String::new(),
                 };
                 let yt_filter = match filter {
                     "completed"   => " AND YouTubeVideos.Completed = 1",
-                    "in_progress" => " AND YouTubeVideos.Completed = 0 AND YouTubeVideos.ListenPosition IS NOT NULL AND YouTubeVideos.ListenPosition > 0",
-                    "unplayed"    => " AND YouTubeVideos.Completed = 0 AND COALESCE(YouTubeVideos.ListenPosition, 0) = 0",
+                    "in_progress" => " AND YouTubeVideos.Completed = 0 AND YouTubeVideos.Hidden = 0 AND YouTubeVideos.ListenPosition IS NOT NULL AND YouTubeVideos.ListenPosition > 0",
+                    "unplayed"    => " AND YouTubeVideos.Completed = 0 AND YouTubeVideos.Hidden = 0 AND COALESCE(YouTubeVideos.ListenPosition, 0) = 0",
                     _             => "",
                 };
                 let sql = format!(
@@ -422,8 +438,8 @@ impl DatabasePool {
         // Applied to the merged set, so the aliases cover episodes and videos alike.
         let filter_clause = match filter {
             "completed"   => " WHERE completed = TRUE",
-            "in_progress" => " WHERE completed = FALSE AND listenduration IS NOT NULL AND listenduration > 0",
-            "unplayed"    => " WHERE completed = FALSE AND COALESCE(listenduration, 0) = 0",
+            "in_progress" => " WHERE completed = FALSE AND hidden = FALSE AND listenduration IS NOT NULL AND listenduration > 0",
+            "unplayed"    => " WHERE completed = FALSE AND hidden = FALSE AND COALESCE(listenduration, 0) = 0",
             _             => "",
         };
         dialect_match!(self, {
@@ -454,6 +470,7 @@ impl DatabasePool {
                             "DownloadedEpisodes".downloadeddate as downloadeddate,
                             "UserEpisodeHistory".listenduration as listenduration,
                             COALESCE((SELECT ues.completed FROM "UserEpisodeState" ues WHERE ues.episodeid = "Episodes".episodeid AND ues.userid = "Podcasts".userid), FALSE) as completed,
+                            EXISTS (SELECT 1 FROM "UserEpisodeState" hs WHERE hs.episodeid = "Episodes".episodeid AND hs.userid = "Podcasts".userid AND hs.hidden = TRUE) as hidden,
                             CASE WHEN "SavedEpisodes".episodeid IS NOT NULL THEN TRUE ELSE FALSE END AS saved,
                             CASE WHEN "EpisodeQueue".episodeid IS NOT NULL THEN TRUE ELSE FALSE END AS queued,
                             TRUE as downloaded,
@@ -499,6 +516,7 @@ impl DatabasePool {
                             "DownloadedVideos".downloadeddate as downloadeddate,
                             "YouTubeVideos".listenposition as listenduration,
                             "YouTubeVideos".completed as completed,
+                            "YouTubeVideos".hidden as hidden,
                             CASE WHEN "SavedVideos".videoid IS NOT NULL THEN TRUE ELSE FALSE END AS saved,
                             CASE WHEN "EpisodeQueue".episodeid IS NOT NULL AND "EpisodeQueue".is_youtube = TRUE THEN TRUE ELSE FALSE END AS queued,
                             TRUE as downloaded,
@@ -596,6 +614,7 @@ impl DatabasePool {
                             DownloadedEpisodes.DownloadedDate as downloadeddate,
                             UserEpisodeHistory.ListenDuration as listenduration,
                             COALESCE((SELECT ues.Completed FROM UserEpisodeState ues WHERE ues.EpisodeID = Episodes.EpisodeID AND ues.UserID = Podcasts.UserID), 0) as completed,
+                            EXISTS (SELECT 1 FROM UserEpisodeState hs WHERE hs.EpisodeID = Episodes.EpisodeID AND hs.UserID = Podcasts.UserID AND hs.Hidden = 1) as hidden,
                             CASE WHEN SavedEpisodes.EpisodeID IS NOT NULL THEN TRUE ELSE FALSE END AS saved,
                             CASE WHEN EpisodeQueue.EpisodeID IS NOT NULL THEN TRUE ELSE FALSE END AS queued,
                             TRUE as downloaded,
@@ -641,6 +660,7 @@ impl DatabasePool {
                             DownloadedVideos.DownloadedDate as downloadeddate,
                             YouTubeVideos.ListenPosition as listenduration,
                             YouTubeVideos.Completed as completed,
+                            YouTubeVideos.Hidden as hidden,
                             CASE WHEN SavedVideos.VideoID IS NOT NULL THEN TRUE ELSE FALSE END AS saved,
                             CASE WHEN EpisodeQueue.EpisodeID IS NOT NULL AND EpisodeQueue.is_youtube = TRUE THEN TRUE ELSE FALSE END AS queued,
                             TRUE as downloaded,
@@ -919,9 +939,9 @@ impl DatabasePool {
     //
     // Resolution mirrors the PlaybackSpeed pattern: for each downloaded item, the effective
     // retention is the per-podcast AutoDownloadDeleteDays when AutoDownloadDeleteCustomized is
-    // set, otherwise the user's default. A resolved value of 0 means "never delete". Files under
-    // /opt/pinepods/downloads/ are removed first, then the DB row (reusing delete_episode, which
-    // also decrements UserStats.EpisodesDownloaded). local:// feeds are never touched.
+    // set, otherwise the user's default. A resolved value of 0 means "never delete". The DB row
+    // goes first (reusing delete_episode, which also decrements UserStats.EpisodesDownloaded), then
+    // its file. local:// feeds are never touched.
     pub async fn auto_delete_old_downloads(&self) -> AppResult<()> {
         let now = chrono::Utc::now().naive_utc();
         let mut deleted: u64 = 0;
@@ -930,8 +950,8 @@ impl DatabasePool {
             self.auto_delete_candidates_episodes().await?
         {
             if Self::should_auto_delete(now, downloaded_date, effective_days, feed_url.as_deref()) {
-                Self::remove_download_file(location.as_deref()).await;
                 self.delete_episode(user_id, content_id, false).await?;
+                self.remove_download_file(location.as_deref()).await;
                 deleted += 1;
             }
         }
@@ -952,24 +972,53 @@ impl DatabasePool {
         Ok(())
     }
 
+    // How many server downloads of these episodes auto_delete_finished_downloads would remove
+    // once the user completes them now.
+    pub async fn count_downloads_deleted_when_finished(&self, user_id: i32, episodes: &[i32]) -> AppResult<u64> {
+        let mut count = 0;
+        for chunk in episodes.chunks(1000) {
+            let ids = chunk.iter().map(i32::to_string).collect::<Vec<_>>().join(",");
+            // SAFETY: only integers and fixed conditions are formatted in.
+            count += dialect_match!(self, {
+                pg(pool) => q::query_scalar::<i64>(sqlx::AssertSqlSafe(format!(
+                    r#"SELECT COUNT(DISTINCT de.episodeid)
+                       FROM "DownloadedEpisodes" de
+                       JOIN "Episodes" e ON e.episodeid = de.episodeid
+                       JOIN "Podcasts" p ON p.feedid = e.feedid AND p.userid = de.userid
+                       JOIN "Users" u ON u.userid = de.userid
+                       WHERE de.userid = $1 AND de.episodeid IN ({ids}) AND {}"#,
+                    deleted_when_finished(false, "NOW()"))))
+                    .bind(user_id).fetch_one(pool).await?,
+                mysql(pool) => sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
+                    "SELECT COUNT(DISTINCT de.EpisodeID)
+                     FROM DownloadedEpisodes de
+                     JOIN Episodes e ON e.EpisodeID = de.EpisodeID
+                     JOIN Podcasts p ON p.FeedID = e.FeedID AND p.UserID = de.UserID
+                     JOIN Users u ON u.UserID = de.UserID
+                     WHERE de.UserID = ? AND de.EpisodeID IN ({ids}) AND {}",
+                    deleted_when_finished(true, "NOW()"))))
+                    .bind(user_id).fetch_one(pool).await?,
+            }) as u64;
+        }
+        Ok(count)
+    }
+
     // Delete server downloads of episodes the user has finished, when "delete when finished" is
     // on for that podcast (per-podcast AutoDeleteOnComplete, else the user's default). Only
     // downloads made before the episode was finished count, so re-downloading a finished episode
     // to hear it again keeps it, and an hour's grace lets the last minutes play out first.
     pub async fn auto_delete_finished_downloads(&self) -> AppResult<()> {
         let rows: Vec<(i32, i32, Option<String>)> = dialect_match!(self, {
-            pg(pool) => q::query(
+            pg(pool) => q::query(sqlx::AssertSqlSafe(format!(
                 r#"SELECT de.userid, de.episodeid, de.downloadedlocation
                    FROM "DownloadedEpisodes" de
                    JOIN "UserEpisodeState" s ON s.userid = de.userid AND s.episodeid = de.episodeid AND s.completed
                    JOIN "Episodes" e ON e.episodeid = de.episodeid
                    JOIN "Podcasts" p ON p.feedid = e.feedid AND p.userid = de.userid
                    JOIN "Users" u ON u.userid = de.userid
-                   WHERE COALESCE(p.autodeleteoncomplete, u.autodeleteoncomplete, FALSE)
-                     AND p.feedurl NOT LIKE 'local://%'
-                     AND (s.completedat IS NULL
-                          OR (s.completedat >= de.downloadeddate AND s.completedat < NOW() - INTERVAL '1 hour'))"#,
-            )
+                   WHERE {} AND (s.completedat IS NULL OR s.completedat < NOW() - INTERVAL '1 hour')"#,
+                deleted_when_finished(false, "s.completedat"),
+            )))
             .fetch_all(pool)
             .await?
             .iter()
@@ -979,18 +1028,16 @@ impl DatabasePool {
                 r.try_get("downloadedlocation").unwrap_or(None),
             ))
             .collect(),
-            mysql(pool) => sqlx::query(
+            mysql(pool) => sqlx::query(sqlx::AssertSqlSafe(format!(
                 "SELECT de.UserID, de.EpisodeID, de.DownloadedLocation
                  FROM DownloadedEpisodes de
                  JOIN UserEpisodeState s ON s.UserID = de.UserID AND s.EpisodeID = de.EpisodeID AND s.Completed = 1
                  JOIN Episodes e ON e.EpisodeID = de.EpisodeID
                  JOIN Podcasts p ON p.FeedID = e.FeedID AND p.UserID = de.UserID
                  JOIN Users u ON u.UserID = de.UserID
-                 WHERE COALESCE(p.AutoDeleteOnComplete, u.AutoDeleteOnComplete, 0) = 1
-                   AND p.FeedURL NOT LIKE 'local://%'
-                   AND (s.CompletedAt IS NULL
-                        OR (s.CompletedAt >= de.DownloadedDate AND s.CompletedAt < NOW() - INTERVAL 1 HOUR))",
-            )
+                 WHERE {} AND (s.CompletedAt IS NULL OR s.CompletedAt < NOW() - INTERVAL 1 HOUR)",
+                deleted_when_finished(true, "s.CompletedAt"),
+            )))
             .fetch_all(pool)
             .await?
             .iter()
@@ -1004,13 +1051,161 @@ impl DatabasePool {
 
         let mut deleted = 0;
         for (user_id, episode_id, location) in rows {
-            Self::remove_download_file(location.as_deref()).await;
             self.delete_episode(user_id, episode_id, false).await?;
+            self.remove_download_file(location.as_deref()).await;
             deleted += 1;
         }
         if deleted > 0 {
             tracing::info!("Auto-delete: removed {} server download(s) of finished episodes", deleted);
         }
+        Ok(())
+    }
+
+    // Keep only the newest N automatic downloads of each podcast (#655), N being the podcast's
+    // KeepLatestDownloads or else the user's default (0 = keep all). Downloads the user started
+    // are neither counted nor removed. An older download stays while it is saved, in a
+    // collection, queued or partly played, and for an hour after it was last played. `only`
+    // limits it to one user's downloads of the podcast an episode belongs to.
+    pub async fn prune_auto_downloads(&self, only: Option<(i32, i32)>) -> AppResult<u64> {
+        type Row = (i32, i32, i32, Option<String>, i32, bool);
+        let (user, episode) = only.unwrap_or((0, 0));
+        // Newest first within each user's podcast.
+        let rows: Vec<Row> = dialect_match!(self, {
+            pg(pool) => q::query_as(
+                r#"SELECT de.userid, p.podcastid, de.episodeid, de.downloadedlocation,
+                          COALESCE(p.keeplatestdownloads, u.keeplatestdownloads) AS keep,
+                          (EXISTS (SELECT 1 FROM "SavedEpisodes" x WHERE x.userid = de.userid AND x.episodeid = de.episodeid)
+                           OR EXISTS (SELECT 1 FROM "CollectionEpisodes" x JOIN "Collections" c ON c.collectionid = x.collectionid
+                                      WHERE x.episodeid = de.episodeid AND c.userid = de.userid)
+                           OR EXISTS (SELECT 1 FROM "EpisodeQueue" x WHERE x.userid = de.userid AND x.episodeid = de.episodeid AND x.is_youtube = FALSE)
+                           OR EXISTS (SELECT 1 FROM "UserEpisodeHistory" x WHERE x.userid = de.userid AND x.episodeid = de.episodeid
+                                      AND (x.listendate > NOW() - INTERVAL '1 hour'
+                                           OR (x.listenduration > 0 AND NOT EXISTS (
+                                               SELECT 1 FROM "UserEpisodeState" s
+                                               WHERE s.userid = de.userid AND s.episodeid = de.episodeid AND s.completed))))) AS in_use
+                   FROM "DownloadedEpisodes" de
+                   JOIN "Episodes" e ON e.episodeid = de.episodeid
+                   JOIN "Podcasts" p ON p.feedid = e.feedid AND p.userid = de.userid
+                   JOIN "Users" u ON u.userid = de.userid
+                   WHERE de.autodownloaded = TRUE
+                     AND COALESCE(p.keeplatestdownloads, u.keeplatestdownloads) > 0
+                     AND p.feedurl NOT LIKE 'local://%'
+                     AND ($1 = 0 OR (de.userid = $1 AND e.feedid = (SELECT feedid FROM "Episodes" WHERE episodeid = $2)))
+                   ORDER BY de.userid, p.podcastid, COALESCE(e.episodepubdate, de.downloadeddate) DESC, de.episodeid DESC"#,
+            )
+            .bind(user)
+            .bind(episode)
+            .fetch_all(pool)
+            .await?,
+            mysql(pool) => sqlx::query_as(
+                "SELECT de.UserID, p.PodcastID, de.EpisodeID, de.DownloadedLocation,
+                        COALESCE(p.KeepLatestDownloads, u.KeepLatestDownloads) AS keep_latest,
+                        (EXISTS (SELECT 1 FROM SavedEpisodes x WHERE x.UserID = de.UserID AND x.EpisodeID = de.EpisodeID)
+                         OR EXISTS (SELECT 1 FROM CollectionEpisodes x JOIN Collections c ON c.CollectionID = x.CollectionID
+                                    WHERE x.EpisodeID = de.EpisodeID AND c.UserID = de.UserID)
+                         OR EXISTS (SELECT 1 FROM EpisodeQueue x WHERE x.UserID = de.UserID AND x.EpisodeID = de.EpisodeID AND x.is_youtube = 0)
+                         OR EXISTS (SELECT 1 FROM UserEpisodeHistory x WHERE x.UserID = de.UserID AND x.EpisodeID = de.EpisodeID
+                                    AND (x.ListenDate > NOW() - INTERVAL 1 HOUR
+                                         OR (x.ListenDuration > 0 AND NOT EXISTS (
+                                             SELECT 1 FROM UserEpisodeState s
+                                             WHERE s.UserID = de.UserID AND s.EpisodeID = de.EpisodeID AND s.Completed = 1))))) AS in_use
+                 FROM DownloadedEpisodes de
+                 JOIN Episodes e ON e.EpisodeID = de.EpisodeID
+                 JOIN Podcasts p ON p.FeedID = e.FeedID AND p.UserID = de.UserID
+                 JOIN Users u ON u.UserID = de.UserID
+                 WHERE de.AutoDownloaded = 1
+                   AND COALESCE(p.KeepLatestDownloads, u.KeepLatestDownloads) > 0
+                   AND p.FeedURL NOT LIKE 'local://%'
+                   AND (? = 0 OR (de.UserID = ? AND e.FeedID = (SELECT FeedID FROM Episodes WHERE EpisodeID = ?)))
+                 ORDER BY de.UserID, p.PodcastID, COALESCE(e.EpisodePubDate, de.DownloadedDate) DESC, de.EpisodeID DESC",
+            )
+            .bind(user)
+            .bind(user)
+            .bind(episode)
+            .fetch_all(pool)
+            .await?,
+        });
+
+        let mut deleted = 0;
+        let mut podcast = None;
+        let mut rank = 0;
+        for (user_id, podcast_id, episode_id, location, keep, in_use) in rows {
+            if podcast != Some((user_id, podcast_id)) {
+                podcast = Some((user_id, podcast_id));
+                rank = 0;
+            }
+            rank += 1;
+            if rank <= keep || in_use {
+                continue;
+            }
+            if self.delete_episode(user_id, episode_id, false).await? {
+                deleted += 1;
+            }
+            self.remove_download_file(location.as_deref()).await;
+        }
+        if deleted > 0 {
+            tracing::info!("Auto-delete: removed {} automatic download(s) beyond the newest to keep", deleted);
+        }
+        Ok(deleted)
+    }
+
+    // Of a podcast's new episodes, those auto-download should fetch: all of them, or with a
+    // limit on automatic downloads only the ones that would be among the newest N, so nothing is
+    // fetched just to be removed again.
+    pub async fn episodes_worth_auto_downloading(&self, user_id: i32, podcast_id: i32, new: &[i32]) -> AppResult<Vec<i32>> {
+        let (keep, _) = self.get_keep_latest_downloads(user_id, Some(podcast_id)).await?;
+        if keep <= 0 || new.is_empty() {
+            return Ok(new.to_vec());
+        }
+        let ids = new.iter().map(i32::to_string).collect::<Vec<_>>().join(", ");
+        // SAFETY: only integers are formatted in.
+        let newest: Vec<i32> = dialect_match!(self, {
+            pg(pool) => q::query_scalar(sqlx::AssertSqlSafe(format!(
+                r#"SELECT e.episodeid FROM "Episodes" e
+                   LEFT JOIN "DownloadedEpisodes" de ON de.episodeid = e.episodeid AND de.userid = $1 AND de.autodownloaded = TRUE
+                   WHERE e.feedid = (SELECT feedid FROM "Podcasts" WHERE podcastid = $2)
+                     AND (de.episodeid IS NOT NULL OR e.episodeid IN ({ids}))
+                   ORDER BY COALESCE(e.episodepubdate, de.downloadeddate, CURRENT_TIMESTAMP) DESC, e.episodeid DESC
+                   LIMIT {keep}"#
+            )))
+            .bind(user_id)
+            .bind(podcast_id)
+            .fetch_all(pool)
+            .await?,
+            mysql(pool) => sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT e.EpisodeID FROM Episodes e
+                 LEFT JOIN DownloadedEpisodes de ON de.EpisodeID = e.EpisodeID AND de.UserID = ? AND de.AutoDownloaded = 1
+                 WHERE e.FeedID = (SELECT FeedID FROM Podcasts WHERE PodcastID = ?)
+                   AND (de.EpisodeID IS NOT NULL OR e.EpisodeID IN ({ids}))
+                 ORDER BY COALESCE(e.EpisodePubDate, de.DownloadedDate, CURRENT_TIMESTAMP) DESC, e.EpisodeID DESC
+                 LIMIT {keep}"
+            )))
+            .bind(user_id)
+            .bind(podcast_id)
+            .fetch_all(pool)
+            .await?,
+        });
+        Ok(new.iter().copied().filter(|id| newest.contains(id)).collect())
+    }
+
+    // The user asked for an episode auto-download already fetched: it's theirs to keep now.
+    pub async fn mark_download_manual(&self, user_id: i32, episode_id: i32) -> AppResult<()> {
+        dialect_match!(self, {
+            pg(pool) => {
+                q::query(r#"UPDATE "DownloadedEpisodes" SET autodownloaded = FALSE WHERE userid = $1 AND episodeid = $2"#)
+                    .bind(user_id)
+                    .bind(episode_id)
+                    .execute(pool)
+                    .await?;
+            },
+            mysql(pool) => {
+                sqlx::query("UPDATE DownloadedEpisodes SET AutoDownloaded = 0 WHERE UserID = ? AND EpisodeID = ?")
+                    .bind(user_id)
+                    .bind(episode_id)
+                    .execute(pool)
+                    .await?;
+            },
+        });
         Ok(())
     }
 
@@ -1033,15 +1228,47 @@ impl DatabasePool {
         }
     }
 
-    // Remove a downloaded file from disk if present (mirrors delete_episode handler behavior).
-    pub(super) async fn remove_download_file(path: Option<&str>) {
-        if let Some(path) = path {
-            if tokio::fs::metadata(path).await.is_ok() {
-                if let Err(e) = tokio::fs::remove_file(path).await {
-                    tracing::error!("Auto-delete: could not remove file {}: {}", path, e);
-                }
+    // Remove a download's file after its row is gone. Users sharing a download each have their own
+    // link to it, so the audio itself stays until the last one goes. A file another download row
+    // still points at stays, and so does anything in the local media folder.
+    pub(crate) async fn remove_download_file(&self, path: Option<&str>) {
+        let Some(path) = path.filter(|p| !p.is_empty()) else { return };
+        if std::path::Path::new(path).starts_with(crate::paths::local_media_dir()) {
+            return;
+        }
+        match self.download_rows_with_path(path).await {
+            Ok(0) => {}
+            Ok(_) => {
+                tracing::debug!("Keeping {}: another download uses it", path);
+                return;
+            }
+            Err(e) => {
+                tracing::error!("Could not check who else uses {}, keeping it: {}", path, e);
+                return;
             }
         }
+        match tokio::fs::remove_file(path).await {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::error!("Could not remove downloaded file {}: {}", path, e),
+        }
+    }
+
+    async fn download_rows_with_path(&self, path: &str) -> AppResult<i64> {
+        Ok(dialect_match!(self, {
+            pg(pool) => {
+                q::query_scalar(r#"SELECT COUNT(*) FROM "DownloadedEpisodes" WHERE downloadedlocation = $1"#)
+                    .bind(path)
+                    .fetch_one(pool)
+                    .await?
+            },
+            mysql(pool) => {
+                sqlx::query_scalar("SELECT COUNT(*) FROM DownloadedEpisodes WHERE DownloadedLocation = ?")
+                    .bind(path)
+                    .fetch_one(pool)
+                    .await?
+            },
+        }))
     }
 
     // Candidate podcast-episode downloads with their resolved retention window.
@@ -1079,7 +1306,7 @@ impl DatabasePool {
             mysql(pool) => {
                 let rows = sqlx::query(
                     "SELECT de.UserID AS user_id, de.EpisodeID AS content_id,
-                            de.DownloadedLocation AS location, de.DownloadedDate AS downloaded_date,
+                            de.DownloadedLocation AS location, CAST(de.DownloadedDate AS DATETIME) AS downloaded_date,
                             p.FeedURL AS feed_url,
                             CAST(CASE WHEN p.AutoDownloadDeleteCustomized THEN p.AutoDownloadDeleteDays
                                       ELSE u.AutoDownloadDeleteDays END AS SIGNED) AS effective_days
@@ -1140,7 +1367,7 @@ impl DatabasePool {
             mysql(pool) => {
                 let rows = sqlx::query(
                     "SELECT dv.UserID AS user_id, dv.VideoID AS content_id,
-                            dv.DownloadedLocation AS location, dv.DownloadedDate AS downloaded_date,
+                            dv.DownloadedLocation AS location, CAST(dv.DownloadedDate AS DATETIME) AS downloaded_date,
                             p.FeedURL AS feed_url,
                             CAST(CASE WHEN p.AutoDownloadDeleteCustomized THEN p.AutoDownloadDeleteDays
                                       ELSE u.AutoDownloadDeleteDays END AS SIGNED) AS effective_days

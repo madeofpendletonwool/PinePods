@@ -41,8 +41,10 @@ pub async fn detect_silence(file_path: &str, level: i32) -> Result<Vec<(f64, f64
     let output = tokio::process::Command::new("ffmpeg")
         .arg("-hide_banner")
         .arg("-nostats")
+        .arg("-nostdin")
+        .args(super::ffmpeg::EPISODE_FILE)
         .arg("-i")
-        .arg(file_path)
+        .arg(super::ffmpeg::input(std::path::Path::new(file_path)))
         .arg("-af")
         .arg(&filter)
         .arg("-f")
@@ -272,9 +274,41 @@ pub async fn download_fingerprint(db_pool: &DatabasePool, download: &EpisodeDown
     }
 }
 
+/// Held while an episode's server download is made, so users who want the same episode at the same
+/// time (a refresh starts everyone's auto-downloads at once) wait for the first copy and link it
+/// instead of each fetching their own.
+pub struct EpisodeDownloadLock {
+    episode_id: i32,
+    guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+type EpisodeLocks = std::sync::Mutex<std::collections::HashMap<i32, std::sync::Arc<tokio::sync::Mutex<()>>>>;
+static EPISODE_DOWNLOADS: std::sync::LazyLock<EpisodeLocks> = std::sync::LazyLock::new(Default::default);
+
+impl EpisodeDownloadLock {
+    pub async fn acquire(episode_id: i32) -> Self {
+        let lock = EPISODE_DOWNLOADS.lock().unwrap().entry(episode_id).or_default().clone();
+        Self { episode_id, guard: Some(lock.lock_owned().await) }
+    }
+}
+
+impl Drop for EpisodeDownloadLock {
+    fn drop(&mut self) {
+        let mut locks = EPISODE_DOWNLOADS.lock().unwrap();
+        self.guard.take();
+        // Nobody else holds or waits for it.
+        if locks.get(&self.episode_id).is_some_and(|l| std::sync::Arc::strong_count(l) == 1) {
+            locks.remove(&self.episode_id);
+        }
+    }
+}
+
 /// Instead of fetching an episode again, link `dest` to another user's server download of it,
 /// preferring the copy ads were detected on. Dynamically inserted ads differ between fetches, so
-/// this keeps every user on the same copy. Returns the size and fingerprint when it reused one.
+/// this keeps every user on the same copy. Subscriptions share an episode only when their feed's
+/// address and credentials are the same, so nobody gets audio they couldn't have fetched. The file
+/// system counts the links: deleting one user's leaves the others', and the audio goes with the
+/// last. (Where hard links aren't supported it's a copy.) Returns the size and fingerprint when it reused one.
 pub async fn reuse_download(
     db_pool: &DatabasePool,
     episode_id: i32,
@@ -302,16 +336,34 @@ pub async fn reuse_download(
             }
         }
     }
-    let source = source.unwrap_or_else(|| downloads[0].clone());
-
-    let _ = std::fs::remove_file(dest);
-    if let Err(e) = std::fs::hard_link(&source.path, dest) {
-        debug!("Hard link to {} failed ({}); copying", source.path, e);
-        if let Err(e) = tokio::fs::copy(&source.path, dest).await {
-            warn!("Could not reuse {} for episode {}: {}", source.path, episode_id, e);
-            return None;
+    // The one picked first; its owner may delete it meanwhile, so any other will do too.
+    let mut candidates: Vec<EpisodeDownload> = source.into_iter().collect();
+    for d in downloads {
+        if candidates.first().is_none_or(|c| c.path != d.path) {
+            candidates.push(d);
         }
     }
+
+    let _ = std::fs::remove_file(dest);
+    let mut source = None;
+    for d in candidates {
+        let Err(e) = std::fs::hard_link(&d.path, dest) else {
+            source = Some(d);
+            break;
+        };
+        debug!("Hard link to {} failed ({}); copying", d.path, e);
+        match tokio::fs::copy(&d.path, dest).await {
+            Ok(_) => {
+                source = Some(d);
+                break;
+            }
+            Err(e) => {
+                warn!("Could not reuse {} for episode {}: {}", d.path, episode_id, e);
+                let _ = std::fs::remove_file(dest);
+            }
+        }
+    }
+    let source = source?;
     let size = std::fs::metadata(dest).ok()?.len();
     let fingerprint = match source.fingerprint {
         Some(fp) => Some(fp),

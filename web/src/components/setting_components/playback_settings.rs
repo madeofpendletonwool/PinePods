@@ -780,6 +780,7 @@ pub fn playback_settings() -> Html {
                 </label>
             </div>
         </div>
+        <crate::components::setting_components::sponsorblock_settings::SponsorBlockSettings />
         if *show_success {
             <div class="settings-row">
                 <div class="success-message" style="font-size:12px;color:var(--hover-color);">

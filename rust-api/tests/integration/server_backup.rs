@@ -17,6 +17,11 @@ async fn sqlite_backup_restores_the_data() {
     let name = "Before; it''s -- not a comment";
     exec(&app, &format!(r#"UPDATE "Users" SET fullname = '{name}' WHERE userid = {}"#, kept.id)).await;
 
+    let url = app.feed("backup.xml", &Feed::with_episodes("Backup Show", 1));
+    let pod = app.subscribe(&kept, &url, 1).await;
+    let ep = app.episode_id(&kept, pod, "Episode 1").await;
+    let note = app.post("/api/data/notes").key(&kept).json(&json!({ "episode_id": ep, "start": 3, "text": "in the backup" })).send().await.ok_json();
+
     let res = app.post("/api/data/backup_server").key(admin).json(&json!({ "database_pass": "" })).send().await;
     res.assert_ok();
     let dump = res.text();
@@ -26,10 +31,13 @@ async fn sqlite_backup_restores_the_data() {
 
     exec(&app, &format!(r#"UPDATE "Users" SET fullname = 'After' WHERE userid = {}"#, kept.id)).await;
     let extra = app.user("extra").await;
+    exec(&app, r#"DELETE FROM "ListeningNotes""#).await;
 
     app.db().restore_server_data_from_path(&path).await.unwrap();
     assert_eq!(fullname(&app, kept.id).await.as_deref(), Some("Before; it's -- not a comment"));
     assert_eq!(fullname(&app, extra.id).await, None);
+    let notes = app.get("/api/data/notes").key(&kept).send().await.ok_json();
+    assert_eq!(notes["notes"][0], note);
     // The restored admin key still works, and new rows still get ids.
     app.user("later").await;
 

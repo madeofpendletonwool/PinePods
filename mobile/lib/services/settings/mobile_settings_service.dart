@@ -151,6 +151,36 @@ class MobileSettingsService extends SettingsService {
   }
 
   @override
+  bool get matchSystemTheme => _sharedPreferences.getBool('match_system_theme') ?? false;
+
+  @override
+  set matchSystemTheme(bool value) {
+    _sharedPreferences.setBool('match_system_theme', value);
+    settingsNotifier.sink.add('match_system_theme');
+  }
+
+  @override
+  String? get lightTheme => _sharedPreferences.getString('light_theme');
+
+  @override
+  set lightTheme(String? value) => _setThemeName('light_theme', value);
+
+  @override
+  String? get darkTheme => _sharedPreferences.getString('dark_theme');
+
+  @override
+  set darkTheme(String? value) => _setThemeName('dark_theme', value);
+
+  void _setThemeName(String key, String? value) {
+    if (value == null) {
+      _sharedPreferences.remove(key);
+    } else {
+      _sharedPreferences.setString(key, value);
+    }
+    settingsNotifier.sink.add(key);
+  }
+
+  @override
   set playbackSpeed(double playbackSpeed) {
     _sharedPreferences.setDouble('speed', playbackSpeed);
     settingsNotifier.sink.add('speed');

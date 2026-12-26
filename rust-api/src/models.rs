@@ -356,6 +356,58 @@ pub struct AutoPlayQueueSetting {
     pub enabled: bool,
 }
 
+/// The options a podcast starts with when the user subscribes to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct NewPodcastDefaults {
+    pub auto_download: bool,
+    pub auto_queue: bool,
+    pub notifications: bool,
+    pub auto_play_next: bool,
+    pub trim_silence: bool,
+}
+
+/// A per-podcast switch that has a default for new subscriptions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PodcastOption {
+    AutoDownload,
+    AutoQueue,
+    Notifications,
+    AutoPlayNext,
+    TrimSilence,
+}
+
+impl PodcastOption {
+    /// Its column in Podcasts.
+    pub fn podcast_column(self) -> &'static str {
+        match self {
+            Self::AutoDownload => "AutoDownload",
+            Self::AutoQueue => "AutoQueue",
+            Self::Notifications => "NotificationsEnabled",
+            Self::AutoPlayNext => "AutoPlayNext",
+            Self::TrimSilence => "TrimSilence",
+        }
+    }
+
+    /// The column of its default in UserSettings.
+    pub fn default_column(self) -> &'static str {
+        match self {
+            Self::AutoDownload => "AutoDownloadNewPodcasts",
+            Self::AutoQueue => "AutoQueueNewPodcasts",
+            Self::Notifications => "NotifyNewPodcasts",
+            Self::AutoPlayNext => "AutoPlayNextNewPodcasts",
+            Self::TrimSilence => "TrimSilenceNewPodcasts",
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct SetPodcastOptionRequest {
+    pub user_id: i32,
+    pub option: PodcastOption,
+    pub enabled: bool,
+}
+
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct ClearQueueRequest {
     pub user_id: i32,
@@ -365,7 +417,7 @@ pub struct ClearQueueRequest {
 /// a TTL so other devices can see it and send remote-control commands. This is a
 /// best-effort mirror, never the source of truth for playback (see the
 /// "aware, not owns" principle) — the device's local player stays authoritative.
-#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct NowPlayingSnapshot {
     pub device_id: String,
     pub device_name: String,
@@ -392,6 +444,28 @@ pub struct NowPlayingSnapshot {
     /// parameter). Empty means it didn't say: assume the original action set.
     #[serde(default)]
     pub capabilities: Vec<String>,
+    /// Someone else is playing on it, or another app is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_use: bool,
+    /// 0-100, for devices whose volume can be set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_level: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_muted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sleep_timer: Option<SleepTimer>,
+}
+
+/// When a speaker stops by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum SleepTimer {
+    /// At this Unix time (seconds).
+    Minutes { ends_at: i64 },
+    /// When the current episode ends.
+    EndOfEpisode,
+    /// When this many more episodes have ended, the current one included.
+    Episodes { left: u32 },
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -712,6 +786,28 @@ pub struct BulkEpisodeActionResponse {
     pub message: String,
     pub processed_count: i32,
     pub failed_count: Option<i32>,
+}
+
+/// How a user's theme is chosen. `theme` is the fixed one; with `match_system` on, clients show
+/// `light_theme` or `dark_theme` to match the device. Those two are null until first chosen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ThemeSettings {
+    pub theme: String,
+    pub match_system: bool,
+    pub light_theme: Option<String>,
+    pub dark_theme: Option<String>,
+}
+
+/// Changes to the match-system settings; fields left out stay as they are.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+pub struct UpdateThemeSettingsRequest {
+    pub user_id: i32,
+    #[serde(default)]
+    pub match_system: Option<bool>,
+    #[serde(default)]
+    pub light_theme: Option<String>,
+    #[serde(default)]
+    pub dark_theme: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, utoipa::ToSchema)]

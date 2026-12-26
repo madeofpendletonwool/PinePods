@@ -19,6 +19,24 @@ use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> AppResult<()> {
+    run().await.inspect_err(|e| {
+        error!("PinePods could not start: {e}");
+        tell_container_log(&format!("PinePods could not start: {e}"));
+    })
+}
+
+/// The server's own output goes to a file in the container unless DEBUG_MODE is on. What keeps it
+/// from starting belongs where `docker logs` shows it.
+fn tell_container_log(message: &str) {
+    use std::io::Write;
+    if std::env::var("HORUST_STDERR_MODE").is_ok_and(|mode| mode.starts_with('/')) {
+        if let Ok(mut log) = std::fs::OpenOptions::new().append(true).open("/proc/1/fd/2") {
+            let _ = writeln!(log, "{message}");
+        }
+    }
+}
+
+async fn run() -> AppResult<()> {
     // Offline OpenAPI dump: `pinepods-api --dump-openapi [path]` writes the spec and exits.
     // Builds the document without touching the database/Redis so it can run in CI.
     let args: Vec<String> = std::env::args().collect();
@@ -55,6 +73,7 @@ async fn main() -> AppResult<()> {
     // Initialize database pool
     let db_pool = DatabasePool::new(&config).await?;
     info!("Database pool initialized");
+    db_pool.ensure_sign_in_is_possible(&config.oidc).await?;
 
     // Initialize Redis client
     let redis_client = RedisClient::new(&config).await.inspect_err(|e| {
@@ -101,7 +120,9 @@ async fn main() -> AppResult<()> {
         notification_manager,
         restore_in_progress: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         ai_available: services::ai_client::AiAvailability::new(),
+        ask: Default::default(),
         merged_episodes: Default::default(),
+        cast: services::cast::CastHub::new(config.cast.clone()),
     };
 
     // Apply the admin's AI on/off switch before anything can queue AI work.
@@ -114,6 +135,8 @@ async fn main() -> AppResult<()> {
         tracing::warn!("Loading trusted networks failed: {}", e);
     }
     services::trusted_networks::spawn_reloader(app_state.db_pool.clone());
+
+    services::highlight_audio::clean_up_leftovers();
 
     // Start the AI sidecar health monitor (no-op if PINEPODS_AI_URL is unset).
     services::ai_client::spawn_health_monitor(app_state.ai_available.clone());
@@ -133,6 +156,9 @@ async fn main() -> AppResult<()> {
 
     // Refresh feeds Podping announces, when an admin turned it on.
     services::podping::init(app_state.clone());
+
+    // Speakers and TVs, when an admin turned casting on.
+    services::cast::spawn(app_state.clone());
 
     // Build the application with routes
     let app = create_app(app_state.clone());
@@ -169,7 +195,11 @@ async fn main() -> AppResult<()> {
     // The startup refresh runs in the background once requests are accepted.
     tokio::spawn(BackgroundScheduler::run_startup_refresh(scheduler_state.clone()));
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            // Speakers play on; the next process picks them up where this one left them.
+            app_state.cast.stop(&app_state).await;
+        })
         .await?;
 
     Ok(())

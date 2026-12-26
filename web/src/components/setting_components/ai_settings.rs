@@ -307,7 +307,7 @@ pub fn ai_settings() -> Html {
                 let (all_transcribe, all_ads) = if transcribe { (Some(!on), None) } else { (None, Some(!on)) };
                 toggling.set(true);
                 wasm_bindgen_futures::spawn_local(async move {
-                    if let Err(e) = call_set_ai_auto_defaults(&server_name, &api_key, all_transcribe, all_ads).await {
+                    if let Err(e) = call_set_ai_auto_defaults(&server_name, &api_key, all_transcribe, all_ads, None).await {
                         Dispatch::<NotificationState>::global()
                             .reduce_mut(|s| s.error_message = Some(format!("{}: {}", err_msg, e)));
                     }
@@ -331,12 +331,50 @@ pub fn ai_settings() -> Html {
             </div>
         }
     };
+    // Which episodes both switches cover; older servers only know new ones.
+    let auto_when_row = ai_status.auto_queued_only.map(|queued_only| {
+        let onchange = {
+            let (server_name, api_key) = (server_name.clone(), api_key.clone());
+            let (toggling, refresh) = (toggling.clone(), refresh.clone());
+            let err_msg = i18n.t("ai_settings.save_error").to_string();
+            Callback::from(move |e: Event| {
+                let Some(server_name) = server_name.clone() else { return };
+                let queued = e.target_unchecked_into::<web_sys::HtmlSelectElement>().value() == "queued";
+                let (api_key, toggling, refresh, err_msg) = (api_key.clone(), toggling.clone(), refresh.clone(), err_msg.clone());
+                toggling.set(true);
+                wasm_bindgen_futures::spawn_local(async move {
+                    if let Err(e) = call_set_ai_auto_defaults(&server_name, &api_key, None, None, Some(queued)).await {
+                        Dispatch::<NotificationState>::global()
+                            .reduce_mut(|s| s.error_message = Some(format!("{}: {}", err_msg, e)));
+                    }
+                    toggling.set(false);
+                    refresh.set(*refresh + 1);
+                });
+            })
+        };
+        html! {
+            <div class="settings-row">
+                <div>
+                    <div class="settings-row-label">{ i18n.t("ai_settings.auto_when") }</div>
+                    <div class="settings-row-desc">{ i18n.t("ai_settings.auto_when_desc") }</div>
+                </div>
+                <div class="settings-row-control">
+                    <select class="select" style="width:280px;max-width:60vw;" disabled={*toggling || !*checked} {onchange}
+                        aria-label={i18n.t("ai_settings.auto_when")}>
+                        <option value="new" selected={!queued_only}>{ i18n.t("ai_settings.auto_when_new") }</option>
+                        <option value="queued" selected={queued_only}>{ i18n.t("ai_settings.auto_when_queued") }</option>
+                    </select>
+                </div>
+            </div>
+        }
+    });
     let auto_rows = html! {
         <>
             { auto_row(i18n.t("ai_settings.auto_transcribe_all"), i18n.t("ai_settings.auto_transcribe_all_desc"),
                 ai_status.auto_transcribe_all, true) }
             { auto_row(i18n.t("ai_settings.auto_detect_ads_all"), i18n.t("ai_settings.auto_detect_ads_all_desc"),
                 ai_status.auto_detect_ads_all, false) }
+            if ai_status.auto_transcribe_all { { auto_when_row.unwrap_or_default() } }
         </>
     };
 
@@ -557,6 +595,13 @@ pub fn ai_settings() -> Html {
                             <div class="settings-row">
                                 <div>
                                     <div class="settings-row-label">{ i18n.t("ai_settings.llm_backend") }</div>
+                                    if backend != "local" {
+                                        <div class="settings-row-desc">{ i18n.t("ai_settings.llm_remote_desc") }</div>
+                                    }
+                                    // Said only where there's something to ask.
+                                    if ai_status.ask_ready {
+                                        <div class="settings-row-desc">{ i18n.t("ai_settings.llm_also_asks") }</div>
+                                    }
                                 </div>
                                 <div class="settings-row-control">
                                     <select class="select" style="width:280px;max-width:60vw;"

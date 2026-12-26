@@ -65,6 +65,8 @@ web-sys = { version = "0.3.107", features = [
     "TimeRanges",
     "PointerEvent",
     "KeyboardEvent",
+    "MediaQueryList",
+    "Storage",
 ] }
 log = "0.4.35"
 wasm-bindgen = "0.2.130"

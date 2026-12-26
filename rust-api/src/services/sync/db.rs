@@ -353,6 +353,9 @@ fn episode_for_event(
     (rss, downloaded, key): (bool, bool, Option<String>),
 ) -> EpisodeForEvent {
     let guid = guid.filter(|g| !g.is_empty());
+    if feed_url == crate::services::episode_link::SINGLE_EPISODES_FEED {
+        return EpisodeForEvent { feed_url, episode_url, guid, duration, shared: false };
+    }
     let shareable = super::shareable_feed(&feed_url, username, password, yt);
     if sharing.by_feed(&feed_url, username, password, yt) && !yt {
         let urls = super::pinepods_feed::event_urls(

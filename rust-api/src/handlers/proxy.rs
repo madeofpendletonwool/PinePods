@@ -32,13 +32,13 @@ fn thumb_width(requested: u32) -> u32 {
 /// Decoding is the memory-heavy step (a 3000px cover is ~36 MB once decoded), so only a few
 /// run at once; the rest wait. Peak memory stays near this times THUMB_MAX_DECODE_BYTES
 /// however many artwork tiles a page asks for.
-static THUMB_DECODES: std::sync::LazyLock<tokio::sync::Semaphore> = std::sync::LazyLock::new(|| {
+pub(crate) static THUMB_DECODES: std::sync::LazyLock<tokio::sync::Semaphore> = std::sync::LazyLock::new(|| {
     let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     tokio::sync::Semaphore::new(cpus.clamp(1, 2))
 });
 
 /// Largest decoded image we resize. Bigger ones are sent as-is.
-const THUMB_MAX_DECODE_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const THUMB_MAX_DECODE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Downscale `bytes` to `width` pixels wide. JPEG for opaque images, PNG when there's
 /// transparency. None when the image is already narrow enough or can't be decoded.
@@ -188,7 +188,7 @@ pub async fn proxy_image(
 }
 
 /// The full-size image, from the cache or fetched (and then cached).
-async fn original_image(
+pub(crate) async fn original_image(
     state: &AppState,
     url: &str,
 ) -> Result<(String, axum::body::Bytes), StatusCode> {

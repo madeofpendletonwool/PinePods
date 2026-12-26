@@ -1,92 +1,67 @@
 import json
-from unittest import IsolatedAsyncioTestCase
+import os
+import tempfile
+from contextlib import contextmanager
+from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import Mock, patch
+
+from fastapi import HTTPException
 
 import main
 
 
-AD_RESULT = {"type": "result", "segments": [{"start": 10.0, "end": 40.0}]}
-OPENAI_ENDPOINT = "https://api.openai.com/v1/chat/completions"
-OLLAMA_ENDPOINT = "http://ollama:11434/v1/chat/completions"
+def request(**llm):
+    return main.DetectAdsRequest(
+        segments=[main.Segment(start=10, end=40, text="A word from our sponsor.")],
+        llm=main.LlmSpec(**llm),
+    )
 
 
-def ad_reply():
-    reply = Mock(status_code=200)
-    reply.json.return_value = {
-        "choices": [{"message": {"content": '{"ads":[{"start_index":0,"end_index":0}]}'}}],
-    }
-    return reply
+class AdDetectionTests(IsolatedAsyncioTestCase):
+    async def test_the_local_model_finds_ads(self):
+        model = Mock()
+        model.create_chat_completion.return_value = {
+            "choices": [{"message": {"content": 'Sure! {"ads":[{"start_index":0,"end_index":0}]} Done.'}}],
+        }
 
+        @contextmanager
+        def use(_):
+            yield model
 
-def bad_request(param, code):
-    reply = Mock(status_code=400)
-    reply.json.return_value = {"error": {"param": param, "code": code}}
-    reply.raise_for_status.side_effect = main.requests.HTTPError("400 Bad Request", response=reply)
-    return reply
-
-
-class RemoteAdDetectionTests(IsolatedAsyncioTestCase):
-    async def detect_with_provider(self, model, base_url, endpoint, *replies):
-        request = main.DetectAdsRequest(
-            segments=[main.Segment(start=10, end=40, text="A word from our sponsor.")],
-            llm=main.LlmSpec(backend="remote", model=model, url=base_url),
-        )
-        with patch.object(main.requests, "post", side_effect=replies or (ad_reply(),)) as post:
-            response = main.detect_ads(request, x_ai_token=main.AUTH_TOKEN)
+        with patch.object(main._llama_models, "use", use):
+            response = main.detect_ads(request(model="m.gguf"), x_ai_token=main.AUTH_TOKEN)
             events = [json.loads(chunk) async for chunk in response.body_iterator]
+        self.assertEqual(events[-1], {"type": "result", "segments": [{"start": 10.0, "end": 40.0}]})
+        self.assertFalse(main._llm_lock.locked())
 
-        self.assertTrue(post.called)
-        for call in post.call_args_list:
-            self.assertEqual(call.args[0], endpoint)
-        return events[-1], [call.kwargs["json"] for call in post.call_args_list]
+    async def test_never_calls_a_remote_address(self):
+        for backend in ("remote", "anthropic"):
+            with patch.object(main.requests, "post") as post, self.assertRaises(HTTPException) as refused:
+                main.detect_ads(request(backend=backend, url="http://internal/v1"), x_ai_token=main.AUTH_TOKEN)
+            self.assertEqual(refused.exception.status_code, 400)
+            post.assert_not_called()
 
-    async def test_openai_uses_max_completion_tokens_and_keeps_supported_temperature(self):
-        urls = (
-            ("https://api.openai.com/v1/", OPENAI_ENDPOINT),
-            (OPENAI_ENDPOINT, OPENAI_ENDPOINT),
-            ("https://API.OPENAI.COM:443/v1", "https://API.OPENAI.COM:443/v1/chat/completions"),
-        )
-        for base_url, resolved_url in urls:
-            with self.subTest(url=base_url):
-                result, (payload,) = await self.detect_with_provider("gpt-4.1-mini", base_url, resolved_url)
-                self.assertEqual(result, AD_RESULT)
-                self.assertEqual(payload.get("max_completion_tokens"), main.LLM_MAX_TOKENS)
-                self.assertNotIn("max_tokens", payload)
-                self.assertEqual(payload.get("temperature"), 0.1)
 
-    async def test_openai_retries_once_without_rejected_temperature(self):
-        result, calls = await self.detect_with_provider(
-            "gpt-6-luna",
-            OPENAI_ENDPOINT,
-            OPENAI_ENDPOINT,
-            bad_request("temperature", "unsupported_value"),
-            ad_reply(),
-        )
-        self.assertEqual(result, AD_RESULT)
-        first, retry = calls
-        self.assertEqual(first.get("temperature"), 0.1)
-        self.assertEqual(first.get("max_completion_tokens"), main.LLM_MAX_TOKENS)
-        self.assertNotIn("temperature", retry)
-        self.assertEqual(retry, {key: value for key, value in first.items() if key != "temperature"})
+class ReplyTests(TestCase):
+    def test_finds_the_json_in_a_reply(self):
+        self.assertEqual(main._extract_json('Here: {"ads": []} ok'), {"ads": []})
+        self.assertEqual(main._extract_json("ads: [1, 2]."), [1, 2])
+        for junk in ("nothing", "} {", "{broken}", "{" * 200_000):
+            self.assertIsNone(main._extract_json(junk))
 
-    async def test_only_openai_temperature_errors_get_this_retry(self):
-        cases = (
-            ("gpt-6-luna", OPENAI_ENDPOINT, "reasoning_effort"),
-            ("llama3.2", OLLAMA_ENDPOINT, "temperature"),
-        )
-        for model, endpoint, param in cases:
-            with self.subTest(model=model), self.assertLogs("pinepods-ai", level="ERROR"):
-                result, calls = await self.detect_with_provider(
-                    model, endpoint, endpoint, bad_request(param, "unsupported_parameter"), ad_reply()
-                )
-                self.assertEqual(result["type"], "error")
-                self.assertEqual(len(calls), 1)
 
-    async def test_other_openai_compatible_endpoints_keep_legacy_options(self):
-        result, (payload,) = await self.detect_with_provider(
-            "llama3.2", "http://ollama:11434/v1", OLLAMA_ENDPOINT
-        )
-        self.assertEqual(result, AD_RESULT)
-        self.assertEqual(payload.get("max_tokens"), main.LLM_MAX_TOKENS)
-        self.assertEqual(payload.get("temperature"), 0.1)
-        self.assertNotIn("max_completion_tokens", payload)
+class PathTests(TestCase):
+    def test_files_outside_the_allowed_folders_are_refused(self):
+        with tempfile.TemporaryDirectory() as top:
+            top = os.path.realpath(top)
+            media, outside = os.path.join(top, "media"), os.path.join(top, "media-secret")
+            for folder in (media, outside):
+                os.mkdir(folder)
+                open(os.path.join(folder, "a.mp3"), "w").close()
+            os.symlink(os.path.join(outside, "a.mp3"), os.path.join(media, "link.mp3"))
+            with patch.object(main, "ALLOWED_BASE", media):
+                self.assertEqual(main._resolve_media_path(f"{media}/a.mp3"), f"{media}/a.mp3")
+                for path in (f"{outside}/a.mp3", f"{media}/../media-secret/a.mp3", f"{media}/link.mp3", media):
+                    with self.assertRaises(HTTPException) as refused:
+                        main._resolve_media_path(path)
+                    self.assertEqual(refused.exception.status_code, 400, path)

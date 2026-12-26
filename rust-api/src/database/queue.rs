@@ -67,13 +67,14 @@ impl DatabasePool {
     /// (MAX+1, used by auto-queue-on-refresh), or `Under` the currently-playing
     /// anchor ("play next"). Existing rows at/after the insert position are shifted
     /// down by one to make room. Already-queued episodes are a no-op (not moved).
+    /// Returns whether the episode was added.
     pub async fn queue_episode(
         &self,
         episode_id: i32,
         user_id: i32,
         is_youtube: bool,
         placement: QueuePlacement,
-    ) -> AppResult<()> {
+    ) -> AppResult<bool> {
         dialect_match!(self, {
             pg(pool) => {
                 // First check if already queued
@@ -88,7 +89,7 @@ impl DatabasePool {
                 .await?;
 
                 if existing.is_some() {
-                    return Ok(()); // Already queued, don't duplicate
+                    return Ok(false); // Already queued, don't duplicate
                 }
 
                 let mut tx = q::begin(pool).await?;
@@ -147,7 +148,7 @@ impl DatabasePool {
                 .await?;
 
                 tx.commit().await?;
-                Ok(())
+                Ok(true)
             },
             mysql(pool) => {
                 // First check if already queued
@@ -162,7 +163,7 @@ impl DatabasePool {
                 .await?;
 
                 if existing.is_some() {
-                    return Ok(()); // Already queued, don't duplicate
+                    return Ok(false); // Already queued, don't duplicate
                 }
 
                 let mut tx = pool.begin().await?;
@@ -220,13 +221,14 @@ impl DatabasePool {
                 .await?;
 
                 tx.commit().await?;
-                Ok(())
+                Ok(true)
             },
         })
     }
 
     /// Queue a new episode of a podcast with auto-queue on: at the bottom, or by priority when
-    /// the user gave podcasts one. `playing` is what a device is playing, if known.
+    /// the user gave podcasts one. `playing` is what a device is playing, if known. Returns whether
+    /// it was added, as [`queue_episode`](Self::queue_episode) does.
     pub async fn auto_queue_episode(
         &self,
         episode_id: i32,
@@ -234,7 +236,7 @@ impl DatabasePool {
         user_id: i32,
         is_youtube: bool,
         playing: Option<(i32, bool)>,
-    ) -> AppResult<()> {
+    ) -> AppResult<bool> {
         let priorities = self.podcast_priorities(user_id).await?;
         let mut placement = QueuePlacement::Bottom;
         if !priorities.is_empty() {
@@ -250,13 +252,14 @@ impl DatabasePool {
     /// Move an episode to the top of a user's queue (position 1), or insert it there
     /// if it isn't queued yet. Used when a device starts playing an episode so the
     /// currently-playing item is always the queue anchor. Rows above the episode's
-    /// old position shift down by one; rows below are untouched (no gap).
+    /// old position shift down by one; rows below are untouched (no gap). Returns whether it
+    /// wasn't queued before.
     pub async fn move_queue_episode_to_top(
         &self,
         episode_id: i32,
         user_id: i32,
         is_youtube: bool,
-    ) -> AppResult<()> {
+    ) -> AppResult<bool> {
         dialect_match!(self, {
             pg(pool) => {
                 let mut tx = q::begin(pool).await?;
@@ -317,7 +320,7 @@ impl DatabasePool {
                 }
 
                 tx.commit().await?;
-                Ok(())
+                Ok(current_pos.is_none())
             },
             mysql(pool) => {
                 let mut tx = pool.begin().await?;
@@ -376,7 +379,7 @@ impl DatabasePool {
                 }
 
                 tx.commit().await?;
-                Ok(())
+                Ok(current_pos.is_none())
             },
         })
     }
@@ -803,12 +806,12 @@ impl DatabasePool {
         user_id: i32,
         is_youtube: bool,
         placement: QueuePlacement,
-    ) -> AppResult<(i32, i32)> {
+    ) -> AppResult<(Vec<i32>, i32)> {
         if episode_ids.is_empty() {
-            return Ok((0, 0));
+            return Ok((Vec::new(), 0));
         }
 
-        let mut processed = 0;
+        let mut added = Vec::new();
         let mut failed = 0;
 
         dialect_match!(self, {
@@ -875,7 +878,7 @@ impl DatabasePool {
                         .bind(is_youtube)
                         .execute(&mut *tx)
                         .await {
-                            Ok(_) => { processed += 1; next_pos += 1; }
+                            Ok(_) => { added.push(episode_id); next_pos += 1; }
                             Err(_) => failed += 1,
                         }
                     }
@@ -943,7 +946,7 @@ impl DatabasePool {
                         .bind(is_youtube)
                         .execute(&mut *tx)
                         .await {
-                            Ok(_) => { processed += 1; next_pos += 1; }
+                            Ok(_) => { added.push(episode_id); next_pos += 1; }
                             Err(_) => failed += 1,
                         }
                     }
@@ -953,7 +956,7 @@ impl DatabasePool {
             },
         });
 
-        Ok((processed, failed))
+        Ok((added, failed))
     }
 }
 

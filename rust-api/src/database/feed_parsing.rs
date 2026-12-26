@@ -2,6 +2,23 @@
 
 use super::*;
 
+/// The address of an entry's HLS stream, for entries without an audio or video file. Feeds label
+/// these streams `application/…`, in varying case.
+fn stream_url(entry: &feed_rs::model::Entry) -> Option<String> {
+    let is_stream = |mime: &str| {
+        let mime = mime.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+        matches!(mime.as_str(), "application/vnd.apple.mpegurl" | "application/x-mpegurl" | "application/mpegurl")
+    };
+    let media = entry.media.iter().flat_map(|m| &m.content);
+    media
+        .filter(|c| c.content_type.as_ref().is_some_and(|t| is_stream(&t.to_string())))
+        .find_map(|c| c.url.as_ref().map(|u| u.to_string()))
+        .or_else(|| {
+            let mut links = entry.links.iter();
+            links.find(|l| l.media_type.as_deref().is_some_and(is_stream)).map(|l| l.href.clone())
+        })
+}
+
 impl DatabasePool {
     // Custom function to extract raw iTunes durations before feed_rs processes them
     // This is needed because feed_rs incorrectly parses MM:SS durations as seconds only
@@ -217,6 +234,12 @@ impl DatabasePool {
                 }
             }
             
+            if !episode_data.contains_key("enclosure_url") {
+                if let Some(url) = stream_url(&entry) {
+                    episode_data.insert("enclosure_url".to_string(), url);
+                }
+            }
+
             if let Some(image) = item_images.find(
                 episode.guid.as_deref(),
                 episode_data.get("enclosure_url").map(String::as_str),
@@ -735,7 +758,11 @@ impl DatabasePool {
     pub async fn parse_feed_episodes(&self, feed_url: &str, user_id: i32) -> AppResult<Vec<serde_json::Value>> {
         use feed_rs::parser;
         use reqwest::header::AUTHORIZATION;
-        
+
+        if feed_url == crate::services::episode_link::SINGLE_EPISODES_FEED {
+            return self.single_episodes_as_feed(user_id).await;
+        }
+
         // Get stored authentication credentials for this feed
         let (username, password) = self.get_feed_auth_credentials(feed_url, user_id).await?;
 
@@ -849,6 +876,10 @@ impl DatabasePool {
                 }
             }
             
+            if audio_url.is_empty() {
+                audio_url = stream_url(entry).unwrap_or_default();
+            }
+
             // Extract episode artwork (with fallback to podcast artwork)
             let mut episode_artwork = podcast_artwork.clone();
             for media in &entry.media {
