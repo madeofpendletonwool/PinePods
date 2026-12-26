@@ -272,7 +272,7 @@ async fn queue_auto_downloads(
 
 /// Add newly inserted episodes to the owning user's play queue, if the podcast has auto-queue
 /// enabled (#648): last, or by podcast priority. Unlike auto-download this is NOT gated on
-/// server downloads.
+/// server downloads. Episodes the podcast's filter leaves out are not queued.
 /// `queue_episode` is idempotent (a re-run won't create duplicates). Episodes are enqueued
 /// oldest-first so a multi-episode feed drop lands in chronological listening order — DB
 /// pubdate strings render as "YYYY-MM-DD HH:MM:SS", which sorts lexically by time.
@@ -286,7 +286,15 @@ async fn queue_auto_new_episodes(
     if !auto_queue || new_episodes.is_empty() {
         return;
     }
-    let mut ordered: Vec<&crate::handlers::podcasts::Episode> = new_episodes.iter().collect();
+    let filter = match state.db_pool.auto_queue_filter(podcast_id, user_id).await {
+        Ok(filter) => filter.unwrap_or_default(),
+        Err(e) => {
+            warn!("Failed to read the auto-queue filter of podcast {}: {}", podcast_id, e);
+            Default::default()
+        }
+    };
+    let mut ordered: Vec<&crate::handlers::podcasts::Episode> =
+        new_episodes.iter().filter(|e| filter.allows(&e.episodetitle, e.episodeduration)).collect();
     ordered.sort_by(|a, b| a.episodepubdate.cmp(&b.episodepubdate));
     let playing = state.redis_client.active_session_anchor(user_id).await.ok().flatten();
     for episode in ordered {

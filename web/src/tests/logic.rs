@@ -495,3 +495,10 @@ fn time_left_in_the_queue_counts_what_is_still_unheard() {
     assert_eq!(queue_seconds_left(&queue, Some((1, true, 250.0))), 1150);
     assert_eq!(queue_seconds_left(&[], None), 0);
 }
+
+#[wasm_bindgen_test]
+fn auto_queue_phrases_are_one_per_line() {
+    use crate::components::auto_queue_filter::phrases_from_text;
+    assert_eq!(phrases_from_text(" best of \n\nrerun, part 2\r\n"), ["best of", "rerun, part 2"]);
+    assert!(phrases_from_text(" \n").is_empty());
+}

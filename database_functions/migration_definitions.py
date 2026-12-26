@@ -9239,3 +9239,40 @@ def migration_142_playlist_podcast_order(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "150",
+    "auto_queue_filter",
+    "Podcasts.AutoQueueSkipPhrases/AutoQueueMinMinutes/AutoQueueMaxMinutes: new episodes auto-queue leaves out",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_150_auto_queue_filter(conn, db_type: str) -> None:
+    """AutoQueueSkipPhrases is a JSON list of texts; an episode with one in its title isn't queued.
+    NULLs mean no limit."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Podcasts")')
+            existing = {row[1].lower() for row in cursor.fetchall()}
+        table = "Podcasts" if db_type == "mysql" else '"Podcasts"'
+        for column, kind in (
+            ("AutoQueueSkipPhrases", "TEXT"),
+            ("AutoQueueMinMinutes", "INTEGER"),
+            ("AutoQueueMaxMinutes", "INTEGER"),
+        ):
+            if db_type == "sqlite":
+                # SQLite reports a column by its declared name, and its schema is all lowercase.
+                column = column.lower()
+                exists = column in existing
+            else:
+                exists = _column_exists(cursor, db_type, "Podcasts", column)
+            if not exists:
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind} NULL")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
