@@ -270,14 +270,16 @@ async fn queue_auto_downloads(
     }
 }
 
-/// Append newly inserted episodes to the owning user's play queue, if the podcast has
-/// auto-queue enabled (#648). Unlike auto-download this is NOT gated on server downloads.
+/// Add newly inserted episodes to the owning user's play queue, if the podcast has auto-queue
+/// enabled (#648): last, or by podcast priority. Unlike auto-download this is NOT gated on
+/// server downloads.
 /// `queue_episode` is idempotent (a re-run won't create duplicates). Episodes are enqueued
 /// oldest-first so a multi-episode feed drop lands in chronological listening order — DB
 /// pubdate strings render as "YYYY-MM-DD HH:MM:SS", which sorts lexically by time.
 async fn queue_auto_new_episodes(
     state: &AppState,
     user_id: i32,
+    podcast_id: i32,
     auto_queue: bool,
     new_episodes: &[crate::handlers::podcasts::Episode],
 ) {
@@ -286,17 +288,11 @@ async fn queue_auto_new_episodes(
     }
     let mut ordered: Vec<&crate::handlers::podcasts::Episode> = new_episodes.iter().collect();
     ordered.sort_by(|a, b| a.episodepubdate.cmp(&b.episodepubdate));
+    let playing = state.redis_client.active_session_anchor(user_id).await.ok().flatten();
     for episode in ordered {
         match state
             .db_pool
-            // Auto-queued feed episodes append to the bottom (chronological build-up),
-            // unlike user-initiated adds which go to the top / under the playing item.
-            .queue_episode(
-                episode.episodeid,
-                user_id,
-                episode.is_youtube,
-                crate::database::QueuePlacement::Bottom,
-            )
+            .auto_queue_episode(episode.episodeid, podcast_id, user_id, episode.is_youtube, playing)
             .await
         {
             Ok(()) => debug!("Auto-queued episode {} for user {}", episode.episodeid, user_id),
@@ -385,7 +381,7 @@ async fn refresh_feed_group(
                     for item in group {
                         let mine: Vec<_> = new_eps.iter().cloned().map(|mut e| { e.podcastid = item.podcast_id; e }).collect();
                         queue_auto_downloads(state, item.user_id, item.auto_download, &mine).await;
-                        queue_auto_new_episodes(state, item.user_id, item.auto_queue, &mine).await;
+                        queue_auto_new_episodes(state, item.user_id, item.podcast_id, item.auto_queue, &mine).await;
                         if let Err(e) = state.db_pool.auto_add_category_episodes_for(item.user_id, item.podcast_id, &ids).await {
                             warn!("Category auto-add for podcast {} failed: {}", item.podcast_id, e);
                         }
@@ -859,7 +855,7 @@ async fn refresh_local_folder(
     match crate::handlers::local_podcast::rescan_local_podcast(state, item.podcast_id, item.user_id, &item.feed_url).await {
         Ok(new_eps) => {
             // The files are already on the server: nothing to download.
-            queue_auto_new_episodes(state, item.user_id, item.auto_queue, &new_eps).await;
+            queue_auto_new_episodes(state, item.user_id, item.podcast_id, item.auto_queue, &new_eps).await;
             if !new_eps.is_empty() {
                 let new_ids: Vec<i32> = new_eps.iter().map(|e| e.episodeid).collect();
                 if let Err(e) = state.db_pool.auto_add_category_episodes_for(item.user_id, item.podcast_id, &new_ids).await {

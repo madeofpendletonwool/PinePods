@@ -10981,6 +10981,52 @@
         ]
       }
     },
+    "/api/data/set_podcast_priority": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Set a podcast's priority",
+        "operationId": "set_podcast_priority",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PodcastPriorityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Priority out of range"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Another user's podcast"
+          },
+          "404": {
+            "description": "Podcast not found"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/setup_time_info": {
       "post": {
         "tags": [
@@ -15865,11 +15911,17 @@
       "AutoQueueStatusResponse": {
         "type": "object",
         "required": [
-          "auto_queue"
+          "auto_queue",
+          "priority"
         ],
         "properties": {
           "auto_queue": {
             "type": "boolean"
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Where new episodes go in the queue, from -2 (lowest) to 2 (highest). 0 is normal."
           }
         }
       },
@@ -16909,6 +16961,17 @@
               "format": "int32"
             },
             "description": "Only episodes with any of these labels (see `/api/data/labels`)."
+          },
+          "podcast_order": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlaylistPodcastOrder",
+                "description": "Take turns between podcasts, or put high priority podcasts first. `sort_order` then\norders the episodes within, and `group_by_podcast` is ignored."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -19678,6 +19741,14 @@
           }
         }
       },
+      "PlaylistPodcastOrder": {
+        "type": "string",
+        "description": "How a smart playlist arranges its podcasts.",
+        "enum": [
+          "alternate",
+          "priority"
+        ]
+      },
       "PodcastCountDisplay": {
         "type": "string",
         "description": "Which episode count the Podcasts page shows for each podcast.",
@@ -20043,6 +20114,31 @@
           "podcast_id": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "PodcastPriorityRequest": {
+        "type": "object",
+        "required": [
+          "podcast_id",
+          "user_id",
+          "priority"
+        ],
+        "properties": {
+          "podcast_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "user_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int32",
+            "description": "From -2 (lowest) to 2 (highest). 0 is normal.",
+            "maximum": 2,
+            "minimum": -2
           }
         }
       },
@@ -20538,7 +20634,8 @@
           "date_asc",
           "date_desc",
           "duration_asc",
-          "duration_desc"
+          "duration_desc",
+          "priority"
         ]
       },
       "QueuePodcastRequest": {
@@ -23430,6 +23527,17 @@
               "format": "int32"
             },
             "description": "Only episodes with any of these labels (see `/api/data/labels`)."
+          },
+          "podcast_order": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlaylistPodcastOrder",
+                "description": "Take turns between podcasts, or put high priority podcasts first. `sort_order` then\norders the episodes within, and `group_by_podcast` is ignored."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

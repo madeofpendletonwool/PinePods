@@ -1403,8 +1403,7 @@
     "edit_min_progress": "Min Progress (%)",
     "edit_max_progress": "Max Progress (%)",
     "edit_time_filter_hours": "Time Filter (hours)",
-    "edit_max_episodes": "Max Episodes",
-    "edit_group_by_podcast": "Group by Podcast"
+    "edit_max_episodes": "Max Episodes"
   },
   "playlists": {
     "are_you_sure_delete": "Are you sure you want to delete",
@@ -1489,7 +1488,13 @@
     "new_playlist": "New playlist",
     "page_subtitle": "Playlists that fill themselves from your rules.",
     "rule_chosen_podcast": "chosen podcast",
-    "rule_label": "label"
+    "rule_label": "label",
+    "podcast_order": "Podcasts",
+    "podcasts_mixed": "Mixed together",
+    "podcasts_alternate": "Take turns",
+    "podcasts_alternate_hint": "One episode of each podcast in turn, in the sort order above.",
+    "podcasts_priority": "Highest priority first",
+    "podcasts_priority_hint": "Set a podcast's priority in its options. Podcasts with the same priority are mixed together."
   },
   "podcast_index_matching": {
     "ignore": "Ignore",
@@ -1897,7 +1902,8 @@
     "remove_selected_count": "Remove selected ({count})",
     "confirm_remove_selected": "Remove {count} episode(s) from the queue? This cannot be undone.",
     "confirm_remove": "Yes, remove",
-    "applying": "Applying…"
+    "applying": "Applying…",
+    "priority_first": "Podcast priority: highest first"
   },
   "remote_devices": {
     "other_devices": "Other devices",
@@ -2373,5 +2379,15 @@
     "error_not_trustable": "That range can't be trusted. Link-local addresses hold cloud metadata services, and the other reserved ranges aren't used for real servers.",
     "error_too_wide": "That range covers more than one private network, or public addresses too. Use a smaller range, such as 192.168.0.0/16.",
     "error_exists": "That's already trusted."
+  },
+  "podcast_priority": {
+    "title": "Priority in the queue",
+    "description": "Automatically queued episodes go above those of podcasts with a lower priority, but never above the episode playing.",
+    "highest": "Highest",
+    "high": "High",
+    "normal": "Normal",
+    "low": "Low",
+    "lowest": "Lowest",
+    "save_failed": "Couldn't change the podcast's priority"
   }
 }

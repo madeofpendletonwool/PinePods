@@ -436,6 +436,45 @@ fn an_automatic_completion_is_read_from_the_progress_answer() {
 }
 
 #[wasm_bindgen_test]
+fn pressing_next_again_and_again_goes_round_the_whole_queue() {
+    use crate::components::audio::queue_after_skip;
+    use crate::requests::episode::Episode;
+    let ep = |id: i32| Episode { episodeid: id, ..Default::default() };
+    let ids = |q: &[Episode]| q.iter().map(|e| e.episodeid).collect::<Vec<_>>();
+
+    let mut queue: Vec<Episode> = (1..=4).map(ep).collect();
+    let mut played = Vec::new();
+    for _ in 0..5 {
+        let current = queue[0].episodeid;
+        queue = queue_after_skip(queue, Some((current, false))).unwrap();
+        played.push(queue[0].episodeid);
+    }
+    assert_eq!(played, [2, 3, 4, 1, 2], "forward, and round to the first one skipped");
+    assert_eq!(ids(&queue), [2, 3, 4, 1], "nothing is lost");
+
+    // Playing something further down passes over what's above it.
+    let from_third = queue_after_skip((1..=4).map(ep).collect(), Some((3, false))).unwrap();
+    assert_eq!(ids(&from_third), [4, 1, 2, 3]);
+    // Something that isn't queued, or a video with the same id, goes on to the top.
+    assert_eq!(ids(&queue_after_skip(vec![ep(1), ep(2)], Some((9, false))).unwrap()), [1, 2]);
+    assert_eq!(ids(&queue_after_skip(vec![ep(1), ep(2)], Some((1, true))).unwrap()), [1, 2]);
+    // Finished leftovers are passed over.
+    let done = Episode { completed: true, ..ep(2) };
+    assert_eq!(ids(&queue_after_skip(vec![ep(1), done, ep(3)], Some((1, false))).unwrap()), [3, 1, 2]);
+    assert!(queue_after_skip(vec![ep(1)], Some((1, false))).is_none());
+    assert!(queue_after_skip(Vec::new(), None).is_none());
+}
+
+#[wasm_bindgen_test]
+fn a_playlists_podcast_order_is_one_choice() {
+    use crate::components::podcast_order::PodcastOrder;
+    for order in [PodcastOrder::Mixed, PodcastOrder::Grouped, PodcastOrder::Alternate, PodcastOrder::Priority] {
+        assert_eq!(PodcastOrder::new(order.group_by_podcast(), order.podcast_order().as_deref()), order);
+    }
+    assert_eq!(PodcastOrder::new(true, Some("alternate")), PodcastOrder::Alternate);
+}
+
+#[wasm_bindgen_test]
 fn time_left_in_the_queue_counts_what_is_still_unheard() {
     use crate::components::queue_manage_modal::queue_seconds_left;
     use crate::requests::episode::Episode;

@@ -241,7 +241,7 @@ async fn playlist_cards_spell_out_rules_totals_and_whats_next() {
         "include_partially_played": true, "include_played": false, "min_duration": null,
         "max_duration": 900, "sort_order": "date_desc", "group_by_podcast": false,
         "max_episodes": null, "last_updated": "", "created": "", "episode_count": 5,
-        "preview_episodes": [], "icon_name": "ph-lightning", "label_ids": []
+        "preview_episodes": [], "icon_name": "ph-lightning", "label_ids": [], "podcast_order": "alternate"
     });
     let episode = json!({
         "podcastid": 1, "podcastname": "Hard Fork", "episodetitle": "Inbox agents",
@@ -260,7 +260,7 @@ async fn playlist_cards_spell_out_rules_totals_and_whats_next() {
     let (root, app) = render(Page::Playlists).await;
     let expected = [
         "Quick Listens", "5 episodes", "2h 24m left", "3 podcasts", "1 started",
-        "Unplayed + In progress", "Under 15 min", "Last 2 days", "Newest First",
+        "Unplayed + In progress", "Under 15 min", "Last 2 days", "Newest First", "Take turns",
         "Up next", "Inbox agents", "Hard Fork", "+4 more",
     ];
     let shown = text_once_shown(&root, &expected).await;

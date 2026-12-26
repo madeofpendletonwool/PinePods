@@ -9175,3 +9175,67 @@ def migration_130_user_auto_play_queue(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "141",
+    "podcast_priority",
+    "Podcasts.PodcastPriority: where the podcast's auto-queued episodes go, from -2 (lowest) to 2 (highest)",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_141_podcast_priority(conn, db_type: str) -> None:
+    """New episodes of a podcast with auto-queue on go above queued episodes of podcasts with a
+    lower priority. Every podcast starts at 0 (normal), which appends them as before."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Podcasts")')
+            exists = any(row[1].lower() == "podcastpriority" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "Podcasts", "PodcastPriority")
+        if not exists:
+            # SQLite reports a column by its declared name, and its schema is all lowercase.
+            table, column = {
+                "postgresql": ('"Podcasts"', "PodcastPriority"),
+                "sqlite": ('"Podcasts"', "podcastpriority"),
+            }.get(db_type, ("Podcasts", "PodcastPriority"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "142",
+    "playlist_podcast_order",
+    "Playlists.PodcastOrder: take turns between podcasts, or put high priority podcasts first",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_142_playlist_podcast_order(conn, db_type: str) -> None:
+    """'alternate', 'priority' or NULL (only SortOrder and GroupByPodcast apply). SortOrder then
+    orders the episodes within a podcast or a priority."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Playlists")')
+            exists = any(row[1].lower() == "podcastorder" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "Playlists", "PodcastOrder")
+        if not exists:
+            # SQLite reports a column by its declared name, and its schema is all lowercase.
+            table, column, kind = {
+                "postgresql": ('"Playlists"', "PodcastOrder", "VARCHAR(20)"),
+                "sqlite": ('"Playlists"', "podcastorder", "TEXT"),
+            }.get(db_type, ("Playlists", "PodcastOrder", "VARCHAR(20)"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind} NULL")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

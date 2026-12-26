@@ -9,6 +9,9 @@ enum QueueOrder {
   shortestFirst('duration_asc'),
   longestFirst('duration_desc'),
 
+  /// Podcasts with a higher priority first, otherwise in their current order.
+  byPriority('priority'),
+
   /// Each podcast's episodes together, otherwise in their current order.
   byPodcast('current');
 

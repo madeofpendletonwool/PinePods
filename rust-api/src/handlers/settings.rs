@@ -3656,6 +3656,54 @@ pub async fn enable_auto_queue(
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
+pub struct PodcastPriorityRequest {
+    pub podcast_id: i32,
+    pub user_id: i32,
+    /// From -2 (lowest) to 2 (highest). 0 is normal.
+    #[schema(minimum = -2, maximum = 2)]
+    pub priority: i32,
+}
+
+/// Set how high new episodes of a podcast go in the queue. Read it with `get_auto_queue_status`.
+#[utoipa::path(
+    post,
+    path = "/set_podcast_priority",
+    tag = "settings",
+    summary = "Set a podcast's priority",
+    request_body = PodcastPriorityRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = serde_json::Value),
+        (status = 400, description = "Priority out of range"),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Another user's podcast"),
+        (status = 404, description = "Podcast not found"),
+    ),
+)]
+pub async fn set_podcast_priority(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<PodcastPriorityRequest>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+
+    let key_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    if key_id != request.user_id {
+        return Err(AppError::forbidden("You can only modify your own podcasts."));
+    }
+    if !(-2..=2).contains(&request.priority) {
+        return Err(AppError::bad_request("Priority must be between -2 and 2."));
+    }
+    if state.db_pool.get_podcast_priority(request.podcast_id, request.user_id).await?.is_none() {
+        return Err(AppError::not_found("Podcast not found"));
+    }
+    state.db_pool.set_podcast_priority(request.podcast_id, request.user_id, request.priority).await?;
+
+    Ok(Json(serde_json::json!({ "detail": "Podcast priority updated." })))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
 pub struct AutoPlayNextRequest {
     pub podcast_id: i32,
     pub auto_play_next: bool,
