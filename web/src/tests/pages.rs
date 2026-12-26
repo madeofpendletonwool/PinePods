@@ -1189,6 +1189,20 @@ async fn a_finished_transcription_shows_by_itself() {
     Dispatch::<NotificationState>::global().reduce_mut(|s| s.active_tasks = Some(vec![]));
     assert_shows(&text_once_shown(&root, &["Detected ads"]).await, "Detected ads");
 
+    // Without live updates the server's list says how it ended.
+    answer_api_with(json!({
+        "/api/data/detect_ads": { "task_id": "t5" },
+        "/api/tasks/user/2": [{
+            "id": "t5", "user_id": 2, "item_id": 7, "task_type": "detect_ads", "progress": 0.0, "status": "FAILED",
+            "message": null, "created_at": "2026-12-26T11:00:00Z", "updated_at": "2026-12-26T11:00:01Z", "result": null,
+            "detail": "No space left",
+        }],
+    }));
+    detect();
+    assert_shows(&text_once_shown(&root, &["Looking for ads…"]).await, "Looking for ads…");
+    TimeoutFuture::new(6_000).await;
+    assert_shows(&text_once_shown(&root, &["No space left"]).await, "No space left");
+
     app.destroy();
     root.remove();
     Dispatch::<NotificationState>::global().reduce_mut(|s| s.active_tasks = None);

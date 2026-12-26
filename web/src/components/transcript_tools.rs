@@ -10,6 +10,7 @@ use crate::requests::pod_req::{
     call_get_episode_skip_segments, call_get_episode_transcript, call_transcribe_episode, AdAudio,
     AdSegmentReviewRequest, SkipSegment, StoredTranscript,
 };
+use crate::requests::task_reqs::fetch_active_tasks;
 use gloo_events::EventListener;
 use gloo_timers::callback::Interval;
 use std::rc::Rc;
@@ -21,7 +22,7 @@ use yewdux::prelude::*;
 const TRANSCRIBE: &[&str] = &["transcribe_episode"];
 const DETECT_ADS: &[&str] = &["detect_ads"];
 const DOWNLOAD: &[&str] = &["podcast_download", "download_episode"];
-/// How often to ask about a transcription, in case its live updates don't arrive.
+/// How often to ask about a running job, in case its live updates don't arrive.
 const POLL_MS: u32 = 10_000;
 
 /// The latest background job of a kind for an episode.
@@ -300,16 +301,21 @@ pub fn use_transcript_tools(args: TranscriptToolsArgs) -> TranscriptTools {
     let transcribing = running(transcribe_job) || stored_running || *asked == Some(Asked::Transcribe);
     let detecting = running(ads_job) || matches!(*asked, Some(Asked::Ads | Asked::AdsAfterDownload));
 
-    // Started elsewhere, or its updates got lost: ask until it's done.
+    // Live updates may not get through, for example behind a proxy without WebSockets: ask until
+    // it's done. A transcription started elsewhere is only known from its stored status.
     {
         let load = load_transcripts.clone();
         let (server, key) = (args.server_name.clone(), args.api_key.clone());
-        use_effect_with(stored_running, move |running| {
-            let timer = running.then(|| {
+        use_effect_with((transcribing || detecting, stored_running), move |&(busy, stored_running)| {
+            let timer = busy.then(|| {
                 Interval::new(POLL_MS, move || {
                     let (load, server, key) = (load.clone(), server.clone(), key.clone());
                     let Some(user_id) = user_id else { return };
                     spawn_local(async move {
+                        let _ = fetch_active_tasks(server.clone(), user_id, key.clone(), Dispatch::global()).await;
+                        if !stored_running {
+                            return;
+                        }
                         if let Ok(t) = call_get_episode_transcript(&server, &Some(key), user_id, episode_id).await {
                             if t.generated.is_some_and(|g| !matches!(g.status.as_str(), "running" | "pending")) {
                                 load.emit(true);
