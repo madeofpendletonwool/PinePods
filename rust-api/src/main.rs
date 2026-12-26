@@ -19,6 +19,24 @@ use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> AppResult<()> {
+    run().await.inspect_err(|e| {
+        error!("PinePods could not start: {e}");
+        tell_container_log(&format!("PinePods could not start: {e}"));
+    })
+}
+
+/// The server's own output goes to a file in the container unless DEBUG_MODE is on. What keeps it
+/// from starting belongs where `docker logs` shows it.
+fn tell_container_log(message: &str) {
+    use std::io::Write;
+    if std::env::var("HORUST_STDERR_MODE").is_ok_and(|mode| mode.starts_with('/')) {
+        if let Ok(mut log) = std::fs::OpenOptions::new().append(true).open("/proc/1/fd/2") {
+            let _ = writeln!(log, "{message}");
+        }
+    }
+}
+
+async fn run() -> AppResult<()> {
     // Offline OpenAPI dump: `pinepods-api --dump-openapi [path]` writes the spec and exits.
     // Builds the document without touching the database/Redis so it can run in CI.
     let args: Vec<String> = std::env::args().collect();
@@ -55,6 +73,7 @@ async fn main() -> AppResult<()> {
     // Initialize database pool
     let db_pool = DatabasePool::new(&config).await?;
     info!("Database pool initialized");
+    db_pool.ensure_sign_in_is_possible(&config.oidc).await?;
 
     // Initialize Redis client
     let redis_client = RedisClient::new(&config).await.inspect_err(|e| {
