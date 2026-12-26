@@ -76,7 +76,7 @@ pub fn ai_settings() -> Html {
         let asr_chunk_seconds = asr_chunk_seconds.clone();
         let server_name = server_name.clone();
         let api_key = api_key.clone();
-        use_effect_with(*refresh, move |_| {
+        use_effect_with((api_key.clone(), *refresh), move |_| {
             if let Some(server_name) = server_name {
                 wasm_bindgen_futures::spawn_local(async move {
                     if let Ok(st) = call_get_ai_status_full(&server_name, &api_key).await {
