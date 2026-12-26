@@ -267,10 +267,6 @@ impl OIDCConfig {
             ));
         }
 
-        if self.disable_standard_login && !self.is_configured() {
-            return Err("OIDC_DISABLE_STANDARD_LOGIN is set to true, but OIDC is not properly configured. All OIDC environment variables must be set when disabling standard login.".to_string());
-        }
-
         Ok(())
     }
 }
