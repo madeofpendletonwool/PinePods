@@ -3,6 +3,10 @@
 // the end through the outbox, and no positions that aren't the user's while a
 // new episode is still loading.
 
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
@@ -10,6 +14,7 @@ import 'package:pinepods_mobile/entities/app_settings.dart';
 import 'package:pinepods_mobile/entities/pending_action.dart';
 import 'package:pinepods_mobile/repository/sembast/sembast_repository.dart';
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
+import 'package:pinepods_mobile/services/nowplaying/nowplaying_service.dart';
 import 'package:pinepods_mobile/services/offline/offline_action_queue.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_audio_service.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
@@ -34,6 +39,7 @@ void main() {
   late SembastRepository repository;
   late OfflineActionQueue queue;
   late PinepodsAudioService service;
+  late MockSettingsBloc settingsBloc;
   late BehaviorSubject<PositionState> positions;
   late BehaviorSubject<AudioState> states;
 
@@ -42,7 +48,7 @@ void main() {
   setUp(() {
     audio = MockAudioPlayerService();
     api = MockPinepodsService();
-    final settingsBloc = MockSettingsBloc();
+    settingsBloc = MockSettingsBloc();
     positions = BehaviorSubject<PositionState>();
     states = BehaviorSubject<AudioState>.seeded(AudioState.none);
     when(() => audio.playPosition).thenAnswer((_) => positions.stream);
@@ -222,4 +228,142 @@ void main() {
     expect(first.position, 306);
     expect((await recorded())!.observedAt, first.observedAt, reason: 'nothing new to say');
   });
+
+  // What the player says while it winds down must not undo the finish: the server would
+  // take the later, unfinished position and the episode would be resumed there (#690).
+  test('the player winding down after the end does not undo the finish', () async {
+    await start(590);
+    await position(593);
+    await state(AudioState.buffering);
+    expect(service.markCurrentEpisodeCompleted(), isTrue);
+
+    await position(593);
+    await state(AudioState.pausing);
+    await position(0);
+    await state(AudioState.stopped);
+    await service.onPause();
+
+    final entry = (await recorded())!;
+    expect(entry.finished, isTrue);
+    expect(entry.position, 600);
+  });
+
+  test('a finish by the sleep timer survives the stop that follows', () async {
+    await start(590);
+    await position(593);
+    // The player still counts as playing when the episode timer stops it.
+    expect(service.markCurrentEpisodeCompleted(), isTrue);
+    await position(593);
+    await state(AudioState.stopped);
+    await service.onPause();
+
+    final entry = (await recorded())!;
+    expect(entry.finished, isTrue);
+    expect(entry.position, 600);
+  });
+
+  test('playing a finished episode again is followed', () async {
+    await start(590);
+    expect(service.markCurrentEpisodeCompleted(), isTrue);
+    await state(AudioState.stopped);
+
+    await state(AudioState.playing);
+    await position(0);
+    await position(2);
+    await position(200);
+    await state(AudioState.pausing);
+
+    final entry = (await recorded())!;
+    expect(entry.finished, isFalse);
+    expect(entry.position, 200);
+  });
+
+  // Scrubbing back in the first seconds used to be ignored until the player had been away
+  // from its starting position for ten seconds (#733).
+  test('going back right after the start is recorded', () async {
+    await start(590);
+    service.playerMoved(to: 200);
+    await position(200);
+    await position(203);
+    await state(AudioState.pausing);
+
+    expect((await recorded())!.position, 203);
+  });
+
+  test('going back before the episode has reached its start is recorded', () async {
+    when(() => api.getEpisodeMetadata(any(), any(), isYoutube: any(named: 'isYoutube')))
+        .thenAnswer((_) async => buildPinepodsEpisode(episodeId: 101, listenDuration: 590));
+    await service.playPinepodsEpisode(pinepodsEpisode: buildPinepodsEpisode(episodeId: 101, listenDuration: 590));
+    await state(AudioState.buffering);
+    service.playerMoved(to: 200);
+    await state(AudioState.playing);
+    await position(200);
+    await position(203);
+    await state(AudioState.pausing);
+
+    expect((await recorded())!.position, 203);
+  });
+
+  // Each report wakes the radio, so with nobody to see them they go out with the progress.
+  group('what the other devices are told', () {
+    late _MockNowPlaying nowPlaying;
+    late ValueNotifier<List<NowPlayingDevice>> devices;
+
+    setUp(() {
+      nowPlaying = _MockNowPlaying();
+      devices = ValueNotifier(const []);
+      when(() => nowPlaying.devices).thenReturn(devices);
+    });
+
+    /// Its timers and listeners have to belong to the fake time.
+    void startIn(FakeAsync async) {
+      service.dispose();
+      service = PinepodsAudioService(audio, api, settingsBloc)
+        ..setActionQueue(queue)
+        ..setNowPlayingService(nowPlaying);
+      unawaited(start(300));
+      async.elapse(const Duration(seconds: 1));
+    }
+
+    const other = NowPlayingDevice(
+        deviceId: 'web', deviceName: 'Web', deviceType: 'Web', episodeId: 1, isYoutube: false, title: '',
+        artworkUrl: '', positionSec: 0, durationSec: 0, playing: false, speed: 1, updatedAt: 0);
+
+    int reports() {
+      final n = verify(() => nowPlaying.reportNowPlaying(
+            episodeId: any(named: 'episodeId'),
+            isYoutube: any(named: 'isYoutube'),
+            title: any(named: 'title'),
+            artworkUrl: any(named: 'artworkUrl'),
+            positionSec: any(named: 'positionSec'),
+            durationSec: any(named: 'durationSec'),
+            playing: any(named: 'playing'),
+            speed: any(named: 'speed'),
+          )).callCount;
+      clearInteractions(nowPlaying);
+      return n;
+    }
+
+    test('playing alone it is told within the 45s the server keeps it', () {
+      fakeAsync((async) {
+        startIn(async);
+        reports();
+        async.elapse(const Duration(minutes: 10));
+        expect(reports(), 15);
+      });
+    });
+
+    test('with another device there it is told every 15s, from the moment it appears', () {
+      fakeAsync((async) {
+        startIn(async);
+        reports();
+        devices.value = const [other];
+        expect(reports(), 1);
+        async.elapse(const Duration(minutes: 10));
+        expect(reports(), 40);
+      });
+    });
+  });
 }
+
+class _MockNowPlaying extends Mock implements NowPlayingService {}

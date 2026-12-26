@@ -11,6 +11,8 @@ import 'package:pinepods_mobile/entities/downloadable.dart';
 import 'package:pinepods_mobile/services/download/download_manager.dart';
 import 'package:flutter_downloader/flutter_downloader.dart';
 import 'package:logging/logging.dart';
+import 'package:pinepods_mobile/services/download/server_file_downloader.dart';
+import 'package:pinepods_mobile/services/network/server_connection.dart';
 
 /// A [DownloadManager] for handling downloading of podcasts on a mobile device.
 @pragma('vm:entry-point')
@@ -20,11 +22,16 @@ class MobileDownloaderManager implements DownloadManager {
   final ReceivePort _port = ReceivePort();
   final downloadController = StreamController<DownloadProgress>();
   var _lastUpdateTime = 0;
+  static ServerFileDownloader? _serverDownloads;
 
   @override
   Stream<DownloadProgress> get downloadProgress => downloadController.stream;
 
   MobileDownloaderManager() {
+    _serverDownloads = ServerFileDownloader((progress) {
+      if (!downloadController.isClosed) downloadController.add(progress);
+    });
+    unawaited(_serverDownloads!.resume());
     _init();
   }
 
@@ -64,6 +71,17 @@ class MobileDownloaderManager implements DownloadManager {
 
   @override
   Future<String?> enqueueTask(String url, String downloadPath, String fileName) async {
+    final connection = ServerConnection.instance;
+    if (connection.isRouted && connection.isServerAddress(url)) {
+      // The system downloader also works in the background, but it can't keep custom
+      // headers private or check who is behind a plain http address.
+      final route = connection.headers.isEmpty ? await connection.route(Uri.parse(url)) : null;
+      if (route == null || !route.url.isScheme('https')) {
+        return _serverDownloads!.enqueue(url, downloadPath, fileName);
+      }
+      url = route.url.toString();
+    }
+
     return await FlutterDownloader.enqueue(
       url: url,
       savedDir: downloadPath,
@@ -74,6 +92,15 @@ class MobileDownloaderManager implements DownloadManager {
         'User-Agent': Environment.userAgent(),
       },
     );
+  }
+
+  /// Stop the download with [taskId], whichever downloader has it.
+  static Future<void> cancelTask(String taskId) async {
+    if (taskId.startsWith(ServerFileDownloader.idPrefix)) {
+      await _serverDownloads?.cancel(taskId);
+    } else {
+      await FlutterDownloader.cancel(taskId: taskId);
+    }
   }
 
   @override

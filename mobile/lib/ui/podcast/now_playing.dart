@@ -28,6 +28,7 @@ import 'package:pinepods_mobile/ui/pinepods/podcast_nav.dart';
 import 'package:pinepods_mobile/ui/podcast/person_avatar.dart';
 import 'package:pinepods_mobile/ui/podcast/pinepods_up_next_view.dart';
 import 'package:pinepods_mobile/ui/podcast/playback_error_listener.dart';
+import 'package:pinepods_mobile/ui/podcast/player_picture.dart';
 import 'package:pinepods_mobile/ui/podcast/remote_devices_button.dart';
 import 'package:pinepods_mobile/ui/podcast/skip_interval_icon.dart';
 import 'package:pinepods_mobile/ui/tab_navigator.dart';
@@ -39,6 +40,8 @@ import 'package:pinepods_mobile/ui/widgets/sleep_selector.dart';
 import 'package:pinepods_mobile/ui/widgets/soft_ui.dart';
 import 'package:pinepods_mobile/ui/widgets/speed_selector.dart';
 import 'package:provider/provider.dart';
+
+part 'now_playing_video.dart';
 
 /// Opens the full-screen player above the app shell. Swipe down to close.
 Future<void> showNowPlaying(BuildContext context) {
@@ -79,7 +82,12 @@ class _NowPlayingState extends State<NowPlaying> {
 
     // Close once nothing is playing any more.
     _stoppedSubscription = audioBloc.playingState!.where((s) => s == AudioState.stopped).take(1).listen((_) {
-      if (mounted) Navigator.of(context).maybePop();
+      if (!mounted) return;
+      final navigator = Navigator.of(context);
+      final route = ModalRoute.of(context);
+      // Along with a full screen video or sheet above it.
+      if (route != null && route.isActive) navigator.popUntil((r) => r == route);
+      navigator.maybePop();
     });
   }
 
@@ -187,9 +195,9 @@ class _PlayerSurface extends StatelessWidget {
                       child: Row(
                         children: [
                           Expanded(
-                            child: Padding(
+                            child: _Picture(
+                              episode: episode,
                               padding: const EdgeInsets.fromLTRB(32, 8, 16, 24),
-                              child: _Artwork(episode: episode),
                             ),
                           ),
                           Expanded(
@@ -209,9 +217,9 @@ class _PlayerSurface extends StatelessWidget {
                 children: [
                   _Header(episode: episode),
                   Expanded(
-                    child: Padding(
+                    child: _Picture(
+                      episode: episode,
                       padding: const EdgeInsets.fromLTRB(32, 8, 32, 24),
-                      child: _Artwork(episode: episode),
                     ),
                   ),
                   Padding(

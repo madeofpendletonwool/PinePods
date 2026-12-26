@@ -6,6 +6,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:logging/logging.dart';
 import 'package:pinepods_mobile/entities/pending_action.dart';
 import 'package:pinepods_mobile/repository/repository.dart';
+import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/services/pinepods/progress_tracker.dart';
 import 'package:pinepods_mobile/services/settings/settings_service.dart';
@@ -66,11 +67,19 @@ class OfflineActionQueue {
       }
     });
 
+    ServerConnection.instance.addListener(_onServerAddressChanged);
+
     // Drain anything left over from a previous session.
     flush();
   }
 
+  void _onServerAddressChanged() {
+    final connection = ServerConnection.instance;
+    if (connection.hasAlternate && connection.activeAddress != null) flush();
+  }
+
   void dispose() {
+    ServerConnection.instance.removeListener(_onServerAddressChanged);
     _connectivitySub?.cancel();
     _connectivitySub = null;
   }

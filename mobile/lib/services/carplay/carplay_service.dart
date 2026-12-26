@@ -13,6 +13,7 @@ import 'package:pinepods_mobile/entities/home_data.dart';
 import 'package:pinepods_mobile/entities/pinepods_episode.dart';
 import 'package:pinepods_mobile/repository/repository.dart';
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart' show AudioPlayerService, AudioState;
+import 'package:pinepods_mobile/services/carplay/carplay_artwork.dart';
 import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/services/settings/settings_service.dart';
@@ -29,6 +30,7 @@ class CarPlayService {
   PinepodsService? pinepodsService;
 
   final FlutterCarplay _flutterCarplay = FlutterCarplay();
+  final CarPlayArtwork _artwork = CarPlayArtwork();
   bool _isConnected = false;
 
   /// Whether CarPlay is connected, for features that behave differently in
@@ -324,7 +326,7 @@ class CarPlayService {
             CPListItem(
               text: episode.title ?? L.current.unknown_episode,
               detailText: '${episode.podcast ?? ''}\n$progressBar $progress%\n$positionMin:${positionSec.toString().padLeft(2, '0')} / $durationMin:${durationSec.toString().padLeft(2, '0')}',
-              image: episode.imageUrl,
+              image: _artwork.image(episode.imageUrl),
               playbackProgress: duration > 0 ? position / duration : null,
               isPlaying: isPlaying,
               playingIndicatorLocation: CPListItemPlayingIndicatorLocation.trailing,
@@ -398,7 +400,7 @@ class CarPlayService {
           CPListItem(
             text: nowPlaying.title ?? L.current.unknown_episode,
             detailText: nowPlaying.podcast ?? L.current.unknown_podcast,
-            image: nowPlaying.imageUrl,
+            image: _artwork.image(nowPlaying.imageUrl),
             onPress: (complete, item) async {
               log.info('Now Playing tab item pressed - opening player');
               _showNowPlayingGrid();
@@ -416,6 +418,7 @@ class CarPlayService {
   Future<void> _refreshNowPlayingTab() async {
     if (_nowPlayingTab == null) return;
     try {
+      await _artwork.prefetch([audioPlayerService.nowPlaying?.imageUrl]);
       await _flutterCarplay.updateListTemplateSections(
         elementId: _nowPlayingTab!.uniqueId,
         sections: _buildNowPlayingSections(),
@@ -494,12 +497,13 @@ class CarPlayService {
 
       // Get the currently playing episode - add as special "Now Playing" item
       final nowPlaying = audioPlayerService.nowPlaying;
+      await _artwork.prefetch([nowPlaying?.imageUrl]);
       if (nowPlaying != null) {
         // Add a "Now Playing" header item that navigates to the now playing screen
         items.add(CPListItem(
           text: '▶ ${L.current.now_playing}',
           detailText: nowPlaying.title ?? L.current.unknown_episode,
-          image: nowPlaying.imageUrl,
+          image: _artwork.image(nowPlaying.imageUrl),
           onPress: (complete, item) async {
             log.info('Now Playing item pressed - navigating to Now Playing screen');
             _showNowPlayingGrid();
@@ -536,6 +540,7 @@ class CarPlayService {
       }
 
       // Add episode items (skip the first one if it's the now playing episode)
+      await _artwork.prefetch(episodes.map((ep) => ep.imageUrl));
       final startIndex = nowPlaying != null ? 1 : 0;
       for (var i = startIndex; i < episodes.length; i++) {
         try {
@@ -552,14 +557,18 @@ class CarPlayService {
     }
   }
 
+  Future<List<CPListItem>> _episodeItems(Iterable<PinepodsEpisode> episodes) async {
+    final converted = episodes.map(_convertPinepodsEpisode).toList();
+    await _artwork.prefetch(converted.map((ep) => ep.imageUrl));
+    return converted.map(_createEpisodeItem).toList();
+  }
+
   Future<List<CPListItem>> _loadSavedEpisodes() async {
     final items = <CPListItem>[];
     if (pinepodsService != null && settingsService.pinepodsUserId != null) {
       try {
         final saved = await pinepodsService!.getSavedEpisodes(settingsService.pinepodsUserId!);
-        for (final ep in saved.take(50)) {
-          items.add(_createEpisodeItem(_convertPinepodsEpisode(ep)));
-        }
+        items.addAll(await _episodeItems(saved.take(50)));
         log.info('Loaded ${items.length} saved episodes');
       } catch (e) {
         log.warning('Failed to load saved episodes: $e');
@@ -574,7 +583,9 @@ class CarPlayService {
     if (!_isReady) return [];
     try {
       final queue = await pinepodsService!.getQueuedEpisodes(settingsService.pinepodsUserId!);
-      return upNextFrom(queue, playingEpisodeId: _playingEpisodeId, limit: _upNextRowLimit);
+      final upNext = upNextFrom(queue, playingEpisodeId: _playingEpisodeId, limit: _upNextRowLimit);
+      await _artwork.prefetch(upNext.map((ep) => serverImageUrl(ep.episodeArtwork)));
+      return upNext;
     } catch (e) {
       log.warning('Failed to load Up Next: $e');
       return [];
@@ -594,12 +605,12 @@ class CarPlayService {
     return CPListImageRowItem(
       text: L.current.up_next_queue_label,
       // iOS before 26
-      gridImages: episodes.map((ep) => ep.imageUrl ?? '').toList(),
+      gridImages: episodes.map((ep) => _artwork.image(ep.imageUrl) ?? '').toList(),
       imageTitles: episodes.map((ep) => _sanitizeForCarPlay(ep.title)).toList(),
       // iOS 26+
       elements: episodes
           .map((ep) => CPListImageRowItemRowElement(
-                image: ep.imageUrl ?? '',
+                image: _artwork.image(ep.imageUrl) ?? '',
                 title: _sanitizeForCarPlay(ep.title),
                 subtitle: _sanitizeForCarPlay(ep.podcast),
               ))
@@ -635,7 +646,7 @@ class CarPlayService {
     if (!_isReady) return;
     try {
       final queue = await pinepodsService!.getQueuedEpisodes(settingsService.pinepodsUserId!);
-      final items = queue.take(50).map((ep) => _createEpisodeItem(_convertPinepodsEpisode(ep))).toList();
+      final items = await _episodeItems(queue.take(50));
 
       await _flutterCarplay.updateListTemplateSections(
         elementId: template.uniqueId,
@@ -691,7 +702,7 @@ class CarPlayService {
     if (pinepodsService != null && settingsService.pinepodsUserId != null) {
       try {
         final history = await pinepodsService!.getUserHistory(settingsService.pinepodsUserId!);
-        final items = history.take(50).map((ep) => _createEpisodeItem(_convertPinepodsEpisode(ep))).toList();
+        final items = await _episodeItems(history.take(50));
 
         await _flutterCarplay.updateListTemplateSections(
           elementId: template.uniqueId,
@@ -799,7 +810,7 @@ class CarPlayService {
         final id = int.tryParse(numericId);
         if (id != null) {
           final episodes = await pinepodsService!.getPodcastEpisodes(settingsService.pinepodsUserId!, id);
-          final items = episodes.map((ep) => _createEpisodeItem(_convertPinepodsEpisode(ep))).toList();
+          final items = await _episodeItems(episodes);
 
           await _flutterCarplay.updateListTemplateSections(
             elementId: template.uniqueId,
@@ -870,7 +881,7 @@ class CarPlayService {
         final id = int.tryParse(playlistId);
         if (id != null) {
           final response = await pinepodsService!.getPlaylistEpisodes(settingsService.pinepodsUserId!, id);
-          final items = response.episodes.map((ep) => _createEpisodeItem(_convertPinepodsEpisode(ep))).toList();
+          final items = await _episodeItems(response.episodes);
 
           await _flutterCarplay.updateListTemplateSections(
             elementId: template.uniqueId,
@@ -909,7 +920,7 @@ class CarPlayService {
       return CPListItem(
         text: episode.title ?? L.current.unknown_episode,
         detailText: subtitle,
-        image: episode.imageUrl?.isNotEmpty == true ? episode.imageUrl : null,
+        image: episode.imageUrl?.isNotEmpty == true ? _artwork.image(episode.imageUrl) : null,
         onPress: (complete, item) {
           _playEpisode(episode);
           complete();
@@ -1011,6 +1022,7 @@ class CarPlayService {
       queued: false,
       downloaded: viaStream && !isYoutube,
       isYoutube: isYoutube,
+      isVideo: episode.isVideo,
     );
   }
 
@@ -1041,6 +1053,7 @@ class CarPlayService {
       position: ((ep.listenDuration ?? 0) * 1000).round(),
       imageUrl: serverImageUrl(ep.episodeArtwork),
       played: ep.completed,
+      isVideo: ep.isVideo,
       chapters: [],
       chaptersUrl: null,
       persons: [],
@@ -1078,6 +1091,7 @@ class CarPlayService {
       position: ((ep.listenDuration ?? 0) * 1000).round(),
       imageUrl: serverImageUrl(ep.episodeArtwork),
       played: ep.completed,
+      isVideo: ep.isVideo,
       chapters: [],
       chaptersUrl: null,
       persons: [],

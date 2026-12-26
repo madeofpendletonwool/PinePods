@@ -13,6 +13,8 @@ public class AudioPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     private var eventSink: FlutterEventSink?
     private var audioPlayer: PinepodsAudioPlayer?
     private var isInitialized = false
+    private let picture = VideoPictureFactory()
+    private let turns = TurnWatcher()
 
     public static func register(with registrar: FlutterPluginRegistrar) {
         let instance = AudioPlayerPlugin()
@@ -29,17 +31,41 @@ public class AudioPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         )
         eventChannel.setStreamHandler(instance)
 
+        registerServerConnection(registrar.messenger())
+        registrar.register(instance.picture, withId: VideoPictureFactory.viewType)
+
         // CRITICAL: Defer audio player initialization to avoid blocking main thread
         // during app startup. This prevents the iOS black screen issue.
         // But use a very short delay and ensure initialization completes.
         DispatchQueue.main.async {
             NSLog("[AudioPlayerPlugin] Initializing audio player on main thread...")
-            instance.audioPlayer = PinepodsAudioPlayer(eventSink: instance.eventSink)
+            instance.audioPlayer = PinepodsAudioPlayer(eventSink: instance.eventSink, picture: instance.picture)
             instance.isInitialized = true
             NSLog("[AudioPlayerPlugin] Audio player initialized successfully")
         }
 
         NSLog("[AudioPlayerPlugin] Plugin registered")
+    }
+
+    /// The server's addresses and custom headers, for streams and artwork loaded natively.
+    private static func registerServerConnection(_ messenger: FlutterBinaryMessenger) {
+        let channel = FlutterMethodChannel(name: "com.pinepods/server_connection", binaryMessenger: messenger)
+        channel.setMethodCallHandler { call, result in
+            guard call.method == "configure", let args = call.arguments as? [String: Any] else {
+                result(FlutterMethodNotImplemented)
+                return
+            }
+            ServerConnection.shared.configure(
+                addresses: args["addresses"] as? [String] ?? [],
+                active: args["active"] as? String,
+                headers: args["headers"] as? [String: String] ?? [:],
+                routed: args["routed"] as? Bool ?? false
+            )
+            result(nil)
+        }
+        ServerConnection.shared.onFailure = { address in
+            DispatchQueue.main.async { channel.invokeMethod("connectionFailed", arguments: address) }
+        }
     }
 
     // MARK: - FlutterStreamHandler
@@ -102,6 +128,9 @@ public class AudioPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
             player.play()
             result(nil)
 
+        case "waitForTurn":
+            turns.next { result($0) }
+
         case "pause":
             player.pause()
             result(nil)
@@ -142,6 +171,11 @@ public class AudioPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
             } else {
                 result(FlutterError(code: "INVALID_ARGS", message: "Speed required", details: nil))
             }
+
+        case "setPrecisePosition":
+            let args = call.arguments as? [String: Any]
+            player.setPrecisePosition((args?["enabled"] as? Bool) ?? false)
+            result(nil)
 
         case "setSkipIntervals":
             let args = call.arguments as? [String: Any]
@@ -210,7 +244,8 @@ public class AudioPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
             startPosition: startPosition,
             isLocal: isLocal,
             metadata: metadata,
-            speed: speed
+            speed: speed,
+            mimeType: args["mimeType"] as? String
         )
         result(nil)
     }

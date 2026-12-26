@@ -1756,6 +1756,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
       queued: episode.queued,
       downloaded: episode.downloaded,
       isYoutube: episode.isYoutube,
+      isVideo: episode.isVideo,
       podcastId: ids.podcastId,
     );
     setState(() {
@@ -2239,6 +2240,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> {
       queued: queued ?? episode.queued,
       downloaded: downloaded ?? episode.downloaded,
       isYoutube: episode.isYoutube,
+      isVideo: episode.isVideo,
       podcastId: episode.podcastId,
     );
   }

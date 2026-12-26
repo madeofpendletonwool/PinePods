@@ -5,7 +5,9 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:logging/logging.dart';
+import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/core/download_presence.dart';
+import 'package:pinepods_mobile/core/media_type.dart';
 import 'package:pinepods_mobile/core/utils.dart';
 import 'package:pinepods_mobile/entities/downloadable.dart';
 import 'package:pinepods_mobile/entities/episode.dart';
@@ -81,13 +83,16 @@ class NativeAudioPlayerService extends AudioPlayerService {
   /// episode to the server (see PinepodsAudioService.updateEpisodeDurationIfNeeded).
   bool _actualDurationReported = false;
 
-  StreamSubscription<int>? _sleepSubscription;
+  Timer? _sleepTimer;
+
+  /// The app is on screen (or was never seen to leave it).
+  bool _visible = true;
   StreamSubscription? _nativeEventSubscription;
 
   final BehaviorSubject<AudioState> _playingState = BehaviorSubject<AudioState>.seeded(AudioState.none);
   final BehaviorSubject<double> _speedState = BehaviorSubject<double>.seeded(1.0);
-  final _sleepTicker = Stream<int>.periodic(const Duration(milliseconds: 500), (count) => count).asBroadcastStream();
   final _playPosition = BehaviorSubject<PositionState>();
+  final _videoState = BehaviorSubject<VideoState>.seeded(const VideoState.unknown());
   final _episodeEvent = BehaviorSubject<Episode?>(sync: true);
   final _playbackError = PublishSubject<int>();
   final _queueState = BehaviorSubject<QueueListState>();
@@ -254,6 +259,9 @@ class NativeAudioPlayerService extends AudioPlayerService {
           _speedState.add(speed);
         }
         break;
+      case 'video':
+        _handleVideoEvent(event);
+        break;
       case 'error':
         _handleErrorEvent(event);
         break;
@@ -344,6 +352,26 @@ class NativeAudioPlayerService extends AudioPlayerService {
     }
   }
 
+  /// The player says whether there is a video track, which works for any server and any file.
+  /// Everything that shows video goes by this, so an "audio only" choice belongs here.
+  void _handleVideoEvent(Map<dynamic, dynamic> event) {
+    final hasVideo = event['hasVideo'] == true && !_isYoutubeStream(_currentEpisode);
+    _setVideoState(VideoState(
+      hasVideo: hasVideo,
+      width: hasVideo ? event['width'] as int? ?? 0 : 0,
+      height: hasVideo ? event['height'] as int? ?? 0 : 0,
+      rotation: hasVideo ? event['rotation'] as int? ?? 0 : 0,
+    ));
+  }
+
+  void _setVideoState(VideoState state) {
+    if (_videoState.value != state) _videoState.add(state);
+  }
+
+  /// YouTube is stored as audio on the server.
+  static bool _isYoutubeStream(Episode? episode) =>
+      Uri.tryParse(episode?.contentUrl ?? '')?.queryParameters['type'] == 'youtube';
+
   /// Native re-reports the same state with every position tick; only pass on
   /// real changes so listeners don't rebuild every second.
   void _setPlayingState(AudioState state) {
@@ -373,7 +401,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
     log.severe('Playback error $code: $message');
     // A stream that drops in its last seconds (common with ad-inserted feeds)
     // would otherwise leave the episode unfinished and the queue stuck.
-    final last = _playPosition.valueOrNull;
+    final last = _positionAtError(event);
     if (_currentEpisode != null &&
         last != null &&
         last.episode == _currentEpisode &&
@@ -385,12 +413,69 @@ class NativeAudioPlayerService extends AudioPlayerService {
       unawaited(_handleCompletedEvent());
       return;
     }
+    if (_continueOnOtherAddress(last)) return;
     _handlingCompletion = false;
     // Don't save here: a failed item reads position 0 and would wipe the
     // resume point. Just stop the periodic saver for the same reason.
     _stopLocalPositionSaver();
     _playbackError.add(code);
     _setPlayingState(AudioState.error);
+  }
+
+  /// Where playback failed. Position events are far apart with the app in the background,
+  /// so native says where it was; a failed item can also read 0, which says nothing.
+  PositionState? _positionAtError(Map<dynamic, dynamic> event) {
+    final last = _playPosition.valueOrNull;
+    final position = event['position'] as int? ?? 0;
+    if (last == null || position <= last.position.inMilliseconds || last.episode != _currentEpisode) return last;
+    return PositionState(
+      position: Duration(milliseconds: position),
+      length: last.length,
+      percentage: last.percentage,
+      episode: last.episode,
+      buffered: last.buffered,
+    );
+  }
+
+  /// Recent restarts by [_continueOnOtherAddress], so a broken episode isn't retried forever.
+  final List<DateTime> _addressRetries = [];
+
+  /// The players keep trying for a while themselves, but a stream from the user's server
+  /// can still fail when the network changes. If the server is reachable at one of its
+  /// addresses, carry on there from the same position.
+  bool _continueOnOtherAddress(PositionState? last) {
+    final connection = ServerConnection.instance;
+    final episode = _currentEpisode;
+    final url = episode?.contentUrl;
+    final state = _playingState.valueOrNull;
+    if (episode == null || url == null || _startIsLocal || !connection.hasAlternate || !connection.isServerAddress(url)) {
+      return false;
+    }
+    if (state != AudioState.playing && state != AudioState.buffering) return false;
+    final now = DateTime.now();
+    _addressRetries.removeWhere((t) => now.difference(t) > const Duration(minutes: 2));
+    if (_addressRetries.length >= 3) return false;
+    _addressRetries.add(now);
+
+    final failed = connection.activeAddress;
+    _stopLocalPositionSaver();
+    _setPlayingState(AudioState.buffering);
+    unawaited(() async {
+      await (failed == null ? connection.recheck() : connection.reportFailure(failed));
+      // Paused, stopped or on to something else meanwhile.
+      if (_currentEpisode != episode || _playingState.valueOrNull != AudioState.buffering) return;
+      if (connection.activeAddress == null) {
+        _playbackError.add(-1);
+        _setPlayingState(AudioState.error);
+        return;
+      }
+      if (last != null && last.episode == episode && last.position > Duration.zero) {
+        episode.position = last.position.inMilliseconds;
+      }
+      log.info('Restarting the stream at the current server address');
+      await _reload(episode);
+    }());
+    return true;
   }
 
   Future<void> _handleCompletedEvent() async {
@@ -509,6 +594,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
     log.info('playEpisode: ${episode.title}, resume: $resume');
     _startWatch = Stopwatch()..start();
 
+    if (_currentEpisode?.guid != episode.guid) _setVideoState(const VideoState.unknown());
     _currentEpisode = episode;
     _currentEpisode!.played = false;
     _actualDurationReported = false;
@@ -546,6 +632,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
         'url': uri,
         'startPosition': _currentEpisode!.position,
         'isLocal': isLocal,
+        'mimeType': isLocal ? null : serverStreamType(episode),
         'speed': _playbackSpeed,
         'trimSilence': _trimSilence,
         'volumeBoost': _volumeBoost,
@@ -570,6 +657,17 @@ class NativeAudioPlayerService extends AudioPlayerService {
     unawaited(_persist(_currentEpisode!));
   }
 
+  /// Start the current episode again from its position. Loading clears native's skip ranges and
+  /// silence trimming, so apply the ones it had.
+  Future<void> _reload(Episode episode) async {
+    final skips = _skips;
+    await playEpisode(episode: episode, resume: true, playbackSpeed: _playbackSpeed);
+    if (skips != null && identical(skips.episode, episode) && identical(_currentEpisode, episode)) {
+      await applyEpisodeSkipSegments(
+          silenceEnabled: skips.silenceEnabled, silenceRanges: skips.silence, adRanges: skips.ads);
+    }
+  }
+
   @override
   Future<void> play() async {
     log.info('play');
@@ -581,7 +679,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
     if (current != null &&
         (state == AudioState.error || state == AudioState.stopped || state == AudioState.none)) {
       log.info('play: no healthy item loaded (state $state), reloading current episode');
-      await playEpisode(episode: current, resume: true);
+      await _reload(current);
       return;
     }
 
@@ -646,12 +744,14 @@ class NativeAudioPlayerService extends AudioPlayerService {
     }
 
     _currentEpisode = null;
+    _setVideoState(const VideoState.unknown());
     _setPlayingState(AudioState.stopped);
   }
 
   @override
   Future<void> rewind() async {
     log.info('rewind');
+    _pinepodsAudioService?.playerMoved(by: -settingsService.rewindInterval.toDouble());
     try {
       await platform.invokeMethod('rewind', {'milliseconds': settingsService.rewindInterval * 1000});
     } catch (e) {
@@ -662,6 +762,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
   @override
   Future<void> fastForward() async {
     log.info('fastForward');
+    _pinepodsAudioService?.playerMoved(by: settingsService.fastForwardInterval.toDouble());
     try {
       await platform.invokeMethod('fastForward', {'milliseconds': settingsService.fastForwardInterval * 1000});
     } catch (e) {
@@ -705,6 +806,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
   @override
   Future<void> seek({required int position}) async {
     log.info('seek to $position seconds');
+    _pinepodsAudioService?.playerMoved(to: position.toDouble());
     try {
       // Convert seconds to milliseconds for native player
       final positionMs = position * 1000;
@@ -746,6 +848,9 @@ class NativeAudioPlayerService extends AudioPlayerService {
     }
   }
 
+  /// What [applyEpisodeSkipSegments] last set, and for which episode.
+  ({Episode? episode, bool silenceEnabled, List<Map<String, double>> silence, List<Map<String, double>> ads})? _skips;
+
   @override
   Future<void> applyEpisodeSkipSegments({
     required bool silenceEnabled,
@@ -754,6 +859,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
   }) async {
     log.info('applyEpisodeSkipSegments: silenceEnabled=$silenceEnabled, '
         'silence=${silenceRanges.length}, ads=${adRanges.length}');
+    _skips = (episode: _currentEpisode, silenceEnabled: silenceEnabled, silence: silenceRanges, ads: adRanges);
     // Session-only: unlike trimSilence(), this does NOT persist to the global
     // settingsService, so a per-podcast value never overwrites the user default.
     if (Platform.isAndroid) {
@@ -854,6 +960,8 @@ class NativeAudioPlayerService extends AudioPlayerService {
   @override
   Future<Episode?> resume() async {
     log.info('resume');
+    _visible = true;
+    if (_playingState.valueOrNull == AudioState.playing) _startLocalPositionSaver();
     // Resume current episode if exists
     if (_currentEpisode != null) {
       _updateEpisodeState();
@@ -864,6 +972,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
   @override
   Future<void> suspend() async {
     log.info('suspend');
+    _visible = false;
     await _saveLocalPosition();
     _stopLocalPositionSaver();
     // The app may not run again before it is killed: queue the position for
@@ -877,6 +986,8 @@ class NativeAudioPlayerService extends AudioPlayerService {
 
   /// How long a timed sleep fades the volume out before pausing.
   static const _sleepFade = Duration(seconds: 8);
+  static const _sleepFadeStep = Duration(milliseconds: 500);
+  static const _sleepCheck = Duration(seconds: 30);
 
   @override
   void sleep(Sleep sleep) {
@@ -886,24 +997,44 @@ class NativeAudioPlayerService extends AudioPlayerService {
     _sleepState.add(sleep);
 
     // Cancel existing timer, and undo any fade it had started.
-    _sleepSubscription?.cancel();
-    _sleepSubscription = null;
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
     unawaited(_setVolume(1.0));
+    unawaited(_applyPrecisePosition());
 
     if (sleep.type == SleepType.time) {
-      // Time-based sleep, fading out over its last few seconds.
-      _sleepSubscription = _sleepTicker.listen((_) {
-        final remaining = sleep.endTime.difference(DateTime.now());
-        if (remaining <= Duration.zero) {
-          log.info('Sleep timer triggered - time limit reached');
-          unawaited(_endSleep());
-        } else if (remaining < _sleepFade) {
-          unawaited(_setVolume(remaining.inMilliseconds / _sleepFade.inMilliseconds));
-        }
-      });
+      _watchSleepTime(sleep);
     } else if (sleep.type == SleepType.episode || sleep.type == SleepType.episodes) {
       // Episode-based sleep: the current episode counts as the first.
       _sleepEpisodesRemaining = sleep.type == SleepType.episode ? 1 : sleep.episodeCount;
+    }
+  }
+
+  /// Time-based sleep, fading out over its last few seconds. Looks at the clock rarely until
+  /// the fade; not just once, as timers don't count time the device spends asleep.
+  void _watchSleepTime(Sleep sleep) {
+    final remaining = sleep.endTime.difference(DateTime.now());
+    if (remaining <= Duration.zero) {
+      log.info('Sleep timer triggered - time limit reached');
+      unawaited(_endSleep());
+      return;
+    }
+    if (remaining < _sleepFade) {
+      unawaited(_setVolume(remaining.inMilliseconds / _sleepFade.inMilliseconds));
+    }
+    final untilFade = remaining - _sleepFade;
+    var next = untilFade < _sleepFadeStep ? _sleepFadeStep : untilFade;
+    if (next > _sleepCheck) next = _sleepCheck;
+    _sleepTimer = Timer(next, () => _watchSleepTime(sleep));
+  }
+
+  /// A timer that stops at the end of a chapter follows the position closely; otherwise
+  /// native reports it only now and then while the app is in the background.
+  Future<void> _applyPrecisePosition() async {
+    try {
+      await platform.invokeMethod('setPrecisePosition', {'enabled': _sleep.type == SleepType.chapter});
+    } catch (e) {
+      log.fine('Could not set how often the position is reported: $e');
     }
   }
 
@@ -940,10 +1071,11 @@ class NativeAudioPlayerService extends AudioPlayerService {
   /// The sleep timer ran out: pause, restore the volume for next time and
   /// clear the timer.
   Future<void> _endSleep() async {
-    _sleepSubscription?.cancel();
-    _sleepSubscription = null;
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
     _sleep = Sleep(type: SleepType.none);
     _sleepState.add(_sleep);
+    unawaited(_applyPrecisePosition());
     await pause();
     await _setVolume(1.0);
   }
@@ -1033,6 +1165,9 @@ class NativeAudioPlayerService extends AudioPlayerService {
 
   void _startLocalPositionSaver() {
     _localPositionTimer?.cancel();
+    // In the background the reports to the server, which are also kept on the
+    // device until they are sent, are enough.
+    if (!_visible) return;
     // Steady-state local resume-position save. Kept infrequent for battery; the
     // important moments (pause/seek/stop/complete) save immediately via
     // _saveLocalPosition() so crash-resume stays accurate.
@@ -1382,6 +1517,9 @@ class NativeAudioPlayerService extends AudioPlayerService {
 
   @override
   ValueStream<PositionState> get playPosition => _playPosition.stream;
+
+  @override
+  ValueStream<VideoState> get videoState => _videoState.stream;
 
   @override
   ValueStream<double> get playbackSpeed => _speedState.stream;

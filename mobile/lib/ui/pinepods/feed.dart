@@ -398,6 +398,7 @@ class _PinepodsFeedState extends State<PinepodsFeed> {
             queued: episode.queued,
             downloaded: episode.downloaded,
             isYoutube: episode.isYoutube,
+            isVideo: episode.isVideo,
           );
         });
         _showSnackBar(L.current.episode_saved, Colors.green);
@@ -450,6 +451,7 @@ class _PinepodsFeedState extends State<PinepodsFeed> {
             queued: episode.queued,
             downloaded: episode.downloaded,
             isYoutube: episode.isYoutube,
+            isVideo: episode.isVideo,
           );
         });
         _showSnackBar(L.current.removed_from_saved_episodes, Colors.orange);
@@ -798,6 +800,7 @@ class _PinepodsFeedState extends State<PinepodsFeed> {
       queued: queued ?? episode.queued,
       downloaded: downloaded ?? episode.downloaded,
       isYoutube: episode.isYoutube,
+      isVideo: episode.isVideo,
     );
   }
 

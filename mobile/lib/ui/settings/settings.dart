@@ -17,7 +17,10 @@ import 'package:pinepods_mobile/ui/settings/server_download_defaults.dart';
 import 'package:pinepods_mobile/ui/settings/settings_section_label.dart';
 import 'package:pinepods_mobile/ui/settings/bottom_bar_order.dart';
 import 'package:pinepods_mobile/ui/widgets/action_text.dart';
+import 'package:pinepods_mobile/services/network/server_connection.dart';
+import 'package:pinepods_mobile/ui/settings/server_addresses_section.dart';
 import 'package:pinepods_mobile/ui/widgets/certificate_import_section.dart';
+import 'package:pinepods_mobile/ui/widgets/custom_headers_section.dart';
 import 'package:pinepods_mobile/ui/settings/pinepods_login.dart';
 import 'package:pinepods_mobile/ui/debug/debug_logs_page.dart';
 import 'package:pinepods_mobile/ui/themes.dart';
@@ -416,6 +419,13 @@ class _SettingsState extends State<Settings> {
                 padding: EdgeInsets.symmetric(horizontal: 16.0),
                 child: CertificateImportSection(),
               ),
+              SettingsDividerLabel(label: L.of(context)!.custom_headers),
+              const Divider(),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16.0),
+                child: CustomHeadersSection(),
+              ),
+              const ServerAddressesSection(),
               const PinepodsLoginWidget(),
               const _WebAppInfoWidget(),
             ],
@@ -638,7 +648,7 @@ class _WebAppInfoWidget extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    L.of(context)!.web_app_settings_description(serverUrl),
+                    L.of(context)!.web_app_settings_description(ServerConnection.instance.publicAddress ?? serverUrl),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],

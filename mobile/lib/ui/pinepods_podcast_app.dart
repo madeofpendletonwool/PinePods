@@ -4,6 +4,8 @@
 
 import 'dart:async';
 
+import 'package:pinepods_mobile/services/network/server_connection.dart';
+import 'package:pinepods_mobile/ui/settings/server_addresses_section.dart';
 import 'package:pinepods_mobile/ui/podcast/remote_devices_button.dart';
 import 'package:pinepods_mobile/api/podcast/mobile_podcast_api.dart';
 import 'package:pinepods_mobile/api/podcast/podcast_api.dart';
@@ -405,6 +407,29 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
     /// browsable/playable instead of stranding the user on the (server-backed)
     /// Home tab (#935).
     _initConnectivityAndOfflineLanding();
+    ServerConnection.instance.addListener(_onServerConnectionChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onServerConnectionChanged());
+  }
+
+  bool _askedToConfirmServer = false;
+
+  /// Neither server address could be confirmed as the user's own, so nothing loads
+  /// until they decide. Say so once rather than looking merely offline.
+  void _onServerConnectionChanged() {
+    final connection = ServerConnection.instance;
+    if (connection.activeAddress != null) _askedToConfirmServer = false;
+    if (!mounted || _askedToConfirmServer || !connection.needsConfirmation) return;
+    _askedToConfirmServer = true;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(L.of(context)!.server_needs_confirmation),
+      duration: const Duration(seconds: 10),
+      action: SnackBarAction(
+        label: L.of(context)!.review,
+        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => const ServerAddressesPage(),
+        )),
+      ),
+    ));
   }
 
   void _initConnectivityAndOfflineLanding() {
@@ -654,6 +679,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
     _pageSub?.cancel();
     _tabDepth.atRoot.dispose();
 
+    ServerConnection.instance.removeListener(_onServerConnectionChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -667,6 +693,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
       case AppLifecycleState.resumed:
         print('Deep Link: App resumed - checking for pending deep links...');
         audioBloc.transitionLifecycleState(LifecycleState.resume);
+        GlobalServices.nowPlayingService?.setVisible(true);
 
         // A suspended app can miss the connectivity event that normally drains
         // the outbox, so retry whenever we come back to the foreground.
@@ -697,6 +724,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
       case AppLifecycleState.paused:
         print('Deep Link: App paused');
         audioBloc.transitionLifecycleState(LifecycleState.pause);
+        GlobalServices.nowPlayingService?.setVisible(false);
         break;
       default:
         break;

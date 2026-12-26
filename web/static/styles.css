@@ -6121,11 +6121,12 @@ input:checked + .notification-toggle-slider:before {
 .nc-panel.nc-form-drawer {
   top: 0; right: 0; bottom: 0; width: 392px; max-height: none;
   border-left: 1px solid var(--nc-line);
-  box-shadow: var(--shadow-xl);
+  /* A closed drawer's shadow would still reach the page. */
+  box-shadow: none;
   transform: translateX(100%);
-  transition: transform 300ms var(--ease-out, cubic-bezier(.16,1,.3,1));
+  transition: transform 300ms var(--ease-out, cubic-bezier(.16,1,.3,1)), box-shadow 300ms;
 }
-.nc-panel.nc-form-drawer.is-open { transform: translateX(0); }
+.nc-panel.nc-form-drawer.is-open { transform: translateX(0); box-shadow: var(--shadow-xl); }
 
 /* ---------- Header ---------- */
 .nc-header { display: flex; align-items: center; gap: 10px; padding: 16px 16px 12px; }
@@ -8064,14 +8065,14 @@ body.search-takeover-open .drawer-icon { display: none; }
     top: 0; right: 0; bottom: 0;
     width: min(420px, 100vw);
     background: var(--secondary-background);
-    box-shadow: -8px 0 32px rgba(0,0,0,.35);
     z-index: 160;
     transform: translateX(100%);
-    transition: transform 320ms cubic-bezier(.22, 1, .36, 1);
+    transition: transform 320ms cubic-bezier(.22, 1, .36, 1), box-shadow 320ms;
     display: flex; flex-direction: column;
     border-left: 1px solid rgba(0,0,0,.25);
 }
-.queue-panel.is-open { transform: translateX(0); }
+/* The shadow reaches past the panel, so a closed one must not have it. */
+.queue-panel.is-open { transform: translateX(0); box-shadow: -8px 0 32px rgba(0,0,0,.35); }
 
 .queue-head {
     display: flex; align-items: center; justify-content: space-between;
@@ -8565,6 +8566,13 @@ body.search-takeover-open .drawer-icon { display: none; }
 .settings-row-label { font-size: 13px; font-weight: 500; color: var(--text-color); }
 .settings-row-desc { font-size: 11px; color: var(--text-secondary-color); margin-top: 2px; line-height: 1.4; }
 .settings-row-control { flex-shrink: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* Phones: the text gets the full width and its controls go below. */
+@media (max-width: 600px) {
+    .settings-row:has(> .settings-row-control) { flex-wrap: wrap; row-gap: 8px; }
+    .settings-row:has(> .settings-row-control) > div:first-child:not(.settings-row-control) { flex: 1 1 100%; }
+    .settings-row > .settings-row-control { flex: 1 1 100%; min-width: 0; }
+    .settings-row > .settings-row-control > * { max-width: 100%; }
+}
 
 /* Toggle */
 .toggle { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
@@ -8834,6 +8842,11 @@ body.search-takeover-open .drawer-icon { display: none; }
 
 .custom-theme-name-input:focus {
     border-color: var(--accent-color);
+}
+
+@media (max-width: 600px) {
+    .custom-theme-name-row { flex-wrap: wrap; gap: 8px; }
+    .custom-theme-name-input { flex: 1 1 100%; min-width: 0; }
 }
 
 .custom-theme-colors-grid {

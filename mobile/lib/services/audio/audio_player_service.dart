@@ -44,6 +44,42 @@ class PositionState {
         buffered = Duration.zero;
 }
 
+/// What the player knows about the picture of the playing episode.
+class VideoState {
+  /// Null until the player has looked into the episode.
+  final bool? hasVideo;
+
+  /// Size to show it at, or 0 while that isn't known.
+  final int width;
+  final int height;
+
+  /// Degrees its frames have to be turned clockwise, where the texture doesn't do that.
+  final int rotation;
+
+  const VideoState({required bool this.hasVideo, this.width = 0, this.height = 0, this.rotation = 0});
+
+  const VideoState.unknown()
+      : hasVideo = null,
+        width = 0,
+        height = 0,
+        rotation = 0;
+
+  double get aspectRatio => width > 0 && height > 0 ? width / height : 16 / 9;
+
+  bool get isPortrait => aspectRatio < 1;
+
+  @override
+  bool operator ==(Object other) =>
+      other is VideoState &&
+      other.hasVideo == hasVideo &&
+      other.width == width &&
+      other.height == height &&
+      other.rotation == rotation;
+
+  @override
+  int get hashCode => Object.hash(hasVideo, width, height, rotation);
+}
+
 /// This class defines the audio playback options supported by Pinepods.
 ///
 /// The implementing classes will then handle the specifics for the platform we are running on.
@@ -141,6 +177,9 @@ abstract class AudioPlayerService {
   /// Speed the current episode plays at, including a per-podcast override.
   ValueStream<double>? playbackSpeed;
   ValueStream<PositionState>? playPosition;
+
+  /// Whether the playing episode has a video to show.
+  ValueStream<VideoState>? videoState;
   ValueStream<Episode?>? episodeEvent;
   Stream<int>? playbackError;
   Stream<QueueListState>? queueState;
