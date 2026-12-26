@@ -590,7 +590,7 @@ pub async fn person(db: &DatabasePool, person_id: i32, user_id: i32) -> AppResul
     let followed = followed_ids(db, user_id).await?;
     fetch_optional!(
         db,
-        r#"SELECT personid AS personid, podpeopleid AS podpeopleid, name AS name, img AS img, href AS href FROM "Persons" WHERE personid = $1"#,
+        r#"SELECT personid AS personid, podpeopleid AS podpeopleid, name AS name, img AS img, href AS href, bio AS bio FROM "Persons" WHERE personid = $1"#,
         [person_id],
         |r| Person {
             id: r.int("personid")? as i32,
@@ -598,6 +598,7 @@ pub async fn person(db: &DatabasePool, person_id: i32, user_id: i32) -> AppResul
             name: r.str("name")?,
             img: r.opt_str("img")?,
             href: r.opt_str("href")?,
+            bio: r.opt_str("bio")?,
             followed: followed.contains(&person_id),
         }
     )
@@ -640,6 +641,7 @@ pub async fn search(db: &DatabasePool, query: &str, user_id: i32, limit: i64) ->
                     name: r.str("name")?,
                     img: r.opt_str("img")?,
                     href: r.opt_str("href")?,
+                    bio: None,
                     followed: followed.contains(&id),
                 },
                 r.int("credits")?,
@@ -857,6 +859,7 @@ pub async fn followed(db: &DatabasePool, user_id: i32) -> AppResult<Vec<Person>>
             name: r.str("name")?,
             img: r.opt_str("img")?,
             href: r.opt_str("href")?,
+            bio: None,
             followed: true,
         }
     ))

@@ -59,6 +59,13 @@ pub struct PersonProps {
     pub person_key: String,
 }
 
+/// The site a link leads to, like "example.com".
+fn site_name(link: &str) -> Option<String> {
+    let host = web_sys::Url::new(link).ok()?.hostname();
+    let host = host.strip_prefix("www.").unwrap_or(&host);
+    (!host.is_empty()).then(|| host.to_string())
+}
+
 #[function_component(Person)]
 pub fn person(props: &PersonProps) -> Html {
     let (i18n, _) = use_translation();
@@ -274,12 +281,15 @@ pub fn person(props: &PersonProps) -> Html {
                         <span class="pp-eyebrow">{ i18n.t("people.person") }</span>
                         <h1 class="pp-profile-name">{ &person.name }</h1>
                         <p class="pp-profile-meta">{ summary }</p>
+                        if let Some(bio) = person.bio.as_deref().filter(|b| !b.trim().is_empty()) {
+                            <p class="pp-profile-bio">{ bio }</p>
+                        }
                         <div class="pp-profile-actions">
                             <FollowButton person_id={person.id} followed={person.followed} />
                             { match person.href.as_deref().filter(|h| h.starts_with("http")) {
                                 Some(href) => html! {
                                     <a class="pp-btn" href={href.to_string()} target="_blank" rel="noopener noreferrer">
-                                        <i class="ph ph-link"></i><span>{ i18n.t("people.website") }</span>
+                                        <i class="ph ph-link"></i><span>{ site_name(href).unwrap_or_else(|| i18n.t("people.website")) }</span>
                                     </a>
                                 },
                                 None => html! {},

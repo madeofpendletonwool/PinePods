@@ -23834,6 +23834,13 @@
               "null"
             ]
           },
+          "bio": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who they are, as plain text. Only on the person's own page."
+          },
           "followed": {
             "type": "boolean"
           }

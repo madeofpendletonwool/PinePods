@@ -17,6 +17,7 @@ use crate::database::dialect::dialect_match;
 /// How long a person's external episode list is considered fresh.
 pub const TTL_HOURS: i64 = 12;
 const MAX_EPISODES: usize = 200;
+const MAX_BIO: usize = 2000;
 
 static IN_FLIGHT: Mutex<Option<HashSet<i32>>> = Mutex::new(None);
 
@@ -36,9 +37,20 @@ struct Found {
     source: &'static str,
 }
 
-async fn from_podpeople(http: &reqwest::Client, api: &Endpoints, podpeople_id: i32) -> Vec<Found> {
+/// What PodPeopleDB says about a person.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct About {
+    bio: Option<String>,
+    website: Option<String>,
+}
+
+/// None when it can't be reached or doesn't know them.
+async fn from_podpeople(http: &reqwest::Client, api: &Endpoints, podpeople_id: i32) -> Option<(About, Vec<Found>)> {
     #[derive(Deserialize)]
     struct Detail {
+        #[serde(default)]
+        person: About,
         #[serde(default)]
         recent_episodes: Vec<Ep>,
     }
@@ -58,12 +70,9 @@ async fn from_podpeople(http: &reqwest::Client, api: &Endpoints, podpeople_id: i
         role: String,
     }
     let url = format!("{}/api/v2/people/{}", api.people, podpeople_id);
-    let Ok(resp) = http.get(url).send().await else { return Vec::new() };
-    if !resp.status().is_success() {
-        return Vec::new();
-    }
-    let Ok(detail) = resp.json::<Detail>().await else { return Vec::new() };
-    detail
+    let resp = http.get(url).send().await.ok().filter(|r| r.status().is_success())?;
+    let detail = resp.json::<Detail>().await.ok()?;
+    let episodes = detail
         .recent_episodes
         .into_iter()
         .filter_map(|e| {
@@ -83,7 +92,8 @@ async fn from_podpeople(http: &reqwest::Client, api: &Endpoints, podpeople_id: i
                 source: "podpeople",
             })
         })
-        .collect()
+        .collect();
+    Some((detail.person, episodes))
 }
 
 fn parse_date(s: &str) -> Option<chrono::NaiveDateTime> {
@@ -170,11 +180,24 @@ pub async fn refresh(db: &DatabasePool, api: &Endpoints, person_id: i32) -> AppR
         async {
             match podpeople_id.filter(|_| api.people_enabled) {
                 Some(id) => from_podpeople(&http, api, id).await,
-                None => Vec::new(),
+                None => None,
             }
         },
         from_index(&http, api, &name)
     );
+
+    let (about, community) = community.map_or((None, Vec::new()), |(about, found)| (Some(about), found));
+    if let Some(about) = about {
+        let given = |s: Option<String>| s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let bio = given(about.bio).map(|b| b.chars().take(MAX_BIO).collect::<String>());
+        let website = given(about.website).filter(|w| w.starts_with("https://") || w.starts_with("http://"));
+        // A link from a feed's own credits stays.
+        execute!(
+            db,
+            r#"UPDATE "Persons" SET bio = $1, href = COALESCE(href, $2) WHERE personid = $3"#,
+            [bio, website, person_id]
+        );
+    }
 
     // PodPeopleDB credits first: they carry the role.
     let mut seen = HashSet::new();
