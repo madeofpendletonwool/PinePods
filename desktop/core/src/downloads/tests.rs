@@ -162,6 +162,11 @@ async fn resumes_a_partial_file_with_a_range_request() {
     let dir = tempfile::tempdir().unwrap();
     let part = dir.path().join("ep-1.part");
     std::fs::write(&part, &data[..40_000]).unwrap();
+    std::fs::write(
+        dir.path().join("ep-1.from.part"),
+        r#"{"tag":null,"total":100000,"mime_type":null}"#,
+    )
+    .unwrap();
 
     let mut seen = Vec::new();
     let fetched = fetch(
@@ -440,5 +445,105 @@ fn long_titles_in_any_script_fit_a_file_name() {
         episode.episode_title = letter.repeat(300);
         let name = super::index::audio_file_name(&episode, "mp3");
         assert!(name.len() <= 255, "{}", name.len());
+    }
+}
+
+/// Cuts the first answer off halfway, then serves `after`. `If-Range` is honored when
+/// `checks` says so.
+async fn changing(before: Vec<u8>, after: Vec<u8>, tag: bool, checks: bool) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let etag = |body: &[u8]| {
+        format!(
+            "\"{}-{}\"",
+            body.len(),
+            body[..500].iter().map(|b| u64::from(*b)).sum::<u64>()
+        )
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut first = true;
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            let request = String::from_utf8(request).unwrap().to_ascii_lowercase();
+            let header = |name: &str| {
+                let line = request.lines().find(|l| l.starts_with(name))?;
+                Some(line[name.len()..].trim().to_string())
+            };
+            let body = if first { &before } else { &after };
+            let start = header("range:")
+                .and_then(|v| {
+                    v.strip_prefix("bytes=")?
+                        .strip_suffix('-')?
+                        .parse::<usize>()
+                        .ok()
+                })
+                .filter(|_| !checks || header("if-range:").is_none_or(|t| t == etag(body)));
+            let from = start.unwrap_or(0);
+            let mut head = match start {
+                Some(from) => format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {from}-{}/{}\r\n",
+                    body.len() - 1,
+                    body.len()
+                ),
+                None => "HTTP/1.1 200 OK\r\n".to_string(),
+            };
+            if tag {
+                head += &format!("ETag: {}\r\n", etag(body));
+            }
+            head += &format!(
+                "Content-Type: audio/mpeg\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+                body.len() - from
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            let end = if first { body.len() / 2 } else { body.len() };
+            let _ = socket.write_all(&body[from..end]).await;
+            let _ = socket.shutdown().await;
+            first = false;
+        }
+    });
+    format!("http://{address}/ep1.mp3")
+}
+
+async fn interrupted_then(before: Vec<u8>, after: Vec<u8>, tag: bool, checks: bool) -> Vec<u8> {
+    let url = changing(before, after, tag, checks).await;
+    let dir = tempfile::tempdir().unwrap();
+    let part = dir.path().join("ep-1.part");
+    let http = crate::api::http::build_media_client().unwrap();
+    let first = fetch(&http, &url, &part, |_, _| {}).await;
+    assert!(first.unwrap_err().retryable);
+    assert!(std::fs::metadata(&part).unwrap().len() > 0);
+    fetch(&http, &url, &part, |_, _| {}).await.unwrap();
+    assert_eq!(
+        std::fs::read_dir(dir.path()).unwrap().count(),
+        1,
+        "nothing left over beside the file"
+    );
+    std::fs::read(&part).unwrap()
+}
+
+#[tokio::test]
+async fn a_file_that_changed_meanwhile_starts_over() {
+    let (old, mut new) = (body(100_000), body(100_000));
+    new.reverse();
+    for (tag, checks) in [(true, true), (true, false)] {
+        let got = interrupted_then(old.clone(), new.clone(), tag, checks).await;
+        assert!(got == new, "tag {tag}, checks {checks}");
+    }
+    // Without a tag its size can still tell.
+    let longer = body(120_000).into_iter().rev().collect::<Vec<_>>();
+    let got = interrupted_then(old, longer.clone(), false, false).await;
+    assert!(got == longer);
+}
+
+#[tokio::test]
+async fn the_same_file_carries_on() {
+    let data = body(100_000);
+    for (tag, checks) in [(true, true), (true, false), (false, false)] {
+        let got = interrupted_then(data.clone(), data.clone(), tag, checks).await;
+        assert!(got == data, "tag {tag}, checks {checks}");
     }
 }

@@ -429,7 +429,9 @@ impl Inner {
         if let Some(task) = job.task {
             task.abort();
         }
-        remove_file(&self.part_path(key));
+        let part = self.part_path(key);
+        remove_file(&part);
+        fetch::forget(&part);
         tracing::debug!(episode_id = key.episode_id, "download cancelled");
         true
     }
