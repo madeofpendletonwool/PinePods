@@ -10895,6 +10895,54 @@
         ]
       }
     },
+    "/api/data/set_auto_queue_filter": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Set a podcast's auto queue filter",
+        "operationId": "set_auto_queue_filter",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutoQueueFilterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The filter as stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoQueueFilter"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid lengths, or too many or too long phrases"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Another user's podcast"
+          },
+          "404": {
+            "description": "Podcast not found"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/set_fullname/{user_id}": {
       "put": {
         "tags": [
@@ -15860,6 +15908,75 @@
           }
         }
       },
+      "AutoQueueFilter": {
+        "type": "object",
+        "description": "Per-podcast limits on what auto-queue adds. An empty filter lets every episode through.",
+        "properties": {
+          "skip_phrases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Leave out episodes whose title contains any of these (any case)."
+          },
+          "min_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Shortest episode, in minutes."
+          },
+          "max_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Longest episode, in minutes."
+          }
+        }
+      },
+      "AutoQueueFilterRequest": {
+        "type": "object",
+        "required": [
+          "podcast_id",
+          "user_id"
+        ],
+        "properties": {
+          "podcast_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "user_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "skip_phrases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Leave out episodes whose title contains any of these (any case). 50 at most, of 100\ncharacters each."
+          },
+          "min_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Shortest episode to queue, in minutes; empty or 0 for no limit."
+          },
+          "max_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Longest episode to queue, in minutes; empty or 0 for no limit."
+          }
+        }
+      },
       "AutoQueueNewPodcastsSetting": {
         "type": "object",
         "description": "Whether a podcast the user subscribes to starts with auto-queue on (#648).",
@@ -15919,7 +16036,8 @@
         "type": "object",
         "required": [
           "auto_queue",
-          "priority"
+          "priority",
+          "filter"
         ],
         "properties": {
           "auto_queue": {
@@ -15929,6 +16047,10 @@
             "type": "integer",
             "format": "int32",
             "description": "Where new episodes go in the queue, from -2 (lowest) to 2 (highest). 0 is normal."
+          },
+          "filter": {
+            "$ref": "#/components/schemas/AutoQueueFilter",
+            "description": "Which new episodes are left out."
           }
         }
       },
