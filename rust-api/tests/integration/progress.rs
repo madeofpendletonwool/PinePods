@@ -505,3 +505,40 @@ async fn old_app_reports_for_someone_elses_episode_are_refused() {
         .assert_status(403);
     assert_eq!(position(&app, &stranger, theirs).await, None);
 }
+
+// --- what external players read back ---------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn episode_metadata_says_when_the_position_was_saved_and_music_assistant_is_a_client() {
+    let app = TestApp::new().await;
+    let (user, _pod, ep) = setup(&app).await;
+    let metadata = || async {
+        app.post("/api/data/get_episode_metadata")
+            .key(&user)
+            .json(&json!({ "episode_id": ep, "user_id": user.id, "person_episode": false, "is_youtube": false }))
+            .send()
+            .await
+            .ok_json()
+    };
+    assert!(metadata().await["episode"]["progress_updated_at"].is_null(), "no position saved yet");
+
+    // Observed two minutes before it was sent, by Music Assistant.
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let body = json!({ "client": "music_assistant", "sent_at": now_ms, "updates": [
+        { "episode_id": ep, "position": 321.0, "listened": 30.0, "at": now_ms - 120_000 },
+    ]});
+    app.post("/api/data/progress").key(&user).json(&body).send().await.assert_ok();
+
+    let episode = metadata().await["episode"].clone();
+    assert_eq!(episode["listenduration"], json!(321));
+    let saved = episode["progress_updated_at"].as_i64().expect("progress_updated_at is unix seconds");
+    let expected = now_ms / 1000 - 120;
+    assert!((saved - expected).abs() <= 5, "saved at {saved}, expected about {expected}");
+
+    let logged = int(&app, &format!(
+        r#"SELECT CAST(COALESCE(SUM(Seconds), 0) AS INTEGER) FROM "ListeningLog" WHERE UserID = {} AND ItemID = {ep} AND Client = 'music_assistant'"#,
+        user.id
+    ))
+    .await;
+    assert_eq!(logged, Some(30));
+}
