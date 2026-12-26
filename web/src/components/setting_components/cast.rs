@@ -2,6 +2,7 @@
 
 use crate::components::context::{AppState, NotificationState};
 use crate::components::i18n::use_translation;
+use crate::components::modal::{ConfirmModal, Modal, ModalSize};
 use crate::components::remote_devices::device_icon;
 use crate::requests::notify::{toast_error, toast_info};
 use crate::requests::setting_reqs::{
@@ -57,6 +58,8 @@ pub fn cast_section() -> Html {
     let address = use_state(String::new);
     let add_error = use_state(|| None::<(String, Vec<TrustSuggestion>)>);
     let server_url = use_state(|| None::<String>);
+    let renaming = use_state(|| None::<CastDevice>);
+    let removing = use_state(|| None::<CastDevice>);
 
     // Devices come and go, so the page follows along.
     {
@@ -161,19 +164,22 @@ pub fn cast_section() -> Html {
     };
     let remove = {
         let (settings, auth) = (settings.clone(), auth.clone());
-        let question = i18n.t("cast.remove_confirm");
-        Callback::from(move |device: CastDevice| {
+        let (busy, removing, changes) = (busy.clone(), removing.clone(), changes.clone());
+        Callback::from(move |id: i32| {
             let Some((server, key)) = auth.clone() else { return };
-            let question = question.replace("{name}", &device.name);
-            if !web_sys::window().and_then(|w| w.confirm_with_message(&question).ok()).unwrap_or(false) {
-                return;
-            }
-            let settings = settings.clone();
+            let (settings, busy, removing, changes) = (settings.clone(), busy.clone(), removing.clone(), changes.clone());
+            busy.set(true);
+            *changes.borrow_mut() += 1;
             spawn_local(async move {
-                match call_remove_cast_device(&server, &key, device.id).await {
-                    Ok(s) => settings.set(Some(s)),
+                match call_remove_cast_device(&server, &key, id).await {
+                    Ok(s) => {
+                        *changes.borrow_mut() += 1;
+                        settings.set(Some(s));
+                    }
                     Err(e) => failed(e),
                 }
+                busy.set(false);
+                removing.set(None);
             });
         })
     };
@@ -206,17 +212,12 @@ pub fn cast_section() -> Html {
         let kind = if d.kind == "cast" { "Chromecast".to_string() } else { i18n.t("cast.kind_upnp") };
         let desc = [Some(kind), d.model.clone().filter(|m| *m != d.name), Some(device_address(&d.address))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
         let rename = {
-            let (update, d, prompt) = (update.clone(), d.clone(), i18n.t("cast.rename_prompt").replace("{name}", &d.own_name));
-            Callback::from(move |_: MouseEvent| {
-                if let Some(Ok(Some(name))) = web_sys::window().map(|w| w.prompt_with_message_and_default(&prompt, &d.name)) {
-                    let name = if name.trim() == d.own_name { "" } else { name.trim() };
-                    update.emit((format!("/devices/{}", d.id), json!({ "name": name }), None));
-                }
-            })
+            let (renaming, d) = (renaming.clone(), d.clone());
+            Callback::from(move |_: MouseEvent| renaming.set(Some(d.clone())))
         };
         let onremove = {
-            let (remove, d) = (remove.clone(), d.clone());
-            Callback::from(move |_: MouseEvent| remove.emit(d.clone()))
+            let (removing, d) = (removing.clone(), d.clone());
+            Callback::from(move |_: MouseEvent| removing.set(Some(d.clone())))
         };
         let onchange = {
             let (update, id) = (update.clone(), d.id);
@@ -353,7 +354,75 @@ pub fn cast_section() -> Html {
                     }
                 </div>
             }
+            if let Some(d) = &*renaming {
+                <RenameDevice device={d.clone()}
+                    on_close={let renaming = renaming.clone(); Callback::from(move |_: ()| renaming.set(None))}
+                    on_rename={let (renaming, id) = (renaming.clone(), d.id); Callback::from(move |name: String| {
+                        renaming.set(None);
+                        update.emit((format!("/devices/{id}"), json!({ "name": name }), None));
+                    })} />
+            }
+            if let Some(d) = &*removing {
+                <ConfirmModal
+                    title={i18n.t("cast.remove")}
+                    message={Some(AttrValue::from(i18n.t("cast.remove_confirm").replace("{name}", &d.name)))}
+                    confirm_label={i18n.t("cast.remove")}
+                    danger={true}
+                    busy={*busy}
+                    on_confirm={let id = d.id; remove.reform(move |_: ()| id)}
+                    on_close={let removing = removing.clone(); Callback::from(move |_: ()| removing.set(None))}
+                />
+            }
         </>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct RenameDeviceProps {
+    device: CastDevice,
+    /// The new name; empty for the device's own.
+    on_rename: Callback<String>,
+    on_close: Callback<()>,
+}
+
+#[function_component(RenameDevice)]
+fn rename_device(props: &RenameDeviceProps) -> Html {
+    let (i18n, _) = use_translation();
+    let name = use_state(|| props.device.name.clone());
+    let field = use_node_ref();
+    {
+        let field = field.clone();
+        use_effect_with((), move |_| {
+            if let Some(input) = field.cast::<HtmlInputElement>() {
+                let _ = input.focus();
+                input.select();
+            }
+        });
+    }
+    let onsubmit = {
+        let (name, own, on_rename) = (name.clone(), props.device.own_name.clone(), props.on_rename.clone());
+        Callback::from(move |e: SubmitEvent| {
+            e.prevent_default();
+            on_rename.emit(if name.trim() == own { String::new() } else { name.trim().to_string() });
+        })
+    };
+    let label = i18n.t("cast.rename_prompt").replace("{name}", &props.device.own_name);
+    let footer = html! {
+        <>
+            <button type="button" class="pm-btn pm-btn--ghost" onclick={props.on_close.reform(|_: MouseEvent| ())}>{ i18n.t("common.cancel") }</button>
+            <button type="submit" form="cast-rename" class="pm-btn pm-btn--primary">{ i18n.t("cast.rename") }</button>
+        </>
+    };
+    html! {
+        <Modal title={i18n.t("cast.rename")} icon={Some(AttrValue::from("ph-pencil-simple"))} size={ModalSize::Sm} on_close={props.on_close.clone()} footer={Some(footer)}>
+            <form id="cast-rename" {onsubmit}>
+                <label class="pm-field">
+                    <span class="pm-text">{ label }</span>
+                    <input ref={field} class="pm-input" type="text" maxlength="100" value={(*name).clone()} placeholder={props.device.own_name.clone()}
+                        oninput={Callback::from(move |e: InputEvent| name.set(input_value(&e)))} />
+                </label>
+            </form>
+        </Modal>
     }
 }
 
