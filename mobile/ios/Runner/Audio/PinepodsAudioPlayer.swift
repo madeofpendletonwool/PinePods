@@ -47,6 +47,9 @@ class PinepodsAudioPlayer: NSObject {
     // Last healthy playhead (ms), used as the resume point when rebuilding.
     private var lastKnownPositionMs = 0
 
+    // The player's rate last changed for another reason than our own play() or pause().
+    private var rateChangedBySystem = false
+
     // The item stopped mid-stream (network loss) while still reporting ready;
     // play() rebuilds it rather than resuming a dead item.
     private var itemFailedMidStream = false
@@ -165,6 +168,13 @@ class PinepodsAudioPlayer: NSObject {
             self,
             selector: #selector(handleRouteChange),
             name: AVAudioSession.routeChangeNotification,
+            object: nil
+        )
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(playerRateDidChange),
+            name: AVPlayer.rateDidChangeNotification,
             object: nil
         )
 
@@ -422,6 +432,16 @@ class PinepodsAudioPlayer: NSObject {
         }
     }
 
+    @objc private func playerRateDidChange(notification: Notification) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.playerRateDidChange(notification: notification) }
+            return
+        }
+        guard notification.object as? AVPlayer === player else { return }
+        let reason = notification.userInfo?[AVPlayer.rateDidChangeReasonKey] as? AVPlayer.RateDidChangeReason
+        rateChangedBySystem = reason != nil && reason != .setRateCalled
+    }
+
     // MARK: - Public API
 
     func updateEventSink(_ sink: FlutterEventSink?) {
@@ -597,20 +617,39 @@ class PinepodsAudioPlayer: NSObject {
             pause()
             return
         }
+        // Only what is reported after this play() counts, not an earlier disconnect.
+        rateChangedBySystem = false
         player?.play()
         // AVPlayer.play() resets rate to 1.0, including lock-screen resume.
         if playbackIntent.rate != 1 { player?.rate = playbackIntent.rate }
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            let playerPaused = self.player?.timeControlStatus == .paused && (self.player?.rate ?? 0) == 0
-            if !self.playbackIntent.isConsistent(playerPaused: playerPaused) {
-                NSLog("[PinepodsAudioPlayer] State invariant violated (AVPlayer paused while canPlay=true); converging to paused")
-                self.pause()
-            }
-        }
+        let attempt = playbackIntent.startingPlayer()
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        DispatchQueue.main.async { [weak self] in self?.checkStarted(attempt: attempt, startedAt: startedAt) }
         // Slight delay to allow rate to update before refreshing Now Playing
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
             self?.updateNowPlayingPlaybackInfo()
+        }
+    }
+
+    private func checkStarted(attempt: UInt64, startedAt: TimeInterval) {
+        // A failed item reports its own error.
+        guard let player = player, !currentItemUnusable else { return }
+        switch playbackIntent.checkStart(
+            attempt: attempt,
+            elapsed: ProcessInfo.processInfo.systemUptime - startedAt,
+            playerPaused: player.timeControlStatus == .paused && player.rate == 0,
+            pausedBySystem: rateChangedBySystem,
+            itemReady: player.currentItem?.status == .readyToPlay
+        ) {
+        case .settled:
+            break
+        case .checkAgain:
+            DispatchQueue.main.asyncAfter(deadline: .now() + PlaybackIntent.startSettleTime) { [weak self] in
+                self?.checkStarted(attempt: attempt, startedAt: startedAt)
+            }
+        case .stopped:
+            NSLog("[PinepodsAudioPlayer] AVPlayer was paused while playback is wanted; converging to paused")
+            pause()
         }
     }
 
