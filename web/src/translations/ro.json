@@ -1801,6 +1801,8 @@
     "transcription_language_desc": "",
     "transcription_chunk_seconds": "",
     "transcription_chunk_seconds_desc": "",
+    "transcription_at_once": "",
+    "transcription_at_once_desc": "",
     "llm_local_model": "",
     "select_model": "",
     "saving": "",
