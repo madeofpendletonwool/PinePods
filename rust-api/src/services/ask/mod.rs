@@ -43,7 +43,7 @@ const MAX_WAITING: usize = 25;
 /// Work in progress, and the limits on it.
 pub struct AskJobs {
     /// What each running question is doing, by id. One that's gone from here isn't wanted anymore.
-    questions: Mutex<HashMap<i32, (i32, Stage)>>,
+    questions: Mutex<HashMap<i32, (Option<i32>, Stage)>>,
     summaries: Mutex<HashMap<summary::JobKey, summary::Job>>,
     started: Mutex<HashMap<i32, VecDeque<Instant>>>,
     /// One chat at a time on this server's own model, a few on a remote one. Taken per chat, so a
@@ -180,6 +180,13 @@ impl AskJobs {
         lock(&self.questions).get(&ask_id).map(|(_, stage)| *stage)
     }
 
+    /// The answer is about to be stored: whoever sees it can ask the next question.
+    fn settle(&self, ask_id: i32) {
+        if let Some((user, _)) = lock(&self.questions).get_mut(&ask_id) {
+            *user = None;
+        }
+    }
+
     fn set_stage(&self, ask_id: i32, stage: Stage) {
         if let Some(q) = lock(&self.questions).get_mut(&ask_id) {
             q.1 = stage;
@@ -192,7 +199,7 @@ impl AskJobs {
     }
 
     pub fn forget_user(&self, user_id: i32) {
-        lock(&self.questions).retain(|_, (user, _)| *user != user_id);
+        lock(&self.questions).retain(|_, (user, _)| *user != Some(user_id));
     }
 }
 
@@ -312,16 +319,16 @@ pub async fn start(state: &AppState, user_id: i32, thread_id: Option<i32>, scope
         }
     }
     let busy = || AppError::conflict("Your last question is still being answered.");
-    if lock(&state.ask.questions).values().any(|(user, _)| *user == user_id) {
+    if lock(&state.ask.questions).values().any(|(user, _)| *user == Some(user_id)) {
         return Err(busy());
     }
     state.ask.admit(user_id, 1)?;
     let (ask_id, thread_id) = state.db_pool.add_question(&NewQuestion { user_id, thread_id, scope, question }).await?;
     let raced = {
         let mut questions = lock(&state.ask.questions);
-        let raced = questions.values().any(|(user, _)| *user == user_id);
+        let raced = questions.values().any(|(user, _)| *user == Some(user_id));
         if !raced {
-            questions.insert(ask_id, (user_id, Stage::Searching));
+            questions.insert(ask_id, (Some(user_id), Stage::Searching));
         }
         raced
     };
@@ -333,6 +340,7 @@ pub async fn start(state: &AppState, user_id: i32, thread_id: Option<i32>, scope
     tokio::spawn(async move {
         let began = Instant::now();
         let result = answer(&state, ask_id, user_id, scope, &question, &turns).await;
+        state.ask.settle(ask_id);
         let stored = match &result {
             Ok(answer) => {
                 info!("Answered a question in {:.0}s ({} claims)", began.elapsed().as_secs_f64(), answer.claims.len());
