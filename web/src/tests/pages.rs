@@ -950,7 +950,6 @@ async fn changing_a_new_podcast_default_leaves_podcasts_alone_until_apply_to_all
     assert_eq!((after_toggle, before_confirm, after_confirm), (0, 0, 1));
     assert_shows(&asked, "Only episodes that come out from now on are affected");
 }
-}
 
 /// Mount the auto-queue filter form of podcast 4 against an auto-queue status.
 async fn auto_queue_filter_form(status: Value) -> (web_sys::Element, impl FnOnce()) {
