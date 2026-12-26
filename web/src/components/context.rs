@@ -1,4 +1,5 @@
 use crate::components::audio::AudioPlayerProps;
+use crate::components::hls;
 use crate::components::notification_center::TaskProgress;
 use crate::pages::podcast_layout::ClickedFeedURL;
 use crate::pages::podcasts::PodcastLayout;
@@ -445,7 +446,15 @@ impl MediaElement {
     }
 
     pub fn set_current_time(&self, time: f64) {
-        self.as_media_element().set_current_time(time);
+        let element = self.as_media_element();
+        // A live stream has nowhere to go.
+        if element.duration().is_infinite() && hls::playing_live() {
+            return;
+        }
+        if hls::owns(element) && hls::start_at(element, time) {
+            return;
+        }
+        element.set_current_time(time);
     }
 
     pub fn duration(&self) -> f64 {
@@ -453,11 +462,19 @@ impl MediaElement {
     }
 
     pub fn pause(&self) -> Result<(), JsValue> {
-        self.as_media_element().pause()
+        let element = self.as_media_element();
+        if hls::owns(element) {
+            hls::pause(element);
+            return Ok(());
+        }
+        element.pause()
     }
 
     pub fn play(&self) -> Result<js_sys::Promise, JsValue> {
         let element = self.as_media_element();
+        if hls::owns(element) {
+            return Ok(hls::play(element));
+        }
         // After an error (the connection dropped) play() alone can't succeed: load the source
         // again, from the same place.
         if element.error().is_some() {
@@ -470,7 +487,7 @@ impl MediaElement {
     }
 
     pub fn set_src(&self, src: &str) {
-        self.as_media_element().set_src(src);
+        hls::set_src(self.as_media_element(), src);
     }
 
     pub fn set_volume(&self, volume: f64) {
@@ -478,6 +495,7 @@ impl MediaElement {
     }
 
     pub fn set_playback_rate(&self, rate: f64) {
+        hls::set_rate(self.as_media_element(), rate);
         self.as_media_element().set_playback_rate(rate);
     }
 
@@ -526,7 +544,7 @@ fn recover_from_errors(element: &HtmlMediaElement, dispatch: Dispatch<UIState>) 
         let ours = |state: &UIState| state.media_element.as_ref().is_some_and(|m| m.as_media_element() == &element);
         let position = element.current_time();
         // Released, or never started: nothing to go back to.
-        if !ours(&dispatch.get()) || position <= 0.0 {
+        if !ours(&dispatch.get()) || position <= 0.0 || hls::owns(&element) {
             return;
         }
         let Some(delay) = RECOVERY_DELAYS_MS.get(attempts.get()).copied() else {
@@ -675,7 +693,7 @@ impl UIState {
             }
         }
         if let Some(audio) = &self.audio_element {
-            audio.set_src(&src);
+            hls::set_src(audio, &src);
         }
     }
 

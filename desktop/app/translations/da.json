@@ -1,0 +1,115 @@
+{
+  "account": {
+    "copy": "Kopiér",
+    "email": "Email",
+    "password": "Kodeord"
+  },
+  "add_link": {
+    "password": "Kodeord",
+    "username": "Brugernavn"
+  },
+  "backups": {
+    "every_12_hours": "Hver 12. time",
+    "every_6_hours": "Hver 6. time"
+  },
+  "collections": {
+    "done": "Færdig"
+  },
+  "common": {
+    "back": "Tilbage",
+    "cancel": "Annuller",
+    "copy": "Kopiér",
+    "refresh": "Opdater"
+  },
+  "connection": {
+    "check_again": "Tjek igen"
+  },
+  "downloads": {
+    "offline_retry": "Prøv igen",
+    "retry": "Prøv igen",
+    "settings_section": "Downloads"
+  },
+  "episode": {
+    "chapters": "Kapitler",
+    "saved": "Gemte"
+  },
+  "feed_problems": {
+    "kind_auth": "Værten nægter adgang til feedet.",
+    "kind_gone": "Feedet findes ikke længere (værten svarer \"ikke fundet\").",
+    "kind_other": "Opdateringen af feedet bliver ved med at fejle.",
+    "kind_server": "Feedets vært svarer hele tiden med en fejl.",
+    "kind_unreachable": "Feedets vært kan ikke nås.",
+    "msg_import_failed": "En podcast fra din synkroniseringsapp kunne ikke tilføjes",
+    "msg_problem": "{name} opdateres ikke",
+    "msg_recovered": "{name} opdateres igen",
+    "retry": "Prøv igen"
+  },
+  "local_podcast": {
+    "browse": "Udforsk"
+  },
+  "login": {
+    "email": "Email",
+    "password": "Kodeord",
+    "sso_cancel": "Annuller",
+    "username": "Brugernavn"
+  },
+  "menu": {
+    "back": "Tilbage",
+    "copy": "Kopiér",
+    "edit": "Redigér",
+    "sign_out": "Log ud"
+  },
+  "nav": {
+    "downloads": "Downloads",
+    "feed": "Feed",
+    "history": "Historik",
+    "podcasts": "Podcasts",
+    "saved": "Gemte",
+    "settings": "Indstillinger"
+  },
+  "now_playing": {
+    "close": "Luk",
+    "title": "Afspilles nu"
+  },
+  "playlist_edit": {
+    "arrange": "Podcasts"
+  },
+  "podcast_settings": {
+    "done": "Færdig",
+    "max_minutes": "Længste (minutter)",
+    "min_minutes": "Korteste (minutter)",
+    "open": "Indstillinger",
+    "title_contains": "Titlen indeholder",
+    "trim_silence": "Trim silence"
+  },
+  "podcasts": {
+    "bulk_settings": "Indstillinger"
+  },
+  "rewind": {
+    "next": "Næste",
+    "previous": "Forrige"
+  },
+  "settings": {
+    "app_passwords": "App-adgangskoder",
+    "copy": "Kopiér",
+    "devices": "Enheder",
+    "email_password": "Kodeord",
+    "email_username": "Brugernavn",
+    "notify_password": "Kodeord (valgfrigt)",
+    "notify_username": "Brugernavn (valgfrit)",
+    "revoke": "Tilbagekald",
+    "saved": "Gemte",
+    "section_email": "Email",
+    "server_search": "Søgetjeneste",
+    "sync_device": "Enhedsnavn",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Synkronisér nu",
+    "sync_password": "Kodeord",
+    "sync_username": "Brugernavn",
+    "task_done": "Færdig",
+    "task_refresh": "Opdater",
+    "users_email": "Email",
+    "users_password": "Kodeord",
+    "users_username": "Brugernavn"
+  }
+}

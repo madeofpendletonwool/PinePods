@@ -31,10 +31,42 @@ enum PodcastSortDirection {
   oldestSubscribed,
 }
 
+/// Opens the library filtered to [category].
+void openPodcastCategory(BuildContext context, String category) {
+  Navigator.push(
+    context,
+    MaterialPageRoute<void>(
+      builder: (context) => Scaffold(
+        appBar: AppBar(),
+        body: CustomScrollView(slivers: [PinepodsPodcasts(initialCategory: category)]),
+      ),
+    ),
+  );
+}
+
+/// Category names worth showing: no blanks, each name once (ignoring case), in key order.
+List<String> visibleCategories(Map<String, String>? categories) {
+  if (categories == null) return const [];
+  final keys = categories.keys.toList()
+    ..sort((a, b) {
+      final (x, y) = (int.tryParse(a), int.tryParse(b));
+      return x != null && y != null ? x.compareTo(y) : a.compareTo(b);
+    });
+  final seen = <String>{};
+  return [
+    for (final name in keys.map((k) => categories[k]!.trim()))
+      if (name.isNotEmpty && seen.add(name.toLowerCase())) name,
+  ];
+}
+
 /// This class displays the list of podcasts the user is subscribed to on the PinePods server.
 class PinepodsPodcasts extends StatefulWidget {
+  /// Start filtered to this category.
+  final String? initialCategory;
+
   const PinepodsPodcasts({
     super.key,
+    this.initialCategory,
   });
 
   @override
@@ -52,7 +84,7 @@ class _PinepodsPodcastsState extends State<PinepodsPodcasts> {
 
   // Sort and filter state
   PodcastSortDirection _sortDirection = PodcastSortDirection.titleAZ;
-  String? _selectedCategory;
+  late String? _selectedCategory = widget.initialCategory;
   List<String> _availableCategories = [];
   Map<int, List<String>> _podcastCategories = {}; // podcastId -> categories
   static const String _sortPreferenceKey = 'podcasts_sort_direction';
@@ -172,7 +204,8 @@ class _PinepodsPodcastsState extends State<PinepodsPodcasts> {
     if (_selectedCategory != null) {
       filtered = filtered.where((podcast) {
         final categories = _podcastCategories[podcast.id] ?? [];
-        return categories.contains(_selectedCategory);
+        final wanted = _selectedCategory!.toLowerCase();
+        return categories.any((c) => c.trim().toLowerCase() == wanted);
       }).toList();
     }
 
@@ -243,6 +276,11 @@ class _PinepodsPodcastsState extends State<PinepodsPodcasts> {
         _podcasts = podcasts;
         _podcastCategories = categories;
         _availableCategories = allCategories.toList()..sort();
+        // Podcasts can spell the same category in different cases.
+        _selectedCategory = _availableCategories
+                .where((c) => c.toLowerCase() == _selectedCategory?.toLowerCase())
+                .firstOrNull ??
+            _selectedCategory;
         _filterPodcasts(); // Initialize filtered list
         _isLoading = false;
       });

@@ -71,6 +71,9 @@ regex = "1.13.2"
 # Audio metadata tagging
 id3 = "1.17.6"
 quick-xml = "0.42.0"
+# Finding an episode in a web page the user linked to
+html5ever = "0.40.0"
+encoding_rs = "0.8.44"
 unicode-normalization = "0.1.26"
 sha2 = "0.11.3"
 hex = "0.4.3"
@@ -78,6 +81,10 @@ pbkdf2 = { version = "0.13.0", default-features = false, features = ["hmac"] }
 
 # Email
 lettre = { version = "0.11.26", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport", "builder"] }
+
+# Google Cast is JSON over TLS on the device's own socket
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 
 # Background Tasks and Task Management
 tokio-cron-scheduler = "0.15.1"
@@ -100,3 +107,5 @@ pinepods-api = { path = ".", features = ["test-support"] }
 # Integration harness (tests/integration). Same versions as the main dependency set.
 http-body-util = "0.1"
 tokio-tungstenite = "0.30"
+# Certificates for the fake Chromecast
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }

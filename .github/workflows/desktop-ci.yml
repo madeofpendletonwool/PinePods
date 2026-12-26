@@ -1,0 +1,66 @@
+name: Desktop CI
+
+permissions:
+  contents: read
+
+# The native desktop app in desktop/: formatting, clippy and tests on every platform.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'desktop/**'
+      - '.github/actions/desktop-linux-deps/**'
+      - '.github/workflows/desktop-ci.yml'
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - '.github/actions/desktop-linux-deps/**'
+      - '.github/workflows/desktop-ci.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Keeps the cache small; CI builds from scratch each time anyway.
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: cargo fmt
+        working-directory: desktop
+        run: cargo fmt --all --check
+
+  check:
+    name: Clippy and tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - if: runner.os == 'Linux'
+        uses: ./.github/actions/desktop-linux-deps
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - name: cargo clippy
+        working-directory: desktop
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: cargo test
+        working-directory: desktop
+        run: cargo test --locked --workspace

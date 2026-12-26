@@ -151,6 +151,9 @@ class PinepodsAudioService {
     _startHeartbeat();
   }
 
+  /// The playlist being played, if playback started from one.
+  int? get currentPlaylistId => _currentPlaylistId;
+
   void setPlaylistContext(int? playlistId) {
     _currentPlaylistId = playlistId;
     _audioPlayerService.setPlaylistContext(playlistId);
@@ -211,10 +214,20 @@ class PinepodsAudioService {
   /// playback settings before starting from what it already knows.
   static const startWait = Duration(milliseconds: 1500);
 
+  /// Go on from [seconds] on the speaker or TV that has this episode, rather
+  /// than playing it here as well. False when none does, or it plays here.
+  bool speakerPlaysFrom(int episodeId, bool isYoutube, double seconds) {
+    if (_isPlaying && _currentEpisodeId == episodeId && _isYoutube == isYoutube) return false;
+    return _nowPlayingService?.speakerPlaysFrom(episodeId, isYoutube, seconds) ?? false;
+  }
+
   /// Play [episode] from [seconds] (a transcript search hit): a seek when it's
   /// the episode loaded now, otherwise a start at that point.
   Future<void> playFrom(PinepodsEpisode episode, double seconds) async {
-    if (_currentEpisodeId == episode.episodeId && _audioPlayerService.nowPlaying != null) {
+    if (speakerPlaysFrom(episode.episodeId, episode.isYoutube, seconds)) return;
+    if (_currentEpisodeId == episode.episodeId &&
+        _isYoutube == episode.isYoutube &&
+        _audioPlayerService.nowPlaying != null) {
       await _audioPlayerService.seek(position: seconds.floor());
       await _audioPlayerService.play();
       return;
@@ -520,8 +533,8 @@ class PinepodsAudioService {
 
       Future<void> loadTranscript() async {
         try {
-          final transcript = await _pinepodsService.getEpisodeTranscript(episodeId, userId);
-          if (transcript != null && stillPlaying()) transcriptCues.value = transcript.cues;
+          final cues = (await _pinepodsService.getEpisodeTranscripts(episodeId, userId)).cues;
+          if (cues.isNotEmpty && stillPlaying()) transcriptCues.value = cues;
         } catch (e) {
           log.fine('Could not load transcript (continuing): $e');
         }
@@ -540,7 +553,7 @@ class PinepodsAudioService {
         // Silence (#727) + ad-skip (#790): fetch and apply the server-detected
         // skip ranges for this episode. Decoupled from the silence toggle so
         // ads skip even when silence-trim is off.
-        refreshSkipSegments(episodeId, userId, podcastId),
+        refreshSkipSegments(episodeId, userId, podcastId, isYoutube: pinepodsEpisode.isYoutube),
         episodeDetails(),
         anchorInQueue(),
         loadTranscript(),
@@ -618,7 +631,8 @@ class PinepodsAudioService {
   }
 
   /// Fetch the server-detected skip segments for an episode and push the active
-  /// ranges to the native player. Silence (#727) honors the per-podcast toggle
+  /// ranges to the native player. For a YouTube video they come from SponsorBlock,
+  /// as active ads. Silence (#727) honors the per-podcast toggle
   /// (Android ORs it with the user's global preference on the DSP path); ad
   /// ranges (#790) are gated on the server-resolved per-user status
   /// (active/confirmed => skip) and are independent of the silence toggle.
@@ -630,10 +644,12 @@ class PinepodsAudioService {
   /// inserted ads differ between fetches), so ads are held back unless the
   /// playing copy is the user's matching server download or has the same length
   /// as the analyzed one.
-  Future<void> refreshSkipSegments(int episodeId, int userId, int podcastId) async {
+  Future<void> refreshSkipSegments(int episodeId, int userId, int podcastId,
+      {bool isYoutube = false}) async {
+    bool stillPlaying() => _currentEpisodeId == episodeId && _isYoutube == isYoutube;
     try {
       final trimSettings = await _pinepodsService.getSilenceTrim(userId, podcastId);
-      final info = await _pinepodsService.getEpisodeSkipInfo(episodeId, userId);
+      final info = await _pinepodsService.getEpisodeSkipInfo(episodeId, userId, isYoutube: isYoutube);
       final fetched = info.segments;
 
       final silenceRanges = trimSettings.enabled
@@ -665,14 +681,14 @@ class PinepodsAudioService {
         );
       }
 
-      if (_currentEpisodeId != episodeId) return;
+      if (!stillPlaying()) return;
       await apply(adsFitNow ? adRanges : []);
 
       // The length decides whether the ads fit; it arrives once the player has
       // loaded the episode, so add the ads then without holding up playback.
       if (!adsFitNow && adRanges.isNotEmpty) {
         unawaited(_playbackLength(url).then((length) async {
-          if (_currentEpisodeId != episodeId) return;
+          if (!stillPlaying()) return;
           if (length != null &&
               adAudio.fits(length, playingServerCopy: playingServerCopy)) {
             await apply(adRanges);
@@ -730,7 +746,11 @@ class PinepodsAudioService {
       userId: userId,
       isYoutube: _isYoutube,
       position: state.position.inMilliseconds / 1000.0,
-      duration: state.length.inSeconds > 0 ? state.length.inMilliseconds / 1000.0 : (_currentEpisodeDuration ?? 0).toDouble(),
+      duration: state.live
+          ? 0
+          : state.length.inSeconds > 0
+              ? state.length.inMilliseconds / 1000.0
+              : (_currentEpisodeDuration ?? 0).toDouble(),
       playing: _audible,
       rate: _audioPlayerService.playbackSpeed?.valueOrNull ?? 1.0,
       downloaded: _audioPlayerService.nowPlaying?.downloadState == DownloadState.downloaded,
@@ -849,6 +869,9 @@ class PinepodsAudioService {
       settings.pinepodsServer!,
       settings.pinepodsApiKey!,
     );
+
+    // A live stream that stops wasn't finished.
+    if (_audioPlayerService.playPosition?.valueOrNull?.live ?? false) return false;
 
     _completedEpisodes.add((episodeId: episodeId, isYoutube: _isYoutube));
     // Through the outbox with the positions, so it arrives in order and

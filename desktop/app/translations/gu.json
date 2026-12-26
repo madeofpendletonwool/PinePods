@@ -1,0 +1,43 @@
+{
+  "collections": {
+    "done": "થઈ ગયું"
+  },
+  "connection": {
+    "check_again": "ફરી તપાસો"
+  },
+  "downloads": {
+    "offline_retry": "ફરી પ્રયત્ન કરો",
+    "retry": "ફરી પ્રયત્ન કરો"
+  },
+  "feed_problems": {
+    "kind_auth": "સર્વર ફીડની ઍક્સેસ નકારે છે.",
+    "kind_gone": "ફીડ હવે અસ્તિત્વમાં નથી (સર્વર \"મળ્યું નથી\" કહે છે).",
+    "kind_other": "ફીડનું અપડેટ વારંવાર નિષ્ફળ જાય છે.",
+    "kind_server": "ફીડનું સર્વર વારંવાર ભૂલ સાથે જવાબ આપે છે.",
+    "kind_unreachable": "ફીડના સર્વર સુધી પહોંચી શકાતું નથી.",
+    "msg_import_failed": "તમારી સિંક ઍપનો એક પોડકાસ્ટ ઉમેરી શકાયો નહીં",
+    "msg_problem": "{name} અપડેટ થતું નથી",
+    "msg_recovered": "{name} ફરીથી અપડેટ થઈ રહ્યું છે",
+    "retry": "ફરી પ્રયત્ન કરો"
+  },
+  "now_playing": {
+    "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "થઈ ગયું",
+    "max_minutes": "સૌથી લાંબો (મિનિટ)",
+    "min_minutes": "સૌથી ટૂંકો (મિનિટ)",
+    "title_contains": "શીર્ષકમાં સમાવે છે",
+    "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "ઍપ પાસવર્ડ",
+    "devices": "ઉપકરણો",
+    "revoke": "રદ કરો",
+    "server_search": "શોધ સેવા",
+    "sync_device": "ઉપકરણનું નામ",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "હમણાં સિંક કરો",
+    "task_done": "થઈ ગયું"
+  }
+}

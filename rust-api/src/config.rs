@@ -15,6 +15,9 @@ pub struct Config {
     /// Public demo mode (`DEMO_MODE=true`); off on every normal install.
     #[serde(default)]
     pub demo: DemoConfig,
+    /// How speakers and TVs are found and kept (`services::cast`).
+    #[serde(default)]
+    pub cast: crate::services::cast::CastConfig,
 }
 
 /// A public demo server: visitors get a throwaway account that is deleted after
@@ -112,6 +115,21 @@ pub fn people_api_url() -> String {
     env_value("PEOPLE_API_URL").unwrap_or_else(|| DEFAULT_PEOPLE_API_URL.to_string())
 }
 
+/// The SponsorBlock server asked about YouTube videos, unless SPONSORBLOCK_API_URL names a mirror.
+pub const DEFAULT_SPONSORBLOCK_API_URL: &str = "https://sponsor.ajay.app";
+
+/// `SPONSORBLOCK_ENABLED=false` keeps the server from ever calling SponsorBlock, whatever users
+/// have turned on.
+pub fn sponsorblock_enabled() -> bool {
+    env_switch("SPONSORBLOCK_ENABLED")
+}
+
+pub fn sponsorblock_api_url() -> String {
+    env_value("SPONSORBLOCK_API_URL")
+        .map(|u| u.trim_end_matches('/').to_string())
+        .unwrap_or_else(|| DEFAULT_SPONSORBLOCK_API_URL.to_string())
+}
+
 /// VALKEY_<suffix>, else REDIS_<suffix>.
 fn valkey_env(suffix: &str) -> Option<String> {
     env_value(&format!("VALKEY_{suffix}")).or_else(|| env_value(&format!("REDIS_{suffix}")))
@@ -127,6 +145,9 @@ pub struct ApiConfig {
     pub people_enabled: bool,
     /// A YouTube channel's RSS feed, with `{channel_id}` in place of the channel.
     pub youtube_feed_url: String,
+    pub sponsorblock_enabled: bool,
+    /// Without `/api/...` or a trailing slash.
+    pub sponsorblock_api_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -247,10 +268,6 @@ impl OIDCConfig {
                 "Incomplete OIDC configuration. When setting up OIDC, all required environment variables must be provided (the endpoint URLs can be replaced by OIDC_DISCOVERY_URL). Missing: {}",
                 missing_fields.join(", ")
             ));
-        }
-
-        if self.disable_standard_login && !self.is_configured() {
-            return Err("OIDC_DISABLE_STANDARD_LOGIN is set to true, but OIDC is not properly configured. All OIDC environment variables must be set when disabling standard login.".to_string());
         }
 
         Ok(())
@@ -385,6 +402,8 @@ impl Config {
             search_enabled: search_enabled(),
             people_enabled: people_enabled(),
             youtube_feed_url: YOUTUBE_FEED_URL.to_string(),
+            sponsorblock_enabled: sponsorblock_enabled(),
+            sponsorblock_api_url: sponsorblock_api_url(),
         };
 
         // Validate OIDC configuration
@@ -401,6 +420,7 @@ impl Config {
             oidc,
             api,
             demo: DemoConfig::from_env()?,
+            cast: crate::services::cast::CastConfig::from_env(8032),
         })
     }
 

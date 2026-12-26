@@ -737,7 +737,7 @@ pub async fn verify_mfa_and_get_key(
     }
 }
 
-// Get theme - matches Python get_theme
+// The fixed theme and the match-system settings. Older apps read only `theme`.
 #[utoipa::path(
     get,
     path = "/get_theme/{user_id}",
@@ -746,7 +746,7 @@ pub async fn verify_mfa_and_get_key(
     params(("user_id" = i32, Path)),
     security(("api_key" = [])),
     responses(
-        (status = 200, description = "Success", body = serde_json::Value),
+        (status = 200, description = "Success", body = crate::models::ThemeSettings),
         (status = 401, description = "Invalid or missing API key"),
     ),
 )]
@@ -754,7 +754,7 @@ pub async fn get_theme(
     Path(user_id): Path<i32>,
     headers: HeaderMap,
     State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>, AppError> {
+) -> Result<Json<crate::models::ThemeSettings>, AppError> {
     let api_key = extract_api_key(&headers)?;
     
     // Verify API key
@@ -770,11 +770,7 @@ pub async fn get_theme(
         return Err(AppError::forbidden("You can only get themes for yourself!"));
     }
     
-    let theme = state.db_pool.get_theme(user_id).await?;
-    
-    Ok(Json(json!({
-        "theme": theme
-    })))
+    Ok(Json(state.db_pool.get_theme_settings(user_id).await?))
 }
 
 // Setup time info - matches Python setup_timezone_info
@@ -2215,6 +2211,109 @@ pub async fn update_auto_play_queue(
     }
     state.db_pool.set_auto_play_queue(data.user_id, data.enabled).await?;
     Ok(Json(data))
+}
+
+/// The options a podcast starts with when the user subscribes to it.
+#[utoipa::path(
+    get,
+    path = "/new_podcast_defaults/{user_id}",
+    tag = "auth",
+    summary = "Get the default options for new subscriptions",
+    params(("user_id" = i32, Path)),
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = crate::models::NewPodcastDefaults),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Another user's settings"),
+    ),
+)]
+pub async fn get_new_podcast_defaults(
+    headers: HeaderMap,
+    Path(user_id): Path<i32>,
+    State(state): State<AppState>,
+) -> Result<Json<crate::models::NewPodcastDefaults>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    if !state.db_pool.verify_api_key(&api_key).await? {
+        return Err(AppError::forbidden("Your API key is either invalid or does not have correct permission"));
+    }
+    if user_id != state.db_pool.get_user_id_from_api_key(&api_key).await? {
+        return Err(AppError::forbidden("You can only view your own podcast defaults"));
+    }
+    Ok(Json(state.db_pool.get_new_podcast_defaults(user_id).await?))
+}
+
+/// A demo refuses the options its own settings pages can't turn on either.
+fn refuse_blocked_option(state: &AppState, option: crate::models::PodcastOption) -> Result<(), AppError> {
+    use crate::models::PodcastOption;
+    match option {
+        PodcastOption::AutoDownload | PodcastOption::TrimSilence => crate::services::demo::ensure_allowed(state),
+        _ => Ok(()),
+    }
+}
+
+/// Set one option podcasts start with when the user subscribes. Podcasts the user already has
+/// keep their own setting; `apply_option_to_podcasts` changes those.
+#[utoipa::path(
+    put,
+    path = "/new_podcast_defaults",
+    tag = "auth",
+    summary = "Set a default option for new subscriptions",
+    request_body = crate::models::SetPodcastOptionRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Every default, after the change", body = crate::models::NewPodcastDefaults),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Another user's settings"),
+    ),
+)]
+pub async fn set_new_podcast_default(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(data): Json<crate::models::SetPodcastOptionRequest>,
+) -> Result<Json<crate::models::NewPodcastDefaults>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    if !state.db_pool.verify_api_key(&api_key).await? {
+        return Err(AppError::forbidden("Your API key is either invalid or does not have correct permission"));
+    }
+    if data.user_id != state.db_pool.get_user_id_from_api_key(&api_key).await? {
+        return Err(AppError::forbidden("You can only change your own podcast defaults"));
+    }
+    refuse_blocked_option(&state, data.option)?;
+    state.db_pool.set_new_podcast_default(data.user_id, data.option, data.enabled).await?;
+    Ok(Json(state.db_pool.get_new_podcast_defaults(data.user_id).await?))
+}
+
+/// Turn one option on or off for every podcast the user already subscribes to (not YouTube
+/// channels or local podcasts). It takes effect for episodes that arrive from then on: nothing
+/// already published is downloaded or queued.
+#[utoipa::path(
+    post,
+    path = "/apply_option_to_podcasts",
+    tag = "auth",
+    summary = "Set an option on all existing subscriptions",
+    request_body = crate::models::SetPodcastOptionRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "`updated`: how many podcasts changed", body = serde_json::Value),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Another user's podcasts"),
+    ),
+)]
+pub async fn apply_option_to_podcasts(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(data): Json<crate::models::SetPodcastOptionRequest>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    if !state.db_pool.verify_api_key(&api_key).await? {
+        return Err(AppError::forbidden("Your API key is either invalid or does not have correct permission"));
+    }
+    if data.user_id != state.db_pool.get_user_id_from_api_key(&api_key).await? {
+        return Err(AppError::forbidden("You can only change your own podcasts"));
+    }
+    refuse_blocked_option(&state, data.option)?;
+    let updated = state.db_pool.set_option_for_all_podcasts(data.user_id, data.option, data.enabled).await?;
+    Ok(Json(serde_json::json!({ "updated": updated })))
 }
 
 // Password reset endpoint - Always returns success for security (prevents username enumeration)

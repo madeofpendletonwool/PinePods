@@ -4,6 +4,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:pinepods_mobile/entities/app_settings.dart';
 
 final ThemeData _lightTheme = _buildLightTheme();
 final ThemeData _darkTheme = _buildDarkTheme();
@@ -36,6 +37,8 @@ class ThemeDefinition {
   final String name;
   final String description;
   final ThemeData themeData;
+
+  /// Offered for the device's dark mode rather than its light mode.
   final bool isDark;
 
   const ThemeDefinition({
@@ -222,7 +225,7 @@ class ThemeRegistry {
       name: 'Hot Dog Stand - MY EYES',
       description: 'Eye-searing hot dog stand theme',
       themeData: _hotDogStandTheme,
-      isDark: true,
+      isDark: false,
     ),
   };
 
@@ -240,6 +243,19 @@ class ThemeRegistry {
       if (candidate.toLowerCase() == lower) return candidate;
     }
     return 'Dark';
+  }
+
+  /// The theme shown in the device's light mode: the chosen one, else the fixed theme if it's
+  /// light. A web custom theme can't be shown here, so it falls back too.
+  static String lightKey(AppSettings settings) => _keyFor(settings.lightTheme, settings.theme, false, 'Nordic Light');
+
+  static String darkKey(AppSettings settings) => _keyFor(settings.darkTheme, settings.theme, true, 'Nordic');
+
+  static String _keyFor(String? chosen, String fixed, bool dark, String fallback) {
+    if (chosen != null && _themes.keys.any((k) => k.toLowerCase() == chosen.toLowerCase())) {
+      return normalizeKey(chosen);
+    }
+    return getTheme(fixed).isDark == dark ? normalizeKey(fixed) : fallback;
   }
 
   static ThemeDefinition getTheme(String key) {
@@ -2310,6 +2326,13 @@ ThemeData _buildHotDogStandTheme() {
 const double kCardRadius = 14.0;
 const double kInputRadius = 14.0;
 
+/// Whether white reads better on [color] than black.
+bool isDarkColor(Color color) => color.computeLuminance() < 0.179;
+
+/// The green that marks a finished or downloaded episode on a card.
+Color completedColor(ThemeData theme) =>
+    isDarkColor(theme.cardTheme.color ?? theme.cardColor) ? Colors.green[400]! : Colors.green[900]!;
+
 /// Shared shape language layered over every theme: rounded cards, buttons,
 /// dialogs, sheets and menus. Colours stay whatever each theme defines; only
 /// null style fields are filled in.
@@ -2329,7 +2352,18 @@ ThemeData polishTheme(ThemeData t) {
     borderSide: BorderSide.none,
   );
 
+  // System bar icons have to stand out from the bars, on iOS (statusBarBrightness) as well.
+  final bar = t.appBarTheme.systemOverlayStyle;
+  final onDarkBar = isDarkColor(t.appBarTheme.backgroundColor ?? t.scaffoldBackgroundColor);
+  final navigationColor = bar?.systemNavigationBarColor ?? t.scaffoldBackgroundColor;
+  final overlay = (bar ?? const SystemUiOverlayStyle()).copyWith(
+    statusBarBrightness: onDarkBar ? Brightness.dark : Brightness.light,
+    statusBarIconBrightness: onDarkBar ? Brightness.light : Brightness.dark,
+    systemNavigationBarIconBrightness: isDarkColor(navigationColor) ? Brightness.light : Brightness.dark,
+  );
+
   return t.copyWith(
+    appBarTheme: t.appBarTheme.copyWith(systemOverlayStyle: overlay),
     cardTheme: t.cardTheme.copyWith(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(kCardRadius)),
       clipBehavior: Clip.antiAlias,

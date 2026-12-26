@@ -1,0 +1,43 @@
+{
+  "collections": {
+    "done": "完成"
+  },
+  "connection": {
+    "check_again": "重新检查"
+  },
+  "downloads": {
+    "offline_retry": "重试",
+    "retry": "重试"
+  },
+  "feed_problems": {
+    "kind_auth": "服务器拒绝访问订阅源。",
+    "kind_gone": "订阅源已不存在（服务器返回“未找到”）。",
+    "kind_other": "订阅源更新持续失败。",
+    "kind_server": "订阅源服务器持续返回错误。",
+    "kind_unreachable": "无法连接订阅源服务器。",
+    "msg_import_failed": "无法添加同步应用中的一个播客",
+    "msg_problem": "{name} 未更新",
+    "msg_recovered": "{name} 已恢复更新",
+    "retry": "重试"
+  },
+  "now_playing": {
+    "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "完成",
+    "max_minutes": "最长（分钟）",
+    "min_minutes": "最短（分钟）",
+    "title_contains": "标题包含",
+    "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "应用密码",
+    "devices": "设备",
+    "revoke": "撤销",
+    "server_search": "搜索服务",
+    "sync_device": "设备名称",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "立即同步",
+    "task_done": "完成"
+  }
+}

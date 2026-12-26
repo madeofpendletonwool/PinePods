@@ -186,6 +186,18 @@ mod progress {
     }
 
     #[wasm_bindgen_test]
+    fn a_chosen_start_counts_once_and_for_that_episode_only() {
+        start_at(7, false, 435.7);
+        assert_eq!(take_start(7, false), Some(435.7));
+        assert_eq!(take_start(7, false), None, "playing it later resumes where it was left");
+        start_at(7, false, 435.7);
+        assert_eq!(take_start(8, false), None);
+        assert_eq!(take_start(7, false), None, "something else was started since");
+        start_at(7, false, 0.0);
+        assert_eq!(take_start(7, true), None);
+    }
+
+    #[wasm_bindgen_test]
     fn time_saved_by_speed_and_skips_is_reported() {
         let mut t = Tracker::default();
         let fast = |position: f64| Sample { rate: 1.5, ..playing(position) };
@@ -497,8 +509,273 @@ fn time_left_in_the_queue_counts_what_is_still_unheard() {
 }
 
 #[wasm_bindgen_test]
+fn skip_segments_of_the_wrong_kind_are_dropped() {
+    use crate::requests::pod_req::SkipSegmentsInfo;
+    let segments = r#"[{"segment_id":1,"kind":"ad","start_time":1.0,"end_time":9.0,"source":"sponsorblock","status":"active","category":"sponsor"}]"#;
+    let parse = |json: String| serde_json::from_str::<SkipSegmentsInfo>(&json).unwrap();
+    let video = parse(format!(r#"{{"segments":{segments},"ad_audio":null,"is_youtube":true}}"#));
+    assert_eq!(video.asked_for(true).segments.len(), 1);
+    // An older server doesn't know videos and answered for an episode with the same number.
+    let episode = parse(format!(r#"{{"segments":{segments},"ad_audio":null}}"#));
+    assert!(episode.clone().asked_for(true).segments.is_empty());
+    assert_eq!(episode.asked_for(false).segments.len(), 1);
+}
+
+#[wasm_bindgen_test]
+fn keep_latest_takes_whole_numbers_in_range() {
+    use crate::components::setting_components::keep_latest_settings::parse_keep_latest;
+    assert_eq!(parse_keep_latest(" 5 "), Some(5));
+    assert_eq!(parse_keep_latest("-3"), Some(0));
+    assert_eq!(parse_keep_latest("99999999999"), Some(1000));
+    assert_eq!(parse_keep_latest(""), None, "an emptied field must not become keep all");
+}
+
+#[wasm_bindgen_test]
+fn new_podcast_defaults_read_from_any_server_and_change_one_option() {
+    use crate::requests::setting_reqs::NewPodcastDefaults;
+    let mut defaults: NewPodcastDefaults = serde_json::from_str(r#"{"notifications": true, "later": 1}"#).unwrap();
+    assert!(defaults.get("notifications") && !defaults.get("auto_download"));
+    defaults.set("auto_download", true);
+    defaults.set("unknown", true);
+    assert!(defaults.auto_download && !defaults.auto_queue && !defaults.get("unknown"));
+}
+
+#[wasm_bindgen_test]
+fn an_uploaded_transcript_is_read_and_shown_as_text() {
+    use crate::components::transcript_upload::{is_upload, uploaded_transcript_entry};
+    use crate::requests::pod_req::EpisodeTranscripts;
+
+    let both = EpisodeTranscripts::from_response(&serde_json::json!({
+        "transcript": null,
+        "uploaded": {"source": "upload", "status": "complete", "full_text": "hi",
+                     "segments": "[{\"start\":1.0,\"end\":2.0,\"text\":\"hi\"}]"},
+    }));
+    assert!(both.can_upload && both.generated.is_none());
+    let mut uploaded = both.uploaded.expect("the upload");
+    let timed = uploaded_transcript_entry(7, &uploaded);
+    assert!(is_upload(&timed));
+    assert_eq!(timed.mime_type, "application/srt");
+    assert_eq!(timed.url, "pinepods-internal://transcript/upload/7");
+    uploaded.segments = None;
+    assert_eq!(uploaded_transcript_entry(7, &uploaded).mime_type, "text/plain");
+
+    // Nothing uploaded yet, and a server that can't store one.
+    let none = EpisodeTranscripts::from_response(&serde_json::json!({"transcript": null, "uploaded": null}));
+    assert!(none.can_upload && none.uploaded.is_none());
+    assert!(!EpisodeTranscripts::from_response(&serde_json::json!({"transcript": null})).can_upload);
+}
+
+#[wasm_bindgen_test]
+fn auto_transcribe_without_a_mode_means_new_episodes() {
+    use crate::requests::pod_req::AutoTranscribe;
+    let old: AutoTranscribe = serde_json::from_str(r#"{"enabled": true}"#).unwrap();
+    assert!(old.enabled && !old.queued_only);
+}
+
+mod clips {
+    use super::*;
+    use crate::components::clips::{to_line_start, with_end, with_line, with_start};
+    use crate::requests::notes_req::{ClipShare, NotesPage, TranscriptLine};
+
+    fn line(start: f64, end: f64) -> TranscriptLine {
+        TranscriptLine { start, end, text: String::new() }
+    }
+
+    #[wasm_bindgen_test]
+    fn typed_times_past_the_other_end_move_the_clip() {
+        let clip = (20.0, 50.0);
+        assert_eq!(with_start(clip, 30.0), (30.0, 50.0));
+        assert_eq!(with_start(clip, 300.0), (300.0, 330.0));
+        assert_eq!(with_end(clip, 40.0), (20.0, 40.0));
+        assert_eq!(with_end(clip, 15.0), (0.0, 15.0));
+        assert_eq!(with_end((300.0, 330.0), 100.0), (70.0, 100.0));
+    }
+
+    #[wasm_bindgen_test]
+    fn pressing_a_line_moves_the_nearer_end_of_the_clip() {
+        let clip = (10.0, 40.0);
+        assert_eq!(with_line(clip, &line(4.0, 9.0)), (4.0, 40.0), "grows back");
+        assert_eq!(with_line(clip, &line(42.0, 47.5)), (10.0, 47.5), "grows on");
+        assert_eq!(with_line(clip, &line(14.0, 18.0)), (14.0, 40.0), "starts later");
+        assert_eq!(with_line(clip, &line(33.0, 36.0)), (10.0, 36.0), "ends sooner");
+    }
+
+    #[wasm_bindgen_test]
+    fn a_clip_starts_with_a_whole_line() {
+        let lines = [line(0.0, 5.0), line(5.0, 9.5)];
+        assert_eq!(to_line_start(7.2, &lines), 5.0);
+        assert_eq!(to_line_start(5.0, &lines), 5.0);
+        assert_eq!(to_line_start(9.7, &lines), 9.7, "between lines it stays");
+    }
+
+    #[wasm_bindgen_test]
+    fn a_clip_link_has_an_address_and_an_end() {
+        let mut share = ClipShare { path: "/clip/abc".into(), url: None, expires_at: Some(100) };
+        assert_eq!(share.address("https://pods.test/"), "https://pods.test/clip/abc");
+        assert!(share.is_live(99) && !share.is_live(100));
+        share.url = Some("https://public.test/clip/abc".into());
+        share.expires_at = None;
+        assert_eq!(share.address("https://pods.test"), "https://public.test/clip/abc");
+        assert!(share.is_live(i64::MAX));
+    }
+
+    #[wasm_bindgen_test]
+    fn a_server_that_says_nothing_has_no_clips() {
+        let page: NotesPage = serde_json::from_str(r#"{"notes": [], "total": 0}"#).unwrap();
+        assert!(!page.clips);
+    }
+}
+
+mod listening_notes {
+    use super::*;
+    use crate::components::listening_notes::{new_client_id, parse_time, span_text, spans, time_text};
+    use crate::pages::notes::{group_link, group_notes};
+    use crate::requests::notes_req::{Note, NoteTarget};
+
+    fn note(item: &str, id: i32, start: Option<f64>, end: Option<f64>) -> Note {
+        Note { item: item.into(), episode_id: Some(id), start, end, available: true, ..Default::default() }
+    }
+
+    #[wasm_bindgen_test]
+    fn typed_times_are_understood() {
+        for (typed, seconds) in [("1:23", 83.0), ("1:02:03", 3723.0), ("62:03", 3723.0), (" 90 ", 90.0), ("0:01.5", 1.5)] {
+            assert_eq!(parse_time(typed), Some(seconds), "{typed}");
+        }
+        for typed in ["", "abc", "1:", "-1:00", "1:2:3:4", "inf", "nan"] {
+            assert_eq!(parse_time(typed), None, "{typed}");
+        }
+    }
+
+    #[wasm_bindgen_test]
+    fn an_untouched_time_field_keeps_its_time() {
+        for seconds in [0.0, 5.0, 83.4, 3723.9, 7199.0] {
+            assert_eq!(parse_time(&time_text(seconds)), Some(seconds));
+        }
+    }
+
+    #[wasm_bindgen_test]
+    fn marks_and_highlights_show_their_span() {
+        assert_eq!(span_text(&note("episode", 1, Some(65.7), None)).as_deref(), Some("1:05"));
+        assert_eq!(span_text(&note("episode", 1, Some(65.0), Some(130.0))).as_deref(), Some("1:05 – 2:10"));
+        assert_eq!(span_text(&note("episode", 1, None, None)), None);
+        let notes = [note("episode", 1, None, None), note("episode", 1, Some(1.0), Some(2.0))];
+        assert_eq!(spans(&notes), vec![(1.0, Some(2.0))], "whole-episode notes aren't on the bar");
+    }
+
+    #[wasm_bindgen_test]
+    fn an_episode_and_a_video_with_one_id_stay_apart() {
+        let notes = [note("episode", 1, None, None), note("episode", 1, Some(3.0), None), note("video", 1, Some(3.0), None)];
+        let groups = group_notes(&notes);
+        assert_eq!(groups.iter().map(Vec::len).collect::<Vec<_>>(), [2, 1]);
+        assert_eq!(groups[1][0].target(), Some(NoteTarget::Video(1)));
+        assert_eq!(group_link(&groups[1][0]).as_deref(), Some("/episode?episode_id=1&youtube=true"));
+        let gone = Note { available: false, ..note("episode", 1, None, None) };
+        assert_eq!(group_link(&gone), None);
+    }
+
+    #[wasm_bindgen_test]
+    fn client_ids_fit_what_the_server_takes() {
+        let id = new_client_id();
+        assert!(id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_ne!(id, new_client_id());
+    }
+}
+
+#[wasm_bindgen_test]
+fn category_addresses_round_trip() {
+    for name in ["News", "Society & Culture", "Musik + Kunst", "100% Käse"] {
+        let url = category_url("/podcasts", Some(name));
+        let query = url.strip_prefix("/podcasts?").unwrap();
+        assert_eq!(category_from_query(query).as_deref(), Some(name));
+    }
+    assert_eq!(category_url("/podcasts", None), "/podcasts");
+    assert_eq!(category_from_query("category=%20"), None);
+}
+
+#[wasm_bindgen_test]
 fn auto_queue_phrases_are_one_per_line() {
     use crate::components::auto_queue_filter::phrases_from_text;
     assert_eq!(phrases_from_text(" best of \n\nrerun, part 2\r\n"), ["best of", "rerun, part 2"]);
     assert!(phrases_from_text(" \n").is_empty());
+}
+
+#[wasm_bindgen_test]
+fn a_time_goes_to_the_speaker_that_has_the_episode() {
+    use crate::requests::now_playing::{speaker_with, NowPlayingDevice};
+    let device = |id: &str, kind: &str, episode_id: i32, playing: bool| NowPlayingDevice {
+        device_id: id.into(),
+        device_type: kind.into(),
+        episode_id,
+        playing,
+        ..Default::default()
+    };
+    let devices = [device("phone", "iOS", 5, true), device("a", "Speaker", 5, false), device("b", "TV", 5, true), device("c", "Speaker", 0, false)];
+    let id = |episode, youtube| speaker_with(&devices, episode, youtube).map(|d| d.device_id.as_str());
+    assert_eq!(id(5, false), Some("b"));
+    assert_eq!(id(5, true), None, "a video with the same number");
+    assert_eq!((id(6, false), id(0, false)), (None, None));
+}
+
+#[wasm_bindgen_test]
+fn an_episode_stops_here_once_the_speaker_it_was_sent_to_has_it() {
+    use crate::components::audio::AudioPlayerProps;
+    use crate::components::context::UIState;
+    use crate::requests::now_playing::{answers_lost, handle_inbound, send_command, send_playback_to};
+    use yewdux::Dispatch;
+    let ui = Dispatch::<UIState>::global();
+    let playing = |episode: i32| {
+        ui.reduce_mut(|s| {
+            s.currently_playing = Some(AudioPlayerProps {
+                episode: Default::default(),
+                src: String::new(),
+                title: String::new(),
+                description: String::new(),
+                release_date: String::new(),
+                artwork_url: String::new(),
+                duration: String::new(),
+                episode_id: episode,
+                duration_sec: 100.0,
+                start_pos_sec: 0.0,
+                end_pos_sec: 0.0,
+                offline: false,
+                is_youtube: false,
+                is_video: false,
+            });
+            s.audio_playing = Some(true);
+        })
+    };
+    let list = |episode: i32| handle_inbound(&format!(r#"{{"type":"devices","devices":[{{"device_id":"cast:1","device_type":"Speaker","episode_id":{episode},"playing":true}}]}}"#));
+    let here = || ui.get().currently_playing.is_some();
+
+    // The connection drops before the answer.
+    playing(5);
+    list(0);
+    send_playback_to("cast:1");
+    list(5);
+    assert!(here(), "the answer is still to come");
+    answers_lost();
+    list(6);
+    assert!(here(), "something else is on it");
+    list(5);
+    assert!(!here());
+
+    // The answer came before the speaker got going.
+    playing(5);
+    list(0);
+    send_playback_to("cast:1");
+    let id = send_command("cast:1", "pause", serde_json::Value::Null).parse::<u64>().unwrap() - 1;
+    let failed = |reason: &str| handle_inbound(&format!(r#"{{"type":"ack","ok":false,"detail":"","cmd_id":"{id}","target_device_id":"cast:1","reason":"{reason}"}}"#));
+    failed("offline");
+    assert!(here());
+    list(5);
+    assert!(!here());
+
+    // Another episode was started here meanwhile.
+    playing(5);
+    send_playback_to("cast:1");
+    answers_lost();
+    playing(7);
+    list(5);
+    assert!(here());
+    ui.reduce_mut(|s| s.currently_playing = None);
 }

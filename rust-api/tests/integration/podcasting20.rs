@@ -2,6 +2,7 @@
 
 use crate::harness::*;
 use crate::harness::rss;
+use crate::harness::sql;
 
 const CHAPTERS_JSON: &str = r#"{"version":"1.2.0","chapters":[{"startTime":0,"title":"Intro"},{"startTime":95,"title":"Main topic"}]}"#;
 
@@ -117,4 +118,67 @@ async fn episodes_whose_audio_url_has_a_query_string_still_match() {
         );
     let (user, two, _) = subscribe_raw(&app, "tracked", feed.to_xml()).await;
     assert_full(&p20(&app, &user, two).await);
+}
+
+const PSC: &str = r#"      <psc:chapters version="1.2" xmlns:psc="http://podlove.org/simple-chapters">
+        <psc:chapter start="0" title="Opening"/>
+        <psc:chapter start="00:01:35.500" title="News &amp; more" href="https://example.invalid/news" image="https://example.invalid/news.png"/>
+      </psc:chapters>
+"#;
+
+fn psc_json() -> Value {
+    json!([
+        { "startTime": 0.0, "title": "Opening", "url": null, "img": null },
+        { "startTime": 95.5, "title": "News & more", "url": "https://example.invalid/news", "img": "https://example.invalid/news.png" },
+    ])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chapters_written_in_the_feed_are_served() {
+    let app = TestApp::new().await;
+    let feed = Feed::new("Podlove Show").episode(Episode::new(1)).episode(Episode::new(2).extra(PSC));
+    let (user, two, one) = subscribe_raw(&app, "podlove", feed.to_xml()).await;
+    assert_eq!(p20(&app, &user, two).await["chapters"], psc_json());
+    assert_eq!(p20(&app, &user, one).await["chapters"], json!([]));
+
+    // A feed that stops publishing them loses them.
+    let feed = Feed::new("Podlove Show").episode(Episode::new(1)).episode(Episode::new(2));
+    app.fixtures().serve_feed("podlove.xml", feed.to_xml());
+    app.refresh().await;
+    assert_eq!(p20(&app, &user, two).await["chapters"], json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chapters_file_wins_over_chapters_in_the_feed_unless_it_is_gone() {
+    let app = TestApp::new().await;
+    let chapters = app.fixtures().serve("chapters.json", Fixture::new("application/json", CHAPTERS_JSON));
+    let feed = Feed::new("Both")
+        .extra(CHANNEL_PERSON)
+        .episode(Episode::new(1))
+        .episode(Episode::new(2).extra(&format!("{PSC}{}", item_tags(&chapters))));
+    let (user, two, _) = subscribe_raw(&app, "both", feed.to_xml()).await;
+    assert_full(&p20(&app, &user, two).await);
+
+    app.fixtures().remove("chapters.json");
+    assert_eq!(p20(&app, &user, two).await["chapters"], psc_json());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn episodes_from_before_an_upgrade_get_the_chapters_of_an_unchanged_feed() {
+    let app = TestApp::new().await;
+    let feed = Feed::new("Old Show").episode(Episode::new(1)).episode(Episode::new(2).extra(PSC));
+    let (user, two, _) = subscribe_raw(&app, "old", feed.to_xml()).await;
+
+    // As an older version left it: the feed read, its chapters not.
+    sql::exec(&app, r#"UPDATE "Episodes" SET InlineChapters = NULL"#).await;
+    sql::exec(&app, r#"UPDATE "Podcasts" SET Podcasting2Hash = 'from an older version'"#).await;
+    app.refresh().await;
+    assert_eq!(p20(&app, &user, two).await["chapters"], json!([]), "an unchanged feed isn't read again");
+
+    if app.upgrade_tests_unsupported() {
+        return;
+    }
+    sql::rerun_migrations(&app, &["143"]).await;
+    app.refresh().await;
+    assert_eq!(p20(&app, &user, two).await["chapters"], psc_json());
 }

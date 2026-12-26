@@ -25,13 +25,37 @@ pub struct Transcript {
     pub rel: Option<String>,
 }
 
+/// A chapter written in the feed itself (Podlove Simple Chapters, `psc:chapters`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct InlineChapter {
+    pub start_ms: u64,
+    pub title: String,
+    pub href: Option<String>,
+    pub image: Option<String>,
+}
+
+impl InlineChapter {
+    /// In the shape of a Podcasting 2.0 chapters file, which is what clients read.
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "startTime": self.start_ms as f64 / 1000.0,
+            "title": self.title,
+            "url": self.href,
+            "img": self.image,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ItemTags {
     pub guid: Option<String>,
     pub enclosure_url: Option<String>,
     pub people: Vec<FeedPerson>,
     pub chapters_url: Option<String>,
+    pub inline_chapters: Vec<InlineChapter>,
     pub transcripts: Vec<Transcript>,
+    /// The episode's own web page.
+    pub link: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -118,6 +142,50 @@ fn clean_name(raw: &str) -> String {
     raw.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect()
 }
 
+/// Inline chapters kept per episode, and the longest title and link kept.
+const MAX_INLINE_CHAPTERS: usize = 1000;
+const MAX_CHAPTER_TITLE: usize = 500;
+const MAX_CHAPTER_LINK: usize = 2048;
+
+/// A chapter start in Normal Play Time (`HH:MM:SS.mmm`, `MM:SS`, or plain seconds) -> ms.
+fn chapter_start(raw: &str) -> Option<u64> {
+    let raw = raw.trim();
+    let raw = raw.strip_prefix("npt=").unwrap_or(raw);
+    let (clock, fraction) = match raw.split_once(['.', ',']) {
+        Some((c, f)) => (c, f),
+        None => (raw, ""),
+    };
+    let digits = |s: &str| !s.is_empty() && s.len() <= 7 && s.bytes().all(|b| b.is_ascii_digit());
+    if !fraction.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let parts: Vec<&str> = clock.split(':').take(4).collect();
+    if parts.len() > 3 || !parts.iter().all(|p| digits(p)) {
+        return None;
+    }
+    let seconds = parts.iter().try_fold(0u64, |acc, p| Some(acc * 60 + p.parse::<u64>().ok()?))?;
+    let ms = format!("{:0<3}", fraction.chars().take(3).collect::<String>()).parse::<u64>().ok()?;
+    // Clients hold start times as 32-bit seconds; nothing real is anywhere near that long.
+    (seconds < 10_000_000).then_some(seconds * 1000 + ms)
+}
+
+/// `<psc:chapter start title href image>`; None without a usable start and title.
+fn inline_chapter(e: &BytesStart) -> Option<InlineChapter> {
+    let start_ms = chapter_start(&attr(e, "start")?)?;
+    let title: String = attr(e, "title")?.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_CHAPTER_TITLE).collect();
+    let link = |key: &str| http_url(attr(e, key)).filter(|u| u.len() <= MAX_CHAPTER_LINK && !u.contains(char::is_control));
+    (!title.is_empty()).then(|| InlineChapter { start_ms, title, href: link("href"), image: link("image") })
+}
+
+/// An opening `<psc:chapters>`: like other tags here under any prefix, or as the default
+/// namespace. `<podcast:chapters>` has a `url` instead of children.
+fn opens_inline_chapters(e: &BytesStart) -> bool {
+    e.name().local_name().as_ref() == "chapters"
+        && attr(e, "url").is_none()
+        && (e.name().prefix().is_some() || attr(e, "xmlns").is_some_and(|ns| ns.contains("podlove.org/simple-chapters")))
+}
+
 pub fn parse(feed: &str) -> FeedTags {
     let mut reader = quick_xml::Reader::from_str(feed);
     let mut tags = FeedTags::default();
@@ -128,7 +196,9 @@ pub fn parse(feed: &str) -> FeedTags {
     let mut open_person: Option<BytesStart<'static>> = None;
     let mut open_funding: Option<String> = None;
     let mut in_guid = false;
+    let mut in_link = false;
     let mut in_podroll = false;
+    let mut in_chapters = false;
     let mut open_value: Option<ValueBlock> = None;
 
     loop {
@@ -145,8 +215,17 @@ pub fn parse(feed: &str) -> FeedTags {
                 let name = e.name();
                 if name.as_ref() == "item" {
                     item = Some(ItemTags::default());
+                } else if in_chapters {
+                    add_inline_chapter(&e, &mut item);
+                } else if opens_inline_chapters(&e) {
+                    // Only the first list counts.
+                    in_chapters = item.as_ref().is_some_and(|it| it.inline_chapters.is_empty());
                 } else if name.as_ref() == "guid" && item.is_some() {
                     in_guid = true;
+                    capturing = true;
+                    text.clear();
+                } else if name.as_ref() == "link" && item.as_ref().is_some_and(|it| it.link.is_none()) {
+                    in_link = true;
                     capturing = true;
                     text.clear();
                 } else if is_p20(&e, "person") {
@@ -169,7 +248,9 @@ pub fn parse(feed: &str) -> FeedTags {
                 }
             }
             Event::Empty(e) => {
-                if is_p20(&e, "value") && item.is_none() {
+                if in_chapters {
+                    add_inline_chapter(&e, &mut item);
+                } else if is_p20(&e, "value") && item.is_none() {
                     // A value block with no recipients isn't useful; skip it.
                 } else if is_p20(&e, "funding") && item.is_none() {
                     if let Some(url) = http_url(attr(&e, "url")) {
@@ -194,17 +275,34 @@ pub fn parse(feed: &str) -> FeedTags {
                     v.trim().to_string()
                 };
                 if name.as_ref() == "item" {
-                    if let Some(it) = item.take() {
-                        if !it.people.is_empty() || it.chapters_url.is_some() || !it.transcripts.is_empty() {
+                    in_chapters = false;
+                    if let Some(mut it) = item.take() {
+                        it.inline_chapters.sort_by_key(|c| c.start_ms);
+                        it.inline_chapters.dedup();
+                        if !it.people.is_empty()
+                            || it.chapters_url.is_some()
+                            || !it.inline_chapters.is_empty()
+                            || !it.transcripts.is_empty()
+                            || it.link.is_some()
+                        {
                             tags.items.push(it);
                         }
                     }
+                } else if in_chapters {
+                    in_chapters = name.local_name().as_ref() != "chapters";
                 } else if in_guid && name.as_ref() == "guid" {
                     in_guid = false;
                     capturing = false;
                     let v = take(&mut text);
                     if let Some(it) = item.as_mut() {
                         it.guid = (!v.is_empty()).then_some(v);
+                    }
+                } else if in_link && name.as_ref() == "link" {
+                    in_link = false;
+                    capturing = false;
+                    let v = take(&mut text);
+                    if let Some(it) = item.as_mut() {
+                        it.link = http_url(Some(v)).filter(|u| u.len() <= MAX_CHAPTER_LINK && !u.contains(char::is_control));
                     }
                 } else if name.local_name().as_ref() == "person" && open_person.is_some() {
                     capturing = false;
@@ -258,6 +356,13 @@ fn value_block(e: &BytesStart) -> ValueBlock {
         method: attr(e, "method").unwrap_or_default(),
         suggested: attr(e, "suggested"),
         recipients: Vec::new(),
+    }
+}
+
+fn add_inline_chapter(e: &BytesStart, item: &mut Option<ItemTags>) {
+    let Some(it) = item.as_mut() else { return };
+    if e.name().local_name().as_ref() == "chapter" && it.inline_chapters.len() < MAX_INLINE_CHAPTERS {
+        it.inline_chapters.extend(inline_chapter(e));
     }
 }
 
@@ -354,7 +459,7 @@ mod tests {
   <podcast:valueRecipient name="Alice" type="node" address="03ab" split="90"/>
   <podcast:valueRecipient name="App" type="node" address="02cd" split="10"/>
 </podcast:value>
-<item><title>E2</title><guid isPermaLink="false">e-2</guid><enclosure url="https://cdn/e2.mp3?a=1&amp;b=2"/>
+<item><title>E2</title><link>https://show.example/e2?a=1&amp;b=2</link><guid isPermaLink="false">e-2</guid><enclosure url="https://cdn/e2.mp3?a=1&amp;b=2"/>
   <podcast:person role="guest">Carol</podcast:person>
   <podcast:chapters url="https://cdn/e2.json" type="application/json+chapters"/>
   <podcast:transcript url="https://cdn/e2.srt" type="application/srt" language="en"/>
@@ -376,6 +481,7 @@ mod tests {
         assert_eq!(t.extras.value[0].recipients.len(), 2);
         assert_eq!(t.items.len(), 1, "items without tags aren't kept");
         let it = &t.items[0];
+        assert_eq!(it.link.as_deref(), Some("https://show.example/e2?a=1&b=2"));
         assert_eq!(it.guid.as_deref(), Some("e-2"));
         assert_eq!(it.enclosure_url.as_deref(), Some("https://cdn/e2.mp3?a=1&b=2"));
         assert_eq!(it.people[0].name, "Carol");
@@ -383,6 +489,80 @@ mod tests {
         assert_eq!(it.transcripts[0].language.as_deref(), Some("en"));
         assert!(t.has_people());
         assert_eq!(parse(&FEED.replace('\n', "")).fingerprint(), t.fingerprint(), "layout doesn't matter");
+    }
+
+    fn inline(chapters: &str) -> Vec<InlineChapter> {
+        let feed = format!(
+            r#"<rss><channel><item><guid>e</guid>{chapters}<podcast:person>Zoe</podcast:person></item></channel></rss>"#
+        );
+        let t = parse(&feed);
+        assert_eq!(t.items[0].people.len(), 1, "tags after the chapters are still read");
+        t.items[0].inline_chapters.clone()
+    }
+
+    #[test]
+    fn reads_podlove_simple_chapters() {
+        let c = inline(
+            r#"<psc:chapters version="1.2" xmlns:psc="http://podlove.org/simple-chapters">
+                <psc:chapter start="00:03:07.250" title="Podlove &amp; more" href="http://podlove.org/" image="https://x/i.png"/>
+                <psc:chapter start="0" title="Welcome"></psc:chapter>
+                <psc:chapter start="8:26.2" title="Script" href="javascript:alert(1)" image="data:image/png;base64,AA"/>
+            </psc:chapters>"#,
+        );
+        let brief: Vec<(u64, &str)> = c.iter().map(|c| (c.start_ms, c.title.as_str())).collect();
+        assert_eq!(brief, [(0, "Welcome"), (187_250, "Podlove & more"), (506_200, "Script")], "in order of time");
+        assert_eq!(c[1].href.as_deref(), Some("http://podlove.org/"));
+        assert_eq!(c[1].image.as_deref(), Some("https://x/i.png"));
+        assert_eq!((&c[2].href, &c[2].image), (&None, &None), "only http links are kept");
+        assert_eq!(
+            c[1].to_json(),
+            serde_json::json!({ "startTime": 187.25, "title": "Podlove & more", "url": "http://podlove.org/", "img": "https://x/i.png" })
+        );
+        // The default namespace, and another prefix.
+        assert_eq!(inline(r#"<chapters xmlns="http://podlove.org/simple-chapters"><chapter start="1" title="A"/></chapters>"#).len(), 1);
+        assert_eq!(inline(r#"<sc:chapters><sc:chapter start="1" title="A"/></sc:chapters>"#).len(), 1);
+        // Outside a list, or an element that only links to a file, there are none.
+        assert!(inline(r#"<psc:chapter start="1" title="A"/>"#).is_empty());
+        assert!(inline(r#"<podcast:chapters url="https://x/c.json"></podcast:chapters>"#).is_empty());
+    }
+
+    #[test]
+    fn chapter_start_formats() {
+        for (raw, ms) in [
+            ("0", 0), ("95", 95_000), ("95.5", 95_500), ("1:05", 65_000), ("90:00", 5_400_000), ("01:02:03", 3_723_000),
+            ("01:02:03.4", 3_723_400), ("01:02:03,045", 3_723_045), ("00:00:01.123456", 1_123), (" npt=12 ", 12_000),
+        ] {
+            assert_eq!(chapter_start(raw), Some(ms), "{raw}");
+        }
+        for raw in ["", "now", "-5", "1:-2", "1:2:3:4", "NaN", "inf", "1e9", "::", "12:", "99999999999", "9999999:00:00", "1.2.3"] {
+            assert_eq!(chapter_start(raw), None, "{raw}");
+        }
+    }
+
+    #[test]
+    fn bad_chapters_are_dropped_and_huge_lists_cut() {
+        let long = "x".repeat(5_000);
+        let c = inline(&format!(
+            r#"<psc:chapters><psc:chapter title="No start"/><psc:chapter start="1"/><psc:chapter start="soon" title="Bad"/>
+               <psc:chapter start="2" title="  &#10; "/><psc:chapter start="3" title="{long}" href="https://x/{long}"/>
+               <psc:chapter start="4" title="Twice"/><psc:chapter start="4" title="Twice"/></psc:chapters>"#
+        ));
+        assert_eq!(c.len(), 2, "{c:?}");
+        assert_eq!(c[0].title.len(), MAX_CHAPTER_TITLE);
+        assert_eq!(c[0].href, None);
+
+        let many: String = (0..5_000).map(|i| format!(r#"<psc:chapter start="{i}" title="c{i}"/>"#)).collect();
+        assert_eq!(inline(&format!("<psc:chapters>{many}</psc:chapters>")).len(), MAX_INLINE_CHAPTERS);
+    }
+
+    #[test]
+    fn unclosed_chapters_dont_swallow_the_next_episode() {
+        let t = parse(
+            r#"<rss><channel><item><guid>a</guid><psc:chapters><psc:chapter start="0" title="A"/>
+               </item><item><guid>b</guid><podcast:chapters url="https://x/c.json"/></item></channel></rss>"#,
+        );
+        assert!(t.items.len() <= 2);
+        assert!(t.items.iter().all(|i| i.inline_chapters.len() <= 1));
     }
 
     #[test]

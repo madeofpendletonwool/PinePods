@@ -1,0 +1,43 @@
+{
+  "collections": {
+    "done": "Ferdig"
+  },
+  "connection": {
+    "check_again": "Sjekk igjen"
+  },
+  "downloads": {
+    "offline_retry": "Prøv igjen",
+    "retry": "Prøv igjen"
+  },
+  "feed_problems": {
+    "kind_auth": "Verten nekter tilgang til feeden.",
+    "kind_gone": "Feeden finnes ikke lenger (verten svarer «ikke funnet»).",
+    "kind_other": "Oppdateringen av feeden feiler stadig.",
+    "kind_server": "Feedens vert svarer stadig med en feil.",
+    "kind_unreachable": "Feedens vert kan ikke nås.",
+    "msg_import_failed": "En podkast fra synkroniseringsappen din kunne ikke legges til",
+    "msg_problem": "{name} oppdateres ikke",
+    "msg_recovered": "{name} oppdateres igjen",
+    "retry": "Prøv igjen"
+  },
+  "now_playing": {
+    "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "Ferdig",
+    "max_minutes": "Lengste (minutter)",
+    "min_minutes": "Korteste (minutter)",
+    "title_contains": "Tittelen inneholder",
+    "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "App-passord",
+    "devices": "Enheter",
+    "revoke": "Trekk tilbake",
+    "server_search": "Søketjeneste",
+    "sync_device": "Enhetsnavn",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Synkroniser nå",
+    "task_done": "Ferdig"
+  }
+}

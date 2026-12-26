@@ -156,6 +156,22 @@
   "@settings_theme_switch_label": {
     "description": "Label for the theme picker"
   },
+  "theme_match_system": "Match system",
+  "@theme_match_system": {
+    "description": "Switch: follow the device's light/dark mode"
+  },
+  "theme_match_system_description": "Switch between a light and a dark theme when your device does",
+  "@theme_match_system_description": {
+    "description": "Explains the match system switch"
+  },
+  "theme_light": "Light theme",
+  "@theme_light": {
+    "description": "Label for the picker of the theme used in the device's light mode"
+  },
+  "theme_dark": "Dark theme",
+  "@theme_dark": {
+    "description": "Label for the picker of the theme used in the device's dark mode"
+  },
   "playback_speed_label": "Playback speed",
   "@playback_speed_label": {
     "description": "Set playback speed icon label"
@@ -465,6 +481,10 @@
   "@now_playing_episode_position": {
     "description": "Episode position slider control label"
   },
+  "now_playing_live": "Live",
+  "@now_playing_live": {
+    "description": "Shown in place of the position slider while a live stream plays"
+  },
   "now_playing_episode_time_remaining": "Time remaining",
   "@now_playing_episode_time_remaining": {
     "description": "Episode time remaining slider control label"
@@ -535,6 +555,9 @@
   "ai_features_title": "AI Features",
   "auto_transcribe": "Auto-transcribe",
   "auto_transcribe_description": "Transcribe new episodes automatically as they arrive.",
+  "auto_queued_only": "Only queued episodes",
+  "auto_queued_only_description": "Transcribe and look for ads when an episode is added to the queue or played, not as soon as it arrives. For ads, it is downloaded to the server first.",
+  "auto_queued_server_wide": "Your server does this for every episode added to the queue. Turn it on here to do it for every new episode of this podcast.",
   "auto_detect_ads": "Auto-detect ads",
   "auto_detect_ads_description": "Scan transcripts for ad segments to skip.",
   "enable_auto_transcribe_first": "Enable auto-transcribe first.",
@@ -562,6 +585,30 @@
   "unit_min": "min",
   "title_contains": "Title contains",
   "title_contains_hint": "e.g. Full Episode",
+  "leave_out_shorts": "Leave out Shorts",
+  "leave_out_shorts_description": "Also removes Shorts already added, except any you've saved, queued, downloaded, labelled, played or put in a playlist.",
+  "sponsorblock": "Skip segments in YouTube videos",
+  "sponsorblock_description": "Skips parts of videos that SponsorBlock's community has marked. Your server asks SponsorBlock about your channels' videos with a shortened code that many videos share, and never sends anything about you. New videos can take a few hours to get segments.",
+  "sponsorblock_unavailable": "SponsorBlock is turned off on this server.",
+  "sponsorblock_failed_to_save": "Could not save the SponsorBlock settings",
+  "sponsorblock_sponsor": "Sponsors",
+  "sponsorblock_sponsor_description": "Paid promotion and paid referrals.",
+  "sponsorblock_selfpromo": "Self-promotion",
+  "sponsorblock_selfpromo_description": "The creator's own merchandise, memberships or other projects, and unpaid shout-outs.",
+  "sponsorblock_interaction": "Reminders to subscribe",
+  "sponsorblock_interaction_description": "Short reminders to like, subscribe or follow.",
+  "sponsorblock_intro": "Intros and pauses",
+  "sponsorblock_intro_description": "Intro animations and intermissions without content.",
+  "sponsorblock_outro": "Endcards and credits",
+  "sponsorblock_outro_description": "Credits, or the end of the video once the content is over.",
+  "sponsorblock_preview": "Previews and recaps",
+  "sponsorblock_preview_description": "Clips that show what's coming up or what happened before.",
+  "sponsorblock_hook": "Hooks and greetings",
+  "sponsorblock_hook_description": "Teasers for the video, greetings and goodbyes.",
+  "sponsorblock_filler": "Tangents and jokes",
+  "sponsorblock_filler_description": "Asides that aren't needed to follow the video. Skips a lot.",
+  "sponsorblock_music_offtopic": "Non-music parts of music videos",
+  "sponsorblock_music_offtopic_description": "Parts of a music video without music.",
   "save": "Save",
   "not_logged_in": "Not logged in",
   "failed_to_update_favorite": "Failed to update favorite",
@@ -1291,6 +1338,29 @@
   "transcribe": "Transcribe",
   "detected_ads": "Detected ads",
   "transcribing": "Transcribing…",
+  "upload_transcript": "Upload transcript",
+  "upload_transcript_hint": "You can upload a transcript of your own: a .txt, .vtt or .srt file, up to 5 MB. Only you see it.",
+  "replace_transcript": "Replace upload",
+  "remove_transcript": "Remove upload",
+  "remove_transcript_confirm": "The transcript you uploaded for this episode is deleted from the server.",
+  "transcript_uploaded": "Transcript uploaded",
+  "transcript_too_large": "This file is too large. A transcript can be up to 5 MB.",
+  "could_not_upload_transcript": "Could not upload the transcript: {error}",
+  "@could_not_upload_transcript": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "could_not_remove_transcript": "Could not remove the transcript: {error}",
+  "@could_not_remove_transcript": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
   "ad_skipping": "Skipping",
   "ad_kept_label": "Kept",
   "confirm_ad_skip": "Confirm ad (skip)",
@@ -1640,6 +1710,23 @@
   "play_here": "Play here",
   "podcasts": "Podcasts",
   "search_podcasts": "Search podcasts",
+  "link_episode_title": "Add an episode from a link",
+  "link_episode_label": "Link",
+  "link_episode_hint": "An audio file, a podcast feed, or a web page about an episode. Its podcast isn't followed.",
+  "link_episode_find": "Find",
+  "link_episode_nothing_title": "No episode found at that link",
+  "link_episode_nothing_message": "The page doesn't say where its audio is. Try the link to the audio itself, or search for the podcast.",
+  "link_episode_search": "Search instead",
+  "link_episode_invalid": "That isn't a web address.",
+  "link_episode_blocked": "The server isn't allowed to open that address.",
+  "link_episode_unreachable": "The server couldn't open that address.",
+  "link_episode_old_server": "This needs a newer PinePods server.",
+  "link_episode_failed": "That didn't work. Please try again.",
+  "link_episode_pick": "This is a whole podcast. Pick an episode:",
+  "link_episode_back": "Back",
+  "link_episode_standalone": "This isn't in a podcast feed, so it's kept under Single episodes.",
+  "link_episode_saved": "Saved",
+  "link_episode_queued": "Added to the queue",
   "sort_most_episodes": "Most episodes",
   "sort_fewest_episodes": "Fewest episodes",
   "sort_recently_followed": "Recently followed",
@@ -1788,14 +1875,6 @@
   "auto_queue_enabled": "New episodes will be added to your queue",
   "auto_queue_disabled": "New episodes will no longer be added to your queue",
   "auto_queue_failed": "Could not change auto-queue",
-  "auto_queue_filter": "Only auto-add episodes that match",
-  "auto_queue_filter_off": "No filter",
-  "auto_queue_filter_on": "Filter on",
-  "auto_queue_filter_description": "Leave a field empty for no limit. Episodes left out of the queue still appear in your feed, and ones without a known length pass the length limits.",
-  "auto_queue_skip_phrases": "Title doesn't contain",
-  "auto_queue_skip_phrases_hint": "e.g. best of",
-  "auto_queue_skip_phrases_help": "One word or phrase per line, in any case",
-  "auto_queue_filter_saved": "Auto-queue filter saved",
   "podcast_priority": "Priority in the queue",
   "podcast_priority_description": "Automatically queued episodes go above those of podcasts with a lower priority, but never above the episode playing.",
   "podcast_priority_failed": "Could not change the priority",
@@ -1936,6 +2015,7 @@
     }
   },
   "ai_transcript": "AI transcript",
+  "uploaded_transcript": "Your upload",
   "podcasts_transcript": "Podcast's transcript",
   "sleep_chapter_label": "End of chapter",
   "sleep_keep_on_label": "Keep sleep timer on",
@@ -2255,6 +2335,38 @@
       }
     }
   },
+  "device_not_reachable": "{name} isn't reachable.",
+  "@device_not_reachable": {"placeholders": {"name": {"type": "String"}}},
+  "device_error_in_use": "{name} is in use.",
+  "@device_error_in_use": {"placeholders": {"name": {"type": "String"}}},
+  "device_error_unplayable": "{name} can't play this episode.",
+  "@device_error_unplayable": {"placeholders": {"name": {"type": "String"}}},
+  "device_error_cannot_reach_server": "{name} couldn't reach this server. An admin can set the server's address in the web app under Settings, Speakers & TVs.",
+  "@device_error_cannot_reach_server": {"placeholders": {"name": {"type": "String"}}},
+  "device_error_no_server_address": "PinePods doesn't know its own address for {name}. An admin can set it in the web app under Settings, Speakers & TVs.",
+  "@device_error_no_server_address": {"placeholders": {"name": {"type": "String"}}},
+  "device_error_not_downloaded": "Download the video to the server first, then play it on {name}.",
+  "@device_error_not_downloaded": {"placeholders": {"name": {"type": "String"}}},
+  "device_error_nothing_next": "Nothing comes next.",
+  "device_error_failed": "{name} didn't do that.",
+  "@device_error_failed": {"placeholders": {"name": {"type": "String"}}},
+  "device_idle": "Idle",
+  "device_playing": "Playing",
+  "device_paused": "Paused",
+  "device_in_use": "In use",
+  "device_playing_title": "Playing {title}",
+  "@device_playing_title": {"placeholders": {"title": {"type": "String"}}},
+  "device_on": "On {name}",
+  "@device_on": {"placeholders": {"name": {"type": "String"}}},
+  "device_stop": "Stop",
+  "device_next": "Next episode",
+  "device_volume": "Volume",
+  "device_mute": "Mute",
+  "device_unmute": "Unmute",
+  "device_position": "Position",
+  "device_airplay": "AirPlay & Bluetooth",
+  "device_airplay_desc": "Keeps playing from this device",
+  "stats_client_speaker": "Speakers and TVs",
   "itunes_no_descriptions": "Descriptions not provided by iTunes",
   "new_episodes_added": "{count, plural, =1{1 new episode added} other{{count} new episodes added}}",
   "@new_episodes_added": {
@@ -2690,6 +2802,71 @@
   },
   "inbox_and_labels": "Inbox & labels",
   "inbox_description": "The inbox holds new episodes you haven't played, queued, saved, marked played or dismissed. Swipe right to queue, left to remove.",
+  "hide_episode": "Hide episode",
+  "unhide_episode": "Unhide episode",
+  "hide_action": "Hide",
+  "unhide_action": "Unhide",
+  "filter_hidden": "Hidden",
+  "no_hidden_episodes": "You haven't hidden any episodes of this podcast.",
+  "server_needs_update": "Your PinePods server needs an update for this.",
+  "show_in_feed": "Show in feed",
+  "podcast_feed_on": "This podcast shows in your feed",
+  "podcast_feed_off": "This podcast stays out of your feed",
+  "complete_episodes": "Mark episodes as completed",
+  "complete_episodes_description": "Covers the whole podcast. They count as finished in your statistics, but add no listening time.",
+  "complete_all_episodes": "All episodes",
+  "complete_episodes_before": "Published before",
+  "counting_episodes": "Counting episodes…",
+  "mark_as_completed_action": "Mark as completed",
+  "choose_action": "Choose",
+  "episodes_hidden": "{count, plural, =1{Episode hidden} other{{count} episodes hidden}}",
+  "@episodes_hidden": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "episodes_unhidden": "{count, plural, =1{Episode no longer hidden} other{{count} episodes no longer hidden}}",
+  "@episodes_unhidden": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "episodes_will_complete": "{count, plural, =1{1 episode will be marked as completed.} other{{count} episodes will be marked as completed.}}",
+  "@episodes_will_complete": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "completing_deletes_downloads": "{count, plural, =1{1 server download will be deleted} other{{count} server downloads will be deleted}} about an hour later, because \"Delete downloads when finished\" is on.",
+  "@completing_deletes_downloads": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "episodes_completed": "{count, plural, =1{1 episode marked as completed} other{{count} episodes marked as completed}}",
+  "@episodes_completed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "long_catalogue": "{count, plural, =1{This podcast has 1 episode. You can mark older ones as completed.} other{This podcast has {count} episodes. You can mark the older ones as completed.}}",
+  "@long_catalogue": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "show_in_inbox": "Show in inbox",
   "inbox_podcast_on": "New episodes of this podcast go to your inbox",
   "inbox_podcast_off": "This podcast stays out of your inbox",
@@ -2988,5 +3165,287 @@
   },
   "check_again": "Check again",
   "server_needs_confirmation": "A PinePods server answered, but it couldn't be confirmed as yours",
-  "review": "Review"
+  "review": "Review",
+  "keep_latest_downloads": "Keep latest downloads",
+  "keep_latest_downloads_default_description": "Keep only this many of each podcast's newest auto-downloaded episodes on the server. Episodes you downloaded yourself, saved, queued or are listening to stay.",
+  "keep_latest_downloads_description": "Keep only this many of the newest auto-downloaded episodes on the server.",
+  "keep_latest_all": "All",
+  "new_podcast_settings": "New podcasts",
+  "new_podcast_settings_description": "What podcasts you subscribe to from now on start with. Podcasts you already have keep their own settings unless you choose Apply to all.",
+  "new_podcast_auto_download": "Auto-download new episodes",
+  "new_podcast_auto_download_description": "Download new episodes to the server as they come out. Episodes already published aren't downloaded.",
+  "new_podcast_notifications": "Notify about new episodes",
+  "new_podcast_notifications_description": "Send a notification for each new episode, through the services set up on the server.",
+  "new_podcast_auto_play_next": "Auto-play next episode",
+  "new_podcast_auto_play_next_description": "When an episode ends, go on to the podcast's next one.",
+  "new_podcast_trim_silence": "Trim silence",
+  "new_podcast_trim_silence_description": "Shorten the quiet parts of episodes.",
+  "new_podcast_defaults_failed": "Could not save the setting for new podcasts",
+  "new_podcast_defaults_unavailable": "These settings couldn't be loaded. Your server may need an update.",
+  "apply_to_all_podcasts": "Apply to all",
+  "apply_to_all_podcasts_title": "Apply to all your podcasts?",
+  "apply_to_all_podcasts_on": "This turns \"{option}\" on for every podcast you subscribe to, replacing each podcast's own setting. Only episodes that come out from now on are affected.",
+  "@apply_to_all_podcasts_on": {
+    "placeholders": {
+      "option": {
+        "type": "String"
+      }
+    }
+  },
+  "apply_to_all_podcasts_off": "This turns \"{option}\" off for every podcast you subscribe to, replacing each podcast's own setting.",
+  "@apply_to_all_podcasts_off": {
+    "placeholders": {
+      "option": {
+        "type": "String"
+      }
+    }
+  },
+  "apply_to_all_podcasts_done": "Podcasts changed: {count}",
+  "@apply_to_all_podcasts_done": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "action_add_note": "Add note",
+  "listening_notes_title": "Notes",
+  "listening_notes_mine": "My notes",
+  "listening_notes_private": "Only you can see this",
+  "listening_notes_mark": "Mark this moment",
+  "listening_notes_marked": "Moment marked",
+  "listening_notes_add": "Add note",
+  "listening_notes_edit": "Edit note",
+  "listening_notes_delete": "Delete note",
+  "listening_notes_new_highlight": "New highlight",
+  "listening_notes_new_on_episode": "Note on this episode",
+  "listening_notes_new_on_podcast": "Note on this podcast",
+  "listening_notes_text": "Note",
+  "listening_notes_text_optional": "Note (optional)",
+  "listening_notes_start": "Start",
+  "listening_notes_end": "End",
+  "listening_notes_end_hint": "For a highlight",
+  "listening_notes_use_position": "Use the current position",
+  "listening_notes_bad_time": "Enter times as 1:23 or 1:02:03",
+  "listening_notes_bad_end": "The end must be after the start",
+  "listening_notes_needs_text": "Write something first",
+  "listening_notes_not_saved": "Couldn't save the change: {error}",
+  "@listening_notes_not_saved": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "listening_notes_delete_title": "Delete this note?",
+  "listening_notes_delete_message": "This can't be undone.",
+  "listening_notes_whole_episode": "Whole episode",
+  "listening_notes_whole_podcast": "Whole podcast",
+  "listening_notes_play_from": "Play from {time}",
+  "@listening_notes_play_from": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "listening_notes_waiting": "Waiting to be sent to the server",
+  "listening_notes_share_audio": "Share the audio",
+  "listening_notes_preparing_audio": "Preparing the audio. This can take a while if the episode isn't downloaded on the server.",
+  "listening_notes_audio_timeout": "The server took too long. Download the episode to the server and try again.",
+  "listening_notes_export": "Export",
+  "listening_notes_export_markdown": "Export as Markdown",
+  "listening_notes_export_json": "Export as JSON",
+  "listening_notes_export_failed": "Couldn't export: {error}",
+  "@listening_notes_export_failed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "listening_notes_podcast_hint": "Write a note about this podcast.",
+  "listening_notes_episode_hint": "Mark a moment in the player, or write a note about the whole episode.",
+  "listening_notes_search": "Search notes, episodes and podcasts",
+  "listening_notes_empty_title": "No notes yet",
+  "listening_notes_empty_body": "Tap the flag in the player to mark a moment, or add a note on an episode's page.",
+  "listening_notes_no_matches": "No matching notes",
+  "listening_notes_more": "Load more",
+  "listening_notes_load_failed": "Couldn't reach the server. Notes waiting to be sent are shown.",
+  "listening_notes_unsupported": "Notes need a newer PinePods server",
+  "listening_notes_gone": "No longer on this server",
+  "listening_notes_make_highlight": "{count, plural, =1{Highlight 1 line} other{Highlight {count} lines}}",
+  "@listening_notes_make_highlight": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "ask_title": "Ask your library",
+  "ask_subtitle": "Ask about anything said in your podcasts. Every part of the answer links to the moment it was said.",
+  "ask_placeholder": "Who talked about…",
+  "ask_follow_up": "Ask a follow-up",
+  "ask_send": "Ask",
+  "ask_all_podcasts": "All podcasts",
+  "ask_example_1": "Who talked about sourdough starters?",
+  "ask_example_2": "What did they say about buying a used car?",
+  "ask_example_3": "Which episodes mention the Moon landing?",
+  "ask_earlier": "Earlier questions",
+  "ask_history_private": "Only you can see your questions.",
+  "ask_new_question": "New question",
+  "ask_delete": "Delete",
+  "ask_delete_all": "Delete all",
+  "ask_delete_title": "Delete this conversation?",
+  "ask_delete_all_title": "Delete all your questions?",
+  "ask_delete_message": "The questions and their answers are removed from the server.",
+  "ask_sources": "Where it was said",
+  "ask_source_gone": "This episode isn't in your library anymore.",
+  "ask_check": "Written by AI from transcripts, which can be wrong. Listen to be sure.",
+  "ask_nothing_found": "Nothing found on that",
+  "ask_no_transcripts": "No transcripts here yet",
+  "ask_no_transcripts_hint": "Only episodes with a transcript can be asked about.",
+  "ask_stage_waiting": "Waiting for the AI to be free",
+  "ask_stage_searching": "Searching transcripts",
+  "ask_stage_reading": "Reading what was said",
+  "ask_stage_writing": "Writing",
+  "ask_stage_checking": "Checking it against the transcripts",
+  "ask_failed": "That didn't work. Ask again.",
+  "ask_failed_unreachable": "The AI didn't answer.",
+  "ask_failed_refused": "The AI service refused the request. An admin can check its settings.",
+  "ask_failed_timeout": "This took too long and was stopped.",
+  "ask_failed_stopped": "This was stopped before it finished.",
+  "ask_request_failed": "That didn't work. Try again.",
+  "ask_remote_notice": "Your question and matching transcript passages are sent to the external AI service your admin set up.",
+  "ask_summary": "Summary",
+  "ask_summarise": "Summarise",
+  "ask_try_again": "Try again",
+  "ask_summary_hint": "Get the key points of this episode, each with the time it comes up.",
+  "ask_summary_note": "Written by AI from the transcript, which can be wrong.",
+  "ask_summary_yours": "Written by AI from the transcript you uploaded. Only you can see it.",
+  "ask_episode": "Ask about this episode",
+  "ask_podcast": "Ask about this podcast",
+  "ask_catch_up": "Catch me up",
+  "ask_catch_up_hint": "The latest episodes you haven't played, in short.",
+  "ask_all_caught_up": "You've played everything here.",
+  "ask_no_transcript": "This episode has no transcript.",
+  "ask_search_hint": "Get an answer from what was said in your podcasts",
+  "ask_follow_ups": "{count, plural, =1{1 follow-up} other{{count} follow-ups}}",
+  "@ask_follow_ups": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "ask_searched": "{count, plural, =1{1 transcript was searched, and it doesn't answer this. Other words might help.} other{{count} transcripts were searched, and none answers this. Other words might help.}}",
+  "@ask_searched": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "ask_summarise_episodes": "{count, plural, =1{Summarise 1 episode} other{Summarise {count} episodes}}",
+  "@ask_summarise_episodes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "auto_queue_filter": "Only auto-add episodes that match",
+  "auto_queue_filter_off": "No filter",
+  "auto_queue_filter_on": "Filter on",
+  "auto_queue_filter_description": "Leave a field empty for no limit. Episodes left out of the queue still appear in your feed, and ones without a known length pass the length limits.",
+  "auto_queue_skip_phrases": "Title doesn't contain",
+  "auto_queue_skip_phrases_hint": "e.g. best of",
+  "auto_queue_skip_phrases_help": "One word or phrase per line, in any case",
+  "auto_queue_filter_saved": "Auto-queue filter saved",
+  "clips": "Clips",
+  "clips_all_notes": "All notes",
+  "clips_clip": "Clip",
+  "clips_clip_now": "Clip what you just heard",
+  "clips_make": "Make clip",
+  "clips_make_from_highlight": "Make a clip of this",
+  "clips_added": "Clip saved",
+  "clips_edit": "Edit clip",
+  "clips_private": "Only you can see it until you share it",
+  "clips_is_shared": "Shared with a link. Changes show there too.",
+  "clips_title": "Title",
+  "clips_play": "Play the clip",
+  "clips_stop": "Stop",
+  "clips_earlier": "One second earlier",
+  "clips_later": "One second later",
+  "clips_not_live": "A live stream can't be clipped",
+  "clips_cant_play": "The clip can't be played here right now",
+  "clips_share": "Share clip",
+  "clips_shared": "Shared",
+  "clips_lasts": "Link works for",
+  "clips_a_year": "1 year",
+  "clips_no_end": "No end date",
+  "clips_create_link": "Create link",
+  "clips_remove_link": "Remove link",
+  "clips_link_explained": "Anyone with the link can listen to this clip, without an account. Your name and notes aren't shown.",
+  "clips_private_feed": "Share a clip of this private podcast",
+  "clips_private_feed_note": "It looks like a paid, private or local podcast. Check that you may share it. The page won't link to it.",
+  "clips_audio": "Audio",
+  "clips_video": "Video",
+  "clips_video_note": "For social media, with the title and artwork",
+  "clips_video_failed": "The video couldn't be made. Try again later.",
+  "clips_square": "Square",
+  "clips_vertical": "Vertical",
+  "clips_captions": "With captions",
+  "clips_captions_uploaded": "Captions from my transcript",
+  "clips_delete_title": "Delete this clip?",
+  "clips_delete_shared": "Its link stops working. This can't be undone.",
+  "clips_empty_title": "No clips yet",
+  "clips_pick_lines": "Tap a line to start or end there",
+  "clips_empty_body": "Tap the scissors in the player to clip what you just heard.",
+  "clips_delete": "Delete clip",
+  "clips_share_link": "Share link",
+  "clips_copy": "Copy link",
+  "clips_copied": "Link copied",
+  "clips_save_file": "Save or send",
+  "clips_saved_offline": "No connection, so this was kept as a highlight. Make a clip of it later from your notes.",
+  "clips_seconds": "{count} s",
+  "@clips_seconds": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "clips_days": "{count, plural, one{{count} day} other{{count} days}}",
+  "@clips_days": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "clips_until": "Works until {date}",
+  "@clips_until": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "clips_too_long": "A clip can be up to {minutes} minutes long",
+  "@clips_too_long": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "clips_video_limit": "Clips of up to {minutes} minutes can be a video",
+  "@clips_video_limit": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  }
 }

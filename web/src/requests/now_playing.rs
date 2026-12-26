@@ -15,8 +15,7 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::console;
 use yewdux::prelude::*;
 
-use crate::components::context::{NotificationState, UIState};
-use crate::requests::notify::toast_error;
+use crate::components::context::UIState;
 
 /// Close code the server sends when a newer connection took over our device_id
 /// (see rust-api handlers/nowplaying.rs `CLOSE_REPLACED`).
@@ -53,6 +52,29 @@ pub struct NowPlayingDevice {
     /// connect parameter, so it handles `LEGACY_ACTIONS`.
     #[serde(default)]
     pub capabilities: Vec<String>,
+    /// Another user, or another app, is using this speaker or TV.
+    #[serde(default)]
+    pub in_use: bool,
+    /// 0-100, from devices that have a volume of their own.
+    #[serde(default)]
+    pub volume_level: Option<f64>,
+    #[serde(default)]
+    pub volume_muted: Option<bool>,
+    #[serde(default)]
+    pub sleep_timer: Option<SleepTimer>,
+    /// When this position was heard (`Date.now()`).
+    #[serde(skip)]
+    pub received_at: f64,
+}
+
+/// When a device stops by itself.
+#[derive(Deserialize, Serialize, Clone, PartialEq, Debug)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum SleepTimer {
+    /// Unix seconds.
+    Minutes { ends_at: i64 },
+    EndOfEpisode,
+    Episodes { left: u32 },
 }
 
 /// What every client applied before devices could list their actions.
@@ -77,6 +99,18 @@ impl NowPlayingDevice {
         } else {
             self.capabilities.iter().any(|c| c == action)
         }
+    }
+
+    /// A speaker or TV the server plays on: it has no app of its own to control it with.
+    pub fn is_speaker(&self) -> bool {
+        matches!(self.device_type.as_str(), "Speaker" | "TV")
+    }
+
+    /// Where it is now, going by the clock since it last said so.
+    pub fn position_now(&self) -> f64 {
+        let since = if self.playing && self.received_at > 0.0 { (js_sys::Date::now() - self.received_at) / 1000.0 } else { 0.0 };
+        let position = self.position_sec + since.max(0.0) * if self.speed > 0.0 { self.speed } else { 1.0 };
+        if self.duration_sec > 0.0 { position.min(self.duration_sec) } else { position }
     }
 }
 
@@ -105,6 +139,8 @@ pub struct NowPlayingState {
     /// Whether the devices drawer is open. Lives in the store (not component
     /// state) so the full-screen player can open it too.
     pub panel_open: bool,
+    /// A command that failed, for the panel to report: what the device is called, and why.
+    pub failed_command: Option<(String, Option<String>)>,
 }
 
 #[derive(Deserialize)]
@@ -128,6 +164,9 @@ enum ServerMsg {
         cmd_id: Option<String>,
         #[serde(default)]
         target_device_id: String,
+        /// Why it failed, from speakers and TVs.
+        #[serde(default)]
+        reason: Option<String>,
     },
 }
 
@@ -139,10 +178,26 @@ thread_local! {
     static NP_RUNNING: RefCell<bool> = const { RefCell::new(false) };
     // Monotonic per-tab counter for command correlation ids.
     static NP_CMD_SEQ: RefCell<u64> = const { RefCell::new(0) };
-    // cmd_id of an in-flight "Send to" handoff; we pause locally only once the
-    // server acks delivery, so an offline target doesn't strand playback.
-    static NP_PENDING_HANDOFF: RefCell<Option<String>> = const { RefCell::new(None) };
+    // The last episode sent to another device, until it's known how that went.
+    static NP_ASKED: RefCell<Option<Asked>> = const { RefCell::new(None) };
 }
+
+/// An episode sent to another device.
+struct Asked {
+    cmd_id: String,
+    target: String,
+    episode_id: i32,
+    is_youtube: bool,
+    /// It plays here; that stops only once the other device has it, so one that's
+    /// offline doesn't strand playback.
+    handoff: bool,
+    /// The answer was lost or came too early: the device list tells instead.
+    unsure: bool,
+    at: f64,
+}
+
+/// How long after sending an episode a device that starts it did so because of that (ms).
+const ASKED_FOR: f64 = 120_000.0;
 
 const DEVICE_ID_KEY: &str = "pinepods_device_id";
 
@@ -287,6 +342,7 @@ pub fn connect_now_playing_ws(server_name: String, user_id: i32, api_key: String
 
                     // Disconnected — clear state, then fall through to reconnect.
                     NP_TX.with(|c| *c.borrow_mut() = None);
+                    answers_lost();
                     Dispatch::<NowPlayingState>::global().reduce_mut(|s| {
                         s.connected = false;
                         s.devices.clear();
@@ -355,7 +411,7 @@ pub fn send_heartbeat() {
 }
 
 /// Send an advisory remote-control command to another device. If the server
-/// reports the target offline, the ack surfaces as an error toast.
+/// reports a failure, the ack surfaces as an error toast.
 /// Send an advisory command to another device. Returns the correlation id the
 /// server echoes back in its `ack`.
 pub fn send_command(target_device_id: &str, action: &str, args: Value) -> String {
@@ -377,14 +433,72 @@ pub fn send_command(target_device_id: &str, action: &str, args: Value) -> String
     cmd_id
 }
 
+/// The speaker or TV that has this episode, a playing one first.
+pub fn speaker_with(devices: &[NowPlayingDevice], episode_id: i32, is_youtube: bool) -> Option<&NowPlayingDevice> {
+    let has = |d: &&NowPlayingDevice| d.is_speaker() && d.episode_id != 0 && (d.episode_id, d.is_youtube) == (episode_id, is_youtube);
+    devices.iter().filter(has).max_by_key(|d| d.playing)
+}
+
+/// Go on from `seconds` on the speaker or TV that has this episode, rather than playing it here
+/// as well. False when it isn't on one, or plays in this tab.
+pub fn speaker_plays_from(episode_id: i32, is_youtube: bool, seconds: f64) -> bool {
+    let ui = Dispatch::<UIState>::global().get();
+    let here = ui.audio_playing == Some(true) && ui.currently_playing.as_ref().is_some_and(|c| (c.episode_id, c.is_youtube) == (episode_id, is_youtube));
+    let np = Dispatch::<NowPlayingState>::global().get();
+    let Some(device) = speaker_with(&np.devices, episode_id, is_youtube).filter(|_| !here) else { return false };
+    send_command(&device.device_id, "seek", json!({ "position_sec": seconds.max(0.0) }));
+    if !device.playing {
+        send_command(&device.device_id, "play", json!({}));
+    }
+    true
+}
+
 /// "Play on ▸": start an episode on another device. With no position the target
 /// resumes from the server-stored listen position.
 pub fn play_on_device(target_device_id: &str, episode_id: i32, is_youtube: bool) {
-    send_command(
+    let cmd_id = send_command(
         target_device_id,
         "play_episode",
         json!({ "episode_id": episode_id, "is_youtube": is_youtube }),
     );
+    asked(cmd_id, target_device_id, episode_id, is_youtube, false);
+}
+
+fn asked(cmd_id: String, target: &str, episode_id: i32, is_youtube: bool, handoff: bool) {
+    let asked = Asked { cmd_id, target: target.into(), episode_id, is_youtube, handoff, unsure: false, at: js_sys::Date::now() };
+    NP_ASKED.with(|a| *a.borrow_mut() = Some(asked));
+}
+
+/// The socket closed: an answer that was still to come won't.
+pub(crate) fn answers_lost() {
+    NP_ASKED.with(|a| a.borrow_mut().iter_mut().for_each(|a| a.unsure = true));
+}
+
+/// The episode is on the speaker or TV it was sent to, though its answer said otherwise or
+/// never came.
+fn started_after_all(devices: &[NowPlayingDevice]) {
+    let done = NP_ASKED.with(|a| {
+        let mut a = a.borrow_mut();
+        let started = a.as_ref().is_some_and(|a| {
+            let has = |d: &NowPlayingDevice| d.device_id == a.target && d.is_speaker() && d.playing && (d.episode_id, d.is_youtube) == (a.episode_id, a.is_youtube);
+            a.unsure && js_sys::Date::now() - a.at < ASKED_FOR && devices.iter().any(has)
+        });
+        if started { a.take() } else { None }
+    });
+    let Some(asked) = done else { return };
+    let here = Dispatch::<UIState>::global().get().currently_playing.as_ref().map(|c| (c.episode_id, c.is_youtube));
+    if asked.handoff && here == Some((asked.episode_id, asked.is_youtube)) {
+        handed_over(true);
+    }
+}
+
+/// Another device has what played here.
+fn handed_over(to_speaker: bool) {
+    apply_command("pause", &Value::Null);
+    // The player bar is the speaker's now; the episode isn't in two places.
+    if to_speaker {
+        Dispatch::<UIState>::global().reduce_mut(|s| (s.currently_playing, s.is_expanded) = (None, false));
+    }
 }
 
 /// "Send to ▸": hand off what this tab is playing to another device at our live
@@ -407,63 +521,73 @@ pub fn send_playback_to(target_device_id: &str) -> bool {
             "episode_id": cp.episode_id,
             "is_youtube": cp.is_youtube,
             "position_sec": position,
+            // So a speaker goes on with the same playlist.
+            "playlist_id": state.current_playlist_id,
         }),
     );
-    NP_PENDING_HANDOFF.with(|h| *h.borrow_mut() = Some(cmd_id));
+    asked(cmd_id, target_device_id, cp.episode_id, cp.is_youtube, true);
     true
 }
 
-/// Take (and clear) the pending handoff if `cmd_id` is the one it's waiting on.
+/// Take (and clear) what was sent if `cmd_id` is its command; true if it played here.
 fn take_handoff(cmd_id: &Option<String>) -> bool {
-    NP_PENDING_HANDOFF.with(|h| {
-        let mut h = h.borrow_mut();
-        if cmd_id.is_some() && *h == *cmd_id {
-            *h = None;
-            true
-        } else {
-            false
-        }
+    NP_ASKED.with(|a| {
+        let mut a = a.borrow_mut();
+        if a.as_ref().is_some_and(|a| Some(&a.cmd_id) == cmd_id.as_ref()) { a.take().is_some_and(|a| a.handoff) } else { false }
     })
 }
 
-fn handle_inbound(text: &str) {
+pub(crate) fn handle_inbound(text: &str) {
     match serde_json::from_str::<ServerMsg>(text) {
         Ok(ServerMsg::Devices { devices }) => {
             Dispatch::<NowPlayingState>::global().reduce_mut(|s| {
                 let self_id = s.self_device_id.clone();
+                let now = js_sys::Date::now();
+                let old = std::mem::take(&mut s.devices);
                 s.devices = devices
                     .into_iter()
                     .filter(|d| d.device_id != self_id)
+                    .map(|mut d| {
+                        // The list comes again whenever any device reports; only a new report
+                        // says where this one is now.
+                        let known = old.iter().find(|o| o.device_id == d.device_id && o.updated_at == d.updated_at && o.position_sec == d.position_sec);
+                        d.received_at = known.map_or(now, |o| o.received_at);
+                        d
+                    })
                     .collect();
             });
+            started_after_all(&Dispatch::<NowPlayingState>::global().get().devices);
         }
         Ok(ServerMsg::Command { action, args, .. }) => apply_command(&action, &args),
         Ok(ServerMsg::Ack {
             ok: false,
             cmd_id,
             target_device_id,
+            reason,
             ..
         }) => {
-            // A failed handoff leaves local playback running.
-            take_handoff(&cmd_id);
+            // A failed handoff leaves local playback running. "offline" can also be a speaker
+            // that takes long to start.
+            if reason.as_deref() == Some("offline") {
+                NP_ASKED.with(|a| a.borrow_mut().iter_mut().filter(|a| Some(&a.cmd_id) == cmd_id.as_ref()).for_each(|a| a.unsure = true));
+            } else {
+                take_handoff(&cmd_id);
+            }
             let name = Dispatch::<NowPlayingState>::global()
                 .get()
                 .devices
                 .iter()
                 .find(|d| d.device_id == target_device_id)
                 .map(|d| d.device_name.clone())
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| "That device".to_string());
-            toast_error(
-                &Dispatch::<NotificationState>::global(),
-                format!("{} is offline — command not delivered", name),
-            );
+                .unwrap_or_default();
+            Dispatch::<NowPlayingState>::global().reduce_mut(|s| s.failed_command = Some((name, reason)));
         }
         Ok(ServerMsg::Ack {
-            ok: true, cmd_id, ..
+            ok: true, cmd_id, target_device_id, ..
         }) => {
             if take_handoff(&cmd_id) {
-                apply_command("pause", &Value::Null);
+                let np = Dispatch::<NowPlayingState>::global().get();
+                handed_over(np.devices.iter().any(|d| d.device_id == target_device_id && d.is_speaker()));
             }
         }
         Err(_) => {}

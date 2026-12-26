@@ -112,6 +112,48 @@ pub fn sync_client_builder() -> reqwest::ClientBuilder {
         .cookie_store(true)
 }
 
+/// Largest feed read when adding a podcast or one of its episodes.
+pub const MAX_FEED_BYTES: usize = 64 * 1024 * 1024;
+
+/// A response body as text, or `None` when it's longer than `max` bytes.
+pub async fn text_up_to(response: reqwest::Response, max: usize) -> reqwest::Result<Option<String>> {
+    if response.content_length().is_some_and(|n| n > max as u64) {
+        return Ok(None);
+    }
+    let content_type = content_type_of(&response);
+    let (body, whole) = read_up_to(response, max).await?;
+    Ok(whole.then(|| decode_text(&body, &content_type)))
+}
+
+/// At most `max` bytes of a response body, and whether that was all of it.
+pub async fn read_up_to(mut response: reqwest::Response, max: usize) -> reqwest::Result<(Vec<u8>, bool)> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        let room = max - body.len();
+        if chunk.len() > room {
+            body.extend_from_slice(&chunk[..room]);
+            return Ok((body, false));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok((body, true))
+}
+
+/// The `Content-Type` header in lower case, or "".
+pub fn content_type_of(response: &reqwest::Response) -> String {
+    let header = response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok());
+    header.unwrap_or_default().trim().to_ascii_lowercase()
+}
+
+/// Text in the charset its `Content-Type` names, UTF-8 when it names none.
+pub fn decode_text(body: &[u8], content_type: &str) -> String {
+    let charset = content_type.split(';').filter_map(|p| p.trim().strip_prefix("charset=")).next();
+    let encoding = charset
+        .and_then(|c| encoding_rs::Encoding::for_label(c.trim_matches(['"', '\'']).as_bytes()))
+        .unwrap_or(encoding_rs::UTF_8);
+    encoding.decode(body).0.into_owned()
+}
+
 /// Longest `Retry-After` we honour; anything beyond is clamped.
 pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 

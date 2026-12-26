@@ -15,8 +15,10 @@ const STDERR_LIMIT: usize = 4096;
 /// containers like m4a need seeking; ffmpeg's output is streamed straight into the sample buffer.
 pub async fn decode_pcm(path: &str) -> Result<Vec<i16>, String> {
     let mut child = tokio::process::Command::new("ffmpeg")
-        .args(["-hide_banner", "-nostats", "-nostdin", "-loglevel", "error", "-i"])
-        .arg(path)
+        .args(["-hide_banner", "-nostats", "-nostdin", "-loglevel", "error"])
+        .args(crate::services::ffmpeg::EPISODE_FILE)
+        .arg("-i")
+        .arg(crate::services::ffmpeg::input(std::path::Path::new(path)))
         .args(["-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-acodec", "pcm_s16le", "pipe:1"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())

@@ -16,17 +16,17 @@ use crate::harness::mock_ai::SPONSOR_LINE;
 use crate::harness::*;
 
 #[derive(Clone, Debug)]
-struct Chat {
+pub struct Chat {
     path: String,
     headers: HeaderMap,
     body: Value,
 }
 
-type Chats = Arc<Mutex<Vec<Chat>>>;
+pub type Chats = Arc<Mutex<Vec<Chat>>>;
 
 /// An OpenAI-compatible transcription + chat server and an Anthropic Messages endpoint. The first
 /// chat request is rate-limited; the rest name the segment holding [`SPONSOR_LINE`] as the ad.
-async fn start_llm_mock() -> (String, Chats) {
+pub async fn start_llm_mock() -> (String, Chats) {
     let chats: Chats = Arc::default();
     let app = Router::new()
         .route("/v1/audio/transcriptions", post(transcriptions))
@@ -84,12 +84,12 @@ async fn chat(
     }
 }
 
-async fn save(app: &TestApp, body: Value) {
+pub async fn save(app: &TestApp, body: Value) {
     let admin = app.admin().await.clone();
     app.post("/api/data/ai_settings").key(&admin).json(&body).send().await.assert_ok();
 }
 
-async fn status(app: &TestApp, user: &TestUser) -> Value {
+pub async fn status(app: &TestApp, user: &TestUser) -> Value {
     app.get("/api/data/ai_status").key(user).send().await.ok_json()
 }
 
@@ -101,7 +101,7 @@ async fn detect(app: &TestApp, user: &TestUser, episode: i32) -> TestResponse {
         .await
 }
 
-async fn wait_for_ads(app: &TestApp, user: &TestUser, episode: i32) -> Vec<Value> {
+pub async fn wait_for_ads(app: &TestApp, user: &TestUser, episode: i32) -> Vec<Value> {
     eventually("ads detected", || async {
         let body = app.get("/api/data/episode_skip_segments")
             .key(user)
@@ -117,14 +117,14 @@ async fn wait_for_ads(app: &TestApp, user: &TestUser, episode: i32) -> Vec<Value
     .await
 }
 
-fn feed(app: &TestApp, episodes: u32) -> Feed {
+pub fn feed(app: &TestApp, episodes: u32) -> Feed {
     (1..=episodes).fold(Feed::new(&format!("Ad Show {}", app.tag)), |feed, n| {
         let audio = app.fixtures().serve(&format!("audio/ads{n}.wav"), Fixture::new("audio/wav", wav_with_gap(10, 5)));
         feed.episode(Episode::new(n).enclosure(&audio))
     })
 }
 
-async fn podcast(app: &TestApp, user: &TestUser) -> i32 {
+pub async fn podcast(app: &TestApp, user: &TestUser) -> i32 {
     app.subscribe(user, &app.feed("ads.xml", &feed(app, 1)), 1).await
 }
 
@@ -134,13 +134,13 @@ async fn episode(app: &TestApp, user: &TestUser) -> i32 {
 }
 
 /// Publishes a second episode and refreshes, returning its id.
-async fn new_episode(app: &TestApp, user: &TestUser, pod: i32) -> i32 {
+pub async fn new_episode(app: &TestApp, user: &TestUser, pod: i32) -> i32 {
     app.feed("ads.xml", &feed(app, 2));
     app.refresh().await;
     app.episode_id(user, pod, "Episode 2").await
 }
 
-async fn transcript(app: &TestApp, user: &TestUser, episode: i32) -> Value {
+pub async fn transcript(app: &TestApp, user: &TestUser, episode: i32) -> Value {
     app.get("/api/data/episode_transcript")
         .key(user)
         .query("episode_id", episode)
@@ -151,14 +151,14 @@ async fn transcript(app: &TestApp, user: &TestUser, episode: i32) -> Value {
         .clone()
 }
 
-async fn wait_for_transcript(app: &TestApp, user: &TestUser, episode: i32) {
+pub async fn wait_for_transcript(app: &TestApp, user: &TestUser, episode: i32) {
     eventually("transcript complete", || async {
         (transcript(app, user, episode).await["status"] == "complete").then_some(())
     })
     .await
 }
 
-fn remote_backends(url: &str) -> Value {
+pub fn remote_backends(url: &str) -> Value {
     json!({
         "transcription_model": "base",
         "transcription_backend": "openai",
@@ -315,7 +315,7 @@ async fn server_wide_switches_transcribe_and_scan_every_podcast() {
     app.post("/api/data/ai_auto_defaults").key(&user).json(&both).send().await.assert_status(403);
     let admin = app.admin().await.clone();
     let set = app.post("/api/data/ai_auto_defaults").key(&admin).json(&both).send().await.ok_json();
-    assert_eq!(set, both);
+    assert_eq!(set, json!({ "auto_transcribe_all": true, "auto_detect_ads_all": true, "auto_queued_only": false }));
     let st = status(&app, &user).await;
     assert_eq!((st["auto_transcribe_all"].clone(), st["auto_detect_ads_all"].clone()), (json!(true), json!(true)));
 
@@ -327,5 +327,5 @@ async fn server_wide_switches_transcribe_and_scan_every_podcast() {
 
     let only_transcribe = json!({ "auto_detect_ads_all": false });
     let set = app.post("/api/data/ai_auto_defaults").key(&admin).json(&only_transcribe).send().await.ok_json();
-    assert_eq!(set, json!({ "auto_transcribe_all": true, "auto_detect_ads_all": false }), "absent keeps");
+    assert_eq!(set, json!({ "auto_transcribe_all": true, "auto_detect_ads_all": false, "auto_queued_only": false }), "absent keeps");
 }

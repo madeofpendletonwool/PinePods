@@ -355,6 +355,8 @@ fn sample() -> Option<Sample> {
     } else {
         return None;
     };
+    // A live stream has no place to come back to; only the time listened counts.
+    let position = if crate::components::hls::is_live(&playing.src) { 0.0 } else { position };
     Some(Sample {
         episode_id: playing.episode_id,
         is_youtube: playing.is_youtube,
@@ -565,6 +567,20 @@ async fn send_to_old_server(creds: &Credentials, updates: &[Update]) -> bool {
         OLD_SERVER_SECONDS.with(|s| s.set(seconds));
     }
     true
+}
+
+thread_local! {
+    static ASKED_START: std::cell::Cell<Option<(i32, bool, f64)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Make the next start of an episode be at `seconds`, wherever it was left.
+pub fn start_at(episode_id: i32, is_youtube: bool, seconds: f64) {
+    ASKED_START.set(Some((episode_id, is_youtube, seconds.max(0.0))));
+}
+
+/// The place [`start_at`] asked for, once. Starting anything else forgets it.
+pub fn take_start(episode_id: i32, is_youtube: bool) -> Option<f64> {
+    ASKED_START.take().filter(|(id, video, _)| (*id, *video) == (episode_id, is_youtube)).map(|(_, _, seconds)| seconds)
 }
 
 /// Where to start an episode that plays from this device alone (no server to ask).

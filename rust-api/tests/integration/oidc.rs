@@ -411,3 +411,13 @@ async fn removing_a_provider_unlinks_its_accounts() {
     let linked = int(&app, &format!(r#"SELECT COUNT(*) FROM "Users" WHERE userid = {user} AND oidc_subject IS NOT NULL"#)).await;
     assert_eq!(linked, Some(0));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn password_sign_in_can_be_off_with_a_provider_from_the_settings() {
+    let app = TestApp::new().await;
+    add_provider(&app, "only-oidc@example.test").await;
+    let mut oidc = app.state.config.oidc.clone();
+    oidc.disable_standard_login = true;
+    oidc.validate().unwrap();
+    app.state.db_pool.ensure_sign_in_is_possible(&oidc).await.unwrap();
+}

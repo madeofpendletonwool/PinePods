@@ -316,6 +316,7 @@ pub fn person(props: &PersonProps) -> Html {
                                 backend_can_load_more={*can_load_more}
                                 loading_more={*loading_more}
                                 on_load_more={on_load_more.clone()}
+                                hidden_rule={crate::components::triage::HiddenRule::Leave}
                             />
                         },
                         EpisodesTab::Elsewhere if elsewhere_count == 0 => html! {

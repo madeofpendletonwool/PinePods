@@ -152,8 +152,11 @@ impl TestApp {
                 search_enabled: true,
                 people_enabled: true,
                 youtube_feed_url: fixtures.url("youtube/{channel_id}.xml"),
+                sponsorblock_enabled: true,
+                sponsorblock_api_url: fixtures.url("sponsorblock"),
             },
             demo: Default::default(),
+            cast: Default::default(),
         };
         tweak(&mut config, &fixtures);
 
@@ -169,7 +172,9 @@ impl TestApp {
             task_manager.clone(),
             db_pool.clone(),
         ).with_demo(config.demo.enabled));
+        let cast = pinepods_api::services::cast::CastHub::new(config.cast.clone());
         let state = AppState {
+            cast,
             db_pool,
             redis_client: redis_client.clone(),
             config,
@@ -184,6 +189,7 @@ impl TestApp {
             notification_manager: Arc::new(pinepods_api::redis_manager::NotificationManager::new()),
             restore_in_progress: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             ai_available: pinepods_api::services::ai_client::AiAvailability::new(),
+            ask: Default::default(),
             merged_episodes: Default::default(),
         };
         // Building the router and its OpenAPI document takes more stack in a debug build than a

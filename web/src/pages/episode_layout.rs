@@ -1,10 +1,14 @@
 use crate::components::app_drawer::App_drawer;
 use crate::components::audio_player_bar::AudioPlayerBar;
 use crate::components::click_events::create_on_title_click;
+use crate::components::ask::PodcastAsk;
+use crate::components::listening_notes::NotesSection;
+use crate::requests::notes_req::NoteTarget;
 use crate::components::context::{AppState, CollectionModalState, EpisodeNavigationState, EpisodeStatusState, NotificationState, PageLoadState, PodcastFeedState, SearchState, UIState};
 use crate::requests::episode::Episode;
 use crate::components::gen_components::{FallbackImage, Search_nav, UseScrollToTop};
 use crate::components::gen_funcs::{
+    category_url,
     format_error_message, get_default_sort_direction, get_filter_preference, set_filter_preference,
 };
 use crate::components::loading::Loading;
@@ -16,12 +20,12 @@ use crate::pages::podcast_layout::ClickedFeedURL;
 use crate::requests::pod_req::{
     call_add_category, call_add_podcast, call_adjust_silence_trim, call_adjust_skip_times,
     call_get_silence_trim, SilenceTrimRequest,
-    call_adjust_auto_transcribe, call_get_ai_status_full, call_get_auto_transcribe, AutoTranscribeRequest,
+    call_adjust_auto_transcribe, call_get_ai_status_full, call_get_auto_transcribe, AutoTranscribe, AutoTranscribeRequest,
     call_get_auto_ad_detect, call_adjust_auto_ad_detect, AutoAdDetectRequest,
     call_get_auto_delete_on_complete, call_set_podcast_auto_delete_on_complete,
     call_get_ad_skip_auto_activate, call_adjust_ad_skip_auto_activate,
     call_bulk_download_episodes, call_bulk_transcribe_episodes,
-    call_bulk_mark_episodes_completed, call_bulk_queue_episodes, call_bulk_save_episodes,
+    call_bulk_mark_episodes_completed, call_bulk_mark_episodes_uncompleted, call_bulk_queue_episodes, call_bulk_save_episodes,
     call_check_podcast, call_clear_playback_speed, call_download_all_podcast,
     call_enable_auto_download, call_enable_auto_play_next, call_enable_auto_queue,
     call_fetch_podcasting_2_pod_data, call_get_auto_download_status,
@@ -62,6 +66,7 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::Element;
 use web_sys::{console, window, Event, HtmlInputElement, MouseEvent, UrlSearchParams};
 use yew::prelude::*;
+use crate::components::triage::{self, CompleteEpisodesModal, HiddenRule};
 use crate::components::modal::{label_text, ConfirmModal, CopyField, Modal};
 use yew::Properties;
 use yew::{function_component, html, use_effect_with, use_node_ref, Callback, Html, TargetCast};
@@ -524,6 +529,7 @@ pub fn episode_layout() -> Html {
     let i18n_select_unplayed = i18n.t("episodes_layout.select_unplayed").to_string();
     let i18n_select_in_progress = i18n.t("episodes_layout.select_in_progress").to_string();
     let i18n_mark_complete = i18n.t("episodes_layout.mark_complete").to_string();
+    let i18n_mark_incomplete = i18n.t("episodes_layout.mark_incomplete").to_string();
     let i18n_queue_episodes = i18n.t("episodes_layout.queue_episodes").to_string();
     let i18n_download_episodes = i18n.t("episodes_layout.download_episodes").to_string();
     let i18n_no_episodes_found = i18n.t("episodes_layout.no_episodes_found").to_string();
@@ -960,6 +966,13 @@ pub fn episode_layout() -> Html {
     let auto_queue_status = use_state(|| false);
     let auto_refresh_status = use_state(|| true);
     let inbox_status = use_state(|| true);
+    let feed_status = use_state(|| true);
+    // Listing the episodes the user hid instead of the others.
+    let show_hidden = use_state(|| false);
+    // The "mark episodes as completed" dialog: Some(true) starts on "before a date".
+    let complete_dialog = use_state(|| None::<bool>);
+    // A long podcast that was just added and its episode count, until the offer is answered.
+    let long_catalogue = use_state(|| None::<(i32, i64)>);
     let refreshing_podcast = use_state(|| false);
     let podcast_id = use_state(|| 0);
     // Bumped after the podcast's details are read from its feed again, to reload its episodes.
@@ -972,11 +985,11 @@ pub fn episode_layout() -> Html {
     let silence_threshold = use_state(|| 2i32);
     // Transcription (#726): per-podcast auto-transcribe + whether transcription can run; ad
     // detection additionally needs the AI container.
-    let auto_transcribe = use_state(|| false);
+    let auto_transcribe = use_state(AutoTranscribe::default);
     let ai_available = use_state(|| false);
     let ads_available = use_state(|| false);
     // Admin switches that turn auto-transcribe / auto ad-detect on for every podcast.
-    let ai_auto_all = use_state(|| (false, false));
+    let ai_auto_all = use_state(|| (false, false, Option::<bool>::None));
     // Ad detection (#790): per-podcast auto-detect + skip immediately vs. confirm-first
     let auto_ad_detect = use_state(|| false);
     let ad_skip_auto_activate = use_state(|| true);
@@ -1970,17 +1983,21 @@ pub fn episode_layout() -> Html {
         })
     };
 
-    // Whether this podcast's new episodes show in the inbox.
+    // Whether this podcast's new episodes show in the inbox and the feed.
     {
         let api_key = api_key.clone();
         let server_name = server_name.clone();
         let inbox_status = inbox_status.clone();
+        let feed_status = feed_status.clone();
         use_effect_with((*podcast_id, *is_added), move |(pid, added)| {
             if let (true, true, Some(Some(api_key)), Some(server_name)) = (*pid > 0, *added, api_key.clone(), server_name.clone()) {
                 let pid = *pid;
                 spawn_local(async move {
                     if let Ok(enabled) = crate::requests::inbox_req::call_get_podcast_inbox(&server_name, &api_key, pid).await {
                         inbox_status.set(enabled);
+                    }
+                    if let Ok(enabled) = crate::requests::triage_req::call_get_podcast_feed(&server_name, &api_key, pid).await {
+                        feed_status.set(enabled);
                     }
                 });
             }
@@ -2006,6 +2023,28 @@ pub fn episode_layout() -> Html {
                         inbox_status.set(enabled);
                         crate::components::labels::refresh_inbox_count();
                     }
+                    Err(e) => Dispatch::<NotificationState>::global()
+                        .reduce_mut(|state| state.error_message = Some(e.to_string())),
+                }
+            });
+        })
+    };
+
+    let toggle_feed = {
+        let api_key = api_key.clone();
+        let server_name = server_name.clone();
+        let feed_status = feed_status.clone();
+        let podcast_id = podcast_id.clone();
+        Callback::from(move |_| {
+            let (Some(Some(api_key)), Some(server_name)) = (api_key.clone(), server_name.clone()) else {
+                return;
+            };
+            let feed_status = feed_status.clone();
+            let enabled = !*feed_status;
+            let pid = *podcast_id;
+            spawn_local(async move {
+                match crate::requests::triage_req::call_set_podcast_feed(&server_name, &api_key, pid, enabled).await {
+                    Ok(enabled) => feed_status.set(enabled),
                     Err(e) => Dispatch::<NotificationState>::global()
                         .reduce_mut(|state| state.error_message = Some(e.to_string())),
                 }
@@ -2641,12 +2680,12 @@ pub fn episode_layout() -> Html {
                         if let Ok(st) = call_get_ai_status_full(&at_server_name, &at_api_key).await {
                             ai_available.set(st.transcription_ready);
                             ads_available.set(st.ad_detection_available);
-                            ai_auto_all.set((st.auto_transcribe_all, st.auto_detect_ads_all));
+                            ai_auto_all.set((st.auto_transcribe_all, st.auto_detect_ads_all, st.auto_queued_only));
                         }
-                        if let Ok(enabled) =
+                        if let Ok(setting) =
                             call_get_auto_transcribe(&at_server_name, &at_api_key, user_id, pid).await
                         {
-                            auto_transcribe.set(enabled);
+                            auto_transcribe.set(setting);
                         }
                         if let Ok(enabled) =
                             call_get_auto_ad_detect(&at_server_name, &at_api_key, user_id, pid).await
@@ -2739,24 +2778,32 @@ pub fn episode_layout() -> Html {
     // Auto-transcribe (#726): toggle immediately persists (no separate save button).
     let ai_available_val = *ai_available;
     let ads_available_val = *ads_available;
-    let (transcribe_all, ads_all) = *ai_auto_all;
-    let auto_transcribe_checked = *auto_transcribe || transcribe_all;
-    let auto_transcribe_toggle = {
+    // Server-wide switches, and whether they only cover queued episodes (None: an older server,
+    // which only knows new ones). A podcast can still take every new episode then.
+    let (transcribe_on_server, ads_on_server, all_queued_only) = *ai_auto_all;
+    let only_queued_on_server = all_queued_only == Some(true);
+    let transcribe_all = transcribe_on_server && !only_queued_on_server;
+    let auto_transcribe_val = *auto_transcribe;
+    let auto_transcribe_checked = auto_transcribe_val.enabled || transcribe_all;
+    let transcribes = auto_transcribe_checked || transcribe_on_server;
+    // Automatic processing that waits for the queue downloads the episode itself.
+    let every_new_episode = transcribe_all || (auto_transcribe_val.enabled && !auto_transcribe_val.queued_only);
+    let set_auto_transcribe = {
         let auto_transcribe = auto_transcribe.clone();
         let api_key = api_key.clone();
         let user_id = user_id.clone();
         let server_name = server_name.clone();
         let podcast_id = podcast_id.clone();
-        Callback::from(move |_: MouseEvent| {
-            let enabled = !*auto_transcribe;
-            auto_transcribe.set(enabled);
+        Callback::from(move |setting: AutoTranscribe| {
+            auto_transcribe.set(setting);
             let api_key = api_key.clone();
             let user_id = user_id.clone().unwrap_or(0);
             let server_name = server_name.clone();
             let podcast_id = *podcast_id;
             wasm_bindgen_futures::spawn_local(async move {
                 if let (Some(api_key), Some(server_name)) = (api_key, server_name) {
-                    let request = AutoTranscribeRequest { podcast_id, user_id, enabled };
+                    let AutoTranscribe { enabled, queued_only } = setting;
+                    let request = AutoTranscribeRequest { podcast_id, user_id, enabled, queued_only };
                     if let Err(e) =
                         call_adjust_auto_transcribe(&server_name, &api_key, &request).await
                     {
@@ -2766,9 +2813,20 @@ pub fn episode_layout() -> Html {
             });
         })
     };
+    let auto_transcribe_toggle = {
+        let set = set_auto_transcribe.clone();
+        Callback::from(move |_: MouseEvent| set.emit(AutoTranscribe { enabled: !auto_transcribe_val.enabled, ..auto_transcribe_val }))
+    };
+    let auto_transcribe_when = {
+        let set = set_auto_transcribe.clone();
+        Callback::from(move |e: Event| {
+            let queued_only = e.target_unchecked_into::<web_sys::HtmlSelectElement>().value() == "queued";
+            set.emit(AutoTranscribe { queued_only, ..auto_transcribe_val });
+        })
+    };
 
     // Auto ad-detect (#790): only enabled when auto-transcribe is on (ads need the transcript).
-    let auto_ad_detect_checked = *auto_ad_detect || ads_all;
+    let auto_ad_detect_checked = *auto_ad_detect || ads_on_server;
     let ad_skip_auto_activate_checked = *ad_skip_auto_activate;
     let auto_ad_detect_toggle = {
         let auto_ad_detect = auto_ad_detect.clone();
@@ -2822,6 +2880,7 @@ pub fn episode_layout() -> Html {
 
     // Delete server downloads once an episode is finished: this podcast's override, or the
     // user's default when not customized.
+    let is_youtube_podcast = clicked_podcast_info.as_ref().and_then(|i| i.is_youtube).unwrap_or(false);
     let delete_on_complete = use_state(|| false);
     let delete_on_complete_customized = use_state(|| false);
     let delete_on_complete_default = use_state(|| false);
@@ -3196,6 +3255,40 @@ pub fn episode_layout() -> Html {
                         <span class="toggle-track"><span class="toggle-thumb"></span></span>
                     </span>
                 </label>
+                <crate::components::audio_only::AudioOnlySetting
+                    podcast_id={*podcast_id}
+                    has_video={podcast_feed_results.as_ref().is_some_and(|r| r.episodes.iter().any(|e| e.is_video))}
+                />
+                <label class="pm-setting">
+                    <span class="pm-setting-text">
+                        <span class="pm-setting-title">{ label_text(&i18n.t("triage.show_in_feed")) }</span>
+                        <span class="pm-setting-desc">{ &i18n.t("triage.show_in_feed_description") }</span>
+                    </span>
+                    <span class="toggle">
+                        <input type="checkbox" id="show_in_feed" checked={*feed_status} onclick={toggle_feed} />
+                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                    </span>
+                </label>
+                <div class="pm-setting">
+                    <span class="pm-setting-text">
+                        <span class="pm-setting-title">{ label_text(&i18n.t("triage.complete_episodes")) }</span>
+                        <span class="pm-setting-desc">{ &i18n.t("triage.complete_episodes_description") }</span>
+                    </span>
+                    <button
+                        type="button"
+                        id="complete_episodes"
+                        class="pm-btn pm-btn--ghost"
+                        onclick={{
+                            let (complete_dialog, page_state) = (complete_dialog.clone(), page_state.clone());
+                            Callback::from(move |_: MouseEvent| {
+                                page_state.set(PageState::Hidden);
+                                complete_dialog.set(Some(false));
+                            })
+                        }}
+                    >
+                        { i18n.t("triage.complete_open") }
+                    </button>
+                </div>
                 <label class="pm-setting">
                     <span class="pm-setting-text">
                         <span class="pm-setting-title">{ label_text(&i18n_use_podcast_covers) }</span>
@@ -3279,6 +3372,10 @@ pub fn episode_layout() -> Html {
                     </select>
                 </div>
 
+                if !is_youtube_podcast {
+                    <crate::components::setting_components::keep_latest_settings::KeepLatestDownloads podcast_id={Some(*podcast_id)} />
+                }
+
                 <div class="pm-setting pm-setting--stack">
                     <div class="pm-setting-text">
                         <span class="pm-setting-title">{ label_text(&i18n_auto_skip_intros_outros) }</span>
@@ -3345,6 +3442,8 @@ pub fn episode_layout() -> Html {
                             <span class="pm-setting-desc">{ &i18n.t("episodes_layout.auto_transcribe_desc") }</span>
                             if transcribe_all {
                                 <span class="pm-setting-desc">{ &i18n.t("episodes_layout.enabled_server_wide") }</span>
+                            } else if transcribe_on_server {
+                                <span class="pm-setting-desc">{ &i18n.t("episodes_layout.queued_server_wide") }</span>
                             }
                         </span>
                         <span class="toggle">
@@ -3352,23 +3451,35 @@ pub fn episode_layout() -> Html {
                             <span class="toggle-track"><span class="toggle-thumb"></span></span>
                         </span>
                     </label>
+                    if auto_transcribe_val.enabled && !transcribe_all && all_queued_only.is_some() {
+                        <div class="pm-setting pm-setting--stack">
+                            <div class="pm-setting-text">
+                                <label class="pm-setting-title" for="auto-transcribe-when">{ label_text(&i18n.t("episodes_layout.auto_when")) }</label>
+                                <span class="pm-setting-desc">{ &i18n.t("episodes_layout.auto_when_desc") }</span>
+                            </div>
+                            <select id="auto-transcribe-when" class="select" onchange={auto_transcribe_when}>
+                                <option value="new" selected={!auto_transcribe_val.queued_only}>{ &i18n.t("episodes_layout.auto_when_new") }</option>
+                                <option value="queued" selected={auto_transcribe_val.queued_only}>{ &i18n.t("episodes_layout.auto_when_queued") }</option>
+                            </select>
+                        </div>
+                    }
                     if ads_available_val {
                     <div class="pm-setting pm-setting--stack">
-                        <label class={classes!("pm-setting", "pm-setting--flush", (ads_all || !auto_transcribe_checked).then_some("is-disabled"))}>
+                        <label class={classes!("pm-setting", "pm-setting--flush", (ads_on_server || !transcribes).then_some("is-disabled"))}>
                             <span class="pm-setting-text">
                                 <span class="pm-setting-title">{ label_text(&i18n.t("episodes_layout.auto_ad_detect")) }</span>
                                 <span class="pm-setting-desc">{ &i18n.t("episodes_layout.auto_ad_detect_desc") }</span>
-                                if ads_all {
+                                if ads_on_server {
                                     <span class="pm-setting-desc">{ &i18n.t("episodes_layout.enabled_server_wide") }</span>
                                 }
                             </span>
                             <span class="toggle">
-                                <input type="checkbox" id="auto-ad-detect" checked={auto_ad_detect_checked} disabled={ads_all || !auto_transcribe_checked} onclick={auto_ad_detect_toggle} />
+                                <input type="checkbox" id="auto-ad-detect" checked={auto_ad_detect_checked} disabled={ads_on_server || !transcribes} onclick={auto_ad_detect_toggle} />
                                 <span class="toggle-track"><span class="toggle-thumb"></span></span>
                             </span>
                         </label>
                                             {
-                                                if auto_ad_detect_checked && !*download_status {
+                                                if auto_ad_detect_checked && every_new_episode && !*download_status {
                                                     html! {
                                                         <div class="ep-ad-notice">
                                                             <i class="ph ph-warning"></i>
@@ -3382,7 +3493,7 @@ pub fn episode_layout() -> Html {
                                                             </div>
                                                         </div>
                                                     }
-                                                } else if auto_ad_detect_checked {
+                                                } else if auto_ad_detect_checked && every_new_episode {
                                                     html! {
                                                         <div class="ep-ad-notice is-ok">
                                                             <i class="ph ph-check-circle"></i>
@@ -3395,7 +3506,7 @@ pub fn episode_layout() -> Html {
                                                     html! {}
                                                 }
                                             }
-                        if auto_transcribe_checked && auto_ad_detect_checked {
+                        if transcribes && auto_ad_detect_checked {
                             <label class="pm-setting pm-setting--flush">
                                 <span class="pm-setting-text">
                                     <span class="pm-setting-desc">{ &i18n.t("episodes_layout.ad_skip_auto_activate_desc") }</span>
@@ -4140,6 +4251,7 @@ pub fn episode_layout() -> Html {
         let is_added = is_added.clone();
         let added_id = podcast_id.clone();
         let is_subscribing_toggle = is_subscribing.clone();
+        let long_catalogue = long_catalogue.clone();
 
         if *is_added == true {
             toggle_delete
@@ -4169,6 +4281,7 @@ pub fn episode_layout() -> Html {
                 Dispatch::<PageLoadState>::global().reduce_mut(|state| state.is_loading = Some(true));
                 let is_added_inner = is_added.clone();
                 let is_subscribing_inner = is_subscribing_toggle.clone();
+                let long_catalogue_inner = long_catalogue.clone();
                 is_subscribing_inner.set(true);
                 let call_dispatch = add_dispatch.clone();
                 let pod_title = pod_title_og.clone();
@@ -4252,6 +4365,9 @@ pub fn episode_layout() -> Html {
                                     .await
                                     {
                                         Ok(result) if !result.episodes.is_empty() => {
+                                            if result.total >= triage::LONG_CATALOGUE {
+                                                long_catalogue_inner.set(Some((call_podcast_id, result.total)));
+                                            }
                                             Dispatch::<SearchState>::global().reduce_mut(move |state| {
                                                 state.podcast_feed_results = Some(result);
                                             });
@@ -4359,9 +4475,10 @@ pub fn episode_layout() -> Html {
             _                                         => ("date", "desc"),
         }
     }
-    // The frontend has 4 filter states (3-way completed × show_in_progress toggle); collapse
-    // to the backend's "all" | "completed" | "incomplete" | "in_progress" vocabulary.
-    fn completed_to_filter(c: &CompletedFilter, show_in_progress: bool) -> &'static str {
+    // Collapse the filter chips to the backend's vocabulary; "hidden" shows only what the others
+    // leave out.
+    fn completed_to_filter(c: &CompletedFilter, show_in_progress: bool, show_hidden: bool) -> &'static str {
+        if show_hidden { return "hidden"; }
         if show_in_progress { return "in_progress"; }
         match c {
             CompletedFilter::ShowOnly => "completed",
@@ -4398,6 +4515,7 @@ pub fn episode_layout() -> Html {
         let sort_dep = (*episode_sort_direction).clone();
         let completed_dep = (*completed_filter_state).clone();
         let show_in_progress_dep = *show_in_progress;
+        let show_hidden_dep = *show_hidden;
         let search_dep = (*debounced_search_term).clone();
         let prefs_loaded_dep = *prefs_loaded_for_podcast;
         let reload_dep = *details_reload;
@@ -4413,11 +4531,12 @@ pub fn episode_layout() -> Html {
                 sort_dep,
                 completed_dep,
                 show_in_progress_dep,
+                show_hidden_dep,
                 search_dep,
                 prefs_loaded_dep,
                 reload_dep,
             ),
-            move |(api_key, user_id, server_name, pid, sort, completed, show_ip, search, prefs_loaded, _reload)| {
+            move |(api_key, user_id, server_name, pid, sort, completed, show_ip, show_hidden, search, prefs_loaded, _reload)| {
                 if *pid <= 0 || Some(*pid) != *prefs_loaded {
                     return Box::new(|| ()) as Box<dyn FnOnce()>;
                 }
@@ -4430,7 +4549,7 @@ pub fn episode_layout() -> Html {
                     return Box::new(|| ()) as Box<dyn FnOnce()>;
                 };
                 let (sort_by, sort_order) = sort_to_params(sort);
-                let filter_str = completed_to_filter(completed, *show_ip);
+                let filter_str = completed_to_filter(completed, *show_ip, *show_hidden);
                 let search_str = search.clone();
                 let pid_inner = *pid;
                 let synced_episode_count_eff = synced_episode_count_eff.clone();
@@ -4600,6 +4719,7 @@ pub fn episode_layout() -> Html {
         let episode_sort_direction = episode_sort_direction.clone();
         let completed_filter_state = completed_filter_state.clone();
         let show_in_progress = show_in_progress.clone();
+        let show_hidden = show_hidden.clone();
         let debounced_search_term = debounced_search_term.clone();
         use_callback((), move |_: (), _| {
             if *loading_more {
@@ -4612,6 +4732,8 @@ pub fn episode_layout() -> Html {
                 .as_ref()
                 .map(|r| r.episodes.len() as i64)
                 .unwrap_or(0);
+            let rule = if *show_hidden { HiddenRule::Only } else { HiddenRule::Leave };
+            let gone = search_state.podcast_feed_results.as_ref().map_or(0, |r| triage::no_longer_listed(&r.episodes, rule));
             let podcast_id_val = podcast_state
                 .clicked_podcast_info
                 .as_ref()
@@ -4626,7 +4748,7 @@ pub fn episode_layout() -> Html {
             // Read sort/filter/search at fire time so a sort/filter change between renders
             // doesn't get clobbered by a stale snapshot from when the callback was created.
             let (sort_by, sort_order) = sort_to_params(&*episode_sort_direction);
-            let filter_str = completed_to_filter(&*completed_filter_state, *show_in_progress);
+            let filter_str = completed_to_filter(&*completed_filter_state, *show_in_progress, *show_hidden);
             let search_str = (*debounced_search_term).clone();
             loading_more.set(true);
             let loading_more = loading_more.clone();
@@ -4637,7 +4759,7 @@ pub fn episode_layout() -> Html {
                     &uid,
                     &podcast_id_val,
                     Some(50),
-                    Some(loaded),
+                    Some(loaded - gone),
                     Some(sort_by),
                     Some(sort_order),
                     Some(&search_str),
@@ -4650,7 +4772,7 @@ pub fn episode_layout() -> Html {
                         Dispatch::<SearchState>::global().reduce_mut(|state| {
                             if let Some(ref mut existing) = state.podcast_feed_results {
                                 existing.episodes.extend(result.episodes);
-                                existing.total = result.total;
+                                existing.total = result.total + gone;
                             }
                         });
                         TimeoutFuture::new(0).await;
@@ -4909,6 +5031,12 @@ pub fn episode_layout() -> Html {
                                                     </div>
 
                                                     // ── People ──
+                                                    if *podcast_id > 0 && !podcast_info.is_youtube.unwrap_or(false) {
+                                                        <PodcastAsk podcast_id={*podcast_id} />
+                                                    }
+                                                    if *podcast_id > 0 {
+                                                        <NotesSection target={NoteTarget::Podcast(*podcast_id)} compact={true} />
+                                                    }
                                                     { if !podcast_info.is_youtube.unwrap_or(false) && *podcast_id > 0 {
                                                         html! {
                                                             <>
@@ -4938,7 +5066,7 @@ pub fn episode_layout() -> Html {
                                                         if categories.is_empty() { html! {} } else { html! {
                                                             <div class="ep-mobile-categories">
                                                                 { for categories.iter().map(|category_name| {
-                                                                    html! { <span class="category-box">{ category_name }</span> }
+                                                                    category_link(category_name, &history)
                                                                 })}
                                                             </div>
                                                         } }
@@ -5072,6 +5200,12 @@ pub fn episode_layout() -> Html {
                                                             <button class="toggle-desc-btn" onclick={toggle_description}>{ "" }</button>
                                                         </div>
 
+                                                        if *podcast_id > 0 && !podcast_info.is_youtube.unwrap_or(false) {
+                                                            <PodcastAsk podcast_id={*podcast_id} />
+                                                        }
+                                                        if *podcast_id > 0 {
+                                                            <NotesSection target={NoteTarget::Podcast(*podcast_id)} compact={true} />
+                                                        }
                                                         { if !podcast_info.is_youtube.unwrap_or(false) && *podcast_id > 0 {
                                                             html! {
                                                                 <>
@@ -5100,7 +5234,7 @@ pub fn episode_layout() -> Html {
                                                             if categories.is_empty() { html! {} } else { html! {
                                                                 <div class="pd-banner-cats">
                                                                     { for categories.iter().map(|category_name| {
-                                                                        html! { <span class="category-box">{ category_name }</span> }
+                                                                        category_link(category_name, &history)
                                                                     }) }
                                                                 </div>
                                                             } }
@@ -5114,6 +5248,32 @@ pub fn episode_layout() -> Html {
                                             <>
                                                 { layout }
                                                 <crate::components::setting_components::feed_problems::FeedProblemBanner podcast_id={*podcast_id} />
+                                                if let Some((_, count)) = long_catalogue.filter(|(id, _)| *id == *podcast_id) {
+                                                    <div class="pm-callout">
+                                                        <i class="ph ph-check-circle"></i>
+                                                        <span>{ i18n.t("triage.long_catalogue").replace("{count}", &count.to_string()) }</span>
+                                                        <button
+                                                            type="button"
+                                                            class="pm-btn pm-btn--ghost"
+                                                            onclick={{
+                                                                let complete_dialog = complete_dialog.clone();
+                                                                Callback::from(move |_: MouseEvent| complete_dialog.set(Some(true)))
+                                                            }}
+                                                        >
+                                                            { i18n.t("triage.complete_open") }
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            class="pm-btn pm-btn--ghost"
+                                                            onclick={{
+                                                                let long_catalogue = long_catalogue.clone();
+                                                                Callback::from(move |_: MouseEvent| long_catalogue.set(None))
+                                                            }}
+                                                        >
+                                                            { i18n.t("triage.not_now") }
+                                                        </button>
+                                                    </div>
+                                                }
                                             </>
                                         }
                                     } else {
@@ -5200,12 +5360,14 @@ pub fn episode_layout() -> Html {
                                                 <button
                                                     onclick={
                                                         let show_in_progress = show_in_progress.clone();
+                                                        let show_hidden = show_hidden.clone();
                                                         let episode_search_term = episode_search_term.clone();
                                                         let completed_filter_state = completed_filter_state.clone();
                                                         let podcast_id_clone = podcast_id.clone();
                                                         Callback::from(move |_| {
                                                             completed_filter_state.set(CompletedFilter::ShowAll);
                                                             show_in_progress.set(false);
+                                                            show_hidden.set(false);
                                                             episode_search_term.set(String::new());
                                                             if *podcast_id_clone > 0 {
                                                                 let completed_key = format!("podcast_{}_completed_filter", *podcast_id_clone);
@@ -5264,6 +5426,18 @@ pub fn episode_layout() -> Html {
                                                 >
                                                     <i class="ph ph-hourglass-medium"></i>
                                                     <span>{&i18n_in_progress}</span>
+                                                </button>
+                                                <button
+                                                    id="show_hidden"
+                                                    onclick={
+                                                        let show_hidden = show_hidden.clone();
+                                                        Callback::from(move |_| show_hidden.set(!*show_hidden))
+                                                    }
+                                                    title={i18n.t(if *show_hidden { "triage.showing_hidden" } else { "triage.show_hidden" }).to_string()}
+                                                    class={classes!("sp-chip", if *show_hidden { "is-active" } else { "" })}
+                                                >
+                                                    <i class="ph ph-eye-slash"></i>
+                                                    <span>{ i18n.t("triage.hidden") }</span>
                                                 </button>
                                                 <button
                                                     onclick={
@@ -5365,6 +5539,17 @@ pub fn episode_layout() -> Html {
                                                             >
                                                                 {&i18n_select_in_progress}
                                                             </button>
+
+                                                            // The whole podcast, however much of it is loaded
+                                                            <button
+                                                                onclick={
+                                                                    let complete_dialog = complete_dialog.clone();
+                                                                    Callback::from(move |_| complete_dialog.set(Some(false)))
+                                                                }
+                                                                class="bulk-filter-button"
+                                                            >
+                                                                { i18n.t("triage.complete_episodes") }
+                                                            </button>
                                                         </div>
                                                     }
                                                 } else {
@@ -5417,9 +5602,9 @@ pub fn episode_layout() -> Html {
                                                                     let selected_episodes = selected_episodes.clone();
                                                                     spawn_local(async move {
                                                                         let request = BulkEpisodeActionRequest {
-                                                                            episode_ids: selected_ids,
+                                                                            episode_ids: selected_ids.clone(),
                                                                             user_id: user_id_value,
-                                                                            is_youtube: None,
+                                                                            is_youtube: Some(is_youtube_feed),
                                                                             position: None,
                                                                         };
                                                                         match call_bulk_mark_episodes_completed(
@@ -5430,6 +5615,9 @@ pub fn episode_layout() -> Html {
                                                                             Ok(message) => {
                                                                                 Dispatch::<NotificationState>::global().reduce_mut(|state| {
                                                                                     state.info_message = Some(message);
+                                                                                });
+                                                                                Dispatch::<EpisodeStatusState>::global().reduce_mut(move |state| {
+                                                                                    state.completed_episodes.extend(selected_ids);
                                                                                 });
                                                                                 selected_episodes.set(HashSet::new());
                                                                             }
@@ -5446,6 +5634,54 @@ pub fn episode_layout() -> Html {
                                                         >
                                                             <i class="ph ph-check-circle"></i>
                                                             {&i18n_mark_complete}
+                                                        </button>
+
+                                                        // Mark Incomplete button
+                                                        <button
+                                                            onclick={
+                                                                let selected_ids = selected_ids.clone();
+                                                                let api_key = api_key.clone();
+                                                                let server_name = server_name.clone();
+                                                                let selected_episodes = selected_episodes.clone();
+                                                                Callback::from(move |_| {
+                                                                    let selected_ids = selected_ids.clone();
+                                                                    let api_key = api_key.clone();
+                                                                    let server_name = server_name.clone();
+                                                                    let selected_episodes = selected_episodes.clone();
+                                                                    spawn_local(async move {
+                                                                        let request = BulkEpisodeActionRequest {
+                                                                            episode_ids: selected_ids,
+                                                                            user_id: user_id_value,
+                                                                            is_youtube: Some(is_youtube_feed),
+                                                                            position: None,
+                                                                        };
+                                                                        match call_bulk_mark_episodes_uncompleted(
+                                                                            &server_name.unwrap_or_default(),
+                                                                            &api_key.flatten(),
+                                                                            &request
+                                                                        ).await {
+                                                                            Ok(message) => {
+                                                                                Dispatch::<EpisodeStatusState>::global().reduce_mut(|state| {
+                                                                                    state.completed_episodes.retain(|id| !request.episode_ids.contains(id));
+                                                                                });
+                                                                                Dispatch::<NotificationState>::global().reduce_mut(|state| {
+                                                                                    state.info_message = Some(message);
+                                                                                });
+                                                                                selected_episodes.set(HashSet::new());
+                                                                            }
+                                                                            Err(e) => {
+                                                                                Dispatch::<NotificationState>::global().reduce_mut(|state| {
+                                                                                    state.error_message = Some(format!("Error: {}", e));
+                                                                                });
+                                                                            }
+                                                                        }
+                                                                    });
+                                                                })
+                                                            }
+                                                            class="btn btn-secondary"
+                                                        >
+                                                            <i class="ph ph-circle"></i>
+                                                            {&i18n_mark_incomplete}
                                                         </button>
 
                                                         // Save button
@@ -5604,6 +5840,29 @@ pub fn episode_layout() -> Html {
                                                             {&i18n_queue_episodes}
                                                         </button>
 
+                                                        // Hide or unhide
+                                                        <button
+                                                            onclick={
+                                                                let refs: Vec<crate::requests::inbox_req::EpisodeRef> = selected_ids
+                                                                    .iter()
+                                                                    .map(|&episode_id| crate::requests::inbox_req::EpisodeRef { episode_id, is_youtube: is_youtube_feed })
+                                                                    .collect();
+                                                                let hide = !*show_hidden;
+                                                                let toast = i18n
+                                                                    .t(if hide { "triage.episodes_hidden" } else { "triage.episodes_unhidden" })
+                                                                    .replace("{count}", &refs.len().to_string());
+                                                                let selected_episodes = selected_episodes.clone();
+                                                                Callback::from(move |_| {
+                                                                    triage::set_hidden(refs.clone(), hide, toast.clone());
+                                                                    selected_episodes.set(HashSet::new());
+                                                                })
+                                                            }
+                                                            class="btn btn-secondary"
+                                                        >
+                                                            <i class={classes!("ph", if *show_hidden { "ph-eye" } else { "ph-eye-slash" })}></i>
+                                                            { i18n.t(if *show_hidden { "triage.unhide" } else { "triage.hide" }) }
+                                                        </button>
+
                                                         // Download button
                                                         <button
                                                             onclick={
@@ -5707,8 +5966,8 @@ pub fn episode_layout() -> Html {
                                             CompletedFilter::Hide => "h",
                                         };
                                         let view_key = format!(
-                                            "elv-{}-{}-{}-{}",
-                                            *podcast_id, sort_code, filter_code, *show_in_progress
+                                            "elv-{}-{}-{}-{}-{}",
+                                            *podcast_id, sort_code, filter_code, *show_in_progress, *show_hidden
                                         );
 
                                         let loaded_count = search_data
@@ -5741,6 +6000,7 @@ pub fn episode_layout() -> Html {
                                                     on_select_below={on_select_older.clone()}
                                                     selected_episodes={selected_eps_rc}
                                                     show_podcast={false}
+                                                    hidden_rule={if *show_hidden { HiddenRule::Only } else { HiddenRule::Leave }}
                                                 />
                                             </div>
                                         }
@@ -5768,11 +6028,49 @@ pub fn episode_layout() -> Html {
                     />
                 }
             } else { html! {} } }
+            if let (Some(before_date), true) = (*complete_dialog, *podcast_id > 0) {
+                <CompleteEpisodesModal
+                    podcast_id={*podcast_id}
+                    {before_date}
+                    on_close={{
+                        let complete_dialog = complete_dialog.clone();
+                        Callback::from(move |_: ()| complete_dialog.set(None))
+                    }}
+                    on_done={{
+                        let (details_reload, long_catalogue) = (details_reload.clone(), long_catalogue.clone());
+                        let (selected_episodes, is_selecting) = (selected_episodes.clone(), is_selecting.clone());
+                        Callback::from(move |_: ()| {
+                            details_reload.set(*details_reload + 1);
+                            long_catalogue.set(None);
+                            selected_episodes.set(HashSet::new());
+                            is_selecting.set(false);
+                        })
+                    }}
+                />
+            }
             <App_drawer />
             <AudioPlayerBar />
             </div>
 
         }
+}
+
+/// A category on the podcast page: opens the library filtered to it.
+fn category_link(name: &str, history: &BrowserHistory) -> Html {
+    let url = category_url("/podcasts", Some(name));
+    let onclick = {
+        let history = history.clone();
+        let url = url.clone();
+        Callback::from(move |e: MouseEvent| {
+            // Leave opening in a new tab to the browser.
+            if e.ctrl_key() || e.meta_key() || e.shift_key() {
+                return;
+            }
+            e.prevent_default();
+            history.push(url.clone());
+        })
+    };
+    html! { <a class="category-box" href={url} {onclick}>{ name }</a> }
 }
 
 /// Category names worth showing: no blanks, each name once (ignoring case), in key order so the

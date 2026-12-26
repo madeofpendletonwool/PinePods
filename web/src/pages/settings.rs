@@ -75,8 +75,9 @@ const PAGES: &[PageDef] = &[
         title: "settings.page_playback",
         group: Group::Personal,
         sections: &[
-            sec("playback", "ph-play-circle", "settings.playback_settings", Some("playback_settings.playback_preferences_description"), "speed volume skip forward back seek queue autoplay silence trim"),
-            sec("auto_delete", "ph-trash", "settings.auto_delete_settings", Some("auto_delete_settings.description"), "downloads cleanup storage finished remove"),
+            sec("playback", "ph-play-circle", "settings.playback_settings", Some("playback_settings.playback_preferences_description"), "speed volume skip forward back seek queue autoplay silence trim sponsorblock youtube sponsor intro"),
+            sec("auto_delete", "ph-trash", "settings.auto_delete_settings", Some("auto_delete_settings.description"), "downloads cleanup storage finished remove keep latest newest"),
+            sec("new_podcasts", "ph-plus-circle", "settings.new_podcast_settings", Some("new_podcast_settings.description"), "defaults new podcasts subscribe auto download notifications silence"),
         ],
     },
     PageDef {
@@ -192,6 +193,15 @@ const PAGES: &[PageDef] = &[
         ],
     },
     PageDef {
+        id: "speakers",
+        icon: "ph-speaker-hifi",
+        title: "cast.title",
+        group: Group::Server,
+        sections: &[
+            sec("cast", "ph-speaker-hifi", "cast.title", Some("cast.description"), "cast chromecast upnp dlna speaker tv television sonos google home nest play on remote devices"),
+        ],
+    },
+    PageDef {
         id: "email",
         icon: "ph-envelope",
         title: "settings.email_settings",
@@ -283,6 +293,7 @@ fn section_body(id: &str, themes_trigger: &UseStateHandle<u32>) -> Html {
         "display" => html! { <start_page_options::StartPageOptions /> },
         "playback" => html! { <playback_settings::PlaybackSettings /> },
         "auto_delete" => html! { <auto_delete_settings::AutoDeleteSettings /> },
+        "new_podcasts" => html! { <new_podcast_settings::NewPodcastSettings /> },
         "inbox" => html! { <inbox_settings::InboxSettings /> },
         "labels" => html! { <inbox_settings::LabelSettings /> },
         "notifications" => html! { <notifications::NotificationOptions /> },
@@ -293,6 +304,7 @@ fn section_body(id: &str, themes_trigger: &UseStateHandle<u32>) -> Html {
         "local_podcast" => html! { <local_podcast::LocalPodcast /> },
         "feed_problems" => html! { <feed_problems::FeedProblemsSection /> },
         "trusted_networks" => html! { <trusted_networks::TrustedNetworksSection /> },
+        "cast" => html! { <cast::CastSection /> },
         "podcast_index" => html! { <PodcastIndexSection /> },
         "podcast_sync" => html! { <nextcloud_options::SyncOptions /> },
         "import" => html! { <import_options::ImportOptions /> },

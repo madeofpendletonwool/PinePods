@@ -1,0 +1,170 @@
+name: Desktop Release
+
+# Builds the native desktop app's installers (desktop/scripts/package.sh) on every
+# platform and keeps them as workflow artifacts. With a release tag (a published
+# release, or `release_tag` on a manual run) it also uploads them to that release
+# with pinepods-desktop.json, the manifest the app's updater reads from the latest
+# release.
+#
+# Published releases only build here once the repository variable
+# DESKTOP_RELEASES is "true", so the Tauri app keeps the release page until then.
+#
+# Signing steps run only when their secrets exist:
+#   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD  updater signatures (same key as the Tauri app)
+#   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY  Developer ID signing
+#   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID  notarization
+#   WINDOWS_CERTIFICATE, WINDOWS_CERTIFICATE_PASSWORD  Authenticode signing
+
+permissions:
+  contents: write
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build, like 0.9.3"
+        required: true
+      release_tag:
+        description: "Existing release to upload to (optional)"
+        required: false
+
+concurrency:
+  group: desktop-release-${{ github.event.release.tag_name || inputs.version }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  VERSION: ${{ github.event.release.tag_name || inputs.version }}
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+
+jobs:
+  package:
+    name: Package (${{ matrix.name }})
+    if: github.event_name == 'workflow_dispatch' || vars.DESKTOP_RELEASES == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Apple silicon
+            os: macos-latest
+            target: aarch64-apple-darwin
+          - name: macOS Intel
+            os: macos-latest
+            target: x86_64-apple-darwin
+          - name: Windows x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          # The oldest supported Ubuntu, so the glibc the packages need is old too.
+          - name: Linux x86_64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - name: Linux arm64
+            os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+    env:
+      UPDATER_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      UPDATER_SIGNING_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - if: runner.os == 'Linux'
+        uses: ./.github/actions/desktop-linux-deps
+
+      # linuxdeploy (for the AppImage) wants `file`; extract-and-run avoids FUSE.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends file desktop-file-utils
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          key: ${{ matrix.target }}
+
+      - uses: cargo-bins/cargo-binstall@main
+      - name: Install cargo-packager
+        run: cargo binstall -y --locked cargo-packager@0.11.8
+
+      - name: Import the Apple signing certificate
+        if: runner.os == 'macOS' && env.APPLE_CERTIFICATE != ''
+        env:
+          APPLE_SIGNING_IDENTITY_SECRET: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 16)
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -P "$APPLE_CERTIFICATE_PASSWORD" \
+            -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" >/dev/null
+          # Keep the existing keychains in the search list.
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY_SECRET" >> "$GITHUB_ENV"
+
+      - name: Import the Windows signing certificate
+        if: runner.os == 'Windows' && env.WINDOWS_CERTIFICATE != ''
+        shell: pwsh
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP "cert.pfx"
+          [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $path -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          Remove-Item $path
+          "WINDOWS_CERTIFICATE_THUMBPRINT=$($cert.Thumbprint)" >> $env:GITHUB_ENV
+
+      - name: Build the packages
+        shell: bash
+        working-directory: desktop
+        run: ./scripts/package.sh --version "$VERSION" --target ${{ matrix.target }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.target }}
+          path: desktop/target/dist/*
+          if-no-files-found: error
+
+      - name: Upload to the release
+        if: env.RELEASE_TAG != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$RELEASE_TAG" desktop/target/dist/* --repo "$GITHUB_REPOSITORY" --clobber
+
+  manifest:
+    name: Update manifest
+    needs: package
+    if: (github.event_name == 'release' && vars.DESKTOP_RELEASES == 'true') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-*
+          path: packages
+      - name: Write and upload pinepods-desktop.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! ls packages/*/*.sig >/dev/null 2>&1; then
+            echo "No update signatures (TAURI_SIGNING_PRIVATE_KEY not set); skipping the manifest"
+            exit 0
+          fi
+          python3 .github/scripts/desktop_update_manifest.py "$RELEASE_TAG" "$GITHUB_REPOSITORY" packages > pinepods-desktop.json
+          cat pinepods-desktop.json
+          gh release upload "$RELEASE_TAG" pinepods-desktop.json --repo "$GITHUB_REPOSITORY" --clobber

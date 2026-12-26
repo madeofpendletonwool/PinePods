@@ -302,6 +302,17 @@ impl DatabasePool {
         Ok(success)
     }
 
+    /// Refuse to turn password sign-in off when there is no provider, set in the environment or
+    /// added in the settings, to sign in with instead.
+    pub async fn ensure_sign_in_is_possible(&self, oidc_config: &OIDCConfig) -> AppResult<()> {
+        if !oidc_config.disable_standard_login || oidc_config.is_configured() || !self.get_public_oidc_providers().await?.is_empty() {
+            return Ok(());
+        }
+        Err(AppError::Config(
+            "OIDC_DISABLE_STANDARD_LOGIN is true, but there is no OIDC provider to sign in with. Remove it, add a provider in the admin settings or with the OIDC_* variables, then set it again.".to_string(),
+        ))
+    }
+
     // Initialize OIDC provider from environment variables on container startup
     pub async fn init_oidc_from_env(&self, oidc_config: &OIDCConfig) -> AppResult<()> {
         if !oidc_config.is_configured() {

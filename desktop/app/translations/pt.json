@@ -1,0 +1,43 @@
+{
+  "collections": {
+    "done": "Concluído"
+  },
+  "connection": {
+    "check_again": "Verificar novamente"
+  },
+  "downloads": {
+    "offline_retry": "Tentar novamente",
+    "retry": "Tentar novamente"
+  },
+  "feed_problems": {
+    "kind_auth": "O servidor recusa o acesso ao feed.",
+    "kind_gone": "O feed já não existe (o servidor responde «não encontrado»).",
+    "kind_other": "A atualização do feed continua a falhar.",
+    "kind_server": "O servidor do feed continua a responder com um erro.",
+    "kind_unreachable": "Não é possível contactar o servidor do feed.",
+    "msg_import_failed": "Não foi possível adicionar um podcast da sua aplicação de sincronização",
+    "msg_problem": "{name} não está a atualizar",
+    "msg_recovered": "{name} voltou a atualizar",
+    "retry": "Tentar novamente"
+  },
+  "now_playing": {
+    "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "Concluído",
+    "max_minutes": "Mais longo (minutos)",
+    "min_minutes": "Mais curto (minutos)",
+    "title_contains": "O título contém",
+    "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "Palavras-passe de aplicação",
+    "devices": "Dispositivos",
+    "revoke": "Revogar",
+    "server_search": "Serviço de pesquisa",
+    "sync_device": "Nome do dispositivo",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Sincronizar agora",
+    "task_done": "Concluído"
+  }
+}

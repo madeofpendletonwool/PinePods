@@ -9,32 +9,91 @@ pub struct UserAutoComplete {
 }
 
 impl DatabasePool {
-    // Get theme - matches Python get_theme function
-    pub async fn get_theme(&self, user_id: i32) -> AppResult<String> {
-        dialect_match!(self, {
+    /// The user's fixed theme and match-system settings.
+    pub async fn get_theme_settings(&self, user_id: i32) -> AppResult<crate::models::ThemeSettings> {
+        type Row = (Option<String>, Option<bool>, Option<String>, Option<String>);
+        let row: Option<Row> = dialect_match!(self, {
             pg(pool) => {
-                let row = q::query(r#"SELECT theme FROM "UserSettings" WHERE userid = $1"#)
+                q::query(r#"SELECT theme, themematchsystem, lighttheme, darktheme FROM "UserSettings" WHERE userid = $1"#)
                     .bind(user_id)
                     .fetch_optional(pool)
-                    .await?;
-                
-                match row {
-                    Some(row) => Ok(row.try_get("theme").unwrap_or_else(|_| "Nordic".to_string())),
-                    None => Ok("Nordic".to_string()),
-                }
+                    .await?
+                    .map(|row| -> AppResult<Row> {
+                        Ok((
+                            row.try_get("theme")?,
+                            row.try_get("themematchsystem")?,
+                            row.try_get("lighttheme")?,
+                            row.try_get("darktheme")?,
+                        ))
+                    })
+                    .transpose()?
             },
             mysql(pool) => {
-                let row = sqlx::query("SELECT Theme FROM UserSettings WHERE UserID = ?")
+                sqlx::query("SELECT Theme, ThemeMatchSystem, LightTheme, DarkTheme FROM UserSettings WHERE UserID = ?")
                     .bind(user_id)
                     .fetch_optional(pool)
-                    .await?;
-                
-                match row {
-                    Some(row) => Ok(row.try_get("Theme").unwrap_or_else(|_| "Nordic".to_string())),
-                    None => Ok("Nordic".to_string()),
-                }
+                    .await?
+                    .map(|row| -> AppResult<Row> {
+                        Ok((
+                            row.try_get("Theme")?,
+                            row.try_get("ThemeMatchSystem")?,
+                            row.try_get("LightTheme")?,
+                            row.try_get("DarkTheme")?,
+                        ))
+                    })
+                    .transpose()?
             },
+        });
+        let (theme, match_system, light_theme, dark_theme) = row.unwrap_or_default();
+        Ok(crate::models::ThemeSettings {
+            theme: theme.unwrap_or_else(|| "Nordic".to_string()),
+            match_system: match_system.unwrap_or(false),
+            light_theme,
+            dark_theme,
         })
+    }
+
+    /// Update the match-system settings that are given; the fixed theme is left alone.
+    pub async fn update_theme_settings(&self, req: &crate::models::UpdateThemeSettingsRequest) -> AppResult<()> {
+        dialect_match!(self, {
+            pg(pool) => {
+                q::query(r#"INSERT INTO "UserSettings" (userid, theme) VALUES ($1, 'Nordic')
+                            ON CONFLICT (userid) DO NOTHING"#)
+                    .bind(req.user_id)
+                    .execute(pool)
+                    .await?;
+                q::query(r#"UPDATE "UserSettings" SET
+                                themematchsystem = COALESCE($1, themematchsystem),
+                                lighttheme = COALESCE($2, lighttheme),
+                                darktheme = COALESCE($3, darktheme)
+                            WHERE userid = $4"#)
+                    .bind(req.match_system)
+                    .bind(req.light_theme.as_deref())
+                    .bind(req.dark_theme.as_deref())
+                    .bind(req.user_id)
+                    .execute(pool)
+                    .await?;
+            },
+            mysql(pool) => {
+                sqlx::query("INSERT INTO UserSettings (UserID, Theme) VALUES (?, 'Nordic')
+                             ON DUPLICATE KEY UPDATE UserID = UserID")
+                    .bind(req.user_id)
+                    .execute(pool)
+                    .await?;
+                sqlx::query("UPDATE UserSettings SET
+                                ThemeMatchSystem = COALESCE(?, ThemeMatchSystem),
+                                LightTheme = COALESCE(?, LightTheme),
+                                DarkTheme = COALESCE(?, DarkTheme)
+                             WHERE UserID = ?")
+                    .bind(req.match_system)
+                    .bind(req.light_theme.as_deref())
+                    .bind(req.dark_theme.as_deref())
+                    .bind(req.user_id)
+                    .execute(pool)
+                    .await?;
+            },
+        });
+        Ok(())
     }
 
     // Setup timezone info - matches Python setup_timezone_info function
@@ -996,6 +1055,146 @@ impl DatabasePool {
             },
         });
         Ok(())
+    }
+
+    // "Keep only the newest automatic downloads": the user's default (podcast_id None), or the
+    // podcast's effective number and whether it overrides the default. 0 keeps all.
+    pub async fn get_keep_latest_downloads(&self, user_id: i32, podcast_id: Option<i32>) -> AppResult<(i32, bool)> {
+        let row: Option<(i32, Option<i32>)> = dialect_match!(self, {
+            pg(pool) => {
+                q::query_as(
+                    r#"SELECT u.keeplatestdownloads, p.keeplatestdownloads AS podcastkeep FROM "Users" u
+                       LEFT JOIN "Podcasts" p ON p.userid = u.userid AND p.podcastid = $2
+                       WHERE u.userid = $1"#,
+                )
+                .bind(user_id)
+                .bind(podcast_id)
+                .fetch_optional(pool)
+                .await?
+            },
+            mysql(pool) => {
+                sqlx::query_as(
+                    "SELECT u.KeepLatestDownloads, p.KeepLatestDownloads AS podcastkeep FROM Users u
+                     LEFT JOIN Podcasts p ON p.UserID = u.UserID AND p.PodcastID = ?
+                     WHERE u.UserID = ?",
+                )
+                .bind(podcast_id)
+                .bind(user_id)
+                .fetch_optional(pool)
+                .await?
+            },
+        });
+        let (default, podcast) = row.unwrap_or((0, None));
+        Ok((podcast.unwrap_or(default), podcast.is_some()))
+    }
+
+    pub async fn set_keep_latest_downloads_user(&self, user_id: i32, count: i32) -> AppResult<()> {
+        dialect_match!(self, {
+            pg(pool) => {
+                q::query(r#"UPDATE "Users" SET keeplatestdownloads = $1 WHERE userid = $2"#)
+                    .bind(count)
+                    .bind(user_id)
+                    .execute(pool)
+                    .await?;
+            },
+            mysql(pool) => {
+                sqlx::query("UPDATE Users SET KeepLatestDownloads = ? WHERE UserID = ?")
+                    .bind(count)
+                    .bind(user_id)
+                    .execute(pool)
+                    .await?;
+            },
+        });
+        Ok(())
+    }
+
+    /// The options a podcast starts with when the user subscribes to it.
+    pub async fn get_new_podcast_defaults(&self, user_id: i32) -> AppResult<crate::models::NewPodcastDefaults> {
+        type Row = (bool, bool, bool, bool, bool);
+        let row: Option<Row> = dialect_match!(self, {
+            pg(pool) => {
+                q::query_as(
+                    r#"SELECT autodownloadnewpodcasts, autoqueuenewpodcasts, notifynewpodcasts, autoplaynextnewpodcasts, trimsilencenewpodcasts
+                       FROM "UserSettings" WHERE userid = $1"#,
+                )
+                .bind(user_id)
+                .fetch_optional(pool)
+                .await?
+            },
+            mysql(pool) => {
+                sqlx::query_as(
+                    "SELECT AutoDownloadNewPodcasts, AutoQueueNewPodcasts, NotifyNewPodcasts, AutoPlayNextNewPodcasts, TrimSilenceNewPodcasts
+                     FROM UserSettings WHERE UserID = ?",
+                )
+                .bind(user_id)
+                .fetch_optional(pool)
+                .await?
+            },
+        });
+        let (auto_download, auto_queue, notifications, auto_play_next, trim_silence) = row.unwrap_or_default();
+        Ok(crate::models::NewPodcastDefaults { auto_download, auto_queue, notifications, auto_play_next, trim_silence })
+    }
+
+    pub async fn set_new_podcast_default(&self, user_id: i32, option: crate::models::PodcastOption, enabled: bool) -> AppResult<()> {
+        let column = option.default_column();
+        // SAFETY: the column comes from the enum.
+        dialect_match!(self, {
+            pg(pool) => {
+                q::query(sqlx::AssertSqlSafe(format!(
+                    r#"INSERT INTO "UserSettings" (userid, {column}, theme) VALUES ($1, $2, 'Nordic')
+                       ON CONFLICT (userid) DO UPDATE SET {column} = EXCLUDED.{column}"#
+                )))
+                .bind(user_id)
+                .bind(enabled)
+                .execute(pool)
+                .await?;
+            },
+            mysql(pool) => {
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "INSERT INTO UserSettings (UserID, {column}, Theme) VALUES (?, ?, 'Nordic')
+                     ON DUPLICATE KEY UPDATE {column} = VALUES({column})"
+                )))
+                .bind(user_id)
+                .bind(enabled)
+                .execute(pool)
+                .await?;
+            },
+        });
+        Ok(())
+    }
+
+    /// Turn an option on or off for every podcast the user subscribes to. Returns how many
+    /// changed. Only episodes that arrive later are affected, so nothing is downloaded or queued.
+    pub async fn set_option_for_all_podcasts(&self, user_id: i32, option: crate::models::PodcastOption, enabled: bool) -> AppResult<u64> {
+        let column = option.podcast_column();
+        // SAFETY: the column comes from the enum.
+        Ok(dialect_match!(self, {
+            pg(pool) => {
+                q::query(sqlx::AssertSqlSafe(format!(
+                    r#"UPDATE "Podcasts" SET {column} = $2
+                       WHERE userid = $1 AND subscribed = TRUE AND COALESCE({column}, FALSE) <> $2
+                         AND COALESCE(isyoutubechannel, FALSE) = FALSE AND feedurl NOT LIKE 'local://%'"#
+                )))
+                .bind(user_id)
+                .bind(enabled)
+                .execute(pool)
+                .await?
+                .rows_affected()
+            },
+            mysql(pool) => {
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "UPDATE Podcasts SET {column} = ?
+                     WHERE UserID = ? AND Subscribed = 1 AND COALESCE({column}, 0) <> ?
+                       AND COALESCE(IsYouTubeChannel, 0) = 0 AND FeedURL NOT LIKE 'local://%'"
+                )))
+                .bind(enabled)
+                .bind(user_id)
+                .bind(enabled)
+                .execute(pool)
+                .await?
+                .rows_affected()
+            },
+        }))
     }
 
     pub async fn set_use_gravatar(&self, user_id: i32, enabled: bool) -> AppResult<()> {

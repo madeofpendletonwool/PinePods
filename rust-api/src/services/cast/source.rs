@@ -1,0 +1,303 @@
+//! What a device plays for an episode, and from where.
+//!
+//! A Cast device gets the public address from the feed when there's nothing private about it.
+//! Everything else goes through this server: downloads, private feeds, and all of UPnP, whose
+//! renderers often can't do HTTPS or redirects. Such a link carries a random key that opens that
+//! one episode, only while the device's session lasts.
+
+use std::net::IpAddr;
+use std::path::PathBuf;
+
+use super::db::{self, Kind};
+use super::driver::clean_text;
+use crate::error::AppResult;
+use crate::services::{ad_detection, feed_privacy, http, url_guard};
+use crate::AppState;
+
+#[derive(Clone, Debug)]
+pub enum Origin {
+    File(PathBuf),
+    /// Fetched by this server and passed on.
+    Remote { url: String, login: Option<(String, String)> },
+}
+
+/// A part to jump over.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Skip {
+    pub start: f64,
+    pub end: f64,
+    pub ad: bool,
+}
+
+/// An episode with everything needed to play it for a user.
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub episode_id: i32,
+    pub is_youtube: bool,
+    pub podcast_id: i32,
+    pub title: String,
+    pub podcast: String,
+    /// For the apps.
+    pub artwork: String,
+    /// For the device: only from a public feed.
+    pub device_artwork: Option<String>,
+    pub duration: f64,
+    /// Where the user left off.
+    pub left_off: f64,
+    /// Where to start: there, but not within the start they skip.
+    pub resume: f64,
+    pub start_skip: f64,
+    pub end_skip: f64,
+    pub speed: f64,
+    pub video: bool,
+    /// Play a video's sound only.
+    pub sound_only: bool,
+    pub origin: Origin,
+    /// Safe to hand to the device as it is.
+    pub public: bool,
+    pub content_type: &'static str,
+    pub skips: Vec<Skip>,
+    /// Ad times are from this copy's length; `None` when they're exact or there are none.
+    pub ads_from_length: Option<f64>,
+}
+
+/// The type for an address or file name.
+pub fn content_type(name: &str, video: bool) -> &'static str {
+    let path = url::Url::parse(name).map(|u| u.path().to_string()).unwrap_or_else(|_| name.to_string());
+    match path.rsplit('.').next().unwrap_or_default().to_ascii_lowercase().as_str() {
+        "m3u8" => "application/x-mpegurl",
+        "mp4" | "m4v" | "mov" if video => "video/mp4",
+        "webm" if video => "video/webm",
+        "m4a" | "m4b" | "mp4" | "m4v" => "audio/mp4",
+        "aac" => "audio/aac",
+        "ogg" | "oga" | "opus" => "audio/ogg",
+        "flac" => "audio/flac",
+        "wav" => "audio/wav",
+        _ if video => "video/mp4",
+        _ => "audio/mpeg",
+    }
+}
+
+/// A file name ending for a content type; some renderers go by it.
+fn extension(content_type: &str) -> &'static str {
+    match content_type {
+        "video/mp4" => "mp4",
+        "video/webm" => "webm",
+        "audio/mp4" => "m4a",
+        "audio/aac" => "aac",
+        "audio/ogg" => "ogg",
+        "audio/flac" => "flac",
+        "audio/wav" => "wav",
+        _ => "mp3",
+    }
+}
+
+/// Look up an episode for a user. `Err` inside is the code the apps translate.
+pub async fn resolve(state: &AppState, user_id: i32, episode_id: i32, is_youtube: bool, screen: bool) -> AppResult<Result<Item, &'static str>> {
+    let db = &state.db_pool;
+    if episode_id <= 0 || !db.episode_belongs_to_user(episode_id, user_id, is_youtube).await? {
+        return Ok(Err("not_found"));
+    }
+    let meta = db.get_episode_metadata(episode_id, user_id, false, is_youtube).await?;
+    let text = |k: &str| meta[k].as_str().unwrap_or_default().to_string();
+    let podcast_id = meta["podcastid"].as_i64().unwrap_or_default() as i32;
+    let url = text("episodeurl");
+    let (speed, start_skip, end_skip, _, audio_only) = db.get_play_episode_details(user_id, podcast_id, is_youtube).await?;
+    let (feed_url, username, password) = db::feed_login(db, podcast_id).await?;
+    let public_feed = !is_youtube && !feed_privacy::is_private_feed(&feed_url, username.as_deref(), password.as_deref());
+
+    let is_video = !is_youtube && db.episode_is_video(episode_id).await?;
+    let file = if is_youtube { db.get_youtube_video_location(episode_id, user_id).await? } else { db.get_download_location(episode_id, user_id).await? };
+    let mut sound_only = false;
+    let origin = match (file, url.strip_prefix("local://")) {
+        (Some(file), _) => {
+            sound_only = is_video && (audio_only || !screen);
+            Origin::File(PathBuf::from(file))
+        }
+        (None, Some(path)) => match crate::handlers::local_podcast::validate_local_media_path(path) {
+            Ok(file) => {
+                sound_only = is_video && (audio_only || !screen);
+                Origin::File(file)
+            }
+            Err(_) => return Ok(Err("unplayable")),
+        },
+        (None, None) if is_youtube => return Ok(Err("not_downloaded")),
+        // Some feeds have posts without audio.
+        (None, None) if !url.starts_with("http") => return Ok(Err("unplayable")),
+        (None, None) => {
+            let login = http::feed_credentials_for(&url, &feed_url, username.as_deref(), password.as_deref()).map(|(u, p)| (u.to_string(), p.to_string()));
+            Origin::Remote { url: url.clone(), login }
+        }
+    };
+    let video = is_video && screen && !sound_only && !audio_only;
+    let public = match &origin {
+        Origin::Remote { url, .. } => public_feed && is_public_address(url).await,
+        Origin::File(_) => false,
+    };
+    let content_type = match &origin {
+        _ if is_youtube => "audio/mpeg",
+        _ if sound_only => "audio/mp4",
+        // Downloads are all called .mp3; the feed's address has the real ending.
+        Origin::File(_) if !url.starts_with("local://") => content_type(&url, video),
+        Origin::File(path) => content_type(&path.to_string_lossy(), video),
+        Origin::Remote { url, .. } => content_type(url, video),
+    };
+
+    let duration = meta["episodeduration"].as_f64().unwrap_or_default().max(0.0);
+    let left_off = meta["listenduration"].as_f64().unwrap_or_default().max(0.0);
+    let at_end = duration > 0.0 && left_off >= duration - 2.0;
+    let start_skip = f64::from(start_skip.max(0));
+    let artwork = Some(text("episodeartwork")).filter(|a| !a.is_empty()).unwrap_or_else(|| text("artworkurl"));
+    let (skips, ads_from_length) = skips(state, user_id, episode_id, is_youtube).await;
+    Ok(Ok(Item {
+        episode_id,
+        is_youtube,
+        podcast_id,
+        title: clean_text(&text("episodetitle"), 300),
+        podcast: clean_text(&text("podcastname"), 300),
+        device_artwork: (public_feed && artwork.starts_with("http")).then(|| artwork.clone()),
+        artwork,
+        duration,
+        left_off,
+        resume: if at_end { 0.0 } else { left_off }.max(start_skip),
+        start_skip,
+        end_skip: f64::from(end_skip.max(0)),
+        speed: if speed > 0.0 { speed } else { 1.0 },
+        video,
+        sound_only,
+        origin,
+        public,
+        content_type,
+        skips,
+        ads_from_length,
+    }))
+}
+
+/// Whether anyone could fetch `url`: no login in it, and nothing on a private network.
+async fn is_public_address(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else { return false };
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    let report = url_guard::explain(url).await;
+    report.allowed && report.addresses.iter().all(|a| a.verdict == url_guard::Verdict::Public)
+}
+
+async fn skips(state: &AppState, user_id: i32, episode_id: i32, is_youtube: bool) -> (Vec<Skip>, Option<f64>) {
+    use crate::services::sponsorblock;
+    let db = &state.db_pool;
+    let segments = if !is_youtube {
+        ad_detection::get_episode_skip_segments_for_user(db, user_id, episode_id).await.unwrap_or_default()
+    } else if sponsorblock::available(&state.config) {
+        sponsorblock::segments_for_user(db, user_id, episode_id).await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let skips: Vec<Skip> = segments
+        .into_iter()
+        .filter(|s| s.end_time > s.start_time)
+        .filter(|s| s.kind != ad_detection::KIND_AD || matches!(s.status.as_deref(), Some("active" | "confirmed")))
+        .map(|s| Skip { start: s.start_time, end: s.end_time, ad: s.kind == ad_detection::KIND_AD })
+        .collect();
+    let mut from_length = None;
+    if !is_youtube && skips.iter().any(|s| s.ad) {
+        let audio = ad_detection::ad_audio_match(db, user_id, episode_id).await;
+        if audio.download != "match" {
+            from_length = audio.analyzed.and_then(|a| a.duration).filter(|d| *d > 0.0);
+        }
+    }
+    (skips, from_length)
+}
+
+impl Item {
+    /// Whether ad times apply to a copy this long: ads put in per listener sit elsewhere in
+    /// another copy, which usually has another length.
+    pub fn ads_fit(&self, duration: f64) -> bool {
+        self.ads_from_length.is_none_or(|expected| duration > 0.0 && (duration - expected).abs() <= (expected * 0.003).max(2.0))
+    }
+
+    /// The address to hand the device, or why there's none.
+    pub fn address(&self, kind: Kind, server: Option<&str>, key: &str) -> Result<String, &'static str> {
+        let stream = self.content_type == "application/x-mpegurl";
+        if let Origin::Remote { url, .. } = &self.origin {
+            if kind == Kind::Cast && self.public {
+                return Ok(url.clone());
+            }
+        }
+        if stream {
+            // A playlist's parts can't go through one link.
+            return Err("unplayable");
+        }
+        let server = server.ok_or("no_server_address")?;
+        Ok(format!("{server}/api/data/cast/media/{}.{}?token={key}", self.episode_id, extension(self.content_type)))
+    }
+
+    /// Artwork the device can load.
+    pub fn art_for_device(&self, server: Option<&str>) -> Option<String> {
+        if self.artwork.starts_with("/api/local-media/_artwork/") {
+            return Some(format!("{}{}", server?, self.artwork));
+        }
+        self.device_artwork.clone()
+    }
+}
+
+/// Where `device` reaches this server: what the admin set, else this server's address on the way
+/// to the device. `None` when that's a container's own address, which nothing outside can reach.
+pub async fn server_address(set: Option<&str>, port: u16, device: IpAddr) -> Option<String> {
+    if let Some(url) = set {
+        return Some(url.trim_end_matches('/').to_string());
+    }
+    let local = local_address(device).await?;
+    if in_container() && is_bridge(local) && !same_network(local, device) {
+        return None;
+    }
+    Some(format!("http://{}", std::net::SocketAddr::new(local, port)))
+}
+
+async fn local_address(towards: IpAddr) -> Option<IpAddr> {
+    let any: IpAddr = if towards.is_ipv4() { std::net::Ipv4Addr::UNSPECIFIED.into() } else { std::net::Ipv6Addr::UNSPECIFIED.into() };
+    // Connecting a UDP socket only picks a route; nothing is sent.
+    let socket = tokio::net::UdpSocket::bind((any, 0)).await.ok()?;
+    socket.connect((towards, 9)).await.ok()?;
+    Some(socket.local_addr().ok()?.ip())
+}
+
+pub fn in_container() -> bool {
+    std::path::Path::new("/.dockerenv").exists() || std::path::Path::new("/run/.containerenv").exists()
+}
+
+/// The ranges Docker and Podman number their bridges from.
+fn is_bridge(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V4(v4) if (v4.octets()[0] == 172 && (16..32).contains(&v4.octets()[1])) || v4.octets()[..2] == [10, 88])
+}
+
+fn same_network(a: IpAddr, b: IpAddr) -> bool {
+    matches!((a, b), (IpAddr::V4(a), IpAddr::V4(b)) if a.octets()[..2] == b.octets()[..2])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn types_follow_the_ending() {
+        assert_eq!(content_type("https://x.example/a/b.MP3?dest=1.mp4", false), "audio/mpeg");
+        assert_eq!(content_type("https://x.example/b.m4a", false), "audio/mp4");
+        assert_eq!(content_type("https://x.example/b.mp4", true), "video/mp4");
+        assert_eq!(content_type("https://x.example/b.mp4", false), "audio/mp4");
+        assert_eq!(content_type("https://x.example/play/123", false), "audio/mpeg");
+        assert_eq!(content_type("/opt/pinepods/local-media/a.flac", false), "audio/flac");
+    }
+
+    #[tokio::test]
+    async fn the_admins_address_wins() {
+        let ip = "127.0.0.1".parse().unwrap();
+        assert_eq!(server_address(Some("http://10.0.0.2:8040/"), 1, ip).await.as_deref(), Some("http://10.0.0.2:8040"));
+        assert_eq!(server_address(None, 8040, ip).await.as_deref(), Some("http://127.0.0.1:8040"));
+    }
+
+    #[test]
+    fn container_bridges() {
+        assert!(is_bridge("172.17.0.2".parse().unwrap()) && !is_bridge("172.32.0.2".parse().unwrap()) && !is_bridge("192.168.1.2".parse().unwrap()));
+    }
+}

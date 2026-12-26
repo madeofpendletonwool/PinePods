@@ -130,6 +130,9 @@ fn play_timecode(span: &Element) {
     let ep_duration = number("data-episode-duration").unwrap_or(0);
     let ev_is_youtube = flag("data-is-youtube");
     let ev_is_video = flag("data-is-video");
+    if crate::requests::now_playing::speaker_plays_from(episode_id, ev_is_youtube, f64::from(seconds)) {
+        return;
+    }
     let messages = TIMECODE_MESSAGES.with(|m| m.borrow().clone());
     let dispatch = Dispatch::<UIState>::global();
 

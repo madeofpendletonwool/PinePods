@@ -66,6 +66,8 @@ pub enum ListenClient {
     Android,
     MusicAssistant,
     Ios,
+    /// A speaker or TV the server plays on.
+    Speaker,
     /// Reported through podcast sync (gpodder or Nextcloud).
     Sync,
 }
@@ -79,6 +81,7 @@ impl ListenClient {
             Self::Desktop => "desktop",
             Self::Android => "android",
             Self::Ios => "ios",
+            Self::Speaker => "speaker",
             Self::Sync => "sync",
         }
     }

@@ -8,6 +8,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/ui/pinepods/create_playlist.dart';
 
@@ -85,6 +86,23 @@ void main() {
       expect(await service.getPodcastFavoriteStatus(_podcastId, _userId), isTrue);
       expect(await service.togglePodcastFavorite(_podcastId, _userId, false), isTrue);
       expect(await service.getPodcastFavoriteStatus(_podcastId, _userId), isFalse);
+    });
+
+    test('an episode can be hidden and brought back', () async {
+      expect(await service.setEpisodesHidden([(episodes.first, false)], true), 1);
+      expect((await service.getRecentEpisodes(_userId)).total, 2);
+      final hidden = await service.getPodcastEpisodes(_userId, _podcastId, hidden: true);
+      expect(hidden.map((e) => e.episodeId), [episodes.first]);
+      expect(await service.setEpisodesHidden([(episodes.first, false)], false), 1);
+      expect((await service.getRecentEpisodes(_userId)).total, 3);
+    });
+
+    test('a podcast can be left out of the feed, and its episodes counted', () async {
+      await service.setPodcastFeedEnabled(_podcastId, false);
+      expect(await service.getPodcastFeedEnabled(_podcastId), isFalse);
+      expect((await service.getRecentEpisodes(_userId)).total, 0);
+      await service.setPodcastFeedEnabled(_podcastId, true);
+      expect(await service.completePodcast(_podcastId, preview: true), (episodes: 3, downloadsDeleted: 0));
     });
 
     test('the home page loads', () async {
@@ -244,6 +262,15 @@ void main() {
       expect(await service.getUserTheme(_userId), 'Nordic');
     });
 
+    test('match-system settings round-trip and leave the fixed theme alone', () async {
+      expect(await service.updateThemeSettings(_userId, matchSystem: true, lightTheme: 'Light', darkTheme: 'Abyss'), isTrue);
+      final saved = (await service.getThemeSettings(_userId))!;
+      expect(saved.theme, 'Nordic');
+      expect((saved.matchSystem, saved.lightTheme, saved.darkTheme), (true, 'Light', 'Abyss'));
+      expect(await service.updateThemeSettings(_userId, matchSystem: false), isTrue);
+      expect((await service.getThemeSettings(_userId))!.darkTheme, 'Abyss');
+    });
+
     test('AI status reads as off without a sidecar', () async {
       final status = await service.getAiStatus();
       expect(status.available, isFalse);
@@ -257,6 +284,53 @@ void main() {
     test('episode search finds the show', () async {
       final page = await service.searchEpisodes(_userId, 'Episode');
       expect(page.results, isNotEmpty);
+    });
+  }, skip: skip);
+
+  group('listening notes', () {
+    test('are added once, changed, listed, exported and deleted', () async {
+      final body = {'client_id': 'contract-1', 'episode_id': episodes.first, 'start': 12.5, 'text': 'here'};
+      final note = await service.addNote(body);
+      expect((await service.addNote(body)).id, note.id);
+
+      final changed = await service.updateNote(note.id!, start: 12.5, end: 20, text: 'to there');
+      expect([changed.start, changed.end, changed.text], [12.5, 20, 'to there']);
+
+      final target = NoteTarget.episode(episodes.first);
+      final page = await service.getNotes(target: target);
+      expect(page.notes.map((n) => n.clientId), ['contract-1']);
+      expect(page.notes.single.target, target);
+      expect((await service.getNotes(search: 'to there')).total, 1);
+      expect(String.fromCharCodes(await service.exportNotes('markdown')), contains('to there'));
+
+      await service.deleteNote(note.id!);
+      expect((await service.getNotes(target: target)).notes, isEmpty);
+    });
+
+    test('a highlight becomes a clip with a link that can be taken back', () async {
+      final note = await service.addNote({'client_id': 'contract-clip', 'episode_id': episodes.first, 'start': 5, 'end': 25});
+      expect(note.isClip, isFalse);
+      final clip = await service.updateClip(note, start: 6, end: 24.5, title: 'Contract clip');
+      expect([clip.title, clip.start, clip.end, clip.share], ['Contract clip', 6, 24.5, null]);
+      final page = await service.getNotes(clips: true);
+      expect(page.clips, isTrue);
+      expect(page.notes.map((n) => n.title), ['Contract clip']);
+
+      final shared = await service.shareClip(clip.id!, days: 7, allowPrivate: true);
+      expect(shared.share!.path, matches(RegExp(r'^/clip/[0-9a-f]{32}$')));
+      expect(shared.share!.expiresAt!.difference(DateTime.now()).inHours, closeTo(7 * 24, 2));
+      expect((await service.unshareClip(clip.id!)).share, isNull);
+
+      expect(await service.clipLines(NoteTarget.episode(episodes.first), 0, 30), isA<List<ClipLine>>());
+      expect((await service.clipCaptions(clip.id!)).uploaded, isFalse);
+      await service.deleteNote(clip.id!);
+    });
+
+    test('a refusal is told apart from a server without notes', () async {
+      await expectLater(
+        service.addNote({'client_id': 'contract-2', 'episode_id': 987654321, 'start': 1}),
+        throwsA(isA<NotesException>().having((e) => e.refused, 'refused', isTrue)),
+      );
     });
   }, skip: skip);
 }
