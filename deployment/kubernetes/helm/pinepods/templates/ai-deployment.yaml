@@ -20,10 +20,21 @@ spec:
         {{- include "pinepods.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: ai
     spec:
+      {{- if not (kindIs "invalid" .Values.ai.automountServiceAccountToken) }}
+      automountServiceAccountToken: {{ .Values.ai.automountServiceAccountToken }}
+      {{- end }}
+      {{- with .Values.ai.securityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: ai
           image: "{{ .Values.ai.image.repository }}:{{ .Values.ai.image.tag }}"
           imagePullPolicy: {{ .Values.ai.image.pullPolicy }}
+          {{- with .Values.ai.containerSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.ai.service.port }}
