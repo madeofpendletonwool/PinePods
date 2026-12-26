@@ -9976,3 +9976,34 @@ def migration_155_episode_summaries(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "158",
+    "transcription_at_once",
+    "AISettings.TranscriptionAtOnce: how many bulk transcriptions a remote server is sent at the same time",
+    requires=["120"],
+    sqlite=True,
+)
+def migration_158_transcription_at_once(conn, db_type: str) -> None:
+    """NULL reads as 1."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("AISettings")')
+            exists = any(row[1].lower() == "transcriptionatonce" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "AISettings", "TranscriptionAtOnce")
+        if not exists:
+            # SQLite reports a column by its declared name, and its schema is all lowercase.
+            table, column, kind = {
+                "postgresql": ('"AISettings"', "TranscriptionAtOnce", "INT"),
+                "sqlite": ('"AISettings"', "transcriptionatonce", "INTEGER"),
+            }.get(db_type, ("AISettings", "TranscriptionAtOnce", "INT"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind} NULL")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

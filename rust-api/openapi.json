@@ -18180,6 +18180,13 @@
               "null"
             ],
             "format": "int32"
+          },
+          "transcription_at_once": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
           }
         }
       },

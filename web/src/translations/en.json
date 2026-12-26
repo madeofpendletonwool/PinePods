@@ -2441,6 +2441,8 @@
     "transcription_language_desc": "ISO-639-1 code such as en or de. Leave blank to let the server detect it.",
     "transcription_chunk_seconds": "Chunk length (seconds)",
     "transcription_chunk_seconds_desc": "Audio is sent in pieces of about this length, cut at a pause (10–780, default 600).",
+    "transcription_at_once": "Episodes at once",
+    "transcription_at_once_desc": "How many episodes to send together when you transcribe several (1–8). Check what your service allows.",
     "llm_local_model": "Local model",
     "select_model": "Select a model…",
     "saving": "Saving…",
