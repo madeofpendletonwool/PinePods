@@ -194,4 +194,22 @@ void main() {
     expect(await service.handleEpisodeCompleted(), isTrue);
     expect(started().title, 'Next in podcast');
   });
+
+  test('a half-heard queued episode carries on where it was left', () async {
+    when(() => api.getQueuedEpisodes(any())).thenAnswer((_) async => [
+          buildPinepodsEpisode(episodeId: 101),
+          buildPinepodsEpisode(episodeId: 202, episodeDuration: 1800, listenDuration: 700),
+        ]);
+    when(() => api.getEpisodeMetadata(202, 42, isYoutube: any(named: 'isYoutube')))
+        .thenAnswer((_) async => buildPinepodsEpisode(episodeId: 202, listenDuration: 720));
+
+    expect(await service.handleEpisodeCompleted(), isTrue);
+    final call = verify(() => audio.playEpisode(
+          episode: captureAny(named: 'episode'),
+          resume: captureAny(named: 'resume'),
+          playbackSpeed: any(named: 'playbackSpeed'),
+        )).captured;
+    expect((call[0] as Episode).position, 720000);
+    expect(call[1], isTrue);
+  });
 }

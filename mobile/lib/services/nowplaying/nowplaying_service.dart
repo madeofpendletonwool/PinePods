@@ -108,6 +108,7 @@ class NowPlayingService {
     required AudioPlayerService audioPlayerService,
     required PinepodsService pinepodsService,
     required PinepodsAudioService pinepodsAudioService,
+    this.idleAfter = const Duration(minutes: 10),
   })  : _audioPlayerService = audioPlayerService,
         _pinepodsService = pinepodsService,
         _pinepodsAudioService = pinepodsAudioService {
@@ -173,6 +174,18 @@ class NowPlayingService {
   String? _server;
   String? _apiKey;
   int? _userId;
+
+  /// What this device last reported, sent again when the socket reopens.
+  Map<String, dynamic>? _lastReport;
+
+  /// With the app in the background and nothing playing there is no one to
+  /// serve, but every ping from the server still wakes the phone. After
+  /// [idleAfter] of that the socket is closed until the app is opened or plays.
+  final Duration idleAfter;
+  bool _visible = true;
+  bool _playing = false;
+  bool _idle = false;
+  Timer? _idleTimer;
 
   /// Set true by [disconnect] so an intentional close doesn't trigger a reconnect.
   bool _closing = false;
@@ -263,6 +276,8 @@ class NowPlayingService {
     // Switching sessions (or first connect): tear down any existing socket.
     _teardown();
     _closing = false;
+    _idle = false;
+    _updateIdle();
     final gen = ++_connectGen;
 
     _server = normalizedServer;
@@ -308,6 +323,8 @@ class NowPlayingService {
         if (_channel != channel) return;
         _failedAttempts = 0;
         connected.value = true;
+        final report = _lastReport;
+        if (report != null) _send(report);
       }, onError: (Object e) {});
     } catch (e) {
       log.fine('Now-playing socket failed to open (continuing): $e');
@@ -369,7 +386,7 @@ class NowPlayingService {
     final apiKey = _apiKey;
     final userId = _userId;
     final address = ServerConnection.instance.activeAddress;
-    if (_closing || server == null || apiKey == null || userId == null || address == null) return;
+    if (_closing || _idle || server == null || apiKey == null || userId == null || address == null) return;
     if (_channel != null && address == _connectedAddress) return;
     _failedAttempts = 0;
     _teardown();
@@ -381,9 +398,41 @@ class NowPlayingService {
     _closing = true;
     _failedAttempts = 0;
     _teardown();
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    _lastReport = null;
     _server = null;
     _apiKey = null;
     _userId = null;
+  }
+
+  /// The app came on screen or left it.
+  void setVisible(bool visible) {
+    _visible = visible;
+    _updateIdle();
+  }
+
+  void _updateIdle() {
+    if (!_visible && !_playing) {
+      if (!_idle) _idleTimer ??= Timer(idleAfter, _goIdle);
+      return;
+    }
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    final server = _server;
+    final apiKey = _apiKey;
+    final userId = _userId;
+    if (!_idle || server == null || apiKey == null || userId == null) return;
+    _failedAttempts = 0;
+    connect(server: server, apiKey: apiKey, userId: userId);
+  }
+
+  void _goIdle() {
+    _idleTimer = null;
+    if (_server == null) return;
+    log.info('In the background with nothing playing - closing the now-playing socket');
+    _idle = true;
+    _teardown();
   }
 
   void _send(Map<String, dynamic> msg) {
@@ -411,7 +460,8 @@ class NowPlayingService {
     _reportedEpisodeId = episodeId;
     _reportedIsYoutube = isYoutube;
     _reportedPositionSec = positionSec;
-    _send({
+    _playing = playing;
+    final report = _lastReport = {
       'type': 'report',
       'episode_id': episodeId,
       'is_youtube': isYoutube,
@@ -421,7 +471,9 @@ class NowPlayingService {
       'duration_sec': durationSec,
       'playing': playing,
       'speed': speed,
-    });
+    };
+    _updateIdle();
+    _send(report);
   }
 
   void sendHeartbeat() => _send({'type': 'heartbeat'});

@@ -255,6 +255,11 @@ class AudioPlayerPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
                     result.success(null)
                 }
 
+                "setPrecisePosition" -> {
+                    mediaService?.setPrecisePosition(call.argument<Boolean>("enabled") ?: false)
+                    result.success(null)
+                }
+
                 "getPosition" -> {
                     val position = mediaService?.getCurrentPosition() ?: 0
                     result.success(position)

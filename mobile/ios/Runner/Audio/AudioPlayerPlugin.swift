@@ -166,6 +166,11 @@ public class AudioPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
                 result(FlutterError(code: "INVALID_ARGS", message: "Speed required", details: nil))
             }
 
+        case "setPrecisePosition":
+            let args = call.arguments as? [String: Any]
+            player.setPrecisePosition((args?["enabled"] as? Bool) ?? false)
+            result(nil)
+
         case "setSkipIntervals":
             let args = call.arguments as? [String: Any]
             let forwardMs = (args?["forwardMs"] as? Int) ?? 30000

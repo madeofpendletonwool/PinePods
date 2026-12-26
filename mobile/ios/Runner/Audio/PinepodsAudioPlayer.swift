@@ -48,6 +48,18 @@ class PinepodsAudioPlayer: NSObject {
     // custom headers or may move between two addresses.
     private var streamLoader: ServerStreamLoader?
 
+    // Every position sent wakes the app's Dart code, so with no one looking most
+    // of the observer's ticks stay here. Set when the app needs them all anyway.
+    private static let backgroundTicksPerEvent = 10
+    private var ticksSinceEvent = 0
+    private var precisePosition = false
+
+    // iOS suspends the app soon after audio stops; this lets it finish sending
+    // the position to the server first.
+    private static let savePositionTime: TimeInterval = 20
+    private var savePositionTask = UIBackgroundTaskIdentifier.invalid
+    private var wasPaused = true
+
     // Last healthy playhead (ms), used as the resume point when rebuilding.
     private var lastKnownPositionMs = 0
 
@@ -201,9 +213,38 @@ class PinepodsAudioPlayer: NSObject {
                 self?.lastKnownPositionMs = Int(time.seconds * 1000)
             }
             self?.applySilenceSkipIfNeeded(at: time.seconds)
-            self?.sendPlaybackStateEvent(updateNowPlaying: false)
+            self?.positionTicked()
         }
         self.player = player
+    }
+
+    private func positionTicked() {
+        ticksSinceEvent += 1
+        if precisePosition || UIApplication.shared.applicationState != .background
+            || ticksSinceEvent >= Self.backgroundTicksPerEvent {
+            sendPlaybackStateEvent(updateNowPlaying: false)
+        }
+    }
+
+    func setPrecisePosition(_ enabled: Bool) {
+        precisePosition = enabled
+    }
+
+    private func beginSavingPosition() {
+        endSavingPosition()
+        let task = UIApplication.shared.beginBackgroundTask(withName: "save-position") { [weak self] in
+            self?.endSavingPosition()
+        }
+        savePositionTask = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.savePositionTime) { [weak self] in
+            if self?.savePositionTask == task { self?.endSavingPosition() }
+        }
+    }
+
+    private func endSavingPosition() {
+        guard savePositionTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(savePositionTask)
+        savePositionTask = .invalid
     }
 
     private func tearDownPlayer() {
@@ -247,6 +288,7 @@ class PinepodsAudioPlayer: NSObject {
 
     private func cleanup() {
         NSLog("[PinepodsAudioPlayer] Cleaning up...")
+        endSavingPosition()
 
         tearDownPlayer()
         NotificationCenter.default.removeObserver(self)
@@ -337,7 +379,8 @@ class PinepodsAudioPlayer: NSObject {
 
     // MARK: - Notifications
 
-    @objc private func playerDidFinishPlaying() {
+    @objc private func playerDidFinishPlaying(notification: Notification) {
+        guard let item = notification.object as? AVPlayerItem, item === playerItem else { return }
         NSLog("[PinepodsAudioPlayer] Episode finished playing")
         sendEvent([
             "type": "completed"
@@ -582,7 +625,8 @@ class PinepodsAudioPlayer: NSObject {
                 DispatchQueue.main.async {
                     guard let self = self else { return }
                     self.playbackIntent.completeLoad(generation: generation)
-                    if finished && self.playbackIntent.canStart(generation: generation) {
+                    // Unfinished when the user moved the playhead meanwhile: play from there.
+                    if (finished || !self.currentItemUnusable) && self.playbackIntent.canStart(generation: generation) {
                         self.resumeRequestedPlayback()
                     }
                 }
@@ -700,7 +744,7 @@ class PinepodsAudioPlayer: NSObject {
         NSLog("[PinepodsAudioPlayer] seek to \(milliseconds)ms")
         let time = CMTime(value: CMTimeValue(milliseconds), timescale: 1000)
         player?.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            DispatchQueue.main.async { self?.updateNowPlayingPlaybackInfo() }
+            DispatchQueue.main.async { self?.sendPlaybackStateEvent() }
         }
     }
 
@@ -814,7 +858,10 @@ class PinepodsAudioPlayer: NSObject {
         let target = CMTime(seconds: end, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
         skipSeekInFlight = true
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            DispatchQueue.main.async { self?.skipSeekInFlight = false }
+            DispatchQueue.main.async {
+                self?.skipSeekInFlight = false
+                self?.sendPlaybackStateEvent(updateNowPlaying: false)
+            }
         }
     }
 
@@ -840,7 +887,14 @@ class PinepodsAudioPlayer: NSObject {
     // MARK: - Private Helpers
 
     private func sendPlaybackStateEvent(updateNowPlaying: Bool = true) {
-        guard let player = player else { return }
+        // Without an item the position reads 0, which isn't where the user is.
+        guard let player = player, player.currentItem != nil else { return }
+        ticksSinceEvent = 0
+
+        let paused = player.timeControlStatus == .paused
+        if paused && !wasPaused { beginSavingPosition() }
+        if !paused { endSavingPosition() }
+        wasPaused = paused
 
         let position = getCurrentPosition()
         let duration = getDuration()
@@ -896,6 +950,6 @@ class PinepodsAudioPlayer: NSObject {
     private func sendError(code: Int, message: String) {
         // A regular event (not a FlutterError) so the Dart side leaves the
         // buffering state instead of only logging a stream error.
-        sendEvent(["type": "error", "code": code, "message": message])
+        sendEvent(["type": "error", "code": code, "message": message, "position": getCurrentPosition()])
     }
 }

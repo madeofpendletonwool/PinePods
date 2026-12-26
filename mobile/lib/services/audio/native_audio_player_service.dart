@@ -82,12 +82,14 @@ class NativeAudioPlayerService extends AudioPlayerService {
   /// episode to the server (see PinepodsAudioService.updateEpisodeDurationIfNeeded).
   bool _actualDurationReported = false;
 
-  StreamSubscription<int>? _sleepSubscription;
+  Timer? _sleepTimer;
+
+  /// The app is on screen (or was never seen to leave it).
+  bool _visible = true;
   StreamSubscription? _nativeEventSubscription;
 
   final BehaviorSubject<AudioState> _playingState = BehaviorSubject<AudioState>.seeded(AudioState.none);
   final BehaviorSubject<double> _speedState = BehaviorSubject<double>.seeded(1.0);
-  final _sleepTicker = Stream<int>.periodic(const Duration(milliseconds: 500), (count) => count).asBroadcastStream();
   final _playPosition = BehaviorSubject<PositionState>();
   final _episodeEvent = BehaviorSubject<Episode?>(sync: true);
   final _playbackError = PublishSubject<int>();
@@ -374,7 +376,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
     log.severe('Playback error $code: $message');
     // A stream that drops in its last seconds (common with ad-inserted feeds)
     // would otherwise leave the episode unfinished and the queue stuck.
-    final last = _playPosition.valueOrNull;
+    final last = _positionAtError(event);
     if (_currentEpisode != null &&
         last != null &&
         last.episode == _currentEpisode &&
@@ -393,6 +395,21 @@ class NativeAudioPlayerService extends AudioPlayerService {
     _stopLocalPositionSaver();
     _playbackError.add(code);
     _setPlayingState(AudioState.error);
+  }
+
+  /// Where playback failed. Position events are far apart with the app in the background,
+  /// so native says where it was; a failed item can also read 0, which says nothing.
+  PositionState? _positionAtError(Map<dynamic, dynamic> event) {
+    final last = _playPosition.valueOrNull;
+    final position = event['position'] as int? ?? 0;
+    if (last == null || position <= last.position.inMilliseconds || last.episode != _currentEpisode) return last;
+    return PositionState(
+      position: Duration(milliseconds: position),
+      length: last.length,
+      percentage: last.percentage,
+      episode: last.episode,
+      buffered: last.buffered,
+    );
   }
 
   /// Recent restarts by [_continueOnOtherAddress], so a broken episode isn't retried forever.
@@ -706,6 +723,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
   @override
   Future<void> rewind() async {
     log.info('rewind');
+    _pinepodsAudioService?.playerMoved(by: -settingsService.rewindInterval.toDouble());
     try {
       await platform.invokeMethod('rewind', {'milliseconds': settingsService.rewindInterval * 1000});
     } catch (e) {
@@ -716,6 +734,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
   @override
   Future<void> fastForward() async {
     log.info('fastForward');
+    _pinepodsAudioService?.playerMoved(by: settingsService.fastForwardInterval.toDouble());
     try {
       await platform.invokeMethod('fastForward', {'milliseconds': settingsService.fastForwardInterval * 1000});
     } catch (e) {
@@ -751,6 +770,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
   @override
   Future<void> seek({required int position}) async {
     log.info('seek to $position seconds');
+    _pinepodsAudioService?.playerMoved(to: position.toDouble());
     try {
       // Convert seconds to milliseconds for native player
       final positionMs = position * 1000;
@@ -904,6 +924,8 @@ class NativeAudioPlayerService extends AudioPlayerService {
   @override
   Future<Episode?> resume() async {
     log.info('resume');
+    _visible = true;
+    if (_playingState.valueOrNull == AudioState.playing) _startLocalPositionSaver();
     // Resume current episode if exists
     if (_currentEpisode != null) {
       _updateEpisodeState();
@@ -914,6 +936,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
   @override
   Future<void> suspend() async {
     log.info('suspend');
+    _visible = false;
     await _saveLocalPosition();
     _stopLocalPositionSaver();
     // The app may not run again before it is killed: queue the position for
@@ -927,6 +950,8 @@ class NativeAudioPlayerService extends AudioPlayerService {
 
   /// How long a timed sleep fades the volume out before pausing.
   static const _sleepFade = Duration(seconds: 8);
+  static const _sleepFadeStep = Duration(milliseconds: 500);
+  static const _sleepCheck = Duration(seconds: 30);
 
   @override
   void sleep(Sleep sleep) {
@@ -936,24 +961,44 @@ class NativeAudioPlayerService extends AudioPlayerService {
     _sleepState.add(sleep);
 
     // Cancel existing timer, and undo any fade it had started.
-    _sleepSubscription?.cancel();
-    _sleepSubscription = null;
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
     unawaited(_setVolume(1.0));
+    unawaited(_applyPrecisePosition());
 
     if (sleep.type == SleepType.time) {
-      // Time-based sleep, fading out over its last few seconds.
-      _sleepSubscription = _sleepTicker.listen((_) {
-        final remaining = sleep.endTime.difference(DateTime.now());
-        if (remaining <= Duration.zero) {
-          log.info('Sleep timer triggered - time limit reached');
-          unawaited(_endSleep());
-        } else if (remaining < _sleepFade) {
-          unawaited(_setVolume(remaining.inMilliseconds / _sleepFade.inMilliseconds));
-        }
-      });
+      _watchSleepTime(sleep);
     } else if (sleep.type == SleepType.episode || sleep.type == SleepType.episodes) {
       // Episode-based sleep: the current episode counts as the first.
       _sleepEpisodesRemaining = sleep.type == SleepType.episode ? 1 : sleep.episodeCount;
+    }
+  }
+
+  /// Time-based sleep, fading out over its last few seconds. Looks at the clock rarely until
+  /// the fade; not just once, as timers don't count time the device spends asleep.
+  void _watchSleepTime(Sleep sleep) {
+    final remaining = sleep.endTime.difference(DateTime.now());
+    if (remaining <= Duration.zero) {
+      log.info('Sleep timer triggered - time limit reached');
+      unawaited(_endSleep());
+      return;
+    }
+    if (remaining < _sleepFade) {
+      unawaited(_setVolume(remaining.inMilliseconds / _sleepFade.inMilliseconds));
+    }
+    final untilFade = remaining - _sleepFade;
+    var next = untilFade < _sleepFadeStep ? _sleepFadeStep : untilFade;
+    if (next > _sleepCheck) next = _sleepCheck;
+    _sleepTimer = Timer(next, () => _watchSleepTime(sleep));
+  }
+
+  /// A timer that stops at the end of a chapter follows the position closely; otherwise
+  /// native reports it only now and then while the app is in the background.
+  Future<void> _applyPrecisePosition() async {
+    try {
+      await platform.invokeMethod('setPrecisePosition', {'enabled': _sleep.type == SleepType.chapter});
+    } catch (e) {
+      log.fine('Could not set how often the position is reported: $e');
     }
   }
 
@@ -990,10 +1035,11 @@ class NativeAudioPlayerService extends AudioPlayerService {
   /// The sleep timer ran out: pause, restore the volume for next time and
   /// clear the timer.
   Future<void> _endSleep() async {
-    _sleepSubscription?.cancel();
-    _sleepSubscription = null;
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
     _sleep = Sleep(type: SleepType.none);
     _sleepState.add(_sleep);
+    unawaited(_applyPrecisePosition());
     await pause();
     await _setVolume(1.0);
   }
@@ -1083,6 +1129,9 @@ class NativeAudioPlayerService extends AudioPlayerService {
 
   void _startLocalPositionSaver() {
     _localPositionTimer?.cancel();
+    // In the background the reports to the server, which are also kept on the
+    // device until they are sent, are enough.
+    if (!_visible) return;
     // Steady-state local resume-position save. Kept infrequent for battery; the
     // important moments (pause/seek/stop/complete) save immediately via
     // _saveLocalPosition() so crash-resume stays accurate.

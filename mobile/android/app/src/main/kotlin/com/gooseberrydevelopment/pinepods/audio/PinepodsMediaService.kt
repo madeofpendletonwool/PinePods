@@ -18,6 +18,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.util.UnstableApi
@@ -73,7 +74,7 @@ class PinepodsMediaService : MediaLibraryService() {
     private var positionUpdateRunnable: Runnable? = null
     // Ad-skip ranges (#790), in SECONDS. ExoPlayer's skipSilenceEnabled DSP can
     // only remove silence, not ads (which are content), so ads are skipped by
-    // seeking past these ranges from the 1s position poll. Cleared per-episode.
+    // seeking past these ranges from the position poll. Cleared per-episode.
     private var adSkipSegments: List<Pair<Double, Double>> = emptyList()
     // The range last skipped and when, and ranges given up on because the
     // playhead landed back inside them (a stream that can't seek there).
@@ -81,9 +82,14 @@ class PinepodsMediaService : MediaLibraryService() {
     private var lastAdSkipAt = 0L
     private val abandonedAdSkips = mutableSetOf<Int>()
 
-    // A one-off check timed to the start of the next ad, so it is skipped as
-    // it begins rather than up to a poll interval later.
-    private val exactAdSkipRunnable = Runnable { applyAdSkipIfNeeded() }
+    // Asked for by the app when it needs every second of the position with the
+    // screen off (a sleep timer that stops at the end of a chapter).
+    private var precisePosition = false
+    private var streaming = false
+
+    // Keeps the CPU up just after a pause, while the app sends the position to
+    // the server: the player lets go of its own lock as soon as it pauses.
+    private var savePositionLock: PowerManager.WakeLock? = null
 
     // Logs the player state a few seconds after an ad-skip seek if playback
     // hasn't resumed, to diagnose playback stalling at the end of a skipped ad.
@@ -112,6 +118,7 @@ class PinepodsMediaService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
+        running = this
         Log.d(TAG, "PinepodsMediaService onCreate - thread: ${Thread.currentThread().name}")
         AudioPlayerPlugin.logToFlutter("INFO", TAG, "PinepodsMediaService onCreate - service starting")
 
@@ -270,23 +277,10 @@ class PinepodsMediaService : MediaLibraryService() {
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes(pauseForInterruptions()), true)
             .setHandleAudioBecomingNoisy(true)  // Auto-pause when headphones disconnect
-            // Default wake mode; overridden per-episode in playEpisode() so that
-            // downloaded/local playback uses WAKE_MODE_LOCAL (CPU only) instead of
-            // holding a WifiLock for the whole episode. Streams need the network lock.
-            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setWakeMode(C.WAKE_MODE_LOCAL)  // see updateWakeMode
             .setSeekBackIncrementMs(10000)  // 10 seconds rewind
             .setSeekForwardIncrementMs(30000)  // 30 seconds forward
             .build()
-
-        // Initialize loudness enhancer for volume boost
-        player?.let { p ->
-            try {
-                loudnessEnhancer = LoudnessEnhancer(p.audioSessionId)
-                loudnessEnhancer?.enabled = false
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to initialize loudness enhancer", e)
-            }
-        }
 
         // Listen to player events
         player?.addListener(object : Player.Listener {
@@ -315,9 +309,30 @@ class PinepodsMediaService : MediaLibraryService() {
                     startPositionUpdates()
                     enterForeground()
                     endAwaitNext()
+                    savePositionLock?.let { if (it.isHeld) it.release() }
                 } else {
                     stopPositionUpdates()
+                    val stalled = player?.run { playWhenReady && playbackState == Player.STATE_BUFFERING } ?: false
+                    if (!stalled) stayAwakeToSavePosition()
                 }
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int
+            ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) refreshPositionUpdates()
+            }
+
+            override fun onIsLoadingChanged(isLoading: Boolean) {
+                updateWakeMode(isLoading)
+            }
+
+            override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+                refreshPositionUpdates()
+            }
+
+            override fun onSkipSilenceEnabledChanged(skipSilenceEnabled: Boolean) {
+                refreshPositionUpdates()
             }
 
             // Pauses that don't come from our own controls (audio focus loss,
@@ -338,7 +353,8 @@ class PinepodsMediaService : MediaLibraryService() {
                 sendEvent(mapOf(
                     "type" to "error",
                     "code" to error.errorCode,
-                    "message" to (error.message ?: "Unknown error")
+                    "message" to (error.message ?: "Unknown error"),
+                    "position" to (player?.currentPosition?.toInt() ?: 0)
                 ))
             }
 
@@ -506,8 +522,10 @@ class PinepodsMediaService : MediaLibraryService() {
         Log.d(TAG, "onDestroy called - cleaning up service")
         AudioPlayerPlugin.logToFlutter("INFO", TAG, "PinepodsMediaService onDestroy - service shutting down")
 
+        if (running === this) running = null
         stopPositionUpdates()
         endAwaitNext()
+        savePositionLock?.let { if (it.isHeld) it.release() }
         PlayerWidget.update(this, PlayerWidget.State(null, null, null, isPlaying = false))
         mediaSession?.run {
             player.release()
@@ -552,6 +570,23 @@ class PinepodsMediaService : MediaLibraryService() {
         awaitingNext = false
         handler.removeCallbacks(awaitNextTimeout)
         nextEpisodeWakeLock?.let { if (it.isHeld) it.release() }
+    }
+
+    private fun stayAwakeToSavePosition() {
+        val lock = savePositionLock ?: (getSystemService(POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pinepods:save-position")
+            .apply { setReferenceCounted(false) }
+            .also { savePositionLock = it }
+        lock.acquire(SAVE_POSITION_MS)
+    }
+
+    /**
+     * Holds the Wi-Fi lock only while a stream is loading. It keeps the radio out of power
+     * saving, and with ten minutes buffered a stream needs that for a few seconds a minute.
+     */
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private fun updateWakeMode(loading: Boolean) {
+        player?.setWakeMode(if (streaming && loading) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
     }
 
     /** Android can refuse this in the background; playback carries on without it. */
@@ -605,16 +640,32 @@ class PinepodsMediaService : MediaLibraryService() {
         positionUpdateRunnable = object : Runnable {
             override fun run() {
                 applyAdSkipIfNeeded()
-                scheduleExactAdSkip()
                 sendPlaybackStateEvent()
-                handler.postDelayed(this, 1000)  // Update every 1s (battery: halves channel/UI work)
+                // The skip can have started a new round of looks.
+                if (positionUpdateRunnable !== this) return
+                handler.postDelayed(this, PositionTicks.delayMs(
+                    visible = appVisible,
+                    precise = precisePosition,
+                    trimmingSilence = player?.skipSilenceEnabled ?: false,
+                    msToNextAd = msToNextAd(),
+                ))
             }
         }
         handler.post(positionUpdateRunnable!!)
     }
 
+    /** Look now, and work out afresh when to look next. */
+    private fun refreshPositionUpdates() {
+        if (positionUpdateRunnable != null) startPositionUpdates()
+    }
+
+    fun setPrecisePosition(enabled: Boolean) {
+        if (precisePosition == enabled) return
+        precisePosition = enabled
+        refreshPositionUpdates()
+    }
+
     private fun stopPositionUpdates() {
-        handler.removeCallbacks(exactAdSkipRunnable)
         positionUpdateRunnable?.let {
             handler.removeCallbacks(it)
             positionUpdateRunnable = null
@@ -635,10 +686,8 @@ class PinepodsMediaService : MediaLibraryService() {
                 // Uri.fromFile() builds a properly-encoded file:// URI.
                 val uri = if (isLocal) Uri.fromFile(File(url)) else Uri.parse(url)
 
-                // Use a CPU-only wakelock for local files; only streamed episodes
-                // need the WifiLock that WAKE_MODE_NETWORK adds. Holding the WiFi
-                // radio awake for downloaded playback is a major battery drain.
-                p.setWakeMode(if (isLocal) C.WAKE_MODE_LOCAL else C.WAKE_MODE_NETWORK)
+                streaming = !isLocal
+                updateWakeMode(loading = true)
 
                 // Build media metadata
                 val mediaMetadataBuilder = MediaMetadata.Builder()
@@ -718,7 +767,9 @@ class PinepodsMediaService : MediaLibraryService() {
 
     fun fastForward(milliseconds: Int) {
         player?.let { p ->
-            val newPosition = (p.currentPosition + milliseconds).coerceAtMost(p.duration)
+            // The length isn't known until the episode has loaded.
+            val end = if (p.duration == C.TIME_UNSET) Long.MAX_VALUE else p.duration
+            val newPosition = (p.currentPosition + milliseconds).coerceAtMost(end)
             p.seekTo(newPosition)
             Log.d(TAG, "fastForward by $milliseconds ms to $newPosition")
         }
@@ -825,36 +876,34 @@ class PinepodsMediaService : MediaLibraryService() {
     }
 
     // Ad-skip (#790): replace the active ad ranges (seconds). Empty list clears.
-    // The 1s position poll seeks past any range the playhead enters.
+    // The position poll seeks past any range the playhead enters.
     fun setAdSkipSegments(segments: List<Pair<Double, Double>>) {
         Log.d(TAG, "setAdSkipSegments: ${segments.size} range(s)")
         resetAdSkips(segments.sortedBy { it.first })
+        refreshPositionUpdates()
     }
 
     private fun resetAdSkips(segments: List<Pair<Double, Double>>) {
-        handler.removeCallbacks(exactAdSkipRunnable)
         handler.removeCallbacks(adSkipStallCheck)
         adSkipSegments = segments
         lastAdSkipIndex = -1
         abandonedAdSkips.clear()
     }
 
-    // If an ad starts before the next poll, check again right as it starts.
-    private fun scheduleExactAdSkip() {
-        handler.removeCallbacks(exactAdSkipRunnable)
-        val p = player ?: return
-        if (adSkipSegments.isEmpty() || !p.isPlaying) return
+    /** Real time until the playhead reaches the next ad to skip. */
+    private fun msToNextAd(): Long? {
+        val p = player ?: return null
+        if (adSkipSegments.isEmpty()) return null
         val posMs = p.currentPosition
         val speed = p.playbackParameters.speed.takeIf { it > 0f } ?: 1f
         val nextStartMs = adSkipSegments
             .filterIndexed { index, _ -> index !in abandonedAdSkips }
             .map { (it.first * 1000).toLong() }
-            .firstOrNull { it > posMs } ?: return
-        val delayMs = ((nextStartMs - posMs) / speed).toLong()
-        if (delayMs < 1000) handler.postDelayed(exactAdSkipRunnable, delayMs + 20)
+            .firstOrNull { it > posMs } ?: return null
+        return ((nextStartMs - posMs) / speed).toLong()
     }
 
-    // Called every ~1s from the position poll. If the playhead is inside an
+    // Called from the position poll. If the playhead is inside an
     // active ad range, seek to its end. Times are seconds; ExoPlayer is ms.
     // Uses a 0.25s tail tolerance (matching iOS) to avoid boundary seek-loops.
     //
@@ -952,6 +1001,11 @@ class PinepodsMediaService : MediaLibraryService() {
     fun setVolumeBoost(enabled: Boolean) {
         Log.d(TAG, "setVolumeBoost: $enabled")
         try {
+            // Made on first use: even switched off, an effect has the system run all the
+            // audio through its effects path.
+            if (enabled && loudnessEnhancer == null) {
+                loudnessEnhancer = player?.let { LoudnessEnhancer(it.audioSessionId) }
+            }
             loudnessEnhancer?.let { enhancer ->
                 if (enabled) {
                     enhancer.setTargetGain(800)  // 0.8 gain (same as old implementation)
@@ -1013,11 +1067,23 @@ class PinepodsMediaService : MediaLibraryService() {
         private const val NOTIFICATION_ID = 1
         private const val USER_AGENT = "PinePods/1.0 (Android; Podcast Client)"
         private const val AWAIT_NEXT_MS = 60_000L
+        private const val SAVE_POSITION_MS = 10_000L
         private const val STREAM_CACHE_BYTES = 256L * 1024 * 1024
 
         // Set once the app has signed in and loaded its services. Per process,
         // like the engine, so it outlives a recreated service.
         internal var dartReady = false
+
+        private var running: PinepodsMediaService? = null
+
+        /** Whether the app is on screen, so its position display needs feeding. Main thread. */
+        var appVisible = false
+            set(value) {
+                if (field == value) return
+                field = value
+                running?.refreshPositionUpdates()
+            }
+
         private const val PLAYBACK_PREFS = "pinepods_playback"
         private const val KEY_PAUSE_FOR_INTERRUPTIONS = "pause_for_interruptions"
 
