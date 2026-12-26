@@ -60,6 +60,10 @@ struct Harness {
 
 impl Harness {
     async fn new(device: &str) -> Self {
+        Self::with(device, None).await
+    }
+
+    async fn with(device: &str, local: Option<Arc<dyn LocalAudio>>) -> Self {
         let server = MockServer::start().await;
         for (name, breaks_at) in [("long", usize::MAX), ("broken", 200_000)] {
             Mock::given(path(format!("/{name}.wav")))
@@ -85,7 +89,7 @@ impl Harness {
                 device: Some(device.into()),
                 volume: 0.0,
             },
-            None,
+            local,
             outbox,
         )
         .unwrap();
@@ -282,4 +286,131 @@ async fn skips_still_apply_when_the_audio_took_two_tries_to_open() {
     h.playback.play_episode(h.episode(1, "flaky", 0)).unwrap();
     h.playing(1).await;
     h.until("told about the ad", |s| s.skips.ads == 1).await;
+}
+
+/// Downloads, and the queue as last seen.
+struct Shelf {
+    dir: tempfile::TempDir,
+    episodes: std::sync::Mutex<Vec<Episode>>,
+    queue: std::sync::Mutex<Option<QueueMemory>>,
+}
+
+impl Shelf {
+    fn holding(ids: &[i64]) -> Arc<Self> {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("e.wav"), wav(20)).unwrap();
+        let episode = |id: &i64| Episode {
+            episode_id: *id,
+            episode_url: "http://127.0.0.1:1/gone.wav".into(),
+            episode_duration: 20,
+            ..Default::default()
+        };
+        Arc::new(Self {
+            dir,
+            episodes: std::sync::Mutex::new(ids.iter().map(episode).collect()),
+            queue: Default::default(),
+        })
+    }
+
+    fn get(&self, key: EpisodeKey) -> Option<Episode> {
+        let episodes = self.episodes.lock().unwrap();
+        episodes.iter().find(|e| e.key() == key).cloned()
+    }
+}
+
+impl LocalAudio for Shelf {
+    fn local_file(&self, episode: EpisodeKey) -> Option<PathBuf> {
+        self.get(episode).map(|_| self.dir.path().join("e.wav"))
+    }
+
+    fn finished(&self, episode: EpisodeKey) {
+        for e in self.episodes.lock().unwrap().iter_mut() {
+            e.completed |= e.key() == episode;
+        }
+    }
+
+    fn unplayed(&self, episode: EpisodeKey) -> Option<Episode> {
+        self.get(episode).filter(|e| !e.completed)
+    }
+
+    fn queue_seen(&self, queue: QueueMemory) {
+        *self.queue.lock().unwrap() = Some(queue);
+    }
+
+    fn last_queue(&self) -> Option<QueueMemory> {
+        self.queue.lock().unwrap().clone()
+    }
+}
+
+/// Plays downloaded episode 1 with the queue 1, 3, 2 while the server is there, then
+/// takes the server away.
+async fn lose_the_server_while_playing(carry_on: bool) -> (Harness, Arc<Shelf>) {
+    let shelf = Shelf::holding(&[1, 2, 4]);
+    let player = Harness::with(test_device::FAST, Some(shelf.clone())).await;
+    Mock::given(path("/api/data/get_auto_play_queue/2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"enabled": carry_on})))
+        .mount(&player.server)
+        .await;
+    let queue = [1, 3, 2]
+        .iter()
+        .enumerate()
+        .map(|(at, id)| json!({"episodeid": id, "queueposition": at + 1}))
+        .collect::<Vec<_>>();
+    Mock::given(path("/api/data/get_queued_episodes"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": queue})))
+        .mount(&player.server)
+        .await;
+    player
+        .playback
+        .play_episode(shelf.get(player.episode(1, "x", 0).key()).unwrap())
+        .unwrap();
+    player.playing(1).await;
+    player.playback.pause().unwrap();
+    for _ in 0..200 {
+        if shelf.last_queue().is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(shelf.last_queue().is_some(), "never looked at the queue");
+    player.server.reset().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&player.server)
+        .await;
+    player.playback.resume().unwrap();
+    (player, shelf)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_the_server_the_queue_goes_on_with_what_is_downloaded() {
+    let (player, _shelf) = lose_the_server_while_playing(true).await;
+    // 3 is next in the queue, but isn't here.
+    player
+        .until("playing the next download", |s| {
+            s.current_episode
+                .as_ref()
+                .is_some_and(|e| e.episode_id == 2)
+        })
+        .await;
+    // 4 is downloaded but not in the queue.
+    player
+        .until("stopped at the end of the queue", |s| {
+            s.playback_state == PlaybackState::Stopped
+        })
+        .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let now = player.playback.get_state().current_episode.unwrap();
+    assert_eq!(now.episode_id, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queue_set_not_to_carry_on_does_not_offline_either() {
+    let (player, _shelf) = lose_the_server_while_playing(false).await;
+    player
+        .until("stopped", |s| s.playback_state == PlaybackState::Stopped)
+        .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let now = player.playback.get_state().current_episode.unwrap();
+    assert_eq!(now.episode_id, 1);
 }

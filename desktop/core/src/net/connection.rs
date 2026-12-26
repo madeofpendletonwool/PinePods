@@ -114,6 +114,8 @@ pub struct Connection {
     /// Held while addresses are being checked, so callers share one check.
     checking: tokio::sync::Mutex<()>,
     changed: watch::Sender<u64>,
+    /// Counts requests that didn't get through to the server.
+    doubts: watch::Sender<u64>,
     /// Never follows redirects or carries credentials.
     http: Option<reqwest::Client>,
 }
@@ -136,6 +138,7 @@ impl Connection {
             state: Mutex::default(),
             checking: tokio::sync::Mutex::new(()),
             changed: watch::channel(0).0,
+            doubts: watch::channel(0).0,
             http: reqwest::Client::builder()
                 .user_agent(crate::identity::user_agent())
                 .redirect(reqwest::redirect::Policy::none())
@@ -155,6 +158,15 @@ impl Connection {
     /// Changes whenever [`info`](Self::info) might.
     pub fn subscribe(&self) -> watch::Receiver<u64> {
         self.changed.subscribe()
+    }
+
+    /// A request didn't get through to the server.
+    pub(crate) fn doubt(&self) {
+        self.doubts.send_modify(|v| *v += 1);
+    }
+
+    pub(super) fn doubts(&self) -> watch::Receiver<u64> {
+        self.doubts.subscribe()
     }
 
     pub fn info(&self) -> ConnectionInfo {
@@ -253,6 +265,11 @@ impl Connection {
         save(&s, true);
         drop(s);
         self.notify();
+    }
+
+    /// Whether `url` is on the user's server.
+    pub(super) fn is_ours(&self, url: &Url) -> bool {
+        self.lock().base_of(url).is_some()
     }
 
     /// Where to send a request for `url`: `None` when it isn't on the server.

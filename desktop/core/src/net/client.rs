@@ -91,6 +91,19 @@ impl Client {
     }
 
     pub async fn execute(&self, request: Request) -> Result<Response, NetError> {
+        let ours = self.connection.is_ours(request.url());
+        let result = self.reach(request).await;
+        let lost = match &result {
+            Ok(response) => super::presence::is_gateway(response.status().as_u16()),
+            Err(e) => !matches!(e, NetError::Redirects),
+        };
+        if ours && lost {
+            self.connection.doubt();
+        }
+        result
+    }
+
+    async fn reach(&self, request: Request) -> Result<Response, NetError> {
         let original = request.try_clone();
         let route = self.connection.route(request.url()).await?;
         let address = route.as_ref().map(|r| r.address.clone());

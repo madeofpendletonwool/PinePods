@@ -12,7 +12,7 @@ use crate::art::Artwork;
 use crate::auth::AuthState;
 use crate::downloads::{self, Downloads};
 use crate::mediakeys;
-use crate::net::{self, Connection};
+use crate::net::{self, Connection, Presence};
 use crate::nowplaying::{self, NowPlaying};
 use crate::outbox::{ApiSink, Outbox};
 use crate::playback::{self as playback, LocalAudio, Playback, PlaybackConfig};
@@ -27,8 +27,9 @@ pub struct ServicesConfig {
     pub skip_interval: Duration,
     /// Shown to other devices in the now-playing list; `None` for `<client> · <host>`.
     pub device_name: Option<String>,
-    /// Keep changes for the server without sending them, as if it were away.
-    pub hold_changes: bool,
+    /// Whether the server answered at sign-in. Pretending it's away also keeps changes
+    /// back.
+    pub server: net::presence::Start,
 }
 
 impl Default for ServicesConfig {
@@ -39,7 +40,7 @@ impl Default for ServicesConfig {
             media_keys: true,
             skip_interval: Duration::from_secs(15),
             device_name: None,
-            hold_changes: false,
+            server: net::presence::Start::Reached,
         }
     }
 }
@@ -53,8 +54,10 @@ pub struct Services {
     pub downloads: Downloads,
     /// Changes waiting for the server.
     pub outbox: Outbox,
-    /// Keeps the second server address recognizable.
-    upkeep: tokio::task::JoinHandle<()>,
+    /// Whether the server can be reached.
+    pub presence: Presence,
+    /// Keeps the second server address recognizable, and watches the server.
+    upkeep: [tokio::task::JoinHandle<()>; 2],
 }
 
 impl Services {
@@ -68,7 +71,7 @@ impl Services {
             i64::from(auth.user_details.UserID),
         );
         let upkeep = tokio::spawn(net::link::maintain(Connection::global(), http.clone()));
-        let api: Arc<dyn PinepodsApi> = Arc::new(http);
+        let api: Arc<dyn PinepodsApi> = Arc::new(http.clone());
         let user_id = i64::from(auth.user_details.UserID);
         let downloads_dir = downloads::account_dir(&auth.server_name, user_id)
             .context("couldn't find a folder for downloads")?;
@@ -81,8 +84,10 @@ impl Services {
             Arc::new(ApiSink::new(api.clone())),
             Some(downloads_dir.join(crate::outbox::FILE)),
         );
-        outbox.hold(config.hold_changes);
+        outbox.hold(config.server == net::presence::Start::Pretend);
         outbox.run();
+        let presence = Presence::new(http, outbox.clone(), config.server);
+        let watch = tokio::spawn(presence.clone().watch(Connection::global()));
         let url_api = api.clone();
         let downloads = Downloads::start(
             downloads_dir,
@@ -128,7 +133,8 @@ impl Services {
             artwork,
             downloads,
             outbox,
-            upkeep,
+            presence,
+            upkeep: [upkeep, watch],
         })
     }
 
@@ -137,6 +143,6 @@ impl Services {
         tokio::join!(self.remote.shutdown(), self.playback.shutdown());
         self.downloads.stop();
         self.downloads.flush();
-        self.upkeep.abort();
+        self.upkeep.iter().for_each(|task| task.abort());
     }
 }

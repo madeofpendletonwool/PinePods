@@ -247,3 +247,85 @@ fn values_stay_out_of_debug_output() {
         "[CustomHeader(CF-Access-Client-Secret)]"
     );
 }
+
+mod presence {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use wiremock::matchers::path_regex;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::super::presence::Start;
+    use super::super::{Connection, Presence};
+    use super::client;
+    use crate::api::{HttpApi, PinepodsApi};
+    use crate::outbox::{ApiSink, Outbox};
+
+    async fn answer(server: &MockServer, status: u16) {
+        server.reset().await;
+        Mock::given(path_regex("theme"))
+            .respond_with(
+                ResponseTemplate::new(status).set_body_json(serde_json::json!({"theme": "Nordic"})),
+            )
+            .mount(server)
+            .await;
+    }
+
+    async fn until(presence: &Presence, away: bool) {
+        let mut state = presence.subscribe();
+        let wait = state.wait_for(|now| *now == away);
+        let seen = tokio::time::timeout(Duration::from_secs(5), wait).await;
+        assert!(seen.is_ok(), "never {}", if away { "away" } else { "back" });
+    }
+
+    async fn watch(server: &str) -> (HttpApi, Presence) {
+        let connection = Arc::new(Connection::new());
+        connection.open(server, false);
+        let api = HttpApi::new(client(&connection), server, "k".into(), 1);
+        let sink = ApiSink::new(Arc::new(api.clone()));
+        let outbox = Outbox::open(Arc::new(sink), None);
+        let presence = Presence::new(api.clone(), outbox, Start::Reached);
+        tokio::spawn(presence.clone().watch(connection));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        (api, presence)
+    }
+
+    #[tokio::test]
+    async fn a_server_going_away_and_coming_back_is_noticed() {
+        // Answers for the server, as a proxy does while it's down.
+        let server = MockServer::start().await;
+        answer(&server, 200).await;
+        let (api, presence) = watch(&server.uri()).await;
+        assert!(api.get_theme().await.is_ok());
+        assert!(!presence.is_away());
+
+        answer(&server, 502).await;
+        assert!(api.get_theme().await.is_err());
+        until(&presence, true).await;
+        answer(&server, 200).await;
+        until(&presence, false).await;
+    }
+
+    #[tokio::test]
+    async fn no_network_is_noticed() {
+        let (api, presence) = watch("http://127.0.0.1:1").await;
+        assert!(api.get_queue().await.is_err());
+        until(&presence, true).await;
+    }
+
+    #[tokio::test]
+    async fn one_failing_request_is_not_an_absent_server() {
+        let server = MockServer::start().await;
+        answer(&server, 200).await;
+        Mock::given(path_regex("queue"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        let (api, presence) = watch(&server.uri()).await;
+        for _ in 0..3 {
+            assert!(api.get_queue().await.is_err());
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            assert!(!presence.is_away());
+        }
+    }
+}

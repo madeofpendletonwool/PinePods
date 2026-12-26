@@ -22,7 +22,7 @@ use crate::paths;
 use crate::playback::LocalAudio;
 
 use index::{ART_DIR, PART_SUFFIX};
-pub use index::{DownloadEntry, Index};
+pub use index::{DownloadEntry, Index, QueueMemory};
 
 /// Downloads running at once; the rest wait their turn.
 pub const MAX_CONCURRENT: usize = 2;
@@ -333,6 +333,25 @@ impl Downloads {
 impl LocalAudio for Downloads {
     fn local_file(&self, episode: EpisodeKey) -> Option<PathBuf> {
         Downloads::local_file(self, episode)
+    }
+
+    fn unplayed(&self, episode: EpisodeKey) -> Option<Episode> {
+        Downloads::local_file(self, episode)?;
+        let state = self.inner.lock();
+        let entry = state.index.done.iter().find(|e| e.key() == episode)?;
+        (!entry.episode.completed).then(|| entry.episode.clone())
+    }
+
+    fn queue_seen(&self, queue: QueueMemory) {
+        let mut state = self.inner.lock();
+        if state.index.queue.as_ref() != Some(&queue) {
+            state.index.queue = Some(queue);
+            self.inner.publish(&mut state, true);
+        }
+    }
+
+    fn last_queue(&self) -> Option<QueueMemory> {
+        self.inner.lock().index.queue.clone()
     }
 
     /// Keeps the position with the download, so it resumes right without the server.

@@ -63,8 +63,7 @@ pub fn start(auth: AuthState, cx: &mut App) -> anyhow::Result<()> {
         volume: settings.volume,
         media_keys: settings.media_keys,
         skip_interval: settings.skip_forward(),
-        // A pretend-offline start keeps changes back like a real one would.
-        hold_changes: crate::offline::forced(),
+        server: crate::offline::start(cx),
         ..ServicesConfig::default()
     };
     let services = {
@@ -82,6 +81,7 @@ pub fn start(auth: AuthState, cx: &mut App) -> anyhow::Result<()> {
     });
     crate::downloads::init(downloads, cx);
     crate::platform::session_started(cx);
+    crate::offline::follow(cx);
     Ok(())
 }
 
@@ -103,7 +103,7 @@ pub fn sign_out(cx: &mut App) {
     }
     cx.global::<Art>().0.set_artwork(None);
     crate::downloads::clear(cx);
-    crate::offline::set(false, cx);
+    crate::offline::stop(cx);
     cx.remove_global::<Session>();
     crate::platform::session_ended(cx);
 }

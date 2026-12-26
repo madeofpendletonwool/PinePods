@@ -607,3 +607,21 @@ async fn only_a_real_refusal_drops_a_change() {
         assert_eq!(outbox.outcome(id), Outcome::Waiting, "answer {n}");
     }
 }
+
+#[test]
+fn waiting_queue_changes_apply_to_the_queue_as_last_seen() {
+    let api = HttpApi::new(
+        crate::api::http::build_media_client().unwrap(),
+        "http://127.0.0.1:1",
+        "k".into(),
+        5,
+    );
+    let outbox = Outbox::open(Arc::new(ApiSink::new(Arc::new(api))), None);
+    for (episode, queued) in [(key(2), false), (key(4), true)] {
+        outbox.push(Change::Queued { episode, queued });
+    }
+    outbox.push(Change::QueueTop { episode: key(3) });
+    let mut order = vec![key(1), key(2), key(3)];
+    outbox.apply_to_queue(&mut order);
+    assert_eq!(order, [key(3), key(1), key(4)]);
+}

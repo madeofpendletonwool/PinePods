@@ -24,6 +24,7 @@ use crate::audio::engine::{AudioEngine, EngineError, EngineEvent, TrackId};
 use crate::audio::media::{Media, OpenError};
 use crate::audio::skip::{SkipKind, SkipPlan};
 use crate::audio::speed;
+use crate::downloads::QueueMemory;
 use crate::outbox::{self, Change, Outbox};
 use crate::video::VideoFile;
 use sync::{ProgressTracker, Save};
@@ -37,6 +38,15 @@ const RESTART_THRESHOLD: Duration = Duration::from_secs(15);
 
 /// How long finishing an episode waits for the server before reading the queue.
 const FINISH_SYNC_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long the server gets to say what plays next, and when it already failed to take
+/// the finished report.
+const NEXT_TIMEOUT: Duration = Duration::from_secs(20);
+const NEXT_TIMEOUT_AWAY: Duration = Duration::from_secs(5);
+
+/// How often the queue is looked up while playing, to know what's next if the server
+/// goes away.
+const QUEUE_LOOK: Duration = Duration::from_secs(5 * 60);
 
 /// How long quitting waits for the final position save.
 const SHUTDOWN_SYNC_TIMEOUT: Duration = Duration::from_secs(3);
@@ -146,6 +156,15 @@ pub trait LocalAudio: Send + Sync {
     fn position_saved(&self, _episode: EpisodeKey, _seconds: f64) {}
     /// The episode played to the end.
     fn finished(&self, _episode: EpisodeKey) {}
+    /// The episode, if it's here and not played yet.
+    fn unplayed(&self, _episode: EpisodeKey) -> Option<Episode> {
+        None
+    }
+    /// The server's queue, kept to carry on without it.
+    fn queue_seen(&self, _queue: QueueMemory) {}
+    fn last_queue(&self) -> Option<QueueMemory> {
+        None
+    }
 }
 
 #[derive(Debug, Error)]
@@ -223,6 +242,7 @@ impl Playback {
             current: None,
             opening: None,
             heard: HashMap::new(),
+            queue_looked: None,
             sought: None,
             internal_tx,
         };
@@ -436,6 +456,8 @@ struct Controller {
     current: Option<Current>,
     opening: Option<JoinHandle<()>>,
     heard: HashMap<EpisodeKey, Heard>,
+    /// When the queue was last looked up.
+    queue_looked: Option<Instant>,
     /// The last seek, until the engine has caught up with it.
     sought: Option<(TrackId, Duration, Instant)>,
     internal_tx: mpsc::UnboundedSender<Internal>,
@@ -884,6 +906,7 @@ impl Controller {
                 if announce {
                     let start_at = if live { Duration::ZERO } else { start_at };
                     self.on_started(key, start_at, !from_playlist);
+                    self.look_at_queue();
                 }
             }
             EngineEvent::Finished { track } => {
@@ -1014,7 +1037,8 @@ impl Controller {
     /// Saves the end of the episode, marks it played, then starts what's next the way
     /// every client does: the playlist's next episode if it came from one, else the
     /// podcast's next newer one if it's set to carry on, else the queue's unless the
-    /// account turned that off. With `asleep`, nothing.
+    /// account turned that off. Without the server, the queue's next one that's on this
+    /// computer. With `asleep`, nothing.
     fn finish_and_advance(
         &self,
         track: TrackId,
@@ -1025,21 +1049,35 @@ impl Controller {
     ) {
         let api = self.api.clone();
         let outbox = self.outbox.clone();
+        let local = self.local.clone();
         let tx = self.internal_tx.clone();
         tokio::spawn(async move {
             // The finished report also takes the episode out of the queue, so it has to
             // land before the queue is read.
-            if let Ok(outbox::Flushed::Stopped(why)) =
-                tokio::time::timeout(FINISH_SYNC_TIMEOUT, outbox.flush()).await
-            {
+            let sent = tokio::time::timeout(FINISH_SYNC_TIMEOUT, outbox.flush()).await;
+            if let Ok(outbox::Flushed::Stopped(why)) = &sent {
                 tracing::debug!("the finished episode waits for the server: {why}");
             }
             if asleep {
                 return;
             }
-            if let Some((episode, playlist)) =
-                what_plays_next(api.as_ref(), key, podcast, playlist).await
-            {
+            let patience = match sent {
+                Ok(outbox::Flushed::Done) => NEXT_TIMEOUT,
+                _ => NEXT_TIMEOUT_AWAY,
+            };
+            let asked = what_plays_next(api.as_ref(), key, podcast, playlist);
+            let next = match tokio::time::timeout(patience, asked).await {
+                Ok(Ok(next)) => next,
+                unknown => {
+                    if let Ok(Err(err)) = unknown {
+                        tracing::warn!("couldn't ask what plays next: {err}");
+                    }
+                    local
+                        .and_then(|local| next_local(local.as_ref(), &outbox, key))
+                        .map(|episode| (episode, None))
+                }
+            };
+            if let Some((episode, playlist)) = next {
                 let _ = tx.send(Internal::Next {
                     after: track,
                     episode: Some(episode),
@@ -1077,6 +1115,22 @@ impl Controller {
         );
     }
 
+    /// Looks up the queue and keeps it, for when the server is away at the end of this
+    /// episode.
+    fn look_at_queue(&mut self) {
+        self.queue_looked = Some(Instant::now());
+        let Some(local) = self.local.clone() else {
+            return;
+        };
+        self.call("look at the queue", move |api| async move {
+            let carry_on = queue_carries_on(api.as_ref()).await?;
+            let queue = api.get_queue().await?;
+            let order = queue.iter().map(|item| item.key()).collect();
+            local.queue_seen(QueueMemory { order, carry_on });
+            Ok(())
+        });
+    }
+
     fn on_tick(&mut self, elapsed: Duration) {
         let Some(current) = self.current.as_mut().filter(|c| c.started) else {
             return;
@@ -1091,6 +1145,12 @@ impl Controller {
             if current.steady >= RECOVERED {
                 current.retries = 0;
             }
+        }
+        let look = self
+            .queue_looked
+            .is_none_or(|at| at.elapsed() >= QUEUE_LOOK);
+        if look && !paused {
+            self.look_at_queue();
         }
         if let Some(position) = self.engine_position(track) {
             status.position = position;
@@ -1439,52 +1499,69 @@ impl Controller {
     }
 }
 
-/// The episode after `finished`, and the playlist it carries on, if any.
+/// The first episode of the queue as last seen that's on this computer, skipping
+/// `finished` and those already played.
+fn next_local(local: &dyn LocalAudio, outbox: &Outbox, finished: EpisodeKey) -> Option<Episode> {
+    let mut queue = local.last_queue().filter(|q| q.carry_on)?;
+    outbox.apply_to_queue(&mut queue.order);
+    let mut rest = queue.order.into_iter().filter(|key| *key != finished);
+    rest.find_map(|key| local.unplayed(key))
+}
+
+/// Whether the account plays the queue's next episode by itself.
+async fn queue_carries_on(api: &dyn PinepodsApi) -> Result<bool, ApiError> {
+    match api.http().get_auto_play_queue().await {
+        Err(err) if err.is_transient() => Err(err),
+        Err(err) => {
+            // Servers without the setting always carry on.
+            tracing::debug!("couldn't get the queue's auto-play setting: {err}");
+            Ok(true)
+        }
+        on => on,
+    }
+}
+
+/// The episode after `finished`, and the playlist it carries on, if any. An error when
+/// the server couldn't be asked.
 async fn what_plays_next(
     api: &dyn PinepodsApi,
     finished: EpisodeKey,
     podcast: Option<i64>,
     playlist: Option<i64>,
-) -> Option<(Episode, Option<i64>)> {
+) -> Result<Option<(Episode, Option<i64>)>, ApiError> {
     if let Some(playlist_id) = playlist {
         match api.get_next_playlist_episode(finished, playlist_id).await {
-            Ok(Some(episode)) => return Some((episode, playlist)),
+            Ok(Some(episode)) => return Ok(Some((episode, playlist))),
             Ok(None) => tracing::info!("reached the end of the playlist"),
+            Err(err) if err.is_transient() => return Err(err),
             Err(err) => tracing::warn!("couldn't get the playlist's next episode: {err}"),
         }
     }
     if let Some(podcast_id) = podcast.filter(|_| !finished.is_youtube)
-        && api
-            .http()
-            .auto_play_next(podcast_id)
-            .await
-            .unwrap_or_else(|err| {
+        && match api.http().auto_play_next(podcast_id).await {
+            Err(err) if err.is_transient() => return Err(err),
+            Err(err) => {
                 tracing::debug!("couldn't tell whether the podcast carries on: {err}");
                 false
-            })
+            }
+            Ok(on) => on,
+        }
     {
         match api.get_podcast_episodes(podcast_id).await {
             Ok(episodes) => {
                 if let Some(episode) = next_newer(episodes, finished) {
-                    return Some((episode, None));
+                    return Ok(Some((episode, None)));
                 }
             }
+            Err(err) if err.is_transient() => return Err(err),
             Err(err) => tracing::warn!("couldn't get the podcast's next episode: {err}"),
         }
     }
-    match api.http().get_auto_play_queue().await {
-        Ok(false) => return None,
-        Ok(true) => {}
-        // Servers without the setting always carry on.
-        Err(err) => tracing::debug!("couldn't get the queue's auto-play setting: {err}"),
+    if !queue_carries_on(api).await? {
+        return Ok(None);
     }
-    match api.get_queue().await {
-        Ok(queue) => next_in_queue(queue, finished).map(|e| (e, None)),
-        Err(err) => {
-            tracing::warn!("couldn't get the queue to play what's next: {err}");
-            None
-        }
-    }
+    let queue = api.get_queue().await?;
+    Ok(next_in_queue(queue, finished).map(|e| (e, None)))
 }
 
 /// The next unfinished episode of a podcast released after `finished`.

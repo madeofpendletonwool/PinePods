@@ -49,6 +49,16 @@ pub struct Index {
     /// Downloads (finished or not) made because of `keep`, which may delete them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub automatic: Vec<EpisodeKey>,
+    /// The account's queue when the server last said, to carry on without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue: Option<QueueMemory>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct QueueMemory {
+    pub order: Vec<EpisodeKey>,
+    /// The account's setting to play the next one by itself.
+    pub carry_on: bool,
 }
 
 impl Index {

@@ -19,7 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use tokio::sync::{Notify, watch};
 
-use crate::api::{ApiError, ApiResult, PinepodsApi, ProgressUpdate};
+use crate::api::{ApiError, ApiResult, EpisodeKey, PinepodsApi, ProgressUpdate};
 pub use store::{Change, Entry, Progress, Store};
 
 pub const FILE: &str = "outbox.json";
@@ -62,7 +62,7 @@ impl ApiSink {
 
     async fn progress_the_old_way(&self, updates: &[ProgressUpdate]) -> ApiResult<()> {
         for u in updates {
-            let key = crate::api::EpisodeKey {
+            let key = EpisodeKey {
                 episode_id: u.episode_id,
                 is_youtube: u.is_youtube,
             };
@@ -269,6 +269,22 @@ impl Outbox {
     /// The number of changes waiting, as it changes.
     pub fn subscribe(&self) -> watch::Receiver<usize> {
         self.inner.waiting.subscribe()
+    }
+
+    /// Makes the queue changes still waiting to `order`, the queue as the server had it.
+    pub fn apply_to_queue(&self, order: &mut Vec<EpisodeKey>) {
+        for entry in &self.store().entries {
+            let (episode, at) = match entry.change {
+                Change::Queued { episode, queued } if queued => (episode, Some(order.len())),
+                Change::Queued { episode, .. } => (episode, None),
+                Change::QueueTop { episode } => (episode, Some(0)),
+                _ => continue,
+            };
+            order.retain(|e| *e != episode);
+            if let Some(at) = at {
+                order.insert(at.min(order.len()), episode);
+            }
+        }
     }
 
     /// Tries to send now; a flush already running finishes first.

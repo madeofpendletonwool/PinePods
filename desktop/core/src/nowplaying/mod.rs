@@ -350,6 +350,7 @@ impl Service {
                         tracing::debug!("now-playing socket: {reason}");
                     }
                     self.set_offline(reason.clone());
+                    crate::net::Connection::global().doubt();
                     last_reason = reason;
                     delay
                 }

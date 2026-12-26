@@ -10,6 +10,7 @@ mod connection;
 mod headers;
 mod identity;
 pub mod link;
+pub mod presence;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -18,3 +19,4 @@ pub use client::{Client, NetError, RequestBuilder};
 pub use connection::{Connection, ConnectionInfo};
 pub use headers::{CustomHeader, HeaderProblem, check_name, check_value};
 pub use identity::{AddressCheck, ServerProof};
+pub use presence::Presence;
