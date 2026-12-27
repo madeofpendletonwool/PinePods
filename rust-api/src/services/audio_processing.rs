@@ -10,11 +10,7 @@
 //! the same skip-segment substrate a future ad-detector (#790) would write into.
 
 use crate::database::DatabasePool;
-use crate::services::media::MediaRef;
 use sqlx::Row;
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
-use std::time::SystemTime;
 use tracing::{debug, warn};
 use crate::database::dialect::dialect_match;
 
@@ -45,8 +41,10 @@ pub async fn detect_silence(file_path: &str, level: i32) -> Result<Vec<(f64, f64
     let output = tokio::process::Command::new("ffmpeg")
         .arg("-hide_banner")
         .arg("-nostats")
+        .arg("-nostdin")
+        .args(super::ffmpeg::EPISODE_FILE)
         .arg("-i")
-        .arg(file_path)
+        .arg(super::ffmpeg::input(std::path::Path::new(file_path)))
         .arg("-af")
         .arg(&filter)
         .arg("-f")
@@ -226,64 +224,19 @@ pub async fn episode_downloads(db_pool: &DatabasePool, episode_id: i32) -> Resul
     Ok(rows.into_iter().filter(|d| std::path::Path::new(&d.path).exists()).collect())
 }
 
-/// A video's YouTube id and the user subscribed to it (video rows are per subscription).
-async fn video_source(db_pool: &DatabasePool, video_id: i32) -> Result<(String, i32), String> {
-    let row = dialect_match!(db_pool, {
-        pg(pool) => q::query(r#"
-            SELECT v.youtubevideoid, p.userid FROM "YouTubeVideos" v JOIN "Podcasts" p ON v.podcastid = p.podcastid
-            WHERE v.videoid = $1
-        "#)
-        .bind(video_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| e.to_string())?
-        .map(|r| (r.try_get::<String, _>("youtubevideoid"), r.try_get::<i32, _>("userid"))),
-        mysql(pool) => sqlx::query("
-            SELECT v.YouTubeVideoID, p.UserID FROM YouTubeVideos v JOIN Podcasts p ON v.PodcastID = p.PodcastID
-            WHERE v.VideoID = ?
-        ")
-        .bind(video_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| e.to_string())?
-        .map(|r| (r.try_get::<String, _>("YouTubeVideoID"), r.try_get::<i32, _>("UserID"))),
-    });
-    match row {
-        Some((Ok(ytid), Ok(user_id))) => Ok((ytid, user_id)),
-        Some((Err(e), _) | (_, Err(e))) => Err(e.to_string()),
-        None => Err(format!("video {} not found", video_id)),
-    }
-}
-
 /// The shared server copy of a YouTube video's audio, when it is on disk.
-pub fn video_file(youtube_id: &str) -> Option<String> {
+fn video_file(youtube_id: &str) -> Option<String> {
     let path = format!("{}/{}.mp3", crate::paths::youtube_downloads_dir(), youtube_id);
     let double = format!("{}.mp3", path);
     [path, double].into_iter().find(|p| std::path::Path::new(p).exists())
 }
 
-/// Every server copy of the media's audio. A video has one, shared by its subscribers.
-pub async fn media_downloads(db_pool: &DatabasePool, media: MediaRef) -> Result<Vec<EpisodeDownload>, String> {
-    match media {
-        MediaRef::Episode(id) => episode_downloads(db_pool, id).await,
-        MediaRef::Video(id) => {
-            let (ytid, user_id) = video_source(db_pool, id).await?;
-            Ok(video_file(&ytid).map(|path| EpisodeDownload { user_id, path, fingerprint: None }).into_iter().collect())
-        }
-    }
-}
-
-/// The copy `user_id` plays, of [`media_downloads`].
-pub fn user_download(downloads: &[EpisodeDownload], media: MediaRef, user_id: i32) -> Option<&EpisodeDownload> {
-    if media.is_video() {
-        return downloads.first();
-    }
-    downloads.iter().find(|d| d.user_id == user_id)
-}
-
 /// Path of a video's shared audio copy, downloading it first when it isn't on disk.
 pub async fn fetch_video_audio(db_pool: &DatabasePool, video_id: i32) -> Result<String, String> {
-    let (ytid, _) = video_source(db_pool, video_id).await?;
+    let ytid = crate::services::shared_videos::youtube_id(db_pool, video_id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("video {} not found", video_id))?;
     if let Some(path) = video_file(&ytid) {
         return Ok(path);
     }
@@ -324,18 +277,10 @@ pub async fn set_download_fingerprint(
 
 /// A download's fingerprint, computing and storing it first for downloads made before
 /// fingerprints were recorded.
-pub async fn download_fingerprint(
-    db_pool: &DatabasePool,
-    download: &EpisodeDownload,
-    media: MediaRef,
-) -> Option<String> {
+pub async fn download_fingerprint(db_pool: &DatabasePool, download: &EpisodeDownload, episode_id: i32) -> Option<String> {
     if let Some(fp) = &download.fingerprint {
         return Some(fp.clone());
     }
-    let episode_id = match media {
-        MediaRef::Episode(id) => id,
-        MediaRef::Video(_) => return video_fingerprint(&download.path).await,
-    };
     match audio_fingerprint(&download.path).await {
         Ok(fp) => {
             if let Err(e) = set_download_fingerprint(db_pool, episode_id, download.user_id, &fp).await {
@@ -350,34 +295,41 @@ pub async fn download_fingerprint(
     }
 }
 
-/// Fingerprint of a video's shared copy. There is no row to store it in, so it is cached in
-/// memory until the file's size or modification time changes.
-async fn video_fingerprint(path: &str) -> Option<String> {
-    type Cache = Mutex<HashMap<String, (u64, SystemTime, String)>>;
-    static CACHE: OnceLock<Cache> = OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    let meta = std::fs::metadata(path).ok()?;
-    let (len, modified) = (meta.len(), meta.modified().ok()?);
-    if let Some((l, m, fp)) = cache.lock().ok()?.get(path) {
-        if (*l, *m) == (len, modified) {
-            return Some(fp.clone());
-        }
+/// Held while an episode's server download is made, so users who want the same episode at the same
+/// time (a refresh starts everyone's auto-downloads at once) wait for the first copy and link it
+/// instead of each fetching their own.
+pub struct EpisodeDownloadLock {
+    episode_id: i32,
+    guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+type EpisodeLocks = std::sync::Mutex<std::collections::HashMap<i32, std::sync::Arc<tokio::sync::Mutex<()>>>>;
+static EPISODE_DOWNLOADS: std::sync::LazyLock<EpisodeLocks> = std::sync::LazyLock::new(Default::default);
+
+impl EpisodeDownloadLock {
+    pub async fn acquire(episode_id: i32) -> Self {
+        let lock = EPISODE_DOWNLOADS.lock().unwrap().entry(episode_id).or_default().clone();
+        Self { episode_id, guard: Some(lock.lock_owned().await) }
     }
-    match audio_fingerprint(path).await {
-        Ok(fp) => {
-            cache.lock().ok()?.insert(path.to_string(), (len, modified, fp.clone()));
-            Some(fp)
-        }
-        Err(e) => {
-            warn!("Could not fingerprint {}: {}", path, e);
-            None
+}
+
+impl Drop for EpisodeDownloadLock {
+    fn drop(&mut self) {
+        let mut locks = EPISODE_DOWNLOADS.lock().unwrap();
+        self.guard.take();
+        // Nobody else holds or waits for it.
+        if locks.get(&self.episode_id).is_some_and(|l| std::sync::Arc::strong_count(l) == 1) {
+            locks.remove(&self.episode_id);
         }
     }
 }
 
 /// Instead of fetching an episode again, link `dest` to another user's server download of it,
 /// preferring the copy ads were detected on. Dynamically inserted ads differ between fetches, so
-/// this keeps every user on the same copy. Returns the size and fingerprint when it reused one.
+/// this keeps every user on the same copy. Subscriptions share an episode only when their feed's
+/// address and credentials are the same, so nobody gets audio they couldn't have fetched. The file
+/// system counts the links: deleting one user's leaves the others', and the audio goes with the
+/// last. (Where hard links aren't supported it's a copy.) Returns the size and fingerprint when it reused one.
 pub async fn reuse_download(
     db_pool: &DatabasePool,
     episode_id: i32,
@@ -393,33 +345,50 @@ pub async fn reuse_download(
     if downloads.is_empty() {
         return None;
     }
-    let media = MediaRef::Episode(episode_id);
-    let analyzed = crate::services::transcription::analyzed_audio(db_pool, media)
+    let analyzed = crate::services::transcription::analyzed_audio(db_pool, crate::services::media::MediaRef::Episode(episode_id))
         .await
         .and_then(|a| a.fingerprint);
     let mut source = None;
     if analyzed.is_some() {
         for d in &downloads {
-            if download_fingerprint(db_pool, d, media).await == analyzed {
+            if download_fingerprint(db_pool, d, episode_id).await == analyzed {
                 source = Some(d.clone());
                 break;
             }
         }
     }
-    let source = source.unwrap_or_else(|| downloads[0].clone());
-
-    let _ = std::fs::remove_file(dest);
-    if let Err(e) = std::fs::hard_link(&source.path, dest) {
-        debug!("Hard link to {} failed ({}); copying", source.path, e);
-        if let Err(e) = tokio::fs::copy(&source.path, dest).await {
-            warn!("Could not reuse {} for episode {}: {}", source.path, episode_id, e);
-            return None;
+    // The one picked first; its owner may delete it meanwhile, so any other will do too.
+    let mut candidates: Vec<EpisodeDownload> = source.into_iter().collect();
+    for d in downloads {
+        if candidates.first().is_none_or(|c| c.path != d.path) {
+            candidates.push(d);
         }
     }
+
+    let _ = std::fs::remove_file(dest);
+    let mut source = None;
+    for d in candidates {
+        let Err(e) = std::fs::hard_link(&d.path, dest) else {
+            source = Some(d);
+            break;
+        };
+        debug!("Hard link to {} failed ({}); copying", d.path, e);
+        match tokio::fs::copy(&d.path, dest).await {
+            Ok(_) => {
+                source = Some(d);
+                break;
+            }
+            Err(e) => {
+                warn!("Could not reuse {} for episode {}: {}", d.path, episode_id, e);
+                let _ = std::fs::remove_file(dest);
+            }
+        }
+    }
+    let source = source?;
     let size = std::fs::metadata(dest).ok()?.len();
     let fingerprint = match source.fingerprint {
         Some(fp) => Some(fp),
-        None => download_fingerprint(db_pool, &source, media).await,
+        None => download_fingerprint(db_pool, &source, episode_id).await,
     };
     debug!("Episode {} download for user {} reuses {}", episode_id, user_id, source.path);
     Some((size, fingerprint))

@@ -2,6 +2,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:pinepods_mobile/ui/pinepods/hidden_episodes.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/bloc/podcast/audio_bloc.dart';
 import 'package:pinepods_mobile/bloc/ui/pager_bloc.dart';
@@ -52,7 +53,7 @@ class PinepodsHome extends StatefulWidget {
   State<PinepodsHome> createState() => _PinepodsHomeState();
 }
 
-class _PinepodsHomeState extends State<PinepodsHome> {
+class _PinepodsHomeState extends State<PinepodsHome> with HidesEpisodes {
   bool _isLoading = true;
   String _errorMessage = '';
   HomeOverview? _homeData;
@@ -173,6 +174,21 @@ class _PinepodsHomeState extends State<PinepodsHome> {
         ),
       ),
     ).then((_) => _refreshHomeContentSilently());
+  }
+
+  @override
+  void onHiddenChanged(HiddenChange change) {
+    final home = _homeData;
+    if (home == null) return;
+    if (change.hidden) {
+      bool covers(HomeEpisode e) => change.episodes.contains((e.episodeId, e.isYoutube));
+      setState(() {
+        home.recentEpisodes.removeWhere(covers);
+        home.inProgressEpisodes.removeWhere(covers);
+        home.queuePreview.removeWhere(covers);
+      });
+    }
+    _refreshHomeContentSilently();
   }
 
   Future<void> _loadHomeContent() async {
@@ -819,6 +835,7 @@ class _PinepodsHomeState extends State<PinepodsHome> {
           queued: homeEpisode.queued,
           downloaded: homeEpisode.downloaded,
           isYoutube: homeEpisode.isYoutube,
+          isVideo: homeEpisode.isVideo,
           podcastId: homeEpisode.podcastId,
         );
 

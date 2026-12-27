@@ -75,15 +75,16 @@ pub async fn apply_resolved(
 
     // Keyed by (EpisodeID or VideoID, is a video).
     let mut newest: HashMap<(i32, bool), &EpisodeAction> = HashMap::new();
-    // Seconds played per episode across all its play actions (each covers `started` to `position`).
+    // Seconds played per episode across all its play actions.
+    let credits = listening_credits(db, user_id, actions).await?;
     let mut played: HashMap<(i32, bool), i32> = HashMap::new();
-    for (action, item) in actions.iter().zip(items) {
+    for ((action, item), credit) in actions.iter().zip(items).zip(credits) {
         let Some(item) = item else { continue };
         if !matches!(action.action, ActionKind::Play | ActionKind::New) {
             continue;
         }
         if action.action == ActionKind::Play {
-            *played.entry(item).or_insert(0) += play_seconds(action);
+            *played.entry(item).or_insert(0) += credit;
         }
         let keep = newest.get(&item).is_none_or(|current| action.timestamp >= current.timestamp);
         if keep {
@@ -168,6 +169,62 @@ pub async fn apply_resolved(
         user_id, summary.received, summary.matched, summary.applied, summary.older
     );
     Ok(summary)
+}
+
+/// Reports of one listen are never further apart than this.
+const SAME_LISTEN_SECS: i64 = 86_400;
+
+/// The seconds each action adds to the user's listening time. AntennaPod reports a listen from
+/// where it began at every pause (0-166, 0-170, 0-514), so a play that carries on the report
+/// before it adds only what's new.
+async fn listening_credits(db: &DatabasePool, user_id: i32, actions: &[EpisodeAction]) -> AppResult<Vec<i32>> {
+    let mut urls: Vec<&str> = actions.iter().filter(|a| play_seconds(a) > 0).map(|a| a.episode_url.as_str()).collect();
+    urls.sort_unstable();
+    urls.dedup();
+    let mut earlier: HashMap<String, Vec<EpisodeAction>> = HashMap::new();
+    for play in db.sync_logged_plays(user_id, &urls).await? {
+        earlier.entry(play.episode_url.clone()).or_default().push(play);
+    }
+    // Callers log the actions before applying them, so each is in there once itself.
+    for action in actions {
+        if let Some(plays) = earlier.get_mut(&action.episode_url) {
+            if let Some(i) = plays.iter().rposition(|p| same_report(p, action)) {
+                plays.remove(i);
+            }
+        }
+    }
+    let mut order: Vec<usize> = (0..actions.len()).collect();
+    order.sort_by_key(|&i| actions[i].timestamp);
+    let mut credits = vec![0; actions.len()];
+    for i in order {
+        let action = &actions[i];
+        if play_seconds(action) == 0 {
+            continue;
+        }
+        let plays = earlier.entry(action.episode_url.clone()).or_default();
+        let before = plays.iter().filter(|p| p.timestamp <= action.timestamp).max_by_key(|p| p.timestamp);
+        credits[i] = match before {
+            Some(before) if continues(before, action) => action.position.unwrap_or(0) - before.position.unwrap_or(0),
+            _ => play_seconds(action),
+        };
+        plays.push(action.clone());
+    }
+    Ok(credits)
+}
+
+fn same_report(a: &EpisodeAction, b: &EpisodeAction) -> bool {
+    a.timestamp.timestamp() == b.timestamp.timestamp() && a.started == b.started && a.position == b.position
+}
+
+/// Whether `action` reports the same listen as `before`, further along.
+fn continues(before: &EpisodeAction, action: &EpisodeAction) -> bool {
+    if before.started != action.started || action.position < before.position {
+        return false;
+    }
+    let elapsed = (action.timestamp - before.timestamp).num_seconds();
+    // Played to the end, then long enough later to the end again: a second listen.
+    let ended = action.total.zip(before.position).is_some_and(|(total, position)| total > 0 && position >= total - 5);
+    elapsed <= SAME_LISTEN_SECS && !(ended && elapsed >= i64::from(play_seconds(action)) / 4)
 }
 
 /// Seconds a play action covers: from `started` to `position`, at most a day.

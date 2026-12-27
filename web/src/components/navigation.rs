@@ -5,7 +5,7 @@ use crate::components::loading::Loading;
 use crate::requests::login_requests::{
     call_get_time_info, call_verify_key, use_check_authentication,
 };
-use crate::requests::setting_reqs::{call_get_theme, call_get_unmatched_podcasts};
+use crate::requests::setting_reqs::call_get_unmatched_podcasts;
 use crate::components::context::NotificationMessage;
 
 const UNMATCHED_NOTICE_ID: &str = "local:unmatched-podcasts";
@@ -144,22 +144,12 @@ pub fn navigation_handler(props: &NavigationHandlerProps) -> Html {
                                                                             .ok();
                                                                     }
 
-                                                                    // Grab local storage handle for theme storage
-                                                                    let local_storage_opt = window.local_storage().ok().flatten();
-
                                                                     // Run theme / timezone / unmatched-podcasts fetches in parallel
-                                                                    let (theme_result, tz_result, unmatched_result) = futures::join!(
-                                                                        call_get_theme(server_name.clone(), api_key.clone(), &user_id),
+                                                                    let (_, tz_result, unmatched_result) = futures::join!(
+                                                                        crate::components::theme::sync(server_name.clone(), api_key.clone(), user_id),
                                                                         call_get_time_info(server_name.clone(), api_key.clone(), &user_id),
                                                                         call_get_unmatched_podcasts(server_name, api_key, user_id),
                                                                     );
-
-                                                                    if let Ok(theme) = theme_result {
-                                                                        crate::components::setting_components::theme_options::changeTheme(&theme);
-                                                                        if let Some(ref local_storage) = local_storage_opt {
-                                                                            local_storage.set_item("selected_theme", &theme).ok();
-                                                                        }
-                                                                    }
 
                                                                     if let Ok(tz_response) = tz_result {
                                                                         Dispatch::<UserPreferencesState>::global().reduce_mut(move |state| {

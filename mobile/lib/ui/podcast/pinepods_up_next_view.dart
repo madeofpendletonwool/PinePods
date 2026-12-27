@@ -6,6 +6,7 @@ import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
 import 'package:pinepods_mobile/ui/widgets/draggable_queue_episode_card.dart';
+import 'package:pinepods_mobile/ui/widgets/queue_tools.dart';
 import 'package:provider/provider.dart';
 import 'dart:async';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
@@ -138,7 +139,7 @@ class _PinepodsUpNextViewState extends State<PinepodsUpNextView> {
 
     // Get episodes in new order, keeping is_youtube so colliding podcast/YouTube
     // ids are repositioned correctly.
-    final reorderItems = [if (_playing != null) _playing!, ..._queuedEpisodes]
+    final reorderItems = _wholeQueue
         .map((e) => (episodeId: e.episodeId, isYoutube: e.isYoutube))
         .toList();
 
@@ -278,6 +279,8 @@ class _PinepodsUpNextViewState extends State<PinepodsUpNextView> {
     }
   }
 
+  List<PinepodsEpisode> get _wholeQueue => [if (_playing != null) _playing!, ..._queuedEpisodes];
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -290,14 +293,21 @@ class _PinepodsUpNextViewState extends State<PinepodsUpNextView> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16.0, 8.0, 24.0, 8.0),
-              child: Text(
-                L.of(context)!.up_next_queue_label,
-                style: Theme.of(context).textTheme.titleLarge,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    L.of(context)!.up_next_queue_label,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  if (_queuedEpisodes.isNotEmpty) QueueTimeLeft(episodes: _wholeQueue),
+                ],
               ),
             ),
             const Spacer(),
+            QueueSortButton(service: _pinepodsService, episodes: _wholeQueue, onChanged: _loadQueue),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16.0, 0.0, 24.0, 8.0),
+              padding: const EdgeInsets.fromLTRB(0.0, 0.0, 24.0, 8.0),
               child: TextButton(
                 onPressed: _queuedEpisodes.isEmpty ? null : _clearQueue,
                 child: Text(

@@ -414,14 +414,16 @@ pub(crate) fn build_report(input: &ReportInput, range: Option<(NaiveDate, NaiveD
     }
 }
 
+/// When `day` starts in `tz`, in UTC.
+pub(super) fn local_midnight(day: NaiveDate, tz: Tz) -> NaiveDateTime {
+    let local = day.and_hms_opt(0, 0, 0).unwrap();
+    tz.from_local_datetime(&local).earliest().map(|t| t.naive_utc()).unwrap_or(local)
+}
+
 /// UTC bounds of local days `start..=end`.
 fn utc_bounds(range: Option<(NaiveDate, NaiveDate)>, tz: Tz) -> (NaiveDateTime, NaiveDateTime) {
-    let midnight = |d: NaiveDate| {
-        let local = d.and_hms_opt(0, 0, 0).unwrap();
-        tz.from_local_datetime(&local).earliest().map(|t| t.naive_utc()).unwrap_or(local)
-    };
     match range {
-        Some((s, e)) => (midnight(s), midnight(e + Duration::days(1))),
+        Some((s, e)) => (local_midnight(s, tz), local_midnight(e + Duration::days(1), tz)),
         None => (NaiveDate::from_ymd_opt(1900, 1, 1).unwrap().into(), NaiveDate::from_ymd_opt(9999, 1, 1).unwrap().into()),
     }
 }

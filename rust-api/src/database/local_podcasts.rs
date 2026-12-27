@@ -2,6 +2,18 @@
 
 use super::*;
 
+/// The details of a local podcast's episode that its owner can edit.
+#[derive(Debug, Clone)]
+pub struct LocalEpisode {
+    pub url: String,
+    pub title: String,
+    pub description: String,
+    pub pub_date: chrono::NaiveDateTime,
+    pub artwork_url: String,
+    /// The columns edited by hand, as `Episodes.EditedMetadata` lists them.
+    pub edited: Vec<String>,
+}
+
 impl DatabasePool {
     // =========================================================
     // Local Podcast Functions
@@ -339,6 +351,84 @@ impl DatabasePool {
                     .bind(user_id)
                     .execute(pool)
                     .await?;
+            },
+        });
+        Ok(())
+    }
+
+    /// One of the user's local episodes. `None` for an episode that comes from a feed.
+    pub async fn get_local_episode(&self, episode_id: i32, user_id: i32) -> AppResult<Option<LocalEpisode>> {
+        type Row = (String, Option<String>, Option<String>, Option<chrono::NaiveDateTime>, Option<String>, Option<String>);
+        let row: Option<Row> = dialect_match!(self, {
+            pg(pool) => {
+                q::query_as(
+                    r#"SELECT e.episodeurl, e.episodetitle, e.episodedescription, e.episodepubdate, e.episodeartwork, e.editedmetadata
+                       FROM "Episodes" e JOIN "Podcasts" p ON p.feedid = e.feedid AND p.userid = $2
+                       WHERE e.episodeid = $1 AND p.feedurl LIKE 'local://%' AND e.episodeurl LIKE 'local://%' LIMIT 1"#,
+                )
+                .bind(episode_id)
+                .bind(user_id)
+                .fetch_optional(pool)
+                .await?
+            },
+            mysql(pool) => {
+                sqlx::query_as(
+                    "SELECT e.EpisodeURL, e.EpisodeTitle, e.EpisodeDescription, e.EpisodePubDate, e.EpisodeArtwork, e.EditedMetadata
+                     FROM Episodes e JOIN Podcasts p ON p.FeedID = e.FeedID AND p.UserID = ?
+                     WHERE e.EpisodeID = ? AND p.FeedURL LIKE 'local://%' AND e.EpisodeURL LIKE 'local://%' LIMIT 1",
+                )
+                .bind(user_id)
+                .bind(episode_id)
+                .fetch_optional(pool)
+                .await?
+            },
+        });
+        Ok(row.map(|(url, title, description, pub_date, artwork, edited)| LocalEpisode {
+            url,
+            title: title.unwrap_or_default(),
+            description: description.unwrap_or_default(),
+            pub_date: pub_date.unwrap_or_default(),
+            artwork_url: artwork.unwrap_or_default(),
+            edited: edited.unwrap_or_default().split(',').filter(|c| !c.is_empty()).map(str::to_string).collect(),
+        }))
+    }
+
+    /// Store a local episode's details and which of them were edited.
+    pub async fn set_local_episode(&self, episode_id: i32, episode: &LocalEpisode) -> AppResult<()> {
+        let text = crate::services::search_text::plain_text(&episode.description);
+        let edited = (!episode.edited.is_empty()).then(|| episode.edited.join(","));
+        dialect_match!(self, {
+            pg(pool) => {
+                q::query(
+                    r#"UPDATE "Episodes" SET episodetitle = $1, episodedescription = $2, episodepubdate = $3,
+                              episodeartwork = $4, descriptiontext = $5, editedmetadata = $6
+                       WHERE episodeid = $7"#,
+                )
+                .bind(&episode.title)
+                .bind(&episode.description)
+                .bind(episode.pub_date)
+                .bind(&episode.artwork_url)
+                .bind(&text)
+                .bind(&edited)
+                .bind(episode_id)
+                .execute(pool)
+                .await?;
+            },
+            mysql(pool) => {
+                sqlx::query(
+                    "UPDATE Episodes SET EpisodeTitle = ?, EpisodeDescription = ?, EpisodePubDate = ?,
+                            EpisodeArtwork = ?, DescriptionText = ?, EditedMetadata = ?
+                     WHERE EpisodeID = ?",
+                )
+                .bind(&episode.title)
+                .bind(&episode.description)
+                .bind(episode.pub_date)
+                .bind(&episode.artwork_url)
+                .bind(&text)
+                .bind(&edited)
+                .bind(episode_id)
+                .execute(pool)
+                .await?;
             },
         });
         Ok(())

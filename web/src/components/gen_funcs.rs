@@ -14,6 +14,21 @@ pub fn calculate_gravatar_hash(email: &String) -> String {
     format!("{:x}", md5::compute(email.to_lowercase()))
 }
 
+/// The `category` a library or Discover address asks for.
+pub fn category_from_query(query: &str) -> Option<String> {
+    let value = web_sys::UrlSearchParams::new_with_str(query).ok()?.get("category")?;
+    let value = value.trim();
+    (!value.is_empty()).then(|| value.to_string())
+}
+
+/// `path` filtered to a category, or unfiltered.
+pub fn category_url(path: &str, category: Option<&str>) -> String {
+    match category {
+        Some(c) => format!("{path}?category={}", js_sys::encode_uri_component(c)),
+        None => path.to_string(),
+    }
+}
+
 pub fn generate_gravatar_url(email: &Option<String>, size: usize) -> String {
     let hash = calculate_gravatar_hash(&email.clone().unwrap_or_default());
     format!("https://gravatar.com/avatar/{}?s={}", hash, size)
@@ -173,6 +188,43 @@ pub fn card_description(html: &str) -> std::rc::Rc<str> {
     clean
 }
 
+/// Text from a feed description that may carry HTML. Block tags become spaces; inline
+/// ones vanish so "<b>word</b>," stays "word,".
+pub fn plain_text(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut tag = String::new();
+    let mut in_tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => {
+                in_tag = true;
+                tag.clear();
+            }
+            '>' if in_tag => {
+                in_tag = false;
+                let name: String = tag
+                    .trim_start_matches('/')
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric())
+                    .collect::<String>()
+                    .to_lowercase();
+                if matches!(name.as_str(), "p" | "br" | "hr" | "div" | "li" | "ul" | "ol" | "h1" | "h2" | "h3" | "h4" | "blockquote") {
+                    out.push(' ');
+                }
+            }
+            _ if in_tag => tag.push(c),
+            _ => out.push(c),
+        }
+    }
+    out.replace("&amp;", "&")
+        .replace("&nbsp;", " ")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub fn encode_password(password: &str) -> Result<String, argon2::password_hash::Error> {
     // Argon2id with default params; the salt is generated internally via getrandom.
     let password_hash: argon2::PasswordHash = Argon2::default().hash_password(password.as_bytes())?;
@@ -270,6 +322,29 @@ pub fn parse_opml(opml_content: &str) -> Vec<(String, String)> {
         }
     }
     podcasts
+}
+
+/// Hand `content` to the browser as a download named `file_name`.
+pub fn save_bytes(file_name: &str, mime_type: &str, content: &[u8]) {
+    let parts = js_sys::Array::new();
+    parts.push(&js_sys::Uint8Array::from(content));
+    let options = web_sys::BlobPropertyBag::new();
+    options.set_type(mime_type);
+    let Ok(blob) = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options) else { return };
+    let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else { return };
+    if let Some(document) = web_sys::window().and_then(|w| w.document()) {
+        if let Ok(a) = document.create_element("a") {
+            let a: web_sys::HtmlAnchorElement = a.unchecked_into();
+            a.set_href(&url);
+            a.set_download(file_name);
+            a.click();
+        }
+    }
+    // Firefox cancels the download if the URL goes away in the same tick.
+    Timeout::new(1_000, move || {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    })
+    .forget();
 }
 
 /// Format time in seconds to HH:MM:SS

@@ -55,25 +55,6 @@ impl MediaRef {
         }
     }
 
-    /// PostgreSQL/SQLite `FROM` body joining the media (`m`) to its subscriptions (`p`), filtered
-    /// by `$1` = [`Self::id`].
-    pub fn pg_subscriptions(self) -> &'static str {
-        match self {
-            Self::Episode(_) => r#""Episodes" m JOIN "Podcasts" p ON m.feedid = p.feedid WHERE m.episodeid = $1"#,
-            Self::Video(_) => {
-                r#""YouTubeVideos" m JOIN "Podcasts" p ON m.podcastid = p.podcastid WHERE m.videoid = $1"#
-            }
-        }
-    }
-
-    /// MySQL counterpart of [`Self::pg_subscriptions`], filtered by `?`.
-    pub fn mysql_subscriptions(self) -> &'static str {
-        match self {
-            Self::Episode(_) => "Episodes m JOIN Podcasts p ON m.FeedID = p.FeedID WHERE m.EpisodeID = ?",
-            Self::Video(_) => "YouTubeVideos m JOIN Podcasts p ON m.PodcastID = p.PodcastID WHERE m.VideoID = ?",
-        }
-    }
-
     /// PostgreSQL/SQLite table and id column holding the media's `AdsDetected` flag.
     pub fn pg_table(self) -> (&'static str, &'static str) {
         match self {

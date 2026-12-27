@@ -27,6 +27,9 @@ class PositionState {
   /// How far ahead of the start the player has audio loaded.
   final Duration buffered;
 
+  /// A live stream: it has no length and no place to come back to.
+  final bool live;
+
   PositionState({
     required this.position,
     required this.length,
@@ -34,6 +37,7 @@ class PositionState {
     this.episode,
     this.buffering = false,
     this.buffered = Duration.zero,
+    this.live = false,
   });
 
   PositionState.emptyState()
@@ -41,7 +45,44 @@ class PositionState {
         length = const Duration(seconds: 0),
         percentage = 0,
         buffering = false,
-        buffered = Duration.zero;
+        buffered = Duration.zero,
+        live = false;
+}
+
+/// What the player knows about the picture of the playing episode.
+class VideoState {
+  /// Null until the player has looked into the episode.
+  final bool? hasVideo;
+
+  /// Size to show it at, or 0 while that isn't known.
+  final int width;
+  final int height;
+
+  /// Degrees its frames have to be turned clockwise, where the texture doesn't do that.
+  final int rotation;
+
+  const VideoState({required bool this.hasVideo, this.width = 0, this.height = 0, this.rotation = 0});
+
+  const VideoState.unknown()
+      : hasVideo = null,
+        width = 0,
+        height = 0,
+        rotation = 0;
+
+  double get aspectRatio => width > 0 && height > 0 ? width / height : 16 / 9;
+
+  bool get isPortrait => aspectRatio < 1;
+
+  @override
+  bool operator ==(Object other) =>
+      other is VideoState &&
+      other.hasVideo == hasVideo &&
+      other.width == width &&
+      other.height == height &&
+      other.rotation == rotation;
+
+  @override
+  int get hashCode => Object.hash(hasVideo, width, height, rotation);
 }
 
 /// This class defines the audio playback options supported by Pinepods.
@@ -128,6 +169,10 @@ abstract class AudioPlayerService {
 
   void setPlaylistContext(int? playlistId);
 
+  /// Whether another episode is likely to start when the current one ends. Android then keeps
+  /// the app awake while the next one is found; otherwise it lets go at once.
+  void expectNextEpisode(bool expected);
+
   Episode? nowPlaying;
 
   /// Event listeners
@@ -137,6 +182,9 @@ abstract class AudioPlayerService {
   /// Speed the current episode plays at, including a per-podcast override.
   ValueStream<double>? playbackSpeed;
   ValueStream<PositionState>? playPosition;
+
+  /// Whether the playing episode has a video to show.
+  ValueStream<VideoState>? videoState;
   ValueStream<Episode?>? episodeEvent;
   Stream<int>? playbackError;
   Stream<QueueListState>? queueState;

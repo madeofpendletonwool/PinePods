@@ -9,8 +9,10 @@ Capabilities:
     mount of the downloads directory; the API sends a file path and gets back the
     transcript text plus segment-level timestamps.
   - Ad / sponsor detection via an LLM (#790). The API sends the already-generated
-    transcript segments; a local GGUF model (llama.cpp) or a remote OpenAI-compatible
-    endpoint labels the ad spans, which map back to audio time ranges.
+    transcript segments; a local GGUF model (llama.cpp) labels the ad spans, which map
+    back to audio time ranges.
+  - Chat with the local GGUF model, for answers and summaries the API builds from transcripts.
+    Remote LLMs are called by the API itself.
   - Model management: list installed models and pull new ones.
 
 The active models are chosen by the PinePods API (stored in its DB) and passed on each
@@ -20,6 +22,7 @@ Endpoints:
   GET  /health       -> readiness + loaded model info
   POST /transcribe   -> { file_path, language?, model? } -> NDJSON progress + result
   POST /detect_ads   -> { segments[], language?, llm{} }  -> NDJSON progress + result
+  POST /chat         -> { messages[], llm{}, schema? }    -> NDJSON progress + result
   GET  /models       -> installed whisper + local GGUFs (+ remote enumerate)
   POST /models/pull  -> download a model, NDJSON progress
 """
@@ -29,14 +32,13 @@ import glob
 import json
 import logging
 import os
-import re
 import shutil
 import threading
 import time
 from contextlib import contextmanager
 from typing import Optional
-from urllib.parse import urlsplit
 
+import anyio
 import requests
 from fastapi import FastAPI, HTTPException, Header
 from fastapi.responses import StreamingResponse
@@ -56,8 +58,6 @@ MODELS_DIR = os.path.realpath(os.getenv("PINEPODS_AI_MODELS_DIR", os.getenv("HF_
 LLM_MODEL_DEFAULT = os.getenv("AI_LLM_MODEL", "")
 LLM_N_CTX = int(os.getenv("AI_LLM_N_CTX", "8192"))
 LLM_MAX_TOKENS = int(os.getenv("AI_LLM_MAX_TOKENS", "1024"))
-# Retries for a remote LLM endpoint on 429/5xx (with exponential backoff).
-LLM_MAX_RETRIES = int(os.getenv("AI_LLM_MAX_RETRIES", "4"))
 # Only files under this base may be transcribed (prevents path-traversal reads).
 ALLOWED_BASE = os.path.realpath(os.getenv("PINEPODS_AI_MEDIA_BASE", "/opt/pinepods/downloads"))
 # Optional shared secret; when set, callers must send it as the X-AI-Token header.
@@ -141,10 +141,14 @@ def _resolve_gguf_path(model: str) -> str:
     """Resolve a local GGUF name to an absolute path confined to MODELS_DIR."""
     candidate = model if os.path.isabs(model) else os.path.join(MODELS_DIR, model)
     real = os.path.realpath(candidate)
-    if not (real == MODELS_DIR or real.startswith(MODELS_DIR + os.sep)):
+    if not real.startswith(MODELS_DIR + os.sep):
         raise HTTPException(status_code=400, detail="model path outside allowed models directory")
     if not os.path.isfile(real):
-        raise HTTPException(status_code=404, detail=f"local model not found: {model}")
+        # Models in subfolders are listed by their file name alone.
+        found = sorted(p for p in _local_ggufs() if os.path.basename(p) == model)
+        if not found:
+            raise HTTPException(status_code=404, detail=f"local model not found: {model}")
+        return _resolve_gguf_path(found[0])
     return real
 
 
@@ -167,8 +171,24 @@ _transcribe_slots = threading.Semaphore(MAX_TRANSCRIBE_JOBS)
 _llm_lock = threading.Lock()
 
 
-def _queued_line() -> str:
-    return json.dumps({"type": "progress", "progress": 0.0, "status": "queued"}) + "\n"
+def _queued_line(progress: float = 0.0) -> str:
+    return json.dumps({"type": "progress", "progress": progress, "status": "queued"}) + "\n"
+
+
+class _JobStream(StreamingResponse):
+    """A job's NDJSON lines. A caller that hangs up ends the job at once, so it lets go of its slot
+    or the LLM; left to garbage collection, that can take forever on an idle server."""
+
+    def __init__(self, job):
+        super().__init__(job, media_type="application/x-ndjson")
+        self._job = job
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(self._job.close)
 
 
 def _idle_unloader():
@@ -197,16 +217,26 @@ class Segment(BaseModel):
 
 
 class LlmSpec(BaseModel):
-    backend: str = "local"          # 'local' (bundled GGUF) | 'remote' (OpenAI-compatible)
-    model: Optional[str] = None     # GGUF filename, or remote model id
-    url: Optional[str] = None       # remote base URL (e.g. http://ollama:11434/v1)
-    api_key: Optional[str] = None
+    backend: str = "local"          # only 'local' runs here; the API calls remote LLMs itself
+    model: Optional[str] = None     # GGUF filename
 
 
 class DetectAdsRequest(BaseModel):
     segments: list[Segment]
     language: Optional[str] = None
     llm: LlmSpec = LlmSpec()
+
+
+class ChatMessage(BaseModel):
+    role: str                        # 'system' | 'user' | 'assistant'
+    content: str
+
+
+class ChatRequest(BaseModel):
+    messages: list[ChatMessage]
+    llm: LlmSpec = LlmSpec()
+    json_schema: Optional[dict] = None  # constrain the reply to this JSON schema
+    max_tokens: Optional[int] = None
 
 
 class PullRequest(BaseModel):
@@ -235,7 +265,7 @@ def _check_auth(token: Optional[str]):
 def _resolve_media_path(file_path: str) -> str:
     """Resolve and confine the requested path to ALLOWED_BASE."""
     real = os.path.realpath(file_path)
-    if not (real == ALLOWED_BASE or real.startswith(ALLOWED_BASE + os.sep)):
+    if not real.startswith(ALLOWED_BASE + os.sep):
         raise HTTPException(status_code=400, detail="file_path outside allowed media directory")
     if not os.path.isfile(real):
         raise HTTPException(status_code=404, detail="file not found")
@@ -244,7 +274,7 @@ def _resolve_media_path(file_path: str) -> str:
 
 # Async so it runs on the event loop: queued jobs can tie up the worker threads.
 @app.get("/health")
-async def health():
+async def health(x_ai_token: Optional[str] = Header(default=None)):
     return {
         "status": "ok",
         "model": MODEL_NAME,
@@ -254,6 +284,11 @@ async def health():
         "whisper_loaded": [n for (n, _, _) in _whisper_models.loaded()],
         "llm_loaded": _llama_models.loaded(),
         "idle_unload_secs": IDLE_UNLOAD_SECS,
+        # What the API needs to know before offering features built on /chat, which needs the token.
+        "features": ["chat"] if not AUTH_TOKEN or x_ai_token == AUTH_TOKEN else [],
+        "llm_local": _list_local_ggufs(),
+        "llm_default": LLM_MODEL_DEFAULT,
+        "llm_n_ctx": LLM_N_CTX,
     }
 
 
@@ -282,7 +317,7 @@ def transcribe(req: TranscribeRequest, x_ai_token: Optional[str] = Header(defaul
         finally:
             _transcribe_slots.release()
 
-    return StreamingResponse(stream(), media_type="application/x-ndjson")
+    return _JobStream(stream())
 
 
 def _transcribe(model, model_name: str, path: str, language: Optional[str]):
@@ -354,116 +389,18 @@ def _extract_json(text: str):
         return json.loads(text)
     except Exception:
         pass
-    m = re.search(r"\{.*\}", text, re.DOTALL) or re.search(r"\[.*\]", text, re.DOTALL)
-    if m:
-        try:
-            return json.loads(m.group(0))
-        except Exception:
-            return None
+    for opening, closing in ("{}", "[]"):
+        start, end = text.find(opening), text.rfind(closing)
+        if 0 <= start < end:
+            try:
+                return json.loads(text[start:end + 1])
+            except Exception:
+                return None
     return None
 
 
-def _post_with_retry(url: str, headers: dict, payload: dict) -> dict:
-    """POST JSON, retrying on 429/5xx with exponential backoff (honouring Retry-After).
-    Returns the parsed JSON response, or raises HTTPException on exhaustion."""
-    last_status = None
-    for attempt in range(LLM_MAX_RETRIES):
-        resp = requests.post(url, headers=headers, json=payload, timeout=300)
-        if resp.status_code == 429 or resp.status_code >= 500:
-            last_status = f"{resp.status_code} {resp.reason}: {resp.text[:200]}"
-            if attempt == LLM_MAX_RETRIES - 1:
-                break
-            retry_after = resp.headers.get("Retry-After", "")
-            wait = float(retry_after) if retry_after.replace(".", "", 1).isdigit() else 2.0 ** attempt
-            log.warning("LLM endpoint %s; retrying in %.1fs (attempt %d/%d)",
-                        last_status, wait, attempt + 1, LLM_MAX_RETRIES)
-            time.sleep(min(wait, 30.0))
-            continue
-        resp.raise_for_status()
-        return resp.json()
-    raise HTTPException(
-        status_code=502,
-        detail=f"LLM endpoint rate-limited/unavailable after {LLM_MAX_RETRIES} attempts ({last_status}). "
-               f"Check your provider's balance/plan/rate limits or try a lighter model.",
-    )
-
-
-def _openai_rejected_temperature(error: requests.HTTPError) -> bool:
-    response = error.response
-    if response is None or response.status_code != 400:
-        return False
-    try:
-        body = response.json()
-    except ValueError:
-        return False
-    details = body.get("error") if isinstance(body, dict) else None
-    return (
-        isinstance(details, dict)
-        and details.get("param") == "temperature"
-        and details.get("code") in ("unsupported_value", "unsupported_parameter")
-    )
-
-
 def _llm_chat(spec: LlmSpec, system: str, user: str) -> str:
-    """Run a chat completion against the configured backend and return the content."""
-    # Remote, OpenAI-compatible (Ollama, LM Studio, OpenAI, z.ai general API, …).
-    if spec.backend == "remote":
-        if not spec.url:
-            raise HTTPException(status_code=400, detail="remote LLM requires a url")
-        headers = {"Content-Type": "application/json"}
-        if spec.api_key:
-            headers["Authorization"] = f"Bearer {spec.api_key}"
-        base = spec.url.rstrip("/")
-        url = base if base.endswith("/chat/completions") else base + "/chat/completions"
-        payload = {
-            "model": spec.model or "",
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "temperature": 0.1,
-        }
-        endpoint = urlsplit(url)
-        is_openai = (
-            endpoint.scheme == "https"
-            and endpoint.netloc.lower() in ("api.openai.com", "api.openai.com:443")
-            and endpoint.path == "/v1/chat/completions"
-        )
-        # OpenAI reasoning models can reject max_tokens.
-        payload["max_completion_tokens" if is_openai else "max_tokens"] = LLM_MAX_TOKENS
-        try:
-            data = _post_with_retry(url, headers, payload)
-        except requests.HTTPError as error:
-            if not is_openai or not _openai_rejected_temperature(error):
-                raise
-            retry_payload = payload.copy()
-            del retry_payload["temperature"]
-            data = _post_with_retry(url, headers, retry_payload)
-        return data["choices"][0]["message"]["content"]
-
-    # Anthropic-compatible Messages API (Anthropic, z.ai Coding Plan via /api/anthropic, …).
-    if spec.backend == "anthropic":
-        if not spec.url:
-            raise HTTPException(status_code=400, detail="anthropic LLM requires a url")
-        headers = {"Content-Type": "application/json", "anthropic-version": "2023-06-01"}
-        if spec.api_key:
-            headers["x-api-key"] = spec.api_key
-            headers["Authorization"] = f"Bearer {spec.api_key}"  # z.ai accepts either
-        base = spec.url.rstrip("/")
-        if base.endswith("/messages"):
-            url = base
-        elif base.endswith("/v1"):
-            url = base + "/messages"
-        else:
-            url = base + "/v1/messages"
-        payload = {
-            "model": spec.model or "",
-            "max_tokens": LLM_MAX_TOKENS,
-            "temperature": 0.1,
-            "system": system,  # Anthropic takes the system prompt as a top-level field
-            "messages": [{"role": "user", "content": user}],
-        }
-        data = _post_with_retry(url, headers, payload)
-        # content is a list of blocks; concatenate the text ones.
-        return "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
-
+    """Run a chat completion on the local model and return the content."""
     model = spec.model or LLM_MODEL_DEFAULT
     if not model:
         raise HTTPException(status_code=400, detail="no local LLM model configured")
@@ -524,22 +461,11 @@ def _merge_spans(spans: list, gap: float = 5.0):
 def detect_ads(req: DetectAdsRequest, x_ai_token: Optional[str] = Header(default=None)):
     """Detect ad/sponsor segments in an already-generated transcript, streaming NDJSON."""
     _check_auth(x_ai_token)
+    if req.llm.backend != "local":
+        raise HTTPException(status_code=400, detail="this container only runs local models; update PinePods to use a remote one")
     segments = [{"start": s.start, "end": s.end, "text": s.text} for s in req.segments]
 
-    # Local models run one detection at a time (see _llm_lock); remote endpoints don't need to.
-    local = req.llm.backend not in ("remote", "anthropic")
-
-    def stream():
-        if local and not _llm_lock.acquire(blocking=False):
-            yield _queued_line()
-            _llm_lock.acquire()
-        try:
-            yield from _detect(req, segments)
-        finally:
-            if local:
-                _llm_lock.release()
-
-    return StreamingResponse(stream(), media_type="application/x-ndjson")
+    return _JobStream(_detect(req, segments))
 
 
 def _detect(req: DetectAdsRequest, segments: list[dict]):
@@ -548,14 +474,18 @@ def _detect(req: DetectAdsRequest, segments: list[dict]):
         if not segments:
             yield json.dumps({"type": "result", "segments": []}) + "\n"
             return
-        # Remote endpoints have large context windows, so use bigger chunks — far fewer
-        # requests, which is gentler on provider rate limits. Local GGUFs keep small chunks
-        # to fit their context.
-        max_chars = 16000 if req.llm.backend in ("remote", "anthropic") else 6000
-        windows = _chunk_segments(segments, max_chars=max_chars)
+        windows = _chunk_segments(segments)
         all_spans = []
+        progress = 0.0
         for wi, (lo, hi) in enumerate(windows):
-            all_spans.extend(_detect_window(req.llm, segments, lo, hi))
+            # A local model does one thing at a time (see _llm_lock), window by window, so a chat
+            # gets its turn during a long episode.
+            while not _llm_lock.acquire(timeout=2):
+                yield _queued_line(round(progress, 4))
+            try:
+                all_spans.extend(_detect_window(req.llm, segments, lo, hi))
+            finally:
+                _llm_lock.release()
             progress = (wi + 1) / len(windows)
             yield json.dumps({"type": "progress", "progress": round(progress, 4)}) + "\n"
         merged = _merge_spans(all_spans)
@@ -569,10 +499,76 @@ def _detect(req: DetectAdsRequest, segments: list[dict]):
         yield json.dumps({"type": "error", "error": f"ad detection failed: {type(e).__name__}: {e}"}) + "\n"
 
 
+# --- Chat ------------------------------------------------------------------------
+
+# Messages hold a user's question and transcript passages: never log them.
+
+@app.post("/chat")
+def chat(req: ChatRequest, x_ai_token: Optional[str] = Header(default=None)):
+    """Run one chat completion on the local model, streaming NDJSON: a `progress` line now and
+    then while it writes, and a final `result` line with the whole reply."""
+    _check_auth(x_ai_token)
+    if req.llm.backend != "local":
+        raise HTTPException(status_code=400, detail="chat only runs local models")
+    model = req.llm.model or LLM_MODEL_DEFAULT
+    if not model:
+        raise HTTPException(status_code=400, detail="no local LLM model configured")
+    _resolve_gguf_path(model)
+
+    def stream():
+        # Lines keep coming while waiting, so a caller that hung up is noticed and its job dropped.
+        while not _llm_lock.acquire(timeout=2):
+            yield _queued_line()
+        try:
+            yield from _chat(req, model)
+        finally:
+            _llm_lock.release()
+
+    return _JobStream(stream())
+
+
+def _chat(req: ChatRequest, model: str):
+    started = time.time()
+    try:
+        yield json.dumps({"type": "progress", "progress": 0.0, "status": "reading"}) + "\n"
+        options = {}
+        if req.json_schema:
+            options["response_format"] = {"type": "json_object", "schema": req.json_schema}
+        limit = max(16, min(req.max_tokens or LLM_MAX_TOKENS, LLM_N_CTX // 2))
+        parts: list[str] = []
+        finish = None
+        with _llama_models.use(model) as llama:
+            chunks = llama.create_chat_completion(
+                messages=[m.model_dump() for m in req.messages],
+                temperature=0.1,
+                max_tokens=limit,
+                stream=True,
+                **options,
+            )
+            for i, chunk in enumerate(chunks):
+                choice = chunk["choices"][0]
+                parts.append(choice["delta"].get("content") or "")
+                finish = choice.get("finish_reason") or finish
+                if i % 16 == 0:
+                    yield json.dumps({"type": "progress", "progress": round(min(i / limit, 1.0), 4),
+                                      "status": "writing"}) + "\n"
+        log.info("Chat reply of %d tokens in %.1fs", len(parts), time.time() - started)
+        yield json.dumps({"type": "result", "text": "".join(parts), "truncated": finish == "length"}) + "\n"
+    except Exception as e:
+        # The type only: a message could repeat part of the prompt.
+        log.error("Chat failed: %s", type(e).__name__)
+        too_long = isinstance(e, ValueError) and "context window" in str(e)
+        yield json.dumps({"type": "error", "error": "prompt too long" if too_long else f"chat failed: {type(e).__name__}"}) + "\n"
+
+
 # --- Model management ------------------------------------------------------------
 
+def _local_ggufs():
+    return glob.glob(os.path.join(MODELS_DIR, "**", "*.gguf"), recursive=True)
+
+
 def _list_local_ggufs():
-    return sorted(os.path.basename(p) for p in glob.glob(os.path.join(MODELS_DIR, "**", "*.gguf"), recursive=True))
+    return sorted(os.path.basename(p) for p in _local_ggufs())
 
 
 def _remote_models(url: str):
@@ -688,4 +684,4 @@ def pull_model(req: PullRequest, x_ai_token: Optional[str] = Header(default=None
             log.exception("Model pull failed (%s %s)", req.kind, req.model)
             yield json.dumps({"type": "error", "error": f"model pull failed: {type(e).__name__}: {e}"}) + "\n"
 
-    return StreamingResponse(stream(), media_type="application/x-ndjson")
+    return _JobStream(stream())

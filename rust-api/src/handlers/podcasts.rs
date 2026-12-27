@@ -5,8 +5,9 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, info, warn};
 
+use crate::services::media::MediaRef;
 use crate::{
     error::AppError,
     handlers::{extract_api_key, validate_api_key, require_valid_api_key, check_user_access, require_episode_owner},
@@ -116,6 +117,9 @@ pub struct PodcastEpisode {
     pub downloaded: bool,
     pub is_youtube: bool,
     pub is_video: bool,
+    /// The user hid the episode; only returned with the `hidden` filter.
+    #[serde(default)]
+    pub hidden: bool,
     /// With a search: 0 when every term is in the title, 1 when some are, 2 when it matched on
     /// the description alone. Results come in this order. Absent without a search.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -696,6 +700,12 @@ pub async fn resolve_feed_episode(
 
     let db = &state.db_pool;
     let existing = db.podcast_row_for_feed(user_id, feed_url).await?;
+    if feed_url == crate::services::episode_link::SINGLE_EPISODES_FEED {
+        let podcast_id = existing.ok_or_else(|| AppError::not_found("Episode not found"))?;
+        let episode_id = db.find_podcast_episode(podcast_id, &request.episode_url, &request.episode_title).await?;
+        let episode_id = episode_id.ok_or_else(|| AppError::not_found("Episode not found"))?;
+        return Ok(Json(ResolveFeedEpisodeResponse { episode_id, podcast_id, subscribed: false }));
+    }
     let podcast_id = match existing {
         Some(id) => {
             db.mark_subscription_use(id, user_id, false, crate::services::sync::SyncOrigin::Pinepods).await?;
@@ -800,7 +810,11 @@ pub async fn queue_episode(
     ).await?;
 
     // Queue the episode
-    state.db_pool.queue_episode(request.episode_id, request.user_id, request.is_youtube, placement).await?;
+    let added = state.db_pool.queue_episode(request.episode_id, request.user_id, request.is_youtube, placement).await?;
+    if added {
+        let media = MediaRef::new(request.episode_id, request.is_youtube);
+        crate::services::auto_processing::episodes_queued(&state.task_spawner, vec![media], request.user_id, Vec::new());
+    }
 
     let message = if request.is_youtube {
         "Video queued successfully"
@@ -845,9 +859,13 @@ pub async fn queue_episode_to_top(
     }
     require_episode_owner(&state, request.user_id, request.episode_id, request.is_youtube).await?;
 
-    state.db_pool
+    let added = state.db_pool
         .move_queue_episode_to_top(request.episode_id, request.user_id, request.is_youtube)
         .await?;
+    if added {
+        let media = MediaRef::new(request.episode_id, request.is_youtube);
+        crate::services::auto_processing::episodes_queued(&state.task_spawner, vec![media], request.user_id, Vec::new());
+    }
 
     Ok(Json(crate::models::QueueResponse {
         data: "Episode moved to top of queue".to_string(),
@@ -1014,6 +1032,54 @@ pub async fn reorder_queue(
     Ok(Json(crate::models::ReorderQueueResponse {
         message: "Queue reordered successfully".to_string(),
     }))
+}
+
+/// Shuffle, sort or group the queue. The playing episode keeps its place.
+#[utoipa::path(
+    post,
+    path = "/sort_queue",
+    tag = "podcasts",
+    summary = "Shuffle or sort the queue",
+    request_body = crate::models::SortQueueRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "The queue in its new order", body = crate::models::QueuedEpisodesResponse),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Another user's queue"),
+    ),
+)]
+pub async fn sort_queue(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+    Json(request): Json<crate::models::SortQueueRequest>,
+) -> Result<Json<crate::models::QueuedEpisodesResponse>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    if !state.db_pool.verify_api_key(&api_key).await? {
+        return Err(AppError::unauthorized("Invalid API key"));
+    }
+    if !check_user_access(&state, &api_key, request.user_id).await? {
+        return Err(AppError::forbidden("You can only sort your own queue!"));
+    }
+
+    let playing = match request.playing_episode_id {
+        Some(id) => Some((id, request.playing_is_youtube.unwrap_or(false))),
+        None => state.redis_client.active_session_anchor(request.user_id).await.ok().flatten(),
+    };
+    let queue = state.db_pool.get_queued_episodes(request.user_id).await?;
+    let priorities = match request.order {
+        crate::models::QueueOrder::Priority => state.db_pool.podcast_priorities(request.user_id).await?,
+        _ => Default::default(),
+    };
+    let mut data =
+        crate::services::queue_order::arrange(queue, request.order, request.group_by_podcast, playing, &priorities);
+    if !request.preview {
+        let items = data.iter().map(|e| (e.episodeid, Some(e.is_youtube))).collect();
+        state.db_pool.reorder_queue(request.user_id, items).await?;
+    }
+    for (index, episode) in data.iter_mut().enumerate() {
+        episode.queueposition = Some(index as i32 + 1);
+    }
+    Ok(Json(crate::models::QueuedEpisodesResponse { data }))
 }
 
 // Save episode - matches call_save_episode from frontend
@@ -1415,6 +1481,9 @@ pub async fn download_podcast(
     // Check if already downloaded
     let is_downloaded = state.db_pool.check_downloaded(request.user_id, request.episode_id, is_youtube).await?;
     if is_downloaded {
+        if !is_youtube {
+            state.db_pool.mark_download_manual(request.user_id, request.episode_id).await?;
+        }
         return Ok(Json(serde_json::json!({ "detail": "Content already downloaded." })));
     }
 
@@ -1498,13 +1567,7 @@ pub(crate) async fn delete_download(state: &AppState, user_id: i32, episode_id: 
 
     let deleted = state.db_pool.delete_episode(user_id, episode_id, is_youtube).await?;
 
-    if let Some(path) = file_path {
-        if tokio::fs::metadata(&path).await.is_ok() {
-            if let Err(e) = tokio::fs::remove_file(&path).await {
-                error!("Warning: could not delete episode file {}: {}", path, e);
-            }
-        }
-    }
+    state.db_pool.remove_download_file(file_path.as_deref()).await;
 
     Ok(deleted)
 }
@@ -1608,7 +1671,9 @@ pub struct PodcastEpisodesQuery {
     /// Words (or "quoted phrases") that must each appear in the title or the description's text.
     /// Episodes with them in the title come first.
     pub search: Option<String>,
-    pub filter: Option<String>,     // "all" | "completed" | "in_progress" (downloads also: "unplayed")
+    /// `all` (default), `completed`, `incomplete`, `in_progress`, or `hidden` for only the episodes
+    /// the user hid, which the others leave out.
+    pub filter: Option<String>,
 }
 
 // Get episodes for a specific podcast - matches Python podcast_episodes endpoint
@@ -1932,6 +1997,10 @@ pub struct AutoQueueStatusRequest {
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct AutoQueueStatusResponse {
     pub auto_queue: bool,
+    /// Where new episodes go in the queue, from -2 (lowest) to 2 (highest). 0 is normal.
+    pub priority: i32,
+    /// Which new episodes are left out.
+    pub filter: crate::services::auto_queue_filter::AutoQueueFilter,
 }
 
 // Get auto-queue status for a podcast (#648)
@@ -1970,8 +2039,14 @@ pub async fn get_auto_queue_status(
         return Err(AppError::not_found("Podcast not found"));
     }
 
+    let priority = state.db_pool.get_podcast_priority(request.podcast_id, request.user_id).await?.unwrap_or(0);
+
+    let filter = state.db_pool.auto_queue_filter(request.podcast_id, request.user_id).await?.unwrap_or_default();
+
     Ok(Json(AutoQueueStatusResponse {
-        auto_queue: status.unwrap()
+        auto_queue: status.unwrap(),
+        priority,
+        filter,
     }))
 }
 
@@ -2285,6 +2360,8 @@ pub struct PlayEpisodeDetailsResponse {
     pub start_skip: i32,
     pub end_skip: i32,
     pub playback_speed_customized: bool,
+    /// Play this podcast's video episodes without their picture.
+    pub audio_only: bool,
 }
 
 // Get play episode details - matches Python get_play_episode_details endpoint exactly
@@ -2318,7 +2395,7 @@ pub async fn get_play_episode_details(
 
     if key_id == request.user_id || is_web_key {
         // Get all details in one function call
-        let (playback_speed, start_skip, end_skip, playback_speed_customized) = state.db_pool.get_play_episode_details(
+        let (playback_speed, start_skip, end_skip, playback_speed_customized, audio_only) = state.db_pool.get_play_episode_details(
             request.user_id,
             request.podcast_id,
             request.is_youtube.unwrap_or(false)
@@ -2328,7 +2405,8 @@ pub async fn get_play_episode_details(
             playback_speed,
             start_skip,
             end_skip,
-            playback_speed_customized
+            playback_speed_customized,
+            audio_only,
         }))
     } else {
         Err(AppError::forbidden("You can only get metadata for yourself!"))
@@ -2885,18 +2963,28 @@ pub async fn fetch_transcript(
     }
 
     // Internal AI transcript (#726): resolve from the DB and return as SRT so it renders through
-    // the same transcript UI as feed transcripts.
-    if request.url.starts_with(crate::services::media::INTERNAL_TRANSCRIPT_PREFIX) {
-        let Some(media) = crate::services::media::MediaRef::from_transcript_url(&request.url) else {
-            return Ok(Json(serde_json::json!({ "success": false, "error": "Invalid internal transcript URL" })));
-        };
-        let user_id = _state.db_pool.get_user_id_from_api_key(&api_key).await?;
-        require_episode_owner(&_state, user_id, media.id(), media.is_video()).await?;
-        return match crate::services::transcription::get_episode_transcript_srt(&_state.db_pool, media).await {
-            Ok(Some(srt)) => Ok(Json(serde_json::json!({ "success": true, "content": srt }))),
-            Ok(None) => Ok(Json(serde_json::json!({ "success": false, "error": "No transcript available" }))),
-            Err(e) => Ok(Json(serde_json::json!({ "success": false, "error": e }))),
-        };
+    // the same transcript UI as feed transcripts. URL form: pinepods-internal://transcript/<id>
+    // (`youtube/<id>` for a video's, `upload/<id>` for the user's own.)
+    if let Some(rest) = request.url.strip_prefix(crate::services::media::INTERNAL_TRANSCRIPT_PREFIX) {
+        // A transcript the user uploaded: SRT, or plain text without times.
+        if let Some(episode_id) = rest.strip_prefix("upload/").and_then(|id| id.parse::<i32>().ok()) {
+            let user_id = _state.db_pool.get_user_id_from_api_key(&api_key).await?;
+            require_episode_owner(&_state, user_id, episode_id, false).await?;
+            return Ok(Json(match crate::services::uploaded_transcripts::content(&_state.db_pool, episode_id, user_id).await? {
+                Some(content) => serde_json::json!({ "success": true, "content": content }),
+                None => serde_json::json!({ "success": false, "error": "No transcript available" }),
+            }));
+        }
+        if let Some(media) = MediaRef::from_transcript_url(&request.url) {
+            let user_id = _state.db_pool.get_user_id_from_api_key(&api_key).await?;
+            require_episode_owner(&_state, user_id, media.id(), media.is_video()).await?;
+            return match crate::services::transcription::get_episode_transcript_srt(&_state.db_pool, media).await {
+                Ok(Some(srt)) => Ok(Json(serde_json::json!({ "success": true, "content": srt }))),
+                Ok(None) => Ok(Json(serde_json::json!({ "success": false, "error": "No transcript available" }))),
+                Err(e) => Ok(Json(serde_json::json!({ "success": false, "error": e }))),
+            };
+        }
+        return Ok(Json(serde_json::json!({ "success": false, "error": "Invalid internal transcript URL" })));
     }
 
     // The URL is caller-supplied and the body is returned, so keep it off internal hosts.
@@ -3501,6 +3589,9 @@ pub struct StreamQuery {
     pub user_id: i32,
     #[serde(rename = "type", alias = "amp;type")]
     pub source_type: Option<String>,
+    /// For a downloaded video episode: send its sound as an audio file instead of the video. The first
+    /// request for an episode waits while the server takes the sound out.
+    pub audio_only: Option<bool>,
 }
 
 // Stream episode - matches Python stream_episode function exactly
@@ -3549,8 +3640,15 @@ pub async fn stream_episode(
         }
     }
 
-    if let Some(path) = file_path {
+    if let Some(mut path) = file_path {
         debug!("Found file at: {}", path);
+        if query.audio_only.unwrap_or(false) && !is_youtube && state.db_pool.episode_is_video(episode_id).await? {
+            // Never fall back to the video here: a player could mix parts of the two files.
+            path = crate::services::audio_only::sound_of(std::path::Path::new(&path))
+                .await?
+                .to_string_lossy()
+                .to_string();
+        }
         
         super::media_stream::serve_episode_file(&path, method, &headers).await
     } else {
@@ -3657,7 +3755,7 @@ pub async fn stream_transcript(
     authorize_stream_key(&state, &query, episode_id).await?;
     let is_youtube = query.source_type.as_deref() == Some("youtube");
     crate::handlers::require_episode_owner(&state, query.user_id, episode_id, is_youtube).await?;
-    let media = crate::services::media::MediaRef::new(episode_id, is_youtube);
+    let media = MediaRef::new(episode_id, is_youtube);
     let body = export_episode_transcript(&state.db_pool, media, TranscriptFormat::Srt)
         .await
         .map_err(|e| AppError::internal(&e))?

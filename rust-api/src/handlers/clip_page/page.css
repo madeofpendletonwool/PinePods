@@ -1,0 +1,36 @@
+:root { color-scheme: dark light; --bg: #14161d; --card: #1f222c; --text: #f3f4f7; --soft: #a9aebd; --bar: #474d5e; --accent: #8fb0ff; --on-accent: #10131b; }
+@media (prefers-color-scheme: light) {
+  :root { --bg: #eef0f5; --card: #fff; --text: #181b24; --soft: #5a6172; --bar: #c5cad8; --accent: #2f5bd0; --on-accent: #fff; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 1.25rem; background: var(--bg); color: var(--text); font: 1rem/1.45 "IBM Plex Sans", system-ui, sans-serif; }
+main { width: 100%; max-width: 27rem; background: var(--card); border-radius: 1.25rem; padding: 1.5rem; box-shadow: 0 1rem 3rem rgb(0 0 0 / .25); }
+.cover { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: .85rem; background: var(--bar); }
+h1 { font-size: 1.4rem; line-height: 1.25; margin: 1.15rem 0 .4rem; overflow-wrap: anywhere; }
+p { margin: 0; overflow-wrap: anywhere; }
+.podcast { font-weight: 600; }
+.episode, .from, .gone { color: var(--soft); }
+/* Time runs left to right in every language. */
+.player, .times { direction: ltr; }
+.player { display: flex; align-items: center; gap: .9rem; margin: 1.25rem 0 .35rem; }
+.player button { flex: none; width: 3.4rem; height: 3.4rem; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); cursor: pointer; display: grid; place-items: center; }
+.player button:hover { filter: brightness(1.08); }
+.player button svg { width: 1.5rem; height: 1.5rem; fill: currentColor; }
+.player .pause, .playing .play, .waiting .play, .waiting .pause { display: none; }
+.playing .pause { display: block; }
+.spinner { display: none; width: 1.4rem; height: 1.4rem; border: 3px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+.waiting .spinner { display: block; }
+@keyframes spin { to { transform: rotate(1turn); } }
+.track { position: relative; flex: 1; height: 3.4rem; cursor: pointer; border-radius: .4rem; touch-action: none; }
+.track svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: var(--bar); }
+.track svg.done { fill: var(--accent); }
+.times { display: flex; justify-content: space-between; color: var(--soft); font-size: .85rem; font-variant-numeric: tabular-nums; }
+.error { color: #d9584f; margin-top: .6rem; }
+audio { width: 100%; margin: 1.25rem 0 .35rem; }
+.link { display: block; text-align: center; margin-top: 1.25rem; padding: .8rem 1rem; border-radius: .8rem; border: 1px solid var(--bar); color: var(--text); font-weight: 600; text-decoration: none; }
+.link:hover { border-color: var(--accent); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+footer { margin-top: 1.1rem; text-align: center; color: var(--soft); font-size: .82rem; }
+footer a { color: inherit; }
+[hidden] { display: none !important; }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }

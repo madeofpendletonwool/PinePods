@@ -2,6 +2,7 @@
 // The inbox: new episodes not dealt with yet. Swipe right to queue, left to remove; queueing,
 // saving, playing, finishing or dismissing one anywhere takes it out.
 import 'package:flutter/material.dart';
+import 'package:pinepods_mobile/ui/pinepods/hidden_episodes.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/entities/episode_label.dart';
 import 'package:pinepods_mobile/entities/pinepods_episode.dart';
@@ -28,7 +29,7 @@ class PinepodsInbox extends StatefulWidget {
   State<PinepodsInbox> createState() => _PinepodsInboxState();
 }
 
-class _PinepodsInboxState extends State<PinepodsInbox> {
+class _PinepodsInboxState extends State<PinepodsInbox> with HidesEpisodes {
   static const _pageSize = 50;
 
   final PinepodsService _service = PinepodsService();
@@ -45,6 +46,19 @@ class _PinepodsInboxState extends State<PinepodsInbox> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  @override
+  void onHiddenChanged(HiddenChange change) {
+    if (!change.hidden) {
+      _load();
+      return;
+    }
+    final before = _episodes.length;
+    setState(() {
+      _episodes.removeWhere(change.covers);
+      _removed += before - _episodes.length;
+    });
   }
 
   bool _signIn() {

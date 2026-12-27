@@ -15,6 +15,15 @@ abstract class SettingsService {
 
   String get theme;
 
+  /// Whether the app follows the device's light/dark mode, and the theme for
+  /// each (null until chosen).
+  bool get matchSystemTheme;
+  set matchSystemTheme(bool value);
+  String? get lightTheme;
+  set lightTheme(String? value);
+  String? get darkTheme;
+  set darkTheme(String? value);
+
   set theme(String value);
 
   bool get markDeletedEpisodesAsPlayed;
@@ -112,6 +121,11 @@ abstract class SettingsService {
   /// When an episode ends, start the next one in the queue.
   bool get autoPlayQueue;
   set autoPlayQueue(bool value);
+
+  /// Whether [autoPlayQueue] has been matched with the account's setting yet. It used to be
+  /// kept on the device only.
+  bool get autoPlayQueueSynced;
+  set autoPlayQueueSynced(bool value);
 
   /// Android: pause (rather than lower the volume) when another app plays a
   /// short sound such as a notification.

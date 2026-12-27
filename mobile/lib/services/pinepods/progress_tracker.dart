@@ -110,6 +110,10 @@ class ProgressTracker {
   double _silenceSkipped = 0;
   double _adsSkipped = 0;
 
+  /// The episode played to its end. Positions the player still gives while it winds down
+  /// aren't the user's: reporting one would mark the episode unfinished again.
+  bool _finished = false;
+
   /// Ranges the player skips in the tracked episode. A forward jump that
   /// lands at the end of one is counted as skipped silence or ads.
   List<SkipRange> skipRanges = const [];
@@ -173,6 +177,7 @@ class ProgressTracker {
   /// start itself: the starting position is what was last saved somewhere, not
   /// something observed here.
   void begin(PlaybackSample sample, DateTime now) {
+    _finished = false;
     _last = sample;
     _lastTick = now;
     _lastReport = now;
@@ -182,6 +187,7 @@ class ProgressTracker {
 
   /// Stop following (the episode was closed, or playback is untracked).
   void reset() {
+    _finished = false;
     _last = null;
     _clearCounts();
     skipRanges = const [];
@@ -194,6 +200,11 @@ class ProgressTracker {
       final out = <ProgressUpdate>[if (previous != null && _unreported(previous)) _report(previous, now)];
       begin(sample, now);
       return out;
+    }
+    if (_finished) {
+      // Followed again once it is played again.
+      if (sample.playing) begin(sample, now);
+      return const [];
     }
     final elapsed = now.difference(_lastTick);
     final awake = !elapsed.isNegative && elapsed <= maxTick;
@@ -223,6 +234,7 @@ class ProgressTracker {
       position: last.duration.isFinite && last.duration > 0 ? last.duration : null,
       playing: false,
     );
+    _finished = true;
     _last = sample;
     _lastTick = now;
     return _report(sample, now, finished: true);

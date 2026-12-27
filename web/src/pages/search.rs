@@ -1,4 +1,5 @@
 use crate::components::app_drawer::App_drawer;
+use crate::components::ask::AskSearchEntry;
 use crate::components::audio::AudioPlayer;
 use crate::components::click_events::create_on_title_click;
 use crate::components::context::{AppState, FilterState, NotificationState, UIState};
@@ -836,7 +837,7 @@ pub fn search(_props: &SearchProps) -> Html {
                             })
                         }}
                     >
-                        <i class={if *include_transcripts { "ph-fill ph-check-square" } else { "ph ph-square" }}></i>
+                        <i class={if *include_transcripts { "ph ph-check-square" } else { "ph ph-square" }}></i>
                         <span>{ i18n.t("search.transcripts_toggle") }</span>
                     </button>
                     if is_collapsed && !visible_empty {
@@ -880,6 +881,7 @@ pub fn search(_props: &SearchProps) -> Html {
 
             // ── Body: discovery surface OR results ────────────────────────
             <div class="sp-body">
+                <AskSearchEntry query={(*query).clone()} />
                 if !is_collapsed {
                     // ── Discovery surface (empty / idle state) ────────────
 

@@ -2,7 +2,7 @@
 //!
 //! Nothing is written when an episode arrives: the inbox is every episode of a subscribed
 //! podcast with its inbox on, released in the last `UserSettings.InboxDays` days, that the user
-//! hasn't played, finished, queued, saved, downloaded or dismissed. Doing any of those anywhere
+//! hasn't played, finished, hidden, queued, saved, downloaded or dismissed. Doing any of those anywhere
 //! takes it out.
 
 use super::*;
@@ -73,15 +73,16 @@ impl InboxSql {
         if youtube {
             parts.push("v.publishedat >= $1".into());
             parts.push(format!("COALESCE(v.completed, {}) = {}", self.bool(false), self.bool(false)));
+            parts.push(format!("v.hidden = {}", self.bool(false)));
             parts.push("COALESCE(v.listenposition, 0) = 0".into());
             parts.push(format!("NOT EXISTS (SELECT 1 FROM {} x WHERE x.userid = p.userid AND x.videoid = v.videoid)", self.t("SavedVideos")));
             parts.push(format!("NOT EXISTS (SELECT 1 FROM {} x WHERE x.userid = p.userid AND x.videoid = v.videoid)", self.t("DownloadedVideos")));
         } else {
             parts.push("e.episodepubdate >= $1".into());
             parts.push(format!(
-                "NOT EXISTS (SELECT 1 FROM {} x WHERE x.userid = p.userid AND x.episodeid = e.episodeid AND x.completed = {})",
+                "NOT EXISTS (SELECT 1 FROM {} x WHERE x.userid = p.userid AND x.episodeid = e.episodeid AND (x.completed = {yes} OR x.hidden = {yes}))",
                 self.t("UserEpisodeState"),
-                self.bool(true)
+                yes = self.bool(true)
             ));
             parts.push(format!(
                 "NOT EXISTS (SELECT 1 FROM {} x WHERE x.userid = p.userid AND x.episodeid = e.episodeid AND x.listenduration > 0)",

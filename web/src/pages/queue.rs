@@ -4,6 +4,7 @@ use crate::components::gen_components::{
     empty_message, Search_nav, UseScrollToTop,
 };
 use crate::components::loading::Loading;
+use crate::components::queue_manage_modal::{QueueManageModal, QueueSummary};
 
 use crate::components::audio_player_bar::AudioPlayerBar;
 use crate::components::context::{AppState, EpisodeStatusState, FilterState, PodcastFeedState};
@@ -84,6 +85,7 @@ pub fn queue() -> Html {
     let error = use_state(|| None);
     let (post_state, _post_dispatch) = use_store::<AppState>();
     let loading = use_state(|| true);
+    let manage_open = use_state(|| false);
 
     // Fetch episodes on component mount
     let loading_ep = loading.clone();
@@ -219,10 +221,23 @@ pub fn queue() -> Html {
                                     &i18n.t("queue.queue_episodes_instructions")
                                 )
                             } else {
+                                let open_manage = {
+                                    let manage_open = manage_open.clone();
+                                    Callback::from(move |_: MouseEvent| manage_open.set(true))
+                                };
                                 html! {
-                                    <VirtualQueueList
-                                        episodes={filtered_episodes}
-                                    />
+                                    <>
+                                        <div class="queue-page-head">
+                                            <QueueSummary episodes={filtered_episodes.clone()} />
+                                            <button type="button" class="queue-manage-btn" onclick={open_manage}>
+                                                <i class="ph ph-sliders-horizontal"></i>
+                                                { i18n.t("queue_panel.manage_queue") }
+                                            </button>
+                                        </div>
+                                        <VirtualQueueList
+                                            episodes={filtered_episodes}
+                                        />
+                                    </>
                                 }
                             }
                         } else {
@@ -236,6 +251,12 @@ pub fn queue() -> Html {
         <AudioPlayerBar />
         </div>
         <App_drawer />
+        if *manage_open {
+            <QueueManageModal on_close={
+                let manage_open = manage_open.clone();
+                Callback::from(move |_| manage_open.set(false))
+            } />
+        }
         </>
     }
 }

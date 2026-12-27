@@ -242,3 +242,35 @@ async fn share_links_are_public_until_deleted() {
     delete(&s.user).send().await.assert_ok();
     app.get(&format!("/api/data/episode_by_url/{code}")).send().await.assert_status(404);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_playlist_has_its_own_feed() {
+    let app = TestApp::new().await;
+    let s = setup(&app, "playlist").await;
+    enable_rss(&app, &s.user).await;
+    let key = rss_key(&app, &s.user).await;
+    let created = app
+        .post("/api/data/create_playlist")
+        .key(&s.user)
+        .json(&json!({
+            "user_id": s.user.id,
+            "name": "Road Trip",
+            "podcast_ids": [s.alpha],
+            "include_unplayed": true,
+            "include_partially_played": true,
+            "include_played": false,
+            "sort_order": "date_desc",
+            "group_by_podcast": false,
+            "icon_name": "ph-playlist",
+        }))
+        .send()
+        .await
+        .ok_json();
+    let playlist = created["playlist_id"].as_i64().unwrap();
+
+    let resp = feed(&app, s.user.id, &key).query("source", "playlist").query("id", playlist).send().await;
+    resp.assert_ok();
+    let xml = resp.text();
+    assert!(xml.contains("Road Trip"), "{xml}");
+    assert_eq!(xml.matches("<item>").count(), 2, "only Alpha's two episodes:\n{xml}");
+}

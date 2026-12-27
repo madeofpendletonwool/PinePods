@@ -4,6 +4,9 @@
 
 import 'dart:io';
 
+import 'package:pinepods_mobile/services/network/server_connection.dart';
+import 'package:pinepods_mobile/services/network/server_http_client.dart';
+import 'package:pinepods_mobile/services/network/server_proof_link.dart';
 import 'package:pinepods_mobile/services/settings/mobile_settings_service.dart';
 import 'package:pinepods_mobile/services/logging/app_logger.dart';
 import 'package:pinepods_mobile/services/security/certificate_manager.dart';
@@ -15,7 +18,11 @@ import 'package:flutter/services.dart';
 import 'package:logging/logging.dart';
 
 // ignore_for_file: avoid_print
-void main() async {
+/// The whole app runs with [ServerHttpOverrides], so every Dart HTTP client reaches the
+/// server at the address in use and with the user's custom headers.
+void main() => HttpOverrides.runWithHttpOverrides(_main, ServerHttpOverrides(ServerConnection.instance));
+
+Future<void> _main() async {
   List<int> certificateAuthorityBytes = [];
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(statusBarColor: Colors.transparent));
@@ -54,7 +61,6 @@ void main() async {
     appLogger.log(appLogLevel, record.loggerName, record.message);
   });
 
-  var mobileSettingsService = (await MobileSettingsService.instance())!;
   certificateAuthorityBytes = await setupCertificateAuthority();
 
   // Apply any user-imported certificates (server CA trust + mTLS client cert)
@@ -65,6 +71,9 @@ void main() async {
     print('Failed to initialize user certificates: $e');
   }
 
+  // After the certificates: with two server addresses this starts checking which works.
+  var mobileSettingsService = (await MobileSettingsService.instance())!;
+  ServerProofLink(mobileSettingsService).attach(ServerConnection.instance);
 
   runApp(RestartWidget(
     child: PinepodsPodcastApp(

@@ -3,6 +3,7 @@
 //! The same build runs in a browser and in the desktop app, so everything here checks
 //! `is_desktop()` at runtime and does nothing in a browser.
 
+use crate::components::hls::is_hls;
 use crate::components::context::{EpisodeStatusState, NotificationState};
 use crate::components::i18n::use_translation;
 use crate::requests::episode::Episode;
@@ -645,6 +646,9 @@ pub async fn download_episode(
         .find(|a| !a.is_empty())
         .cloned();
     let media_url = media_url(&full, &server, &api_key, user_id, on_server);
+    if is_hls(&media_url) {
+        return Err("it is a stream, not a file".to_string());
+    }
     invoke::<bool>(
         "download_episode",
         DownloadArgs { request: DownloadRequest { episode: &full, media_url, artwork_url: artwork, automatic } },
@@ -708,6 +712,7 @@ pub fn device_download_item(props: &DeviceDownloadItemProps) -> Html {
 
     let failed_text = i18n.t("desktop.download_failed").to_string();
     let deleted_text = i18n.t("desktop.download_deleted").to_string();
+    let stream_text = i18n.t("desktop.download_is_stream").to_string();
     let onclick = {
         let episode = props.episode.clone();
         let on_done = props.on_done.clone();
@@ -720,12 +725,15 @@ pub fn device_download_item(props: &DeviceDownloadItemProps) -> Html {
             let episode = episode.clone();
             let auth = auth.clone();
             let (failed_text, deleted_text) = (failed_text.clone(), deleted_text.clone());
+            let stream_text = stream_text.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 let result = if is_active {
                     cancel(episode.episodeid).await;
                     Ok(None)
                 } else if downloaded {
                     delete(vec![episode.episodeid]).await.map(|_| Some(deleted_text))
+                } else if is_hls(&episode.episodeurl) {
+                    Err(stream_text)
                 } else if let (Some(server), Some(key), Some(user)) = auth {
                     download(episode, server, key, user).await.map(|_| None)
                 } else {

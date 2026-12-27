@@ -5,6 +5,7 @@
 // to verify the shared client + timeout wrapper actually behaves as intended.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -56,6 +57,35 @@ void main() {
       expect(first, isTrue);
       expect(second, isTrue);
       expect(callCount, 2);
+    });
+  });
+
+  group('podcast ids', () {
+    test('looks an episode\'s podcast up at the server\'s endpoint', () async {
+      Uri? asked;
+      final service = PinepodsService(client: MockClient((request) async {
+        asked = request.url;
+        return http.Response('{"podcast_id": 49}', 200);
+      }))
+        ..setCredentials('https://pods.example.com', 'key');
+
+      expect(await service.getPodcastIdFromEpisode(7, 3, true), 49);
+      expect(asked!.path, '/api/data/get_podcast_id_from_ep_id');
+      expect(asked!.queryParameters, {'episode_id': '7', 'user_id': '3', 'is_youtube': 'true'});
+    });
+
+    test('queue and history episodes keep their podcast', () async {
+      final service = PinepodsService(client: MockClient((request) async => http.Response(
+          jsonEncode({
+            'data': [
+              {'episodeid': 7, 'episodetitle': 'One', 'podcastid': 49},
+            ],
+          }),
+          200)))
+        ..setCredentials('https://pods.example.com', 'key');
+
+      expect((await service.getQueuedEpisodes(3)).single.podcastId, 49);
+      expect((await service.getUserHistory(3)).single.podcastId, 49);
     });
   });
 }

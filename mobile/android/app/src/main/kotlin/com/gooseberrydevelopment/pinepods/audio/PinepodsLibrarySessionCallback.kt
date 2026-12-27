@@ -131,18 +131,17 @@ class PinepodsLibrarySessionCallback(
             return Futures.immediateFuture(LibraryResult.ofItemList(staticItems, params))
         }
 
-        // For dynamic content, if Flutter hasn't connected yet, return empty
-        // list. Once Flutter connects, notifyChildrenChanged() (in the service)
-        // invalidates Android Auto's cache so it re-queries these ids.
-        if (mediaBrowserHelper == null) {
-            Log.w(TAG, "MediaBrowserHelper not ready yet, returning empty list")
-            AudioPlayerPlugin.logToFlutter("WARN", TAG, "MediaBrowserHelper not ready yet, returning empty list for parentId=$parentId")
-            return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.of(), params))
-        }
-
         return scope.future {
             try {
-                val children = mediaBrowserHelper!!.getChildren(parentId)
+                // Everything else comes from the app, which may still be starting (the car
+                // connected with it closed). Answer once it's ready, so the car shows its
+                // loading state rather than an empty list it may never ask for again.
+                val helper = service.awaitDart()
+                if (helper == null) {
+                    AudioPlayerPlugin.logToFlutter("WARN", TAG, "App not ready in time (signed out?), nothing for parentId=$parentId")
+                    return@future LibraryResult.ofItemList(ImmutableList.of(), params)
+                }
+                val children = helper.getChildren(parentId)
 
                 // Convert MediaBrowserCompat.MediaItem to Media3 MediaItem
                 val mediaItems = children.map { compatItem ->
@@ -332,8 +331,11 @@ class PinepodsLibrarySessionCallback(
     // play() on what is loaded.
     override fun onPlaybackResumption(
         mediaSession: MediaSession,
-        controller: MediaSession.ControllerInfo
+        controller: MediaSession.ControllerInfo,
+        isForPlayback: Boolean
     ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+        // Only asking what would play: starting an episode is not the answer.
+        if (!isForPlayback) return Futures.immediateFailedFuture(ResumeHandledByApp(false))
         AudioPlayerPlugin.logToFlutter("INFO", TAG, "Playback resumption requested by ${controller.packageName}")
         PinepodsEngine.startIfNeeded(service)
         val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
@@ -383,11 +385,10 @@ class PinepodsLibrarySessionCallback(
         AudioPlayerPlugin.logToFlutter("INFO", TAG,
             "Media button ${key?.let { android.view.KeyEvent.keyCodeToString(it.keyCode) }} " +
                 "action=${key?.action} from ${controllerInfo.packageName}")
-        // Media3 only passes key-down here. Skip once per press: a held button
-        // auto-repeats.
+        // Skip once per press: a held button auto-repeats, and letting go is an event too.
         val direction = key?.let { MediaKeySkip.direction(it.keyCode) }
         if (key != null && direction != null) {
-            if (key.repeatCount == 0) {
+            if (MediaKeySkip.isPress(key.action, key.repeatCount)) {
                 when (direction) {
                     MediaKeySkip.Direction.FORWARD -> session.player.seekForward()
                     MediaKeySkip.Direction.BACK -> session.player.seekBack()

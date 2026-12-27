@@ -10,6 +10,8 @@
 use crate::database::DatabasePool;
 use crate::services::ai_client::AiSegment;
 use crate::services::media::MediaRef;
+use crate::services::auto_processing::{self, When};
+use crate::services::shared_videos::{self, Work};
 use crate::services::{ad_detection_llm, ai_client, ai_settings, audio_processing, transcription};
 use serde::Serialize;
 use sqlx::Row;
@@ -35,25 +37,25 @@ impl Drop for InFlightGuard {
     }
 }
 
-/// (media, user) pairs waiting for that user's server download to finish before ads are
+/// (episode, user) pairs waiting for that user's server download to finish before ads are
 /// detected on it.
-fn detect_after_download() -> &'static Mutex<HashSet<(MediaRef, i32)>> {
-    static S: OnceLock<Mutex<HashSet<(MediaRef, i32)>>> = OnceLock::new();
+fn detect_after_download() -> &'static Mutex<HashSet<(i32, i32)>> {
+    static S: OnceLock<Mutex<HashSet<(i32, i32)>>> = OnceLock::new();
     S.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-/// Detect ads on the user's server download of the media once it finishes.
-pub fn request_detect_after_download(media: MediaRef, user_id: i32) {
+/// Detect ads on the user's server download of the episode once it finishes.
+pub fn request_detect_after_download(episode_id: i32, user_id: i32) {
     if let Ok(mut set) = detect_after_download().lock() {
-        set.insert((media, user_id));
+        set.insert((episode_id, user_id));
     }
 }
 
 /// Whether a detection was waiting on this download (and stop waiting).
-pub fn take_detect_after_download(media: MediaRef, user_id: i32) -> bool {
+pub fn take_detect_after_download(episode_id: i32, user_id: i32) -> bool {
     detect_after_download()
         .lock()
-        .map(|mut set| set.remove(&(media, user_id)))
+        .map(|mut set| set.remove(&(episode_id, user_id)))
         .unwrap_or(false)
 }
 
@@ -73,6 +75,9 @@ pub struct SkipSegmentView {
     /// For `kind='ad'`: `"active"`/`"confirmed"` (skip), `"pending"`/`"rejected"` (don't skip).
     /// `None` for non-ad kinds (e.g. silence).
     pub status: Option<String>,
+    /// SponsorBlock's category, for segments from there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
 }
 
 /// Whether ad detection has already run for this episode or video (its own guard column).
@@ -201,10 +206,12 @@ async fn ensure_transcript_segments(
     user_id: Option<i32>,
 ) -> Result<Vec<AiSegment>, String> {
     let mut retranscribe = false;
-    if let (Some(uid), Some(copy)) = (user_id, transcription::analyzed_audio(db_pool, media).await) {
-        let downloads = audio_processing::media_downloads(db_pool, media).await?;
-        if let Some(d) = audio_processing::user_download(&downloads, media, uid) {
-            let fp = audio_processing::download_fingerprint(db_pool, d, media).await;
+    if let (Some(uid), MediaRef::Episode(id), Some(copy)) =
+        (user_id, media, transcription::analyzed_audio(db_pool, media).await)
+    {
+        let downloads = audio_processing::episode_downloads(db_pool, id).await?;
+        if let Some(d) = downloads.iter().find(|d| d.user_id == uid) {
+            let fp = audio_processing::download_fingerprint(db_pool, d, id).await;
             if fp.is_some() && fp != copy.fingerprint {
                 debug!(
                     "Ad detection: {} transcript is from another copy; redoing it on user {}'s download",
@@ -272,6 +279,15 @@ pub async fn detect_episode_ads(
     let _guard = InFlightGuard(media);
 
     let segments = ensure_transcript_segments(db_pool, media, user_id).await?;
+    let _turn = match media {
+        MediaRef::Video(id) => shared_videos::turn(db_pool, id, Work::Ads).await.map_err(|e| e.to_string())?,
+        MediaRef::Episode(_) => None,
+    };
+    if let (MediaRef::Video(id), false) = (media, force) {
+        if let Some(ads) = shared_videos::found_ads(db_pool, id).await.map_err(|e| e.to_string())? {
+            return store_ad_segments(db_pool, media, &ads, true).await;
+        }
+    }
     let length = segments.last().map(|s| s.end).unwrap_or(0.0);
     let llm = ai_settings::resolve_llm_spec(db_pool).await?;
     let result = if ai_settings::is_remote_llm(&llm.backend) {
@@ -296,44 +312,17 @@ pub async fn detect_episode_ads(
     Ok(n)
 }
 
-/// Chain hook run at the tail of a successful transcription: if any subscriber to the media
-/// opted into auto ad-detection, an admin turned it on for every podcast, or `redetect` (ads were
-/// found on an earlier transcript), detect ads once (content-level). Detached; never blocks.
+/// Chain hook run at the tail of a successful transcription: if a podcast's or the server-wide
+/// setting asks for ads in this episode or video, or `redetect` (it had ads found on an earlier
+/// transcript), detect ads once (content-level). Detached; never blocks.
 pub fn maybe_detect_ads_after_transcript(db_pool: DatabasePool, media: MediaRef, redetect: bool) {
     tokio::spawn(async move {
         if !ai_client::ad_detection_active(&db_pool).await {
             return;
         }
-        let pg_sql = format!(
-            "SELECT EXISTS(SELECT 1 FROM {} AND COALESCE(p.autoaddetect, FALSE) = TRUE) AS any_on",
-            media.pg_subscriptions(),
-        );
-        let my_sql = format!(
-            "SELECT EXISTS(SELECT 1 FROM {} AND COALESCE(p.AutoAdDetect, 0) = 1) AS any_on",
-            media.mysql_subscriptions(),
-        );
-        let any_opted_in = dialect_match!(db_pool, {
-            pg(ref pool) => q::query(sqlx::AssertSqlSafe(pg_sql.as_str()))
-            .bind(media.id())
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|r| r.try_get::<bool, _>("any_on").ok())
-            .unwrap_or(false),
-            mysql(ref pool) => sqlx::query(sqlx::AssertSqlSafe(my_sql.as_str()))
-            .bind(media.id())
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|r| r.try_get::<i64, _>("any_on").ok())
-            .map(|v| v != 0)
-            .unwrap_or(false),
-        });
-
-        let everywhere = ai_settings::auto_defaults(&db_pool).await.auto_detect_ads_all;
-        if any_opted_in || everywhere || redetect {
+        let wanted = redetect
+            || auto_processing::wanted(&db_pool, media, When::Now).await.map(|w| w.detect_ads).unwrap_or(false);
+        if wanted {
             let job = || detect_episode_ads(&db_pool, media, false, None, |_| {});
             if let Err(e) = ai_client::retry_if_interrupted(job).await {
                 warn!("Auto ad-detection failed for {}: {}", media, e);
@@ -453,16 +442,17 @@ pub async fn set_ad_segment_review(
     Ok(())
 }
 
-/// The episode or video a skip segment belongs to.
+/// The episode or video a detected ad belongs to. SponsorBlock's segments follow the user's
+/// categories instead of being reviewed one by one.
 pub async fn segment_media(db_pool: &DatabasePool, segment_id: i32) -> Result<Option<MediaRef>, String> {
     let ids: Option<(Option<i32>, Option<i32>)> = dialect_match!(db_pool, {
-        pg(pool) => q::query(r#"SELECT episodeid, videoid FROM "EpisodeSkipSegments" WHERE segmentid = $1"#)
+        pg(pool) => q::query(r#"SELECT episodeid, videoid FROM "EpisodeSkipSegments" WHERE segmentid = $1 AND source <> 'sponsorblock'"#)
             .bind(segment_id)
             .fetch_optional(pool)
             .await
             .map_err(|e| e.to_string())?
             .map(|r| (r.try_get("episodeid").ok().flatten(), r.try_get("videoid").ok().flatten())),
-        mysql(pool) => sqlx::query("SELECT EpisodeID, VideoID FROM EpisodeSkipSegments WHERE SegmentID = ?")
+        mysql(pool) => sqlx::query("SELECT EpisodeID, VideoID FROM EpisodeSkipSegments WHERE SegmentID = ? AND Source <> 'sponsorblock'")
             .bind(segment_id)
             .fetch_optional(pool)
             .await
@@ -476,8 +466,8 @@ pub async fn segment_media(db_pool: &DatabasePool, segment_id: i32) -> Result<Op
     })
 }
 
-/// Read an episode's or video's skip segments for a specific user, resolving each ad segment's effective
-/// status (per-user override, else the podcast's auto-activate default). Silence segments carry
+/// Read an episode's or video's skip segments for a specific user (a video's SponsorBlock ones are
+/// added by `sponsorblock::video_segments`), resolving each ad segment's effective status (per-user override, else the podcast's auto-activate default). Silence segments carry
 /// `status = None`. Replaces the plain `audio_processing::get_episode_skip_segments` on the
 /// client-facing read path so the player and the transcript review UI share one shape.
 pub async fn get_episode_skip_segments_for_user(
@@ -495,7 +485,7 @@ pub async fn get_episode_skip_segments_for_user(
             LEFT JOIN "Episodes" e ON e.episodeid = s.episodeid
             LEFT JOIN "YouTubeVideos" v ON v.videoid = s.videoid
             LEFT JOIN "Podcasts" p ON (p.feedid = e.feedid OR p.podcastid = v.podcastid) AND p.userid = $2
-            WHERE (s.episodeid = $1 OR s.videoid = $3)
+            WHERE (s.episodeid = $1 OR s.videoid = $3) AND s.source <> 'sponsorblock'
             ORDER BY s.starttime
         "#)
         .bind(media.episode_id()).bind(user_id).bind(media.video_id())
@@ -521,7 +511,7 @@ pub async fn get_episode_skip_segments_for_user(
             LEFT JOIN Episodes e ON e.EpisodeID = s.EpisodeID
             LEFT JOIN YouTubeVideos v ON v.VideoID = s.VideoID
             LEFT JOIN Podcasts p ON (p.FeedID = e.FeedID OR p.PodcastID = v.PodcastID) AND p.UserID = ?
-            WHERE (s.EpisodeID = ? OR s.VideoID = ?)
+            WHERE (s.EpisodeID = ? OR s.VideoID = ?) AND s.Source <> 'sponsorblock'
             ORDER BY s.StartTime
         "#)
         .bind(user_id).bind(user_id).bind(media.episode_id()).bind(media.video_id())
@@ -550,7 +540,7 @@ pub async fn get_episode_skip_segments_for_user(
             } else {
                 None
             };
-            SkipSegmentView { segment_id, kind, start_time, end_time, source, status }
+            SkipSegmentView { segment_id, kind, start_time, end_time, source, status, category: None }
         })
         .collect())
 }
@@ -567,13 +557,13 @@ pub struct AdAudioMatch {
     pub download: String,
 }
 
-pub async fn ad_audio_match(db_pool: &DatabasePool, user_id: i32, media: MediaRef) -> AdAudioMatch {
-    let analyzed = transcription::analyzed_audio(db_pool, media).await;
-    let downloads = audio_processing::media_downloads(db_pool, media).await.unwrap_or_default();
-    let download = match audio_processing::user_download(&downloads, media, user_id) {
+pub async fn ad_audio_match(db_pool: &DatabasePool, user_id: i32, episode_id: i32) -> AdAudioMatch {
+    let analyzed = transcription::analyzed_audio(db_pool, MediaRef::Episode(episode_id)).await;
+    let downloads = audio_processing::episode_downloads(db_pool, episode_id).await.unwrap_or_default();
+    let download = match downloads.iter().find(|d| d.user_id == user_id) {
         None => "none",
         Some(d) => {
-            let fp = audio_processing::download_fingerprint(db_pool, d, media).await;
+            let fp = audio_processing::download_fingerprint(db_pool, d, episode_id).await;
             match analyzed.as_ref().and_then(|a| a.fingerprint.as_ref()) {
                 Some(analyzed_fp) if fp.as_ref() == Some(analyzed_fp) => "match",
                 Some(_) => "mismatch",

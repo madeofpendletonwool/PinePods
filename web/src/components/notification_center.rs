@@ -27,6 +27,9 @@ pub struct TaskProgress {
     pub task_id: String,
     pub user_id: i32,
     pub item_id: Option<String>,
+    /// `item_id` is a YouTube video's.
+    #[serde(default)]
+    pub is_youtube: bool,
     pub r#type: String,
     pub progress: f64,
     pub status: String,
@@ -62,6 +65,7 @@ impl TaskProgress {
             task_id: format!("feed_refresh_{}", js_sys::Date::now()),
             user_id: 0,
             item_id: None,
+            is_youtube: false,
             r#type: "feed_refresh".to_string(),
             progress: progress_percentage,
             status: "PROGRESS".to_string(),
@@ -368,16 +372,6 @@ pub fn notification_center() -> Html {
                 let app_state = Dispatch::<AppState>::global().get();
                 init_task_monitoring(&app_state, dispatch);
                 ws_initialized.set(true);
-            }
-            || ()
-        });
-    }
-
-    // Open the persistent now-playing socket as soon as credentials are available.
-    {
-        use_effect_with(creds.clone(), move |creds| {
-            if let Some((user_id, api_key, server_name)) = creds.clone() {
-                crate::requests::now_playing::connect_now_playing_ws(server_name, user_id, api_key);
             }
             || ()
         });
@@ -936,6 +930,9 @@ struct ToastItem {
 
 #[function_component(ToastNotification)]
 pub fn toast_notification() -> Html {
+    let (i18n, _) = use_translation();
+    let hidden_undo = use_selector(|s: &crate::components::triage::HiddenState| s.undo.clone());
+    let unhidden_message = i18n.t("triage.episodes_unhidden").to_string();
     let (state, dispatch) = use_store::<NotificationState>();
     let toast_queue = use_state(|| vec![]);
     let counter = use_state(|| 0);
@@ -1113,6 +1110,19 @@ pub fn toast_notification() -> Html {
                                             {toast.content.clone()}
                                         </p>
                                     </div>
+                                    if let Some((_, episodes)) = hidden_undo.as_ref().as_ref().filter(|(message, _)| *message == toast.content) {
+                                        <button
+                                            class="toast-undo ml-2"
+                                            onclick={
+                                                let (episodes, message) = (episodes.clone(), unhidden_message.clone());
+                                                Callback::from(move |_: MouseEvent| {
+                                                    crate::components::triage::set_hidden(episodes.clone(), false, message.clone());
+                                                })
+                                            }
+                                        >
+                                            { i18n.t("inbox.undo") }
+                                        </button>
+                                    }
                                     <button
                                         class="toast-dismiss text-lg ml-2"
                                         onclick={

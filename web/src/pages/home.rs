@@ -5,6 +5,7 @@ use crate::components::context::{
     AppState, EpisodeStatusState, HomePageState, PlaylistDataState, UIState,
 };
 use crate::components::episode_list_item::EpisodeListItem;
+use crate::components::triage::HiddenState;
 use crate::components::home_cards::{ContinueHero, EpisodeTile, Shelf};
 use crate::components::gen_components::{empty_message, FallbackImage, Search_nav, UseScrollToTop};
 use crate::components::loading::Loading;
@@ -75,6 +76,7 @@ struct ContinueListeningProps {
 /// queued episode into its place. Hides itself when nothing is left to show.
 #[function_component(ContinueListening)]
 fn continue_listening(props: &ContinueListeningProps) -> Html {
+    let triage = use_store_value::<HiddenState>();
 
     let completed = use_selector(|state: &EpisodeStatusState| state.completed_episodes.clone());
     // Ids mid-exit-animation (still mounted) and ids fully removed for this session.
@@ -99,7 +101,7 @@ fn continue_listening(props: &ContinueListeningProps) -> Html {
     let visible: Vec<Episode> = props
         .episodes
         .iter()
-        .filter(|ep| !removed.contains(&ep.episodeid))
+        .filter(|ep| !removed.contains(&ep.episodeid) && !triage.is_hidden(ep))
         .take(3)
         .cloned()
         .collect();
@@ -279,6 +281,7 @@ pub fn home() -> Html {
     let i18n_top_podcasts = i18n.t("home.top_podcasts").to_string();
     let i18n_smart_playlists = i18n.t("home.smart_playlists").to_string();
     let i18n_recent_episodes = i18n.t("home.recent_episodes").to_string();
+    let triage = use_store_value::<HiddenState>();
     let i18n_episode_count = i18n.t("home.episode_count").to_string();
     let i18n_welcome_to_pinepods = i18n.t("home.welcome_to_pinepods").to_string();
     let i18n_welcome_description = i18n.t("home.welcome_description").to_string();
@@ -524,7 +527,7 @@ pub fn home() -> Html {
                             let recent: Vec<&Episode> = home_data
                                 .recent_episodes
                                 .iter()
-                                .filter(|e| !in_progress.contains(&e.episodeid))
+                                .filter(|e| !in_progress.contains(&e.episodeid) && !triage.is_hidden(e))
                                 .take(12)
                                 .collect();
                             if recent.is_empty() {

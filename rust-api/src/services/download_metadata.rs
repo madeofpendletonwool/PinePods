@@ -98,7 +98,12 @@ pub async fn add_podcast_metadata(
         return Ok(());
     }
 
-    let mut tag = id3::Tag::new();
+    // Preserve publisher chapters and other frames when adding our metadata.
+    let mut tag = match id3::Tag::read_from_path(file_path) {
+        Ok(tag) => tag,
+        Err(err) if matches!(err.kind, id3::ErrorKind::NoTag) => id3::Tag::new(),
+        Err(err) => return Err(err.into()),
+    };
     tag.set_title(&meta.title);
     tag.set_artist(&meta.artist);
     tag.set_album(&meta.album);
@@ -618,6 +623,64 @@ mod tests {
         use id3::TagLike;
         assert_eq!(id3::Tag::read_from_path(&path).unwrap().album(), Some("My Podcast #1"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn add_podcast_metadata_preserves_existing_chapters() {
+        use id3::frame::{Chapter, ExtendedText, TableOfContents};
+        use id3::TagLike;
+
+        for version in [id3::Version::Id3v23, id3::Version::Id3v24] {
+            let dir = std::env::temp_dir().join(format!(
+                "pp_chapters_{:?}_{}", version, std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("ep.mp3");
+            let mut audio = vec![0xFF, 0xFB, 0x90, 0x64];
+            audio.resize(417, 0);
+            std::fs::write(&path, &audio).unwrap();
+
+            let chapter = Chapter {
+                element_id: "intro".to_string(),
+                start_time: 0,
+                end_time: 60_000,
+                start_offset: u32::MAX,
+                end_offset: u32::MAX,
+                frames: vec![id3::Frame::text("TIT2", "Introduction")],
+            };
+            let contents = TableOfContents {
+                element_id: "toc".to_string(),
+                top_level: true,
+                ordered: true,
+                elements: vec!["intro".to_string()],
+                frames: Vec::new(),
+            };
+            let publisher_tag = ExtendedText {
+                description: "PUBLISHER_NOTE".to_string(),
+                value: "Keep this too".to_string(),
+            };
+            let mut original = id3::Tag::new();
+            original.set_title("Original episode title");
+            original.add_frame(chapter.clone());
+            original.add_frame(contents.clone());
+            original.add_frame(publisher_tag.clone());
+            original.write_to_path(&path, version).unwrap();
+
+            let mut meta = sample();
+            meta.episode_artwork = None;
+            meta.podcast_artwork = None;
+            add_podcast_metadata(&path, &meta).await.unwrap();
+
+            let tagged = id3::Tag::read_from_path(&path).unwrap();
+            assert_eq!(tagged.chapters().collect::<Vec<_>>(), vec![&chapter]);
+            assert_eq!(
+                tagged.tables_of_contents().collect::<Vec<_>>(), vec![&contents]
+            );
+            assert!(tagged.extended_texts().any(|text| text == &publisher_tag));
+            assert_eq!(tagged.title(), Some(meta.title.as_str()));
+            assert_eq!(tagged.album(), Some("My Podcast #1"));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

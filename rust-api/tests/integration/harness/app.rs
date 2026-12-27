@@ -30,9 +30,20 @@ static COUNTER: AtomicU32 = AtomicU32::new(0);
 
 /// IDs handed out in a test's database start at `slot * SLOT_WIDTH`. Valkey is shared by
 /// every test, and many keys embed user/episode ids (now-playing, rate limits, caches), so
-/// giving each test a disjoint id range keeps parallel tests from seeing each other's state.
+/// giving each test a disjoint id range keeps tests from seeing each other's state. What a run
+/// leaves behind lives on for days, so ranges are counted in Valkey itself.
 const SLOT_WIDTH: i64 = 10_000;
 const SLOTS: u64 = 200_000; // * SLOT_WIDTH stays below i32::MAX
+
+async fn next_slot(env: &TestEnv, n: u32) -> u64 {
+    if env.backend == Backend::Sqlite {
+        return n as u64 % SLOTS + 1; // its in-memory store ends with the test
+    }
+    let client = redis::Client::open((env.valkey_host.as_str(), env.valkey_port)).unwrap();
+    let mut conn = client.get_multiplexed_async_connection().await.expect("connect test valkey");
+    let used: u64 = redis::cmd("INCR").arg("integration-tests:slot").query_async(&mut conn).await.unwrap();
+    used % SLOTS + 1
+}
 
 #[derive(Clone, Debug)]
 pub struct TestUser {
@@ -70,7 +81,7 @@ impl TestApp {
         let env = env::env();
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
         let pid = std::process::id();
-        let slot = ((pid as u64).wrapping_mul(7919) + n as u64) % SLOTS + 1;
+        let slot = next_slot(env, n).await;
         let tag = format!("{pid:x}{n:x}");
         let db_name = match env.backend {
             Backend::Sqlite => env::sqlite_dir().join(format!("pt_{tag}.db")).to_string_lossy().into_owned(),
@@ -141,8 +152,11 @@ impl TestApp {
                 search_enabled: true,
                 people_enabled: true,
                 youtube_feed_url: fixtures.url("youtube/{channel_id}.xml"),
+                sponsorblock_enabled: true,
+                sponsorblock_api_url: fixtures.url("sponsorblock"),
             },
             demo: Default::default(),
+            cast: Default::default(),
         };
         tweak(&mut config, &fixtures);
 
@@ -158,7 +172,9 @@ impl TestApp {
             task_manager.clone(),
             db_pool.clone(),
         ).with_demo(config.demo.enabled));
+        let cast = pinepods_api::services::cast::CastHub::new(config.cast.clone());
         let state = AppState {
+            cast,
             db_pool,
             redis_client: redis_client.clone(),
             config,
@@ -173,6 +189,7 @@ impl TestApp {
             notification_manager: Arc::new(pinepods_api::redis_manager::NotificationManager::new()),
             restore_in_progress: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             ai_available: pinepods_api::services::ai_client::AiAvailability::new(),
+            ask: Default::default(),
             merged_episodes: Default::default(),
         };
         // Building the router and its OpenAPI document takes more stack in a debug build than a

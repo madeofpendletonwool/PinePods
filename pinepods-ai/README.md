@@ -41,7 +41,7 @@ The API decodes the episode with `ffmpeg` and sends each chunk as WAV with only 
 
 ## Ad detection without this container
 
-With the ad-detection model set to *Remote* (OpenAI-compatible `/chat/completions`) or
+With the language model set to *Remote* (OpenAI-compatible `/chat/completions`) or
 *Anthropic* (Messages API) and a URL filled in, the API calls the LLM itself, with the same
 prompt, windows, span merging and 429/5xx retries as this service. `AI_LLM_MAX_TOKENS`
 (default 1024) and `AI_LLM_MAX_RETRIES` (default 4) set on the API container apply. Only the
@@ -63,6 +63,10 @@ skipping, turn on server auto-download for podcasts with auto ad detection; the
 - `GET /health` — readiness + loaded model info.
 - `POST /transcribe` — body `{ "file_path": "/opt/pinepods/downloads/.../ep.mp3", "language": null }`;
   returns `{ language, text, segments: [{start, end, text}], model, duration }`.
+- `POST /chat` — body `{ "llm": {"backend": "local", "model": "x.gguf"}, "messages": [{role, content}],
+  "json_schema": {...}, "max_tokens": 800 }`; one reply from the local model, as NDJSON `progress` lines and a
+  final `result`. PinePods uses it to answer questions about transcripts and to summarise episodes. Remote
+  models are called by the API itself.
 
 ## Configuration (env)
 

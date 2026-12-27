@@ -117,6 +117,112 @@ fn find_cover_art_in_dir(dir: &Path, artwork_dir: &Path) -> Option<String> {
     None
 }
 
+/// One audio file as an episode: what its tags say, else its name and date. The artwork is only
+/// the file's own.
+fn read_local_file(path: &Path, artwork_dir: &Path) -> LocalEpisodeCandidate {
+    // Try to read ID3 tags (works for MP3/M4A/most formats)
+    let (title, description, pub_date, duration, track_num, episode_artwork) =
+        if let Ok(tag) = id3::Tag::read_from_path(path) {
+            let title = tag
+                .title()
+                .map(|t| t.to_string())
+                .unwrap_or_else(|| {
+                    path.file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("Unknown")
+                        .to_string()
+                });
+
+            // iTunes keeps gapless and volume data (iTunNORM, iTunSMPB, ...) in comment
+            // frames named after it; those are hex, not a description.
+            let description = tag
+                .comments()
+                .find(|c| !c.description.starts_with("iTun"))
+                .map(|c| c.text.trim_end_matches('\0').to_string())
+                .unwrap_or_default();
+
+            let pub_date = tag
+                .date_recorded()
+                .and_then(|d| {
+                    NaiveDateTime::parse_from_str(
+                        &format!(
+                            "{:04}-{:02}-{:02} 00:00:00",
+                            d.year,
+                            d.month.unwrap_or(1),
+                            d.day.unwrap_or(1)
+                        ),
+                        "%Y-%m-%d %H:%M:%S",
+                    )
+                    .ok()
+                })
+                .or_else(|| {
+                    // Fallback: file modification time
+                    std::fs::metadata(path)
+                        .ok()
+                        .and_then(|m| m.modified().ok())
+                        .and_then(|t| {
+                            let secs = t
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .ok()?
+                                .as_secs() as i64;
+                            DateTime::from_timestamp(secs, 0).map(|dt| dt.naive_utc())
+                        })
+                })
+                .unwrap_or_else(|| Utc::now().naive_utc());
+
+            let track_num = tag.track();
+
+            let duration = crate::services::audio_duration::audio_duration(path).unwrap_or(0);
+
+            let episode_artwork = extract_id3_artwork(&tag, artwork_dir);
+
+            (title, description, pub_date, duration, track_num, episode_artwork)
+        } else {
+            // No ID3 tags — use filename and file metadata
+            let title = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Unknown")
+                .to_string();
+
+            let pub_date = std::fs::metadata(path)
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| {
+                    let secs = t
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .ok()?
+                        .as_secs() as i64;
+                    DateTime::from_timestamp(secs, 0).map(|dt| dt.naive_utc())
+                })
+                .unwrap_or_else(|| Utc::now().naive_utc());
+
+            let duration = crate::services::audio_duration::audio_duration(path).unwrap_or(0);
+
+            (title, String::new(), pub_date, duration, None, None)
+        };
+
+    LocalEpisodeCandidate {
+        file_path: path.to_string_lossy().to_string(),
+        title,
+        description,
+        pub_date,
+        duration,
+        track_num,
+        artwork_url: episode_artwork,
+    }
+}
+
+/// The details a scan gives this file, including its folder's cover when it has no artwork.
+pub fn read_local_episode(path: &Path) -> LocalEpisodeCandidate {
+    let artwork_dir = PathBuf::from(crate::paths::local_media_dir()).join(ARTWORK_DIR);
+    let mut candidate = read_local_file(path, &artwork_dir);
+    if candidate.artwork_url.is_none() {
+        candidate.artwork_url = path.parent().and_then(|dir| find_cover_art_in_dir(dir, &artwork_dir));
+    }
+    candidate
+}
+
 /// The audio files in `dir` (not its subfolders) as episodes, skipping the paths in `known`
 /// before their tags are read.
 pub fn scan_local_directory(dir: &Path, known: &HashSet<String>) -> Result<Vec<LocalEpisodeCandidate>, AppError> {
@@ -158,100 +264,11 @@ pub fn scan_local_directory(dir: &Path, known: &HashSet<String>) -> Result<Vec<L
             continue;
         }
 
-        // Try to read ID3 tags (works for MP3/M4A/most formats)
-        let (title, description, pub_date, duration, track_num, episode_artwork) =
-            if let Ok(tag) = id3::Tag::read_from_path(&path) {
-                let title = tag
-                    .title()
-                    .map(|t| t.to_string())
-                    .unwrap_or_else(|| {
-                        path.file_stem()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("Unknown")
-                            .to_string()
-                    });
-
-                // iTunes keeps gapless and volume data (iTunNORM, iTunSMPB, ...) in comment
-                // frames named after it; those are hex, not a description.
-                let description = tag
-                    .comments()
-                    .find(|c| !c.description.starts_with("iTun"))
-                    .map(|c| c.text.trim_end_matches('\0').to_string())
-                    .unwrap_or_default();
-
-                let pub_date = tag
-                    .date_recorded()
-                    .and_then(|d| {
-                        NaiveDateTime::parse_from_str(
-                            &format!(
-                                "{:04}-{:02}-{:02} 00:00:00",
-                                d.year,
-                                d.month.unwrap_or(1),
-                                d.day.unwrap_or(1)
-                            ),
-                            "%Y-%m-%d %H:%M:%S",
-                        )
-                        .ok()
-                    })
-                    .or_else(|| {
-                        // Fallback: file modification time
-                        std::fs::metadata(&path)
-                            .ok()
-                            .and_then(|m| m.modified().ok())
-                            .and_then(|t| {
-                                let secs = t
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .ok()?
-                                    .as_secs() as i64;
-                                DateTime::from_timestamp(secs, 0).map(|dt| dt.naive_utc())
-                            })
-                    })
-                    .unwrap_or_else(|| Utc::now().naive_utc());
-
-                let track_num = tag.track();
-
-                let duration = crate::services::audio_duration::audio_duration(&path).unwrap_or(0);
-
-                let episode_artwork = extract_id3_artwork(&tag, &artwork_dir);
-
-                (title, description, pub_date, duration, track_num, episode_artwork)
-            } else {
-                // No ID3 tags — use filename and file metadata
-                let title = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("Unknown")
-                    .to_string();
-
-                let pub_date = std::fs::metadata(&path)
-                    .ok()
-                    .and_then(|m| m.modified().ok())
-                    .and_then(|t| {
-                        let secs = t
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .ok()?
-                            .as_secs() as i64;
-                        DateTime::from_timestamp(secs, 0).map(|dt| dt.naive_utc())
-                    })
-                    .unwrap_or_else(|| Utc::now().naive_utc());
-
-                let duration = crate::services::audio_duration::audio_duration(&path).unwrap_or(0);
-
-                (title, String::new(), pub_date, duration, None, None)
-            };
-
-        let artwork_url = episode_artwork
-            .or_else(|| dir_artwork.get_or_insert_with(|| find_cover_art_in_dir(dir, &artwork_dir)).clone());
-
-        candidates.push(LocalEpisodeCandidate {
-            file_path: path_str,
-            title,
-            description,
-            pub_date,
-            duration,
-            track_num,
-            artwork_url,
-        });
+        let mut candidate = read_local_file(&path, &artwork_dir);
+        if candidate.artwork_url.is_none() {
+            candidate.artwork_url = dir_artwork.get_or_insert_with(|| find_cover_art_in_dir(dir, &artwork_dir)).clone();
+        }
+        candidates.push(candidate);
     }
 
     // Sort: by track number first, then filename alphanumerically

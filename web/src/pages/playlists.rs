@@ -7,6 +7,7 @@ use crate::components::gen_components::{empty_message, FallbackImage, Search_nav
 use crate::components::audio::AudioPlayer;
 use crate::components::context::{AppState, NotificationState, PlaylistDataState, UIState};
 use crate::components::gen_funcs::format_error_message;
+use crate::components::podcast_order::{PodcastOrder, PodcastOrderSelect};
 use crate::requests::pod_req::{self, CreatePlaylistRequest, PlaylistFeedPage, Podcast};
 use gloo_events::EventListener;
 use crate::components::i18n::use_translation;
@@ -566,7 +567,7 @@ pub fn playlists() -> Html {
     let min_duration = use_state(String::new);
     let max_duration = use_state(String::new);
     let sort_order = use_state(|| "date_desc".to_string());
-    let group_by_podcast = use_state(|| false);
+    let podcast_order = use_state(PodcastOrder::default);
     let max_episodes = use_state(String::new);
     let icon_name = use_state(|| "ph-playlist".to_string());
     let play_progress_min = use_state(|| "".to_string());
@@ -957,7 +958,7 @@ pub fn playlists() -> Html {
         let min_duration = min_duration.clone();
         let max_duration = max_duration.clone();
         let sort_order = sort_order.clone();
-        let group_by_podcast = group_by_podcast.clone();
+        let podcast_order = podcast_order.clone();
         let max_episodes = max_episodes.clone();
         let icon_name = icon_name.clone();
         let modal_state = modal_state.clone();
@@ -1003,7 +1004,8 @@ pub fn playlists() -> Html {
                     min_duration: min_duration.parse().ok(),
                     max_duration: max_duration.parse().ok(),
                     sort_order: (*sort_order).clone(),
-                    group_by_podcast: *group_by_podcast,
+                    group_by_podcast: podcast_order.group_by_podcast(),
+                    podcast_order: podcast_order.podcast_order(),
                     max_episodes: max_episodes.parse().ok(),
                     icon_name: (*icon_name).clone(),
                     play_progress_min: play_progress_min_call.parse().ok(),
@@ -1297,6 +1299,11 @@ pub fn playlists() -> Html {
                                 </select>
                             </div>
 
+                            <PodcastOrderSelect
+                                value={*podcast_order}
+                                on_change={let podcast_order = podcast_order.clone(); Callback::from(move |order| podcast_order.set(order))}
+                            />
+
                             // Max Episodes
                             <div class="pm-field">
                                 <label class="pm-label">{&i18n.t("playlists.max_episodes")}</label>
@@ -1310,23 +1317,6 @@ pub fn playlists() -> Html {
                                     })}
                                 />
                             </div>
-
-                            <label class="pm-check">
-                                <input
-                                    type="checkbox"
-                                    
-                                    checked={*group_by_podcast}
-                                    onchange={let group_by_podcast = group_by_podcast.clone(); Callback::from(move |e: Event| {
-                                        if let Some(input) = e.target_dyn_into::<web_sys::HtmlInputElement>() {
-                                            group_by_podcast.set(input.checked());
-                                        }
-                                    })}
-                                    onclick={Callback::from(move |e: MouseEvent| {
-                                        e.stop_propagation(); // Explicitly stop propagation for this input
-                                    })}
-                                />
-                                <span>{&i18n.t("playlists.group_by_podcast")}</span>
-                            </label>
 
             </form>
         </Modal>

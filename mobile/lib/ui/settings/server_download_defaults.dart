@@ -2,7 +2,7 @@
 //
 // The user's defaults for downloads kept on the Pinepods server: delete an
 // episode's server download once it's finished, and delete server downloads
-// after a number of days. Each podcast's "Server downloads" sheet can override
+// after a number of days, and keep only the latest automatic downloads. Each podcast's "Server downloads" sheet can override
 // them. Hidden until signed in to a server.
 import 'package:flutter/material.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
@@ -27,6 +27,9 @@ class _ServerDownloadDefaultsState extends State<ServerDownloadDefaults> {
   bool _deleteWhenFinished = false;
   int _deleteAfterDays = 0;
 
+  /// Null on servers without the setting.
+  int? _keepLatest;
+
   @override
   void initState() {
     super.initState();
@@ -46,10 +49,12 @@ class _ServerDownloadDefaultsState extends State<ServerDownloadDefaults> {
     try {
       final finished = await _service.getAutoDeleteOnComplete(_userId!);
       final days = await _service.getAutoDeleteDays(_userId!);
+      final keepLatest = await _service.getKeepLatestDownloads(_userId!);
       if (!mounted) return;
       setState(() {
         _deleteWhenFinished = finished.enabled;
         _deleteAfterDays = days.days;
+        _keepLatest = keepLatest?.count;
         _loaded = true;
       });
     } catch (_) {}
@@ -97,6 +102,27 @@ class _ServerDownloadDefaultsState extends State<ServerDownloadDefaults> {
             ),
           ),
         ),
+        if (_keepLatest case final keepLatest?)
+          MergeSemantics(
+            child: ListTile(
+              leading: const Icon(PhosphorIconsRegular.stack),
+              title: Text(L.of(context)!.keep_latest_downloads),
+              subtitle: Text(L.of(context)!.keep_latest_downloads_default_description),
+              trailing: DropdownButton<int>(
+                value: keepLatest,
+                onChanged: (value) async {
+                  if (value == null) return;
+                  if (await _service.setKeepLatestDownloadsDefault(userId, value) && mounted) {
+                    setState(() => _keepLatest = value);
+                  }
+                },
+                items: [
+                  for (final n in {...keepLatestChoices, keepLatest})
+                    DropdownMenuItem(value: n, child: Text(keepLatestLabel(context, n))),
+                ],
+              ),
+            ),
+          ),
       ],
     );
   }

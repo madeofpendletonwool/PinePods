@@ -18,6 +18,7 @@ web-sys = { version = "0.3.107", features = [
     "HtmlAudioElement",
     "HtmlVideoElement",
     "HtmlMediaElement",
+    "MediaError",
     "DomRect",
     "Element",
     "HtmlAnchorElement",
@@ -64,6 +65,8 @@ web-sys = { version = "0.3.107", features = [
     "TimeRanges",
     "PointerEvent",
     "KeyboardEvent",
+    "MediaQueryList",
+    "Storage",
 ] }
 log = "0.4.35"
 wasm-bindgen = "0.2.130"
@@ -95,7 +98,6 @@ serde-wasm-bindgen = "0.6.5"
 chrono-tz = "0.10.4"
 futures = "0.3.34"
 urlencoding = "2.1.3"
-htmlentity = "1.3.2"
 
 [dev-dependencies]
 wasm-bindgen-test = "0.3.80"

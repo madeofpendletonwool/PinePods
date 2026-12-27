@@ -14,6 +14,7 @@ import 'package:pinepods_mobile/ui/utils/position_utils.dart';
 import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:provider/provider.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
+import 'package:pinepods_mobile/ui/widgets/queue_tools.dart';
 import 'package:pinepods_mobile/ui/widgets/soft_ui.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
 
@@ -547,6 +548,7 @@ class _PinepodsQueueState extends State<PinepodsQueue> {
       queued: queued ?? episode.queued,
       downloaded: downloaded ?? episode.downloaded,
       isYoutube: episode.isYoutube,
+      isVideo: episode.isVideo,
     );
   }
 
@@ -613,12 +615,19 @@ class _PinepodsQueueState extends State<PinepodsQueue> {
             title: L.of(context)!.queue,
             count: _episodes.length,
             trailing: [
+              QueueSortButton(service: _pinepodsService, episodes: _episodes, onChanged: _loadQueuedEpisodes),
               IconButton(
                 tooltip: L.of(context)!.refresh,
                 icon: const Icon(PhosphorIconsRegular.arrowClockwise),
                 onPressed: _refresh,
               ),
             ],
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: QueueTimeLeft(episodes: _episodes),
           ),
         ),
         // Lazily built; auto-scrolls when a dragged card nears an edge.

@@ -130,6 +130,13 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
     let i18n_add_to_collection = i18n.t("collections.add_to_collection").to_string();
     let i18n_play_on = i18n.t("remote_devices.play_on").to_string();
     let i18n_playing_on = i18n.t("remote_devices.playing_on").to_string();
+    let is_hidden = {
+        let episode = props.episode.clone();
+        use_selector_with_deps(
+            |s: &crate::components::triage::HiddenState, episode: &Episode| s.is_hidden(episode),
+            episode,
+        )
+    };
     // Other devices that can start an episode, as (id, label, type). Selecting just
     // these keeps the many context-menu instances on a page from re-rendering on
     // every position report.
@@ -1193,6 +1200,20 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
             }))}>{ label }</li>
         }
     };
+    let hide_item = {
+        let episode = props.episode.clone();
+        let hidden = *is_hidden;
+        let label = i18n.t(if hidden { "triage.unhide_episode" } else { "triage.hide_episode" }).to_string();
+        let toast = i18n
+            .t(if hidden { "triage.episode_unhidden" } else { "triage.episode_hidden" })
+            .replace("{title}", &episode.episodetitle);
+        html! {
+            <li class="dropdown-option" onclick={wrap_action(Callback::from(move |_: MouseEvent| {
+                let refs = vec![crate::requests::inbox_req::EpisodeRef::from(&episode)];
+                crate::components::triage::set_hidden(refs, !hidden, toast.clone());
+            }))}>{ label }</li>
+        }
+    };
     let dismiss_item = {
         let episode = props.episode.clone();
         let on_episode_removed = props.on_episode_removed.clone();
@@ -1270,6 +1291,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
                 <li class="dropdown-option" onclick={wrap_action(on_toggle_complete.clone())}>
                     { if is_completed { &i18n_mark_episode_incomplete } else { &i18n_mark_episode_complete } }
                 </li>
+                { hide_item.clone() }
             </>
         },
         PageType::Queue => html! {
@@ -1287,6 +1309,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
                     download_button.clone()
                 }
                 <li class="dropdown-option" onclick={wrap_action(on_toggle_complete.clone())}>{ if is_completed { &i18n_mark_episode_incomplete } else { &i18n_mark_episode_complete } }</li>
+                { hide_item.clone() }
             </>
         },
         PageType::Downloads => html! {
@@ -1303,6 +1326,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
                     download_button.clone()
                 }
                 <li class="dropdown-option" onclick={wrap_action(on_toggle_complete.clone())}>{ if is_completed { &i18n_mark_episode_incomplete } else { &i18n_mark_episode_complete } }</li>
+                { hide_item.clone() }
             </>
         },
         PageType::LocalDownloads => html! {
@@ -1310,6 +1334,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
                 { local_download_options }
                 { add_to_collection_section.clone() }
                 { labels_item.clone() }
+                { hide_item.clone() }
             </>
         },
         PageType::Inbox => html! {
@@ -1327,6 +1352,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
                     download_button.clone()
                 }
                 <li class="dropdown-option" onclick={wrap_action(on_toggle_complete.clone())}>{ if is_completed { &i18n_mark_episode_incomplete } else { &i18n_mark_episode_complete } }</li>
+                { hide_item.clone() }
             </>
         },
         PageType::Default => html! {
@@ -1343,6 +1369,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
                     download_button.clone()
                 }
                 <li class="dropdown-option" onclick={wrap_action(on_toggle_complete.clone())}>{ if is_completed { &i18n_mark_episode_incomplete } else { &i18n_mark_episode_complete } }</li>
+                { hide_item.clone() }
             </>
         },
         }
@@ -1394,7 +1421,10 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
                     <i class="ph ph-dots-three"></i>
                 </button>
             }
-            { dropdown_html }
+            // In the body: a row that is pressed is scaled, which would move a fixed menu inside it.
+            if let Some(body) = window().and_then(|w| w.document()).and_then(|d| d.body()) {
+                { create_portal(dropdown_html, body.into()) }
+            }
         </div>
     }
 }

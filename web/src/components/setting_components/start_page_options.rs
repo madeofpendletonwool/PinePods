@@ -12,6 +12,10 @@ use crate::components::i18n::use_translation;
 pub fn startpage() -> Html {
     let (i18n, _) = use_translation();
     let (state, _dispatch) = use_store::<AppState>();
+    // Opened directly, the page mounts before the sign-in is restored.
+    let creds = state.auth_details.as_ref().and_then(|auth| {
+        Some((auth.api_key.clone()?, state.user_details.as_ref()?.UserID, auth.server_name.clone()))
+    });
     // Use state to manage the selected start page
     let selected_startpage = use_state(|| "".to_string());
     let loading = use_state(|| true);
@@ -30,21 +34,14 @@ pub fn startpage() -> Html {
     {
         let podcast_count = podcast_count.clone();
         let podcast_count_loading = podcast_count_loading.clone();
-        let state = state.clone();
-        use_effect_with((), move |_| {
-            if let (Some(api_key), Some(user_id), Some(server_name)) = (
-                state.auth_details.as_ref().and_then(|d| d.api_key.clone()),
-                state.user_details.as_ref().map(|d| d.UserID),
-                state.auth_details.as_ref().map(|d| d.server_name.clone()),
-            ) {
+        use_effect_with(creds.clone(), move |creds| {
+            if let Some((api_key, user_id, server_name)) = creds.clone() {
                 spawn_local(async move {
                     if let Ok(display) = call_get_podcast_count_display(server_name, api_key, user_id).await {
                         podcast_count.set(display);
                     }
                     podcast_count_loading.set(false);
                 });
-            } else {
-                podcast_count_loading.set(false);
             }
             || ()
         });
@@ -81,17 +78,12 @@ pub fn startpage() -> Html {
     {
         let selected_startpage = selected_startpage.clone();
         let loading = loading.clone();
-        let state = state.clone();
 
-        use_effect_with((), move |_| {
+        use_effect_with(creds.clone(), move |creds| {
             let selected_startpage = selected_startpage.clone();
             let loading = loading.clone();
 
-            if let (Some(api_key), Some(user_id), Some(server_name)) = (
-                state.auth_details.as_ref().and_then(|d| d.api_key.clone()),
-                state.user_details.as_ref().map(|d| d.UserID),
-                state.auth_details.as_ref().map(|d| d.server_name.clone()),
-            ) {
+            if let Some((api_key, user_id, server_name)) = creds.clone() {
                 spawn_local(async move {
                     match call_get_startpage(&server_name, &api_key, &user_id).await {
                         Ok(startpage) => {
@@ -115,17 +107,12 @@ pub fn startpage() -> Html {
     {
         let use_podcast_covers = use_podcast_covers.clone();
         let covers_loading = covers_loading.clone();
-        let state = state.clone();
 
-        use_effect_with((), move |_| {
+        use_effect_with(creds.clone(), move |creds| {
             let use_podcast_covers = use_podcast_covers.clone();
             let covers_loading = covers_loading.clone();
 
-            if let (Some(api_key), Some(user_id), Some(server_name)) = (
-                state.auth_details.as_ref().and_then(|d| d.api_key.clone()),
-                state.user_details.as_ref().map(|d| d.UserID),
-                state.auth_details.as_ref().map(|d| d.server_name.clone()),
-            ) {
+            if let Some((api_key, user_id, server_name)) = creds.clone() {
                 let use_podcast_covers = use_podcast_covers.clone();
                 let covers_loading = covers_loading.clone();
                 
@@ -151,13 +138,8 @@ pub fn startpage() -> Html {
     {
         let collection_add_ui = collection_add_ui.clone();
         let collection_loading = collection_loading.clone();
-        let state = state.clone();
-        use_effect_with((), move |_| {
-            if let (Some(api_key), Some(user_id), Some(server_name)) = (
-                state.auth_details.as_ref().and_then(|d| d.api_key.clone()),
-                state.user_details.as_ref().map(|d| d.UserID),
-                state.auth_details.as_ref().map(|d| d.server_name.clone()),
-            ) {
+        use_effect_with(creds.clone(), move |creds| {
+            if let Some((api_key, user_id, server_name)) = creds.clone() {
                 spawn_local(async move {
                     match call_get_collection_add_ui(&server_name, &api_key, user_id).await {
                         Ok(mode) => {

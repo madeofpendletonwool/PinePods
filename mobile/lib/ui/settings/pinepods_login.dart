@@ -1,5 +1,6 @@
 // lib/ui/settings/pinepods_login.dart
 import 'package:flutter/material.dart';
+import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
@@ -180,13 +181,16 @@ class _PinepodsLoginWidgetState extends State<PinepodsLoginWidget> {
     });
   }
 
-  void _logOut() {
+  Future<void> _logOut() async {
     final settingsBloc = Provider.of<SettingsBloc>(context, listen: false);
     final navigator = Navigator.of(context);
 
     // Nothing from this account should keep playing or reporting.
     Provider.of<AudioBloc>(context, listen: false).transitionState(TransitionState.stop);
     LocalDownloadUtils.clearCache();
+
+    // Needs the account, so before it is cleared.
+    if (ServerConnection.instance.hasAlternate) await ServerConnection.instance.releaseProof();
 
     // AuthWrapper swaps the home route to the login screen as soon as these
     // clear (the now-playing socket also disconnects off the same stream).

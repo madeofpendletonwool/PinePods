@@ -192,4 +192,48 @@ final class PlaybackIntentTests: XCTestCase {
         XCTAssertTrue(intent.isConsistent(playerPaused: true))
         XCTAssertFalse(intent.interruptionEnded(shouldResume: true))
     }
+
+    /// The reading one turn after play() when an episode is started while another plays.
+    func testLateReportOfThePreviousPauseDoesNotStopTheNewEpisode() {
+        var intent = startedIntent()
+        let attempt = intent.startingPlayer()
+        func check(_ elapsed: TimeInterval, paused: Bool, ready: Bool) -> PlaybackIntent.StartCheck {
+            intent.checkStart(attempt: attempt, elapsed: elapsed, playerPaused: paused,
+                              pausedBySystem: false, itemReady: ready)
+        }
+        XCTAssertEqual(check(0.01, paused: true, ready: false), .checkAgain)
+        XCTAssertEqual(check(0.01, paused: true, ready: true), .checkAgain)
+        // Still loading, so it hasn't had the chance to start.
+        XCTAssertEqual(check(5, paused: true, ready: false), .checkAgain)
+        XCTAssertEqual(check(1, paused: false, ready: true), .settled)
+    }
+
+    func testPlayerStoppedBySystemEndsUpPaused() {
+        var intent = startedIntent()
+        let attempt = intent.startingPlayer()
+        XCTAssertEqual(intent.checkStart(attempt: attempt, elapsed: 0.01, playerPaused: true,
+                                         pausedBySystem: true, itemReady: true), .stopped)
+        // Without a reason from AVPlayer: ready, yet still paused once it has settled.
+        XCTAssertEqual(intent.checkStart(attempt: attempt, elapsed: 1, playerPaused: true,
+                                         pausedBySystem: false, itemReady: true), .stopped)
+        intent.pause()
+        XCTAssertEqual(intent.checkStart(attempt: attempt, elapsed: 1, playerPaused: true,
+                                         pausedBySystem: false, itemReady: true), .settled)
+    }
+
+    func testCheckForAnEarlierPlayIsIgnored() {
+        var intent = startedIntent()
+        let first = intent.startingPlayer()
+        let second = intent.startingPlayer()
+        XCTAssertEqual(intent.checkStart(attempt: first, elapsed: 1, playerPaused: true,
+                                         pausedBySystem: false, itemReady: true), .settled)
+        XCTAssertEqual(intent.checkStart(attempt: second, elapsed: 0, playerPaused: true,
+                                         pausedBySystem: false, itemReady: true), .checkAgain)
+    }
+
+    private func startedIntent() -> PlaybackIntent {
+        var intent = PlaybackIntent()
+        intent.completeLoad(generation: intent.beginEpisode())
+        return intent
+    }
 }

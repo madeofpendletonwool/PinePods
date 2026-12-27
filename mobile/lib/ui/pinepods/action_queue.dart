@@ -88,6 +88,8 @@ class _ActionQueueState extends State<ActionQueue> {
         return PhosphorIconsFill.bookmarkSimple;
       case PendingActionType.queue:
         return PhosphorIconsRegular.queue;
+      case PendingActionType.addNote:
+        return PhosphorIconsRegular.notePencil;
     }
   }
 
@@ -137,7 +139,10 @@ class _ActionQueueState extends State<ActionQueue> {
                             separatorBuilder: (context, index) => const Divider(height: 1),
                             itemBuilder: (context, index) {
                               final a = _actions[index];
-                              final title = _titleCache[a.episodeId] ?? L.of(context)!.episode_number(a.episodeId);
+                              final title = a.payload['episode_title'] as String? ??
+                                  a.payload['podcast_name'] as String? ??
+                                  _titleCache[a.episodeId] ??
+                                  L.of(context)!.episode_number(a.episodeId);
                               return ListTile(
                                 leading: Icon(_iconFor(a.type), color: Theme.of(context).primaryColor),
                                 title: Text(a.description),

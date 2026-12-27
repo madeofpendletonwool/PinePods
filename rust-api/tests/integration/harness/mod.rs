@@ -4,6 +4,7 @@
 pub mod antennapod;
 pub mod app;
 pub mod env;
+pub mod fake_players;
 pub mod files;
 pub mod fixtures;
 pub mod flows;

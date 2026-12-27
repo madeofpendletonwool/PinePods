@@ -353,6 +353,9 @@ fn episode_for_event(
     (rss, downloaded, key): (bool, bool, Option<String>),
 ) -> EpisodeForEvent {
     let guid = guid.filter(|g| !g.is_empty());
+    if feed_url == crate::services::episode_link::SINGLE_EPISODES_FEED {
+        return EpisodeForEvent { feed_url, episode_url, guid, duration, shared: false };
+    }
     let shareable = super::shareable_feed(&feed_url, username, password, yt);
     if sharing.by_feed(&feed_url, username, password, yt) && !yt {
         let urls = super::pinepods_feed::event_urls(
@@ -944,6 +947,51 @@ impl DatabasePool {
             .collect::<AppResult<Vec<_>>>()?,
         });
         Ok(rows.into_iter().flatten().collect())
+    }
+
+    /// The plays other apps have reported for these episode URLs, oldest first.
+    pub async fn sync_logged_plays(&self, user_id: i32, episode_urls: &[&str]) -> AppResult<Vec<EpisodeAction>> {
+        let mut out = Vec::new();
+        for chunk in episode_urls.chunks(500) {
+            let rows = dialect_match!(self, {
+                pg(pool) => q::query(
+                    r#"SELECT actionid AS id, podcasturl AS purl, episodeurl AS eurl, guid, action, timestamp AS ts,
+                              started, position, total
+                       FROM "GpodderSyncEpisodeActions"
+                       WHERE userid = $1 AND origin <> 'pinepods' AND action = 'play' AND episodeurl = ANY($2)
+                       ORDER BY timestamp, actionid"#,
+                )
+                .bind(user_id)
+                .bind(chunk.iter().map(|u| u.to_string()).collect::<Vec<String>>())
+                .fetch_all(pool)
+                .await?
+                .into_iter()
+                .map(|r| logged_action(q::raw(&r)))
+                .collect::<AppResult<Vec<_>>>()?,
+                mysql(pool) => {
+                    let marks = vec!["?"; chunk.len()].join(",");
+                    let sql = format!(
+                        "SELECT ActionID AS id, PodcastURL AS purl, EpisodeURL AS eurl, Guid AS guid, Action AS action,
+                                Timestamp AS ts, Started AS started, Position AS position, Total AS total
+                         FROM GpodderSyncEpisodeActions
+                         WHERE UserID = ? AND Origin <> 'pinepods' AND Action = 'play' AND EpisodeURL IN ({marks})
+                         ORDER BY Timestamp, ActionID"
+                    );
+                    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(user_id);
+                    for url in chunk {
+                        query = query.bind(*url);
+                    }
+                    query
+                        .fetch_all(pool)
+                        .await?
+                        .into_iter()
+                        .map(|r| logged_action(&r))
+                        .collect::<AppResult<Vec<_>>>()?
+                },
+            });
+            out.extend(rows.into_iter().flatten().map(|l| l.action));
+        }
+        Ok(out)
     }
 
     /// Record the resolver's answer on log rows (`(ActionID, EpisodeID)`).

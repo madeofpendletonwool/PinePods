@@ -58,6 +58,7 @@
 use crate::components::context_menu_button::PageType;
 use crate::components::episode_list_item::EpisodeListItem;
 use crate::components::i18n::use_translation;
+use crate::components::triage::{HiddenRule, HiddenState};
 use crate::components::virtual_list::{ScrollSource, VirtualList};
 use crate::requests::episode::Episode;
 use js_sys::Array;
@@ -67,6 +68,7 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use web_sys::{IntersectionObserver, IntersectionObserverEntry, IntersectionObserverInit};
 use yew::prelude::*;
+use yewdux::prelude::*;
 
 #[derive(Properties, PartialEq)]
 pub struct EpisodeListViewProps {
@@ -116,6 +118,9 @@ pub struct EpisodeListViewProps {
     /// Show each card's podcast name (off when every card is from the same podcast).
     #[prop_or(true)]
     pub show_podcast: bool,
+    /// What to do with episodes the user hid, including while the list is on screen.
+    #[prop_or_default]
+    pub hidden_rule: HiddenRule,
 }
 
 // Mirror of the latest props that the IntersectionObserver callback needs to read on every
@@ -143,6 +148,12 @@ fn search_group_starts(episodes: &[Episode]) -> (Option<usize>, Option<usize>) {
 #[function_component(EpisodeListView)]
 pub fn episode_list_view(props: &EpisodeListViewProps) -> Html {
     let sentinel_ref = use_node_ref();
+    let hidden = use_selector(|s: &HiddenState| s.changes.clone());
+    let episodes = {
+        let state = HiddenState { changes: (*hidden).clone(), undo: None };
+        use_memo((props.episodes.clone(), props.hidden_rule, (*hidden).clone()), move |(episodes, rule, _)| state.filter(episodes, *rule))
+    };
+    let episodes = (*episodes).clone();
 
     let latest = use_mut_ref(|| LatestProps {
         loading_more: props.loading_more,
@@ -227,7 +238,7 @@ pub fn episode_list_view(props: &EpisodeListViewProps) -> Html {
     // Search results arrive title matches first: label where each group starts. Indices, not
     // the list, are callback deps, so appending a page keeps the callback (and cards) stable.
     let (i18n, _) = use_translation();
-    let group_starts = search_group_starts(&props.episodes);
+    let group_starts = search_group_starts(&episodes);
     let title_label = i18n.t("episodes_layout.search_title_matches").to_string();
     let description_label = i18n.t("episodes_layout.search_description_matches").to_string();
 
@@ -306,7 +317,7 @@ pub fn episode_list_view(props: &EpisodeListViewProps) -> Html {
     html! {
         <>
             <VirtualList
-                episodes={props.episodes.clone()}
+                {episodes}
                 render_item={render_item}
                 scroll_source={props.scroll_source.clone()}
             />

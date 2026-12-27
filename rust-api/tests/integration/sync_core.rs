@@ -538,6 +538,50 @@ async fn synced_plays_count_as_listening_time() {
     assert_eq!(log, Some(862));
 }
 
+/// AntennaPod reports a listen from where it began at every pause.
+#[tokio::test(flavor = "multi_thread")]
+async fn pausing_and_resuming_does_not_count_twice() {
+    let app = TestApp::new().await;
+    let user = app.user("pauser").await;
+    let url = app.feed("pauses.xml", &Feed::with_episodes("Pauses", 1));
+    let pod = app.subscribe(&user, &url, 1).await;
+    let ep = app.episode_id(&user, pod, "Episode 1").await;
+    let play = |position: i32, ago: i64| {
+        action(json!({
+            "podcast": url, "episode": ep_url(1), "action": "play",
+            "timestamp": ts(ago).timestamp(), "started": 0, "position": position, "total": 935,
+        }))
+    };
+    let origin = SyncOrigin::Target(1);
+    let send = |batch: Vec<EpisodeAction>| {
+        let (app, user) = (&app, &user);
+        async move { sync::apply_episode_actions(app.db(), user.id, &batch, origin).await.unwrap() }
+    };
+    let listened = || {
+        let (app, user) = (&app, &user);
+        async move { int(app, &format!(r#"SELECT ListenedSeconds FROM "UserEpisodeHistory" WHERE UserID = {} AND EpisodeID = {ep}"#, user.id)).await }
+    };
+
+    // Two pauses in one upload, the rest in uploads of their own.
+    send(vec![play(166, 5000), play(170, 4996)]).await;
+    assert_eq!(listened().await, Some(170));
+    send(vec![play(514, 4400)]).await;
+    assert_eq!(listened().await, Some(514));
+    send(vec![play(935, 3900)]).await;
+    assert_eq!(listened().await, Some(935));
+    // The same report again adds nothing.
+    send(vec![play(935, 3900)]).await;
+    assert_eq!(listened().await, Some(935));
+
+    // Starting over counts, paused or not.
+    send(vec![play(400, 3400)]).await;
+    assert_eq!(listened().await, Some(935 + 400));
+    send(vec![play(935, 2800)]).await;
+    assert_eq!(listened().await, Some(935 * 2));
+    send(vec![play(935, 1800)]).await;
+    assert_eq!(listened().await, Some(935 * 3));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn completion_threshold_new_and_ignored_actions() {
     let app = TestApp::new().await;

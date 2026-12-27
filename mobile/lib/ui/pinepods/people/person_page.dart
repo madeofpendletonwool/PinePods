@@ -121,7 +121,9 @@ class _PersonPageState extends State<PersonPage> {
       await playPinepodsEpisodeWithOptionalFullScreen(context, audio, episode, resume: episode.isStarted);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(L.of(context)!.failed_to_play_episode(e.toString()))));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(L.of(context)!.failed_to_play_episode(e.toString()))));
     }
   }
 
@@ -187,45 +189,51 @@ class _PersonPageState extends State<PersonPage> {
     final link = person.href;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          PersonAvatar(url: person.img, size: 88),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(person.name, style: theme.textTheme.headlineSmall!.copyWith(fontWeight: FontWeight.bold)),
-                if (link != null && Uri.tryParse(link)?.hasScheme == true)
-                  InkWell(
-                    onTap: () => launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Text(
-                        Uri.parse(link).host,
-                        style: theme.textTheme.bodyMedium!.copyWith(color: theme.colorScheme.primary),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+          Row(
+            children: [
+              PersonAvatar(url: person.img, size: 88),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(person.name, style: theme.textTheme.headlineSmall!.copyWith(fontWeight: FontWeight.bold)),
+                    if (link != null && Uri.tryParse(link)?.hasScheme == true)
+                      InkWell(
+                        onTap: () => launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Text(
+                            Uri.parse(link).host,
+                            style: theme.textTheme.bodyMedium!.copyWith(color: theme.colorScheme.primary),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                       ),
+                    const SizedBox(height: 8),
+                    PersonFollowButton(
+                      personId: person.id,
+                      followed: person.followed,
+                      onChanged: (followed) => setState(() {
+                        _profile = PersonProfile(
+                          person: profile.person.copyWith(followed: followed),
+                          podcasts: profile.podcasts,
+                          episodes: profile.episodes,
+                          externalEpisodes: profile.externalEpisodes,
+                          refreshing: profile.refreshing,
+                        );
+                      }),
                     ),
-                  ),
-                const SizedBox(height: 8),
-                PersonFollowButton(
-                  personId: person.id,
-                  followed: person.followed,
-                  onChanged: (followed) => setState(() {
-                    _profile = PersonProfile(
-                      person: profile.person.copyWith(followed: followed),
-                      podcasts: profile.podcasts,
-                      episodes: profile.episodes,
-                      externalEpisodes: profile.externalEpisodes,
-                      refreshing: profile.refreshing,
-                    );
-                  }),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
+          if (person.bio != null) ...[const SizedBox(height: 12), Text(person.bio!, style: theme.textTheme.bodyMedium)],
         ],
       ),
     );
@@ -241,7 +249,10 @@ class _PersonPageState extends State<PersonPage> {
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text(L.of(context)!.shows, style: theme.textTheme.titleMedium!.copyWith(fontWeight: FontWeight.bold)),
+            child: Text(
+              L.of(context)!.shows,
+              style: theme.textTheme.titleMedium!.copyWith(fontWeight: FontWeight.bold),
+            ),
           ),
           const SizedBox(height: 8),
           SizedBox(
@@ -313,8 +324,7 @@ class _PersonPageState extends State<PersonPage> {
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        if (detail.isNotEmpty)
-                          Text(detail, style: muted, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        if (detail.isNotEmpty) Text(detail, style: muted, maxLines: 1, overflow: TextOverflow.ellipsis),
                       ],
                     ),
                   ),
@@ -337,7 +347,10 @@ class _PersonPageState extends State<PersonPage> {
           SegmentedButton<_Tab>(
             segments: [
               ButtonSegment(value: _Tab.library, label: Text(L.of(context)!.in_your_library_count(libraryCount))),
-              ButtonSegment(value: _Tab.elsewhere, label: Text(L.of(context)!.elsewhere_count(profile.externalEpisodes.length))),
+              ButtonSegment(
+                value: _Tab.elsewhere,
+                label: Text(L.of(context)!.elsewhere_count(profile.externalEpisodes.length)),
+              ),
             ],
             selected: {_tab},
             showSelectedIcon: false,
@@ -347,10 +360,7 @@ class _PersonPageState extends State<PersonPage> {
             }),
           ),
           if (profile.refreshing && _tab == _Tab.elsewhere)
-            const Padding(
-              padding: EdgeInsets.only(top: 8),
-              child: LinearProgressIndicator(),
-            ),
+            const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator()),
         ],
       ),
     );
@@ -362,8 +372,8 @@ class _PersonPageState extends State<PersonPage> {
       final message = _tab == _Tab.library
           ? L.of(context)!.no_episodes_with_person(profile.person.name)
           : profile.refreshing
-              ? L.of(context)!.looking_for_episodes_elsewhere
-              : L.of(context)!.no_episodes_outside_library;
+          ? L.of(context)!.looking_for_episodes_elsewhere
+          : L.of(context)!.no_episodes_outside_library;
       return [
         SliverToBoxAdapter(
           child: Padding(

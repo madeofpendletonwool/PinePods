@@ -18,7 +18,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::spawn_local;
 use yewdux::prelude::*;
 
-use crate::components::context::{AppState, UIState};
+use crate::components::context::{AppState, EpisodeStatusState, UIState};
 use crate::requests::pod_req::{
     call_get_episode_metadata, call_increment_listen_time, call_mark_episode_completed, call_record_listen_duration, EpisodeRequest,
     MarkEpisodeCompletedRequest, RecordListenDurationRequest,
@@ -355,6 +355,8 @@ fn sample() -> Option<Sample> {
     } else {
         return None;
     };
+    // A live stream has no place to come back to; only the time listened counts.
+    let position = if crate::components::hls::is_live(&playing.src) { 0.0 } else { position };
     Some(Sample {
         episode_id: playing.episode_id,
         is_youtube: playing.is_youtube,
@@ -475,6 +477,36 @@ pub fn send() {
     });
 }
 
+/// The server's answer to a report.
+#[derive(Deserialize, Debug, Default)]
+pub struct Answer {
+    #[serde(default)]
+    results: Vec<Outcome>,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct Outcome {
+    episode_id: i32,
+    #[serde(default)]
+    completed: bool,
+}
+
+impl Answer {
+    pub fn completed(&self) -> Vec<i32> {
+        self.results.iter().filter(|r| r.completed).map(|r| r.episode_id).collect()
+    }
+}
+
+/// Mark episodes that were just played through as completed wherever they're listed.
+fn show_completed(ids: Vec<i32>) {
+    let status = Dispatch::<EpisodeStatusState>::global();
+    let shown = status.get();
+    let new: Vec<i32> = ids.into_iter().filter(|id| !shown.completed_episodes.contains(id)).collect();
+    if !new.is_empty() {
+        status.reduce_mut(|s| s.completed_episodes.extend(new));
+    }
+}
+
 async fn send_once() {
     let sent = load().0;
     let (Some(creds), false) = (credentials(), sent.is_empty()) else { return };
@@ -487,7 +519,12 @@ async fn send_once() {
             .body(request_body(&sent, now_ms()));
         let Ok(request) = request else { return };
         match request.send().await {
-            Ok(response) if response.ok() => true,
+            Ok(response) if response.ok() => {
+                if let Ok(answer) = response.json::<Answer>().await {
+                    show_completed(answer.completed());
+                }
+                true
+            }
             Ok(response) if matches!(response.status(), 404 | 405) => {
                 OLD_SERVER.with(|o| o.set(true));
                 send_to_old_server(&creds, &sent).await
@@ -520,6 +557,7 @@ async fn send_to_old_server(creds: &Credentials, updates: &[Update]) -> bool {
             if call_mark_episode_completed(&creds.server, &Some(creds.api_key.clone()), &request).await.is_err() {
                 return false;
             }
+            show_completed(vec![update.episode_id]);
         }
         let mut seconds = OLD_SERVER_SECONDS.with(Cell::get) + update.listened;
         while seconds >= 60.0 {
@@ -529,6 +567,20 @@ async fn send_to_old_server(creds: &Credentials, updates: &[Update]) -> bool {
         OLD_SERVER_SECONDS.with(|s| s.set(seconds));
     }
     true
+}
+
+thread_local! {
+    static ASKED_START: std::cell::Cell<Option<(i32, bool, f64)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Make the next start of an episode be at `seconds`, wherever it was left.
+pub fn start_at(episode_id: i32, is_youtube: bool, seconds: f64) {
+    ASKED_START.set(Some((episode_id, is_youtube, seconds.max(0.0))));
+}
+
+/// The place [`start_at`] asked for, once. Starting anything else forgets it.
+pub fn take_start(episode_id: i32, is_youtube: bool) -> Option<f64> {
+    ASKED_START.take().filter(|(id, video, _)| (*id, *video) == (episode_id, is_youtube)).map(|(_, _, seconds)| seconds)
 }
 
 /// Where to start an episode that plays from this device alone (no server to ask).

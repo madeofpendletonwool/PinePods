@@ -31,6 +31,17 @@ fn default_chunk_seconds() -> i32 {
     DEFAULT_CHUNK_SECONDS
 }
 
+/// Bulk transcriptions a remote server is sent at the same time.
+const AT_ONCE: std::ops::RangeInclusive<i32> = 1..=8;
+
+fn default_at_once() -> i32 {
+    *AT_ONCE.start()
+}
+
+fn clamp_at_once(n: i32) -> i32 {
+    n.clamp(*AT_ONCE.start(), *AT_ONCE.end())
+}
+
 fn clamp_chunk_seconds(seconds: i32) -> i32 {
     seconds.clamp(*CHUNK_SECONDS.start(), *CHUNK_SECONDS.end())
 }
@@ -58,6 +69,8 @@ pub struct AiSettings {
     pub transcription_language: Option<String>,
     #[serde(default = "default_chunk_seconds")]
     pub transcription_chunk_seconds: i32,
+    #[serde(default = "default_at_once")]
+    pub transcription_at_once: i32,
 }
 
 /// Update payload from the settings page. An API key is only written when `Some(non-empty)`,
@@ -89,6 +102,8 @@ pub struct AiSettingsUpdate {
     pub transcription_language: Option<String>,
     #[serde(default)]
     pub transcription_chunk_seconds: Option<i32>,
+    #[serde(default)]
+    pub transcription_at_once: Option<i32>,
 }
 
 /// Raw row incl. the still-encrypted API keys (internal only).
@@ -107,6 +122,7 @@ struct RawAiSettings {
     transcription_remote_model: Option<String>,
     transcription_language: Option<String>,
     transcription_chunk_seconds: Option<i32>,
+    transcription_at_once: Option<i32>,
 }
 
 impl RawAiSettings {
@@ -126,6 +142,10 @@ impl RawAiSettings {
 
     fn chunk_seconds(&self) -> i32 {
         clamp_chunk_seconds(self.transcription_chunk_seconds.unwrap_or(DEFAULT_CHUNK_SECONDS))
+    }
+
+    fn at_once(&self) -> i32 {
+        clamp_at_once(self.transcription_at_once.unwrap_or_else(default_at_once))
     }
 }
 
@@ -147,6 +167,7 @@ macro_rules! raw_from_row {
             transcription_remote_model: r.try_get("transcription_remote_model").ok().flatten(),
             transcription_language: r.try_get("transcription_language").ok().flatten(),
             transcription_chunk_seconds: r.try_get("transcription_chunk_seconds").ok().flatten(),
+            transcription_at_once: r.try_get("transcription_at_once").ok().flatten(),
         }
     }};
 }
@@ -158,7 +179,8 @@ macro_rules! select_columns {
         WhisperDevice AS whisper_device, WhisperComputeType AS whisper_compute_type,
         TranscriptionBackend AS transcription_backend, TranscriptionUrl AS transcription_url,
         TranscriptionApiKey AS transcription_api_key, TranscriptionRemoteModel AS transcription_remote_model,
-        TranscriptionLanguage AS transcription_language, TranscriptionChunkSeconds AS transcription_chunk_seconds"
+        TranscriptionLanguage AS transcription_language, TranscriptionChunkSeconds AS transcription_chunk_seconds,
+        TranscriptionAtOnce AS transcription_at_once"
     };
 }
 
@@ -183,6 +205,14 @@ async fn read_row(db_pool: &DatabasePool) -> Result<RawAiSettings, String> {
     })
 }
 
+/// How many bulk transcriptions may run now. The sidecar shares one machine, so it gets one.
+pub async fn bulk_transcriptions_at_once(db_pool: &DatabasePool) -> usize {
+    match read_row(db_pool).await {
+        Ok(raw) if raw.uses_remote_asr() => raw.at_once() as usize,
+        _ => 1,
+    }
+}
+
 /// AI config for the settings page (API keys redacted).
 pub async fn get_ai_settings(db_pool: &DatabasePool) -> Result<AiSettings, String> {
     let raw = read_row(db_pool).await?;
@@ -192,6 +222,7 @@ pub async fn get_ai_settings(db_pool: &DatabasePool) -> Result<AiSettings, Strin
         has_transcription_api_key: is_set(&raw.transcription_api_key),
         transcription_backend: if raw.uses_remote_asr() { ASR_OPENAI } else { ASR_SIDECAR }.to_string(),
         transcription_chunk_seconds: raw.chunk_seconds(),
+        transcription_at_once: raw.at_once(),
         transcription_model: raw.transcription_model,
         llm_backend: raw.llm_backend,
         llm_model: raw.llm_model,
@@ -346,6 +377,7 @@ pub async fn set_ai_settings(db_pool: &DatabasePool, update: AiSettingsUpdate) -
     let asr_language = keep(update.transcription_language, stored.transcription_language);
     let chunk_seconds =
         update.transcription_chunk_seconds.map(clamp_chunk_seconds).or(stored.transcription_chunk_seconds);
+    let at_once = update.transcription_at_once.map(clamp_at_once).or(stored.transcription_at_once);
 
     let device = update.whisper_device.unwrap_or_else(|| "cpu".to_string());
     let compute = update.whisper_compute_type.unwrap_or_else(|| "int8".to_string());
@@ -357,12 +389,14 @@ pub async fn set_ai_settings(db_pool: &DatabasePool, update: AiSettingsUpdate) -
                     LlmUrl=$4, LlmApiKey=$5, WhisperDevice=$6, WhisperComputeType=$7,
                     TranscriptionBackend=$8, TranscriptionUrl=$9, TranscriptionApiKey=$10,
                     TranscriptionRemoteModel=$11, TranscriptionLanguage=$12, TranscriptionChunkSeconds=$13,
+                    TranscriptionAtOnce=$14,
                     UpdatedAt=CURRENT_TIMESTAMP WHERE AISettingsID = 1
             "#)
             .bind(&update.transcription_model).bind(&update.llm_backend).bind(&update.llm_model)
             .bind(&update.llm_url).bind(&llm_key).bind(&device).bind(&compute)
             .bind(&asr_backend).bind(&asr_url).bind(&asr_key)
             .bind(&asr_model).bind(&asr_language).bind(chunk_seconds)
+            .bind(at_once)
             .execute(pool).await.map_err(|e| e.to_string())?;
         },
         mysql(pool) => {
@@ -371,12 +405,14 @@ pub async fn set_ai_settings(db_pool: &DatabasePool, update: AiSettingsUpdate) -
                     LlmUrl=?, LlmApiKey=?, WhisperDevice=?, WhisperComputeType=?,
                     TranscriptionBackend=?, TranscriptionUrl=?, TranscriptionApiKey=?,
                     TranscriptionRemoteModel=?, TranscriptionLanguage=?, TranscriptionChunkSeconds=?,
+                    TranscriptionAtOnce=?,
                     UpdatedAt=CURRENT_TIMESTAMP WHERE AISettingsID = 1
             "#)
             .bind(&update.transcription_model).bind(&update.llm_backend).bind(&update.llm_model)
             .bind(&update.llm_url).bind(&llm_key).bind(&device).bind(&compute)
             .bind(&asr_backend).bind(&asr_url).bind(&asr_key)
             .bind(&asr_model).bind(&asr_language).bind(chunk_seconds)
+            .bind(at_once)
             .execute(pool).await.map_err(|e| e.to_string())?;
         },
     });
@@ -425,57 +461,65 @@ pub async fn set_ai_enabled(db_pool: &DatabasePool, enabled: bool) -> Result<(),
 pub struct AutoDefaults {
     pub auto_transcribe_all: bool,
     pub auto_detect_ads_all: bool,
+    /// Both only for episodes in a user's queue, rather than every new episode.
+    pub auto_queued_only: bool,
 }
 
 /// The server-wide auto switches; a read error counts as both off.
 pub async fn auto_defaults(db_pool: &DatabasePool) -> AutoDefaults {
-    let row: Option<(bool, bool)> = dialect_match!(db_pool, {
+    let row: Option<(bool, bool, bool)> = dialect_match!(db_pool, {
         pg(pool) => q::query(
-            r#"SELECT autotranscribeall AS t, autoaddetectall AS a FROM "AISettings" WHERE aisettingsid = 1"#,
+            r#"SELECT autotranscribeall AS t, autoaddetectall AS a, autoqueuedonly AS q FROM "AISettings" WHERE aisettingsid = 1"#,
         )
         .fetch_optional(pool)
         .await
         .ok()
         .flatten()
-        .map(|r| (r.try_get::<bool, _>("t").unwrap_or(false), r.try_get::<bool, _>("a").unwrap_or(false))),
+        .map(|r| {
+            let flag = |c: &str| r.try_get::<bool, _>(c).unwrap_or(false);
+            (flag("t"), flag("a"), flag("q"))
+        }),
         mysql(pool) => sqlx::query(
-            "SELECT AutoTranscribeAll AS t, AutoAdDetectAll AS a FROM AISettings WHERE AISettingsID = 1",
+            "SELECT AutoTranscribeAll AS t, AutoAdDetectAll AS a, AutoQueuedOnly AS q FROM AISettings WHERE AISettingsID = 1",
         )
         .fetch_optional(pool)
         .await
         .ok()
         .flatten()
-        .map(|r| (
-            r.try_get::<i8, _>("t").is_ok_and(|v| v != 0),
-            r.try_get::<i8, _>("a").is_ok_and(|v| v != 0),
-        )),
+        .map(|r| {
+            let flag = |c: &str| r.try_get::<i8, _>(c).is_ok_and(|v| v != 0);
+            (flag("t"), flag("a"), flag("q"))
+        }),
     });
-    let (auto_transcribe_all, auto_detect_ads_all) = row.unwrap_or_default();
-    AutoDefaults { auto_transcribe_all, auto_detect_ads_all }
+    let (auto_transcribe_all, auto_detect_ads_all, auto_queued_only) = row.unwrap_or_default();
+    AutoDefaults { auto_transcribe_all, auto_detect_ads_all, auto_queued_only }
 }
 
-/// Set either server-wide auto switch; `None` keeps it.
+/// Set the server-wide auto switches; `None` keeps one.
 pub async fn set_auto_defaults(
     db_pool: &DatabasePool,
     transcribe: Option<bool>,
     detect_ads: Option<bool>,
+    queued_only: Option<bool>,
 ) -> Result<AutoDefaults, String> {
     dialect_match!(db_pool, {
         pg(pool) => {
             q::query(r#"
                 UPDATE "AISettings" SET autotranscribeall = COALESCE($1, autotranscribeall),
-                    autoaddetectall = COALESCE($2, autoaddetectall), updatedat = CURRENT_TIMESTAMP
+                    autoaddetectall = COALESCE($2, autoaddetectall),
+                    autoqueuedonly = COALESCE($3, autoqueuedonly), updatedat = CURRENT_TIMESTAMP
                 WHERE aisettingsid = 1
             "#)
-            .bind(transcribe).bind(detect_ads).execute(pool).await.map_err(|e| e.to_string())?;
+            .bind(transcribe).bind(detect_ads).bind(queued_only).execute(pool).await.map_err(|e| e.to_string())?;
         },
         mysql(pool) => {
             sqlx::query("
                 UPDATE AISettings SET AutoTranscribeAll = COALESCE(?, AutoTranscribeAll),
-                    AutoAdDetectAll = COALESCE(?, AutoAdDetectAll), UpdatedAt = CURRENT_TIMESTAMP
+                    AutoAdDetectAll = COALESCE(?, AutoAdDetectAll),
+                    AutoQueuedOnly = COALESCE(?, AutoQueuedOnly), UpdatedAt = CURRENT_TIMESTAMP
                 WHERE AISettingsID = 1
             ")
-            .bind(transcribe).bind(detect_ads).execute(pool).await.map_err(|e| e.to_string())?;
+            .bind(transcribe).bind(detect_ads).bind(queued_only).execute(pool).await.map_err(|e| e.to_string())?;
         },
     });
     Ok(auto_defaults(db_pool).await)

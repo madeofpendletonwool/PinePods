@@ -38,7 +38,7 @@ pub fn shared_links() -> Html {
         let dispatch_err = dispatch.clone();
         let refresh_trigger = refresh_trigger.clone();
 
-        use_effect_with(*refresh_trigger, move |_| {
+        use_effect_with((api_key.clone(), *refresh_trigger), move |_| {
             let links = links.clone();
             let api_key = api_key.clone();
             let server_name = server_name.clone();

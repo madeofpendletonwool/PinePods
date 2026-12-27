@@ -1,5 +1,6 @@
 // lib/ui/pinepods/playlist_episodes.dart
 import 'package:flutter/material.dart';
+import 'package:pinepods_mobile/ui/pinepods/hidden_episodes.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_audio_service.dart';
@@ -27,7 +28,7 @@ class PlaylistEpisodesPage extends StatefulWidget {
   State<PlaylistEpisodesPage> createState() => _PlaylistEpisodesPageState();
 }
 
-class _PlaylistEpisodesPageState extends State<PlaylistEpisodesPage> {
+class _PlaylistEpisodesPageState extends State<PlaylistEpisodesPage> with HidesEpisodes {
   final PinepodsService _pinepodsService = PinepodsService();
   PlaylistEpisodesResponse? _playlistResponse;
   bool _isLoading = true;
@@ -44,6 +45,26 @@ class _PlaylistEpisodesPageState extends State<PlaylistEpisodesPage> {
   void initState() {
     super.initState();
     _loadPlaylistEpisodes();
+  }
+
+  @override
+  void onHiddenChanged(HiddenChange change) {
+    final shown = _playlistResponse;
+    if (shown == null) return;
+    if (!change.hidden) {
+      _loadPlaylistEpisodes();
+      return;
+    }
+    final left = shown.episodes.where((e) => !change.covers(e)).toList();
+    final gone = shown.episodes.length - left.length;
+    setState(() {
+      _playlistResponse = PlaylistEpisodesResponse(
+        episodes: left,
+        playlistInfo: shown.playlistInfo,
+        total: shown.total - gone,
+      );
+      _offset -= gone;
+    });
   }
 
   Future<void> _loadPlaylistEpisodes() async {

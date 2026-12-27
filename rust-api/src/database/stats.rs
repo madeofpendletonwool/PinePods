@@ -203,12 +203,14 @@ impl DatabasePool {
                            FROM "Episodes" e
                            JOIN "Podcasts" p ON e.feedid = p.feedid AND p.userid = $1 AND p.subscribed = TRUE
                            LEFT JOIN "UserEpisodeHistory" h ON h.episodeid = e.episodeid AND h.userid = $1
-                          WHERE h.episodeid IS NULL)::bigint AS backlog_episodes,
+                          WHERE h.episodeid IS NULL
+                            AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" s WHERE s.episodeid = e.episodeid AND s.userid = $1 AND (s.completed = TRUE OR s.hidden = TRUE)))::bigint AS backlog_episodes,
                         (SELECT COALESCE(SUM(e.episodeduration), 0)
                            FROM "Episodes" e
                            JOIN "Podcasts" p ON e.feedid = p.feedid AND p.userid = $1 AND p.subscribed = TRUE
                            LEFT JOIN "UserEpisodeHistory" h ON h.episodeid = e.episodeid AND h.userid = $1
-                          WHERE h.episodeid IS NULL)::bigint AS backlog_seconds
+                          WHERE h.episodeid IS NULL
+                            AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" s WHERE s.episodeid = e.episodeid AND s.userid = $1 AND (s.completed = TRUE OR s.hidden = TRUE)))::bigint AS backlog_seconds
                 "#).bind(user_id).fetch_one(pool).await?;
                 let library = (
                     lib.try_get::<i64, _>("podcasts_listened").unwrap_or(0),
@@ -249,12 +251,14 @@ impl DatabasePool {
                            FROM Episodes e
                            JOIN Podcasts p ON e.FeedID = p.FeedID AND p.UserID = ? AND p.Subscribed = 1
                            LEFT JOIN UserEpisodeHistory h ON h.EpisodeID = e.EpisodeID AND h.UserID = ?
-                          WHERE h.EpisodeID IS NULL) AS SIGNED) AS backlog_episodes,
+                          WHERE h.EpisodeID IS NULL
+                            AND NOT EXISTS (SELECT 1 FROM UserEpisodeState s WHERE s.EpisodeID = e.EpisodeID AND s.UserID = p.UserID AND (s.Completed = 1 OR s.Hidden = 1))) AS SIGNED) AS backlog_episodes,
                         CAST((SELECT COALESCE(SUM(e.EpisodeDuration), 0)
                            FROM Episodes e
                            JOIN Podcasts p ON e.FeedID = p.FeedID AND p.UserID = ? AND p.Subscribed = 1
                            LEFT JOIN UserEpisodeHistory h ON h.EpisodeID = e.EpisodeID AND h.UserID = ?
-                          WHERE h.EpisodeID IS NULL) AS SIGNED) AS backlog_seconds"
+                          WHERE h.EpisodeID IS NULL
+                            AND NOT EXISTS (SELECT 1 FROM UserEpisodeState s WHERE s.EpisodeID = e.EpisodeID AND s.UserID = p.UserID AND (s.Completed = 1 OR s.Hidden = 1))) AS SIGNED) AS backlog_seconds"
                 ).bind(user_id).bind(user_id).bind(user_id).bind(user_id).bind(user_id).fetch_one(pool).await?;
                 let library = (
                     lib.try_get::<i64, _>("podcasts_listened").unwrap_or(0),
@@ -403,6 +407,17 @@ impl DatabasePool {
                     ((completed as f64 / total as f64) * 100.0).round() as i32
                 } else { 0 };
 
+                // Finished: heard nearly to the end, or marked as completed, alone or in bulk
+                let finished: i64 = q::query_scalar(r#"
+                    SELECT COUNT(*) FROM (
+                        SELECT ues.episodeid FROM "UserEpisodeState" ues WHERE ues.userid = $1 AND ues.completed = TRUE
+                        UNION
+                        SELECT ueh.episodeid FROM "UserEpisodeHistory" ueh
+                        INNER JOIN "Episodes" e ON ueh.episodeid = e.episodeid
+                        WHERE ueh.userid = $1 AND ueh.listenduration >= e.episodeduration * 0.9 AND e.episodeduration > 0
+                    ) finished
+                "#).bind(user_id).fetch_one(pool).await?;
+
                 // Longest episode listened
                 let longest_row = q::query(r#"
                     SELECT e.episodeid, e.episodetitle, e.episodeduration, p.podcastname
@@ -475,7 +490,7 @@ impl DatabasePool {
                     "top_podcasts": top_podcasts,
                     "favorite_categories": favorite_categories,
                     "completion_rate": completion_rate,
-                    "episodes_completed": completed,
+                    "episodes_completed": finished,
                     "episodes_listened": total,
                     "longest_episode": longest_episode,
                     "listening_badge": listening_badge,
@@ -553,6 +568,17 @@ impl DatabasePool {
                     ((completed as f64 / total as f64) * 100.0).round() as i32
                 } else { 0 };
 
+                // Finished: heard nearly to the end, or marked as completed, alone or in bulk
+                let finished: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM (
+                         SELECT ues.EpisodeID FROM UserEpisodeState ues WHERE ues.UserID = ? AND ues.Completed = 1
+                         UNION
+                         SELECT ueh.EpisodeID FROM UserEpisodeHistory ueh
+                         INNER JOIN Episodes e ON ueh.EpisodeID = e.EpisodeID
+                         WHERE ueh.UserID = ? AND ueh.ListenDuration >= e.EpisodeDuration * 0.9 AND e.EpisodeDuration > 0
+                     ) finished"
+                ).bind(user_id).bind(user_id).fetch_one(pool).await?;
+
                 // Longest episode
                 let longest_row = sqlx::query(
                     "SELECT e.EpisodeID as episodeid, e.EpisodeTitle as episodetitle,
@@ -627,7 +653,7 @@ impl DatabasePool {
                     "top_podcasts": top_podcasts,
                     "favorite_categories": favorite_categories,
                     "completion_rate": completion_rate,
-                    "episodes_completed": completed,
+                    "episodes_completed": finished,
                     "episodes_listened": total,
                     "longest_episode": longest_episode,
                     "listening_badge": listening_badge,

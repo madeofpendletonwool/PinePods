@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:pinepods_mobile/ui/themes.dart';
 import 'package:pinepods_mobile/ui/pinepods/labels.dart';
 import 'package:pinepods_mobile/bloc/podcast/audio_bloc.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
@@ -239,9 +240,9 @@ class _PinepodsEpisodeCardState extends State<PinepodsEpisodeCard> {
     final muted = theme.hintColor;
 
     final statusIcons = <Widget>[
-      if (widget.isLocalDownload) Icon(PhosphorIconsFill.checkCircle, size: 14, color: Colors.green[600]),
+      if (widget.isLocalDownload) Icon(PhosphorIconsFill.checkCircle, size: 14, color: completedColor(theme)),
       if (widget.episode.saved) Icon(PhosphorIconsFill.bookmarkSimple, size: 14, color: Colors.orange[600]),
-      if (widget.episode.downloaded) Icon(PhosphorIconsRegular.checkCircle, size: 14, color: Colors.green[600]),
+      if (widget.episode.downloaded) Icon(PhosphorIconsRegular.checkCircle, size: 14, color: completedColor(theme)),
       if (widget.episode.queued) Icon(PhosphorIconsRegular.queue, size: 14, color: Colors.blue[400]),
     ];
 
@@ -364,7 +365,7 @@ class _PinepodsEpisodeCardState extends State<PinepodsEpisodeCard> {
     final showSpinner = _isLoading && !_isCurrentEpisode;
     final completed = widget.episode.completed && !_isCurrentEpisode;
     final onAccent = ThemeData.estimateBrightnessForColor(accent) == Brightness.dark ? Colors.white : Colors.black;
-    final done = Colors.green[600]!;
+    final done = completedColor(Theme.of(context));
     final progress = _showProgress ? (_displayProgressPercentage / 100).clamp(0.0, 1.0) : 0.0;
 
     final IconData icon = _isPlaying

@@ -1,7 +1,7 @@
 use crate::components::audio::on_play_pause;
 use crate::components::context::{AppState, EpisodeStatusState, UIState};
 use crate::components::gen_components::FallbackImage;
-use crate::components::queue_manage_modal::QueueManageModal;
+use crate::components::queue_manage_modal::{QueueManageModal, QueueSummary};
 use crate::requests::pod_req::{
     call_clear_queue, call_get_queued_episodes, call_remove_queued_episode, call_reorder_queue,
     ReorderQueueItem,
@@ -112,16 +112,10 @@ pub fn queue_panel() -> Html {
     let now_playing_art = now_playing.as_ref().map(|p| p.artwork_url.clone());
     let now_playing_title = now_playing.as_ref().map(|p| p.title.clone());
     let is_playing = ui_state.audio_playing.unwrap_or(false);
-    let currently_playing_id = ui_state.currently_playing.as_ref().map(|p| p.episode_id);
-
-    let total_secs: i32 = queued.iter().map(|e| e.episodeduration).sum();
-    let total_h = total_secs / 3600;
-    let total_m = (total_secs % 3600) / 60;
-    let total_label = if total_h > 0 {
-        format!("{}h {}m", total_h, total_m)
-    } else {
-        format!("{}m", total_m)
-    };
+    let playing_key = ui_state.currently_playing.as_ref().map(|p| (p.episode_id, p.is_youtube));
+    // The playing episode has its own row above the list.
+    let up_next: Vec<_> =
+        queued.iter().filter(|e| Some((e.episodeid, e.is_youtube)) != playing_key).cloned().collect();
 
     // ── Drag-and-drop ─────────────────────────────────────────────────────────
 
@@ -248,29 +242,10 @@ pub fn queue_panel() -> Html {
 
     let current_dragging = *dragging_id;
 
-    // Queue Management modal (issue #661). Mounted conditionally so it re-snapshots the queue on
-    // each open and re-renders live when the store changes (e.g. after a bulk remove).
+    // Mounted only while open, so it starts fresh each time.
     let manage_modal = if *manage_open {
-        if let (Some(auth), Some(user)) = (
-            app_state.auth_details.as_ref(),
-            app_state.user_details.as_ref(),
-        ) {
-            let on_close = {
-                let manage_open = manage_open.clone();
-                Callback::from(move |_| manage_open.set(false))
-            };
-            html! {
-                <QueueManageModal
-                    episodes={queued.clone()}
-                    server={auth.server_name.clone()}
-                    api_key={auth.api_key.clone()}
-                    user_id={user.UserID}
-                    on_close={on_close}
-                />
-            }
-        } else {
-            Html::default()
-        }
+        let manage_open = manage_open.clone();
+        html! { <QueueManageModal on_close={Callback::from(move |_| manage_open.set(false))} /> }
     } else {
         Html::default()
     };
@@ -285,10 +260,7 @@ pub fn queue_panel() -> Html {
                 <div class="queue-head">
                     <div>
                         <div class="queue-title">{ &i18n_up_next }</div>
-                        <div class="queue-sub">
-                            { format!("{} episode{} \u{00B7} {}", queued.len(),
-                                if queued.len() == 1 { "" } else { "s" }, total_label) }
-                        </div>
+                        <QueueSummary episodes={queued.clone()} />
                     </div>
                     <div class="queue-head-actions">
                         <button class="player-btn" onclick={open_manage} title="Manage queue">
@@ -324,14 +296,14 @@ pub fn queue_panel() -> Html {
                 }
 
                 <div class="queue-list">
-                    if queued.is_empty() {
+                    if up_next.is_empty() {
                         <div class="queue-empty">
                             <i class="ph ph-queue"></i>
                             <div class="queue-empty-title">{ &i18n_queue_is_empty }</div>
                             <div class="queue-empty-sub">{ &i18n_add_episodes_hint }</div>
                         </div>
                     } else {
-                        { for queued.iter().enumerate().map(|(_i, ep)| {
+                        { for up_next.iter().map(|ep| {
                             let ep = ep.clone();
                             let ep_for_remove = ep.clone();
                             let ep_for_art = ep.clone();
@@ -340,12 +312,9 @@ pub fn queue_panel() -> Html {
                             let app_dispatch_remove = ep_dispatch.clone();
 
                             let ep_id = ep.episodeid;
-                            let is_this_playing = currently_playing_id == Some(ep_id) && is_playing;
-                            let is_this_current = currently_playing_id == Some(ep_id);
                             let is_dragged = current_dragging == Some(ep_id);
 
-                            // Artwork click: play/pause toggle via on_play_pause.
-                            // Only close the panel when starting a new episode.
+                            // Artwork click: play it and close the panel.
                             let on_art_click = {
                                 let auth = app_state.auth_details.clone();
                                 let user = app_state.user_details.clone();
@@ -360,10 +329,8 @@ pub fn queue_panel() -> Html {
                                         let api_key = auth.api_key.clone().unwrap_or_default();
                                         let user_id = user.UserID;
                                         let server_name = auth.server_name.clone();
-                                        if !is_this_current {
-                                            ui_dispatch_art
-                                                .reduce_mut(|s| s.queue_panel_open = false);
-                                        }
+                                        ui_dispatch_art
+                                            .reduce_mut(|s| s.queue_panel_open = false);
                                         on_play_pause(
                                             ep_for_art.clone(),
                                             api_key,
@@ -465,7 +432,7 @@ pub fn queue_panel() -> Html {
                                         <i class="ph ph-dots-six-vertical"></i>
                                     </div>
 
-                                    // Artwork with play/pause overlay
+                                    // Artwork with play overlay
                                     <div class="queue-item-art-wrap" onclick={on_art_click}>
                                         <FallbackImage size={Some(128)}
                                             src={ep_art}
@@ -473,15 +440,8 @@ pub fn queue_panel() -> Html {
                                             alt="Episode art"
                                             class="queue-item-art"
                                         />
-                                        <div class={classes!(
-                                            "queue-item-art-overlay",
-                                            if is_this_playing { "is-playing" } else { "" }
-                                        )}>
-                                            if is_this_playing {
-                                                <i class="ph ph-pause"></i>
-                                            } else {
-                                                <i class="ph ph-play"></i>
-                                            }
+                                        <div class="queue-item-art-overlay">
+                                            <i class="ph ph-play"></i>
                                         </div>
                                     </div>
 

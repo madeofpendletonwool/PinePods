@@ -341,6 +341,26 @@ impl DatabasePool {
         self.parse_rss_feed(content, podcast_id, artwork_url).await
     }
 
+    /// Whether the podcast's feed has any episodes yet.
+    pub async fn feed_has_episodes(&self, podcast_id: i32) -> AppResult<bool> {
+        let feed_id = self.feed_of_podcast(podcast_id).await?;
+        let first: Option<i32> = dialect_match!(self, {
+            pg(pool) => {
+                q::query_scalar(r#"SELECT episodeid FROM "Episodes" WHERE feedid = $1 LIMIT 1"#)
+                    .bind(feed_id)
+                    .fetch_optional(pool)
+                    .await?
+            },
+            mysql(pool) => {
+                sqlx::query_scalar("SELECT EpisodeID FROM Episodes WHERE FeedID = ? LIMIT 1")
+                    .bind(feed_id)
+                    .fetch_optional(pool)
+                    .await?
+            },
+        });
+        Ok(first.is_some())
+    }
+
     /// Apply a parsed episode list to a single podcast: dedup against existing rows, update
     /// changed episodes, insert new ones, and return ONLY the newly inserted episodes.
     ///

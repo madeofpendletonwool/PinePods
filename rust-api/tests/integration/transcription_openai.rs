@@ -203,6 +203,7 @@ async fn transcription_settings_round_trip_without_returning_the_key() {
     let fresh = settings(&app).await;
     assert_eq!(fresh["transcription_backend"], "sidecar", "{fresh}");
     assert_eq!(fresh["transcription_chunk_seconds"], 600, "{fresh}");
+    assert_eq!(fresh["transcription_at_once"], 1, "{fresh}");
     assert_eq!(fresh["has_transcription_api_key"], false, "{fresh}");
 
     save(&app, openai_settings("http://asr.example.invalid/v1", json!({
@@ -210,6 +211,7 @@ async fn transcription_settings_round_trip_without_returning_the_key() {
         "transcription_remote_model": "large-v3",
         "transcription_language": "de",
         "transcription_chunk_seconds": 5,
+        "transcription_at_once": 99,
     })))
     .await;
     let admin = app.admin().await.clone();
@@ -221,12 +223,14 @@ async fn transcription_settings_round_trip_without_returning_the_key() {
     assert_eq!(s["transcription_remote_model"], "large-v3", "{s}");
     assert_eq!(s["transcription_language"], "de", "{s}");
     assert_eq!(s["transcription_chunk_seconds"], 10, "clamped up: {s}");
+    assert_eq!(s["transcription_at_once"], 8, "clamped down: {s}");
     assert_eq!(s["has_transcription_api_key"], true, "{s}");
 
     // An older client that knows nothing of these fields leaves them alone.
     save(&app, json!({ "transcription_model": "base", "llm_backend": "local" })).await;
     let s = settings(&app).await;
     assert_eq!(s["transcription_backend"], "openai", "{s}");
+    assert_eq!(s["transcription_at_once"], 8, "{s}");
     assert_eq!(s["has_transcription_api_key"], true, "{s}");
 
     save(&app, openai_settings("http://asr.example.invalid/v1", json!({ "transcription_chunk_seconds": 9999 }))).await;
@@ -241,4 +245,67 @@ async fn transcription_settings_round_trip_without_returning_the_key() {
     let user = app.user("listener").await;
     let status = app.get("/api/data/ai_status").key(&user).send().await.ok_json();
     assert_eq!(status["transcription_ready"], false, "no URL yet: {status}");
+}
+
+/// A slow server that keeps count of the requests it's answering: (now, most so far, in total).
+async fn start_counting_mock() -> (String, Arc<Mutex<(usize, usize, usize)>>) {
+    let count: Arc<Mutex<(usize, usize, usize)>> = Arc::default();
+    let seen = count.clone();
+    let answer = move |_: axum::body::Bytes| {
+        let seen = seen.clone();
+        async move {
+            {
+                let mut c = seen.lock().unwrap();
+                *c = (c.0 + 1, c.1.max(c.0 + 1), c.2 + 1);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+            seen.lock().unwrap().0 -= 1;
+            Json(json!({ "text": "hello", "segments": [] }))
+        }
+    };
+    let app = Router::new()
+        .route("/v1/audio/transcriptions", post(answer))
+        .layer(axum::extract::DefaultBodyLimit::disable());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (url, count)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bulk_transcription_sends_as_many_episodes_at_once_as_set() {
+    let app = TestApp::new().await;
+    let (url, count) = start_counting_mock().await;
+    let user = app.user("listener").await;
+    let audio = app.fixtures().serve("audio/tone.wav", Fixture::new("audio/wav", sine_wav()));
+    let feed = (1..=8).fold(Feed::new(&format!("Batch {}", app.tag)), |f, n| {
+        f.episode(Episode::new(n).enclosure(&format!("{audio}?n={n}")))
+    });
+    let pod = app.subscribe(&user, &app.feed("batch.xml", &feed), 8).await;
+    let mut episodes = Vec::new();
+    for n in 1..=8 {
+        episodes.push(app.episode_id(&user, pod, &format!("Episode {n}")).await);
+    }
+
+    // Two batches share the limit.
+    for (extra, ids, most) in [(json!({}), &episodes[..3], 1), (json!({ "transcription_at_once": 3 }), &episodes[3..], 3)] {
+        save(&app, openai_settings(&url, extra)).await;
+        *count.lock().unwrap() = (0, 0, 0);
+        for batch in ids.chunks(2) {
+            app.post("/api/data/bulk_transcribe_episodes")
+                .key(&user)
+                .json(&json!({ "user_id": user.id, "episode_ids": batch }))
+                .send()
+                .await
+                .assert_ok();
+        }
+        let done = eventually("the batches finished", || async {
+            let c = *count.lock().unwrap();
+            (c.0 == 0 && c.2 == ids.len()).then_some(c)
+        })
+        .await;
+        assert_eq!(done.1, most, "{done:?}");
+    }
 }

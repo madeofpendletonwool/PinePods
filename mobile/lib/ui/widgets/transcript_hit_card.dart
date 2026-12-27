@@ -127,7 +127,11 @@ class _TranscriptHitCardState extends State<TranscriptHitCard> {
                           Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall!.copyWith(color: muted)),
                           const SizedBox(height: 2),
                           Text(
-                            hit.source == 'generated' ? L.of(context)!.ai_transcript : L.of(context)!.podcasts_transcript,
+                            switch (hit.source) {
+                              'generated' => L.of(context)!.ai_transcript,
+                              'upload' => L.of(context)!.uploaded_transcript,
+                              _ => L.of(context)!.podcasts_transcript,
+                            },
                             style: theme.textTheme.labelSmall!.copyWith(color: hit.source == 'generated' ? accent : muted),
                           ),
                         ],
@@ -143,7 +147,7 @@ class _TranscriptHitCardState extends State<TranscriptHitCard> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (m.start != null)
-                          _MomentButton(
+                          MomentButton(
                             label: formatTranscriptTime(m.start!),
                             accent: accent,
                             onTap: () => widget.onPlayFrom(m.start!),
@@ -180,12 +184,13 @@ class _TranscriptHitCardState extends State<TranscriptHitCard> {
   }
 }
 
-class _MomentButton extends StatelessWidget {
+/// A time that plays from there.
+class MomentButton extends StatelessWidget {
   final String label;
   final Color accent;
   final VoidCallback onTap;
 
-  const _MomentButton({required this.label, required this.accent, required this.onTap});
+  const MomentButton({super.key, required this.label, required this.accent, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
