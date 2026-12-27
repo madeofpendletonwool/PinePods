@@ -18283,7 +18283,7 @@
             "description": "The token doesn't have the scope"
           },
           "404": {
-            "description": "The user has none of these episodes, or not one of the playlists"
+            "description": "The user has none of these episodes"
           }
         },
         "security": [
@@ -26235,7 +26235,7 @@
                   "null"
                 ],
                 "format": "int32",
-                "description": "The playlist it was started from; the queue is left alone."
+                "description": "The playlist it was started from; the queue is left alone, also when the playlist is gone."
               },
               "from_next": {
                 "type": "boolean",
