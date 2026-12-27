@@ -42,7 +42,7 @@ use web_sys::{window, Headers, Request, RequestInit, Response};
 use yew::prelude::*;
 use crate::components::episode_edit_modal::EpisodeEditModal;
 use crate::requests::episode_details_req::EpisodeDetails;
-use crate::components::modal::{CopyField, Modal, ModalSize};
+use crate::components::modal::{CopyField, Modal};
 use yew::{function_component, html, Html};
 use yew_router::history::BrowserHistory;
 use yew_router::hooks::use_location;
@@ -197,14 +197,6 @@ fn get_current_url() -> String {
 
     // Return the original URL if we couldn't get the server name
     current_url
-}
-
-#[derive(Properties, PartialEq)]
-pub struct TranscriptModalProps {
-    pub transcripts: Vec<Transcript>,
-    pub onclose: Callback<()>,
-    pub server_name: String,
-    pub api_key: String,
 }
 
 #[derive(Properties, PartialEq)]
@@ -677,235 +669,6 @@ pub fn transcript_inline(props: &TranscriptInlineProps) -> Html {
     }
 }
 
-#[function_component(TranscriptModal)]
-pub fn transcript_modal(props: &TranscriptModalProps) -> Html {
-    let transcript_content = use_state(|| None::<String>);
-    let loading = use_state(|| true);
-    let error = use_state(|| None::<String>);
-
-    let (i18n, _) = use_translation();
-    let i18n_episode_transcript = i18n.t("episode.episode_transcript").to_string();
-
-    // Load transcript content when component mounts
-    {
-        let transcripts = props.transcripts.clone();
-        let transcript_content = transcript_content.clone();
-        let loading = loading.clone();
-        let error = error.clone();
-        let server_name = props.server_name.clone();
-        let api_key = props.api_key.clone();
-
-        use_effect_with(transcripts, move |transcripts| {
-            if !transcripts.is_empty() {
-                // Clone the transcripts at the beginning to avoid lifetime issues
-                let transcript = transcripts
-                    .iter()
-                    .find(|t| t.mime_type == "text/vtt")
-                    .or_else(|| {
-                        transcripts
-                            .iter()
-                            .find(|t| t.mime_type == "application/srt")
-                    })
-                    .unwrap_or(&transcripts[0])
-                    .clone(); // Clone here to avoid lifetime issues
-
-                let url = transcript.url.clone();
-                let mime_type = transcript.mime_type.clone();
-                let as_is = is_upload(&transcript) && mime_type == "text/plain";
-
-                spawn_local(async move {
-                    let speaker_regex = Regex::new(r"<v\s+[^>]+>").unwrap();
-                    let simple_speaker_regex = Regex::new(r"<v\s+").unwrap();
-
-                    // Use backend proxy to fetch transcript
-                    let api_url = format!("{}/api/data/fetch_transcript", server_name);
-                    let request_body = serde_json::json!({
-                        "url": url
-                    });
-
-                    let opts = RequestInit::new();
-                    opts.set_method("POST");
-                    opts.set_body(&JsValue::from_str(&request_body.to_string()));
-                    let headers = Headers::new().unwrap();
-                    headers.set("Content-Type", "application/json").unwrap();
-                    headers.set("Api-Key", &api_key).unwrap();
-                    opts.set_headers(&headers);
-
-                    let request = Request::new_with_str_and_init(&api_url, &opts).unwrap();
-
-                    let window = web_sys::window().unwrap();
-                    match JsFuture::from(window.fetch_with_request(&request)).await {
-                        Ok(resp_value) => {
-                            match resp_value.dyn_into::<Response>() {
-                                Ok(resp) => {
-                                    match JsFuture::from(resp.text().unwrap()).await {
-                                        Ok(text) => {
-                                            let text_str = text.as_string().unwrap();
-
-                                            // Parse the JSON response from backend
-                                            match serde_json::from_str::<serde_json::Value>(
-                                                &text_str,
-                                            ) {
-                                                Ok(json) => {
-                                                    if json["success"].as_bool().unwrap_or(false) {
-                                                        let content =
-                                                            json["content"].as_str().unwrap_or("");
-
-                                                        // Basic parsing to clean up the transcript text
-                                                        let cleaned_text = match mime_type.as_str()
-                                                        {
-                                                            _ if as_is => content.to_string(),
-                                                            "text/html" => {
-                                                                // For HTML content, we'll sanitize but preserve formatting
-                                                                let div = web_sys::window()
-                                                                    .unwrap()
-                                                                    .document()
-                                                                    .unwrap()
-                                                                    .create_element("div")
-                                                                    .unwrap();
-                                                                div.set_inner_html(&sanitize_html_with_blank_target(content));
-                                                                div.text_content()
-                                                                    .unwrap_or_default()
-                                                            }
-                                                            _ => {
-                                                                // For other formats (VTT, SRT), clean up as before
-                                                                content
-                                                                    .lines()
-                                                                    .filter(|line| {
-                                                                        !line.trim().is_empty()
-                                                                            && !line
-                                                                                .trim()
-                                                                                .parse::<i32>()
-                                                                                .is_ok()
-                                                                            && !line.starts_with(
-                                                                                "WEBVTT",
-                                                                            )
-                                                                            && !line.contains("-->")
-                                                                    })
-                                                                    .map(|line| {
-                                                                        let line = speaker_regex
-                                                                            .replace_all(line, "");
-                                                                        let line =
-                                                                            simple_speaker_regex
-                                                                                .replace_all(
-                                                                                    &line, "",
-                                                                                );
-                                                                        line.trim().to_string()
-                                                                    })
-                                                                    .filter(|line| !line.is_empty())
-                                                                    .collect::<Vec<_>>()
-                                                                    .join("\n")
-                                                            }
-                                                        };
-
-                                                        transcript_content.set(Some(cleaned_text));
-                                                        loading.set(false);
-                                                    } else {
-                                                        let error_msg = json["error"]
-                                                            .as_str()
-                                                            .unwrap_or("Unknown error");
-                                                        error.set(Some(format!(
-                                                            "Backend error: {}",
-                                                            error_msg
-                                                        )));
-                                                        loading.set(false);
-                                                    }
-                                                }
-                                                Err(e) => {
-                                                    error.set(Some(format!(
-                                                        "Failed to parse JSON response: {:?}",
-                                                        e
-                                                    )));
-                                                    loading.set(false);
-                                                }
-                                            }
-                                        }
-                                        Err(e) => {
-                                            error.set(Some(format!(
-                                                "Failed to read response text: {:?}",
-                                                e
-                                            )));
-                                            loading.set(false);
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    error.set(Some(format!("Failed to parse response: {:?}", e)));
-                                    loading.set(false);
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            error.set(Some(format!(
-                                "Failed to fetch transcript via backend: {:?}",
-                                e
-                            )));
-                            loading.set(false);
-                        }
-                    }
-                });
-            }
-
-            move || ()
-        });
-    }
-
-    let plain_text = props.transcripts.iter().any(is_upload);
-    let content_ref = use_node_ref();
-
-    use_effect_with(
-        (content_ref.clone(), transcript_content.clone(), plain_text),
-        move |(content_ref, content, plain_text)| {
-            if let (Some(content), false) = (content.as_ref(), *plain_text) {
-                if content.contains('<') && content.contains('>') {
-                    if let Some(element) = content_ref.cast::<web_sys::HtmlElement>() {
-                        element.set_inner_html(&sanitize_html_with_blank_target(content));
-                    }
-                }
-            }
-            || ()
-        },
-    );
-
-    html! {
-        <Modal
-            title={i18n_episode_transcript.clone()}
-            icon={Some(AttrValue::Static("ph-text-align-left"))}
-            size={ModalSize::Lg}
-            on_close={props.onclose.clone()}
-        >
-                    if *loading {
-                        <div class="pm-list-empty"><span class="pm-status-ring"></span></div>
-                    } else if let Some(err) = &*error {
-                        <div class="pm-callout pm-callout--danger"><i class="ph ph-warning-circle"></i>
-                            <span>{err}</span>
-                        </div>
-                    } else if let Some(content) = &*transcript_content {
-                        <div class="space-y-4 item_container-text prose dark:prose-invert max-w-none">
-                            {
-                                // If the content contains HTML tags, render it safely
-                                if !plain_text && content.contains('<') && content.contains('>') {
-                                    html! {
-                                        <div class="transcript-content" ref={content_ref}/>
-                                    }
-                                } else {
-                                    html! {
-                                        <div>
-                                            { for content.split('\n').map(|line| {
-                                                html! {
-                                                    <p>{line}</p>
-                                                }
-                                            })}
-                                        </div>
-                                    }
-                                }
-                            }
-                        </div>
-                    }
-        </Modal>
-    }
-}
-
 #[derive(Clone, PartialEq)]
 enum PageState {
     Loading,
@@ -917,6 +680,7 @@ enum PageState {
 enum EpisodeTab {
     Notes,
     Chapters,
+    Summary,
     Transcript,
     People,
     MyNotes,
@@ -1099,78 +863,6 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
     }
 }
 
-#[derive(Properties, PartialEq)]
-pub struct MobileTranscriptProps {
-    pub episode_id: i32,
-    #[prop_or_default]
-    pub is_youtube: bool,
-    pub server_name: String,
-    pub api_key: String,
-    pub feed_transcripts: Vec<Transcript>,
-    pub ai_available: bool,
-    #[prop_or_default]
-    pub ads_available: bool,
-    #[prop_or_default]
-    pub downloaded: bool,
-    /// Opens the transcript modal with the given source(s).
-    pub on_view: Callback<Vec<Transcript>>,
-    #[prop_or_default]
-    pub episode_title: String,
-    #[prop_or_default]
-    pub can_upload: bool,
-}
-
-/// The transcript section on small screens: transcripts open in a dialog.
-#[function_component(MobileTranscript)]
-pub fn mobile_transcript(props: &MobileTranscriptProps) -> Html {
-    let (i18n, _) = use_translation();
-    let episode_id = props.episode_id;
-    let tools = use_transcript_tools(TranscriptToolsArgs {
-        episode_id,
-        is_youtube: props.is_youtube,
-        episode_title: props.episode_title.clone(),
-        server_name: props.server_name.clone(),
-        api_key: props.api_key.clone(),
-        ai_available: props.ai_available,
-        ads_available: props.ads_available,
-        can_upload: props.can_upload,
-        downloaded: props.downloaded,
-        has_feed: !props.feed_transcripts.is_empty(),
-    });
-
-    let mut views: Vec<(String, Vec<Transcript>)> = Vec::new();
-    if !props.feed_transcripts.is_empty() {
-        views.push((i18n.t("episode.view_transcript"), props.feed_transcripts.clone()));
-    }
-    if tools.generated {
-        views.push((i18n.t("episode.view_ai_transcript"), vec![ai_transcript_entry(episode_id, props.is_youtube)]));
-    }
-    if let Some(t) = &tools.uploaded {
-        views.push((i18n.t("episode.view_uploaded_transcript"), vec![uploaded_transcript_entry(episode_id, t)]));
-    }
-    if views.is_empty() && !(tools.loaded && tools.has_actions) {
-        return html! {};
-    }
-    html! {
-        <section class="ep-mobile-transcript tt">
-            <h3 class="tt-title"><i class="ph ph-scroll"></i>{ i18n.t("episode.transcript") }</h3>
-            if views.is_empty() {
-                <p class="ep-ai-transcript-status">{ i18n.t("episode.no_transcript") }</p>
-            } else {
-                <div class="tt-views">
-                    { for views.into_iter().map(|(label, transcripts)| {
-                        let on_view = props.on_view.clone();
-                        let onclick = Callback::from(move |_: MouseEvent| on_view.emit(transcripts.clone()));
-                        html! { <button type="button" class="inbox-tool tt-primary" {onclick}><i class="ph ph-scroll"></i>{ label }</button> }
-                    }) }
-                </div>
-            }
-            if tools.has_actions { { tools.actions } }
-            { tools.panels }
-        </section>
-    }
-}
-
 /// The page needs to know who is signed in. After a reload that isn't restored yet when this first
 /// renders.
 #[function_component(Episode)]
@@ -1187,7 +879,6 @@ pub fn episode() -> Html {
 fn episode_page() -> Html {
     let (i18n, _) = use_translation();
     let (_state, dispatch) = use_store::<AppState>();
-    let (episode_detail_state, _) = use_store::<EpisodeDetailState>();
     let (prefs_state, _) = use_store::<UserPreferencesState>();
 
     // Reactive key derived from the URL query string. yew_router matches only the path
@@ -1662,6 +1353,17 @@ fn episode_page() -> Html {
     }
 
     let active_tab = use_state(|| EpisodeTab::Notes);
+    // Whether the episode has a summary or could get one, and could get chapters.
+    let summary_offered = use_state_eq(|| false);
+    let chapters_offered = use_state_eq(|| false);
+    let on_summary_offer = use_callback((), {
+        let offered = summary_offered.setter();
+        move |offer: bool, _| offered.set(offer)
+    });
+    let on_chapters_offer = use_callback((), {
+        let offered = chapters_offered.setter();
+        move |offer: bool, _| offered.set(offer)
+    });
     let my_notes = use_item_notes(match &*page_state {
         PageState::Ok(episode) if *ep_in_db && episode.episodeid > 0 => {
             Some(NoteTarget::of_episode(episode.episodeid, episode.is_youtube))
@@ -2349,7 +2051,249 @@ fn episode_page() -> Html {
                             html! {}
                         };
 
-                        let layout = if audio_state.is_mobile.unwrap_or(false) {
+                        let is_mobile = audio_state.is_mobile.unwrap_or(false);
+                        let on_seek = {
+                            let episode = episode.clone();
+                            Callback::from(move |(t, e): (f64, MouseEvent)| play_from(episode.clone(), t, e))
+                        };
+                        // The tabs under the header, the same on every screen size.
+                        let body = {
+                            let chapter_count = audio_state.episode_page_chapters.as_ref().map_or(0, |c| c.len());
+                            let has_chapters = chapter_count > 0;
+                            let library_podcast = *ep_in_db && !episode.is_youtube;
+                            // Phones have no room above the tabs, so these get tabs of their own there.
+                            let summary_tab = is_mobile && *summary_offered;
+                            let chapters_tab = has_chapters || (is_mobile && *chapters_offered);
+                            let has_feed_transcript = audio_state.episode_page_transcript.as_ref().map_or(false, |t| !t.is_empty());
+                            // The Transcript tab is available if there's a built-in transcript, or the
+                            // user can generate or upload one.
+                            let can_upload = library_podcast;
+                            let has_transcript = has_feed_transcript || *ai_available || can_upload;
+                            // Always offered for library episodes, so people can be added when none are listed.
+                            let has_people = library_podcast && episode_people_loaded;
+                            let people_count = episode_people_rc.len();
+                            let effective_tab = match *active_tab {
+                                EpisodeTab::Chapters if chapters_tab => EpisodeTab::Chapters,
+                                EpisodeTab::Summary if summary_tab => EpisodeTab::Summary,
+                                EpisodeTab::Transcript if has_transcript => EpisodeTab::Transcript,
+                                EpisodeTab::People if has_people => EpisodeTab::People,
+                                EpisodeTab::MyNotes if my_notes.is_some() => EpisodeTab::MyNotes,
+                                _ => EpisodeTab::Notes,
+                            };
+                            let tab_btn = |tab: EpisodeTab, icon: &'static str, label: String, badge: Option<usize>| -> Html {
+                                let active_tab = active_tab.clone();
+                                let is_active = effective_tab == tab;
+                                let onclick = Callback::from(move |_| active_tab.set(tab));
+                                html! {
+                                    <button type="button" role="tab" aria-selected={is_active.to_string()}
+                                        class={classes!("ep-tab", is_active.then_some("is-active"))} {onclick}>
+                                        <i class={classes!("ph", icon)}></i>
+                                        <span>{ label }</span>
+                                        { if let Some(b) = badge { html! { <span class="ep-tab-badge">{ b }</span> } } else { html! {} } }
+                                    </button>
+                                }
+                            };
+                            let offers = html! {
+                                <>
+                                // Stay mounted while their tab is closed: they know whether there is one to show.
+                                if library_podcast {
+                                    <div hidden={is_mobile && effective_tab != EpisodeTab::Summary}>
+                                        <EpisodeSummary episode_id={episode.episodeid} on_seek={on_seek.clone()}
+                                            on_offer={on_summary_offer.clone()} />
+                                    </div>
+                                    if audio_state.episode_page_chapters.as_ref().is_some_and(|c| c.is_empty()) {
+                                        <div hidden={is_mobile && effective_tab != EpisodeTab::Chapters}>
+                                            <EpisodeChapters key={episode.episodeid} episode_id={episode.episodeid}
+                                                on_offer={on_chapters_offer.clone()} />
+                                        </div>
+                                    }
+                                }
+                                </>
+                            };
+                            html! {
+                                <>
+                                if !is_mobile { { offers.clone() } }
+                                <div class="ep-tabs" role="tablist">
+                                    { tab_btn(EpisodeTab::Notes, "ph-note", i18n.t("episode.episode_notes").to_string(), None) }
+                                    { if chapters_tab { tab_btn(EpisodeTab::Chapters, "ph-list-numbers", i18n.t("audio.chapters").to_string(), has_chapters.then_some(chapter_count)) } else { html! {} } }
+                                    { if summary_tab { tab_btn(EpisodeTab::Summary, "ph-article", i18n.t("ask.summary").to_string(), None) } else { html! {} } }
+                                    { if has_transcript { tab_btn(EpisodeTab::Transcript, "ph-scroll", i18n_transcript.clone(), None) } else { html! {} } }
+                                    { if has_people { tab_btn(EpisodeTab::People, "ph-users-three", i18n_in_this_episode.clone(), (people_count > 0).then_some(people_count)) } else { html! {} } }
+                                    { if let Some(mine) = &my_notes { tab_btn(EpisodeTab::MyNotes, "ph-note-pencil", i18n.t("notes.my_notes").to_string(), (!mine.is_empty()).then_some(mine.len())) } else { html! {} } }
+                                </div>
+
+                                if is_mobile { { offers } }
+
+                                { match effective_tab {
+                                    EpisodeTab::Summary => html! {},
+                                    EpisodeTab::Chapters if !has_chapters => html! {},
+                                    EpisodeTab::Notes => html! {
+                                        <div class="ep-pane ep-about">
+                                            <div class="item_container-text episode-description-container">
+                                                <SafeHtml
+                                                    html={description}
+                                                    episode_url={Some(episode.episodeurl.clone())}
+                                                    episode_title={Some(episode.episodetitle.clone())}
+                                                    episode_description={Some(episode.episodedescription.clone())}
+                                                    episode_release_date={Some(episode.episodepubdate.clone())}
+                                                    episode_artwork={Some(episode.episodeartwork.clone())}
+                                                    episode_duration={episode.episodeduration}
+                                                    episode_id={Some(episode.episodeid)}
+                                                    is_youtube={episode.is_youtube}
+                                                    is_video={Some(episode.is_video)}
+                                                />
+                                            </div>
+                                        </div>
+                                    },
+                                    EpisodeTab::Chapters => {
+                                        let chapters = audio_state.episode_page_chapters.as_deref().unwrap_or(&[]);
+                                        let loaded = audio_state.currently_playing.as_ref().map_or(false, |c| c.episode_id == episode_id);
+                                        let now_playing = audio_state.audio_playing.unwrap_or(false);
+                                        let cur = audio_state.current_time_seconds;
+                                        html! {
+                                            <div class="ep-pane">
+                                                <ol class="ep-chapters">
+                                                    { for chapters.iter().enumerate().map(|(idx, chapter)| {
+                                                        let start = chapter.startTime.unwrap_or(0);
+                                                        let end = chapters.get(idx + 1).and_then(|c| c.startTime).unwrap_or(i32::MAX);
+                                                        let is_current = loaded && cur >= start as f64 && cur < end as f64;
+                                                        let is_active_playing = is_current && now_playing;
+                                                        let server = server_name.clone().unwrap_or_default();
+                                                        let img_url = chapter.img.as_ref()
+                                                            .filter(|u| !u.is_empty())
+                                                            .map(|url| format!("{}/api/proxy/image?url={}", server, urlencoding::encode(url)));
+                                                        let audio_dispatch = audio_dispatch.clone();
+                                                        let episode_for_play = episode.clone();
+                                                        let api_key_c = api_key.clone();
+                                                        let server_name_c = server_name.clone();
+                                                        let on_jump = Callback::from(move |e: MouseEvent| {
+                                                            // If this chapter is the one currently playing, the button pauses.
+                                                            if is_active_playing {
+                                                                audio_dispatch.reduce_mut(|state| {
+                                                                    if let Some(media_element) = state.media_element.as_ref() {
+                                                                        let _ = media_element.pause();
+                                                                    } else if let Some(audio_element) = state.audio_element.as_ref() {
+                                                                        let _ = audio_element.pause();
+                                                                    }
+                                                                    state.audio_playing = Some(false);
+                                                                });
+                                                                return;
+                                                            }
+                                                            let loaded = Dispatch::<UIState>::global().get()
+                                                                .currently_playing.as_ref()
+                                                                .map_or(false, |c| c.episode_id == episode_id);
+                                                            if loaded {
+                                                                let st = start as f64;
+                                                                audio_dispatch.reduce_mut(|state| {
+                                                                    let hours = (st / 3600.0).floor() as i32;
+                                                                    let minutes = ((st % 3600.0) / 60.0).floor() as i32;
+                                                                    let seconds = (st % 60.0).floor() as i32;
+                                                                    let fmt = format!("{:02}:{:02}:{:02}", hours, minutes, seconds);
+                                                                    if let Some(media_element) = state.media_element.as_ref() {
+                                                                        media_element.set_current_time(st);
+                                                                        let _ = media_element.play();
+                                                                        state.current_time_seconds = st;
+                                                                        state.current_time_formatted = fmt;
+                                                                    } else if let Some(audio_element) = state.audio_element.as_ref() {
+                                                                        audio_element.set_current_time(st);
+                                                                        let _ = audio_element.play();
+                                                                        state.current_time_seconds = st;
+                                                                        state.current_time_formatted = fmt;
+                                                                    }
+                                                                    state.audio_playing = Some(true);
+                                                                });
+                                                            } else {
+                                                                let mut ep = episode_for_play.clone();
+                                                                ep.listenduration = start;
+                                                                let cb = on_play_click(
+                                                                    ep,
+                                                                    api_key_c.clone().unwrap().unwrap(),
+                                                                    user_id.unwrap(),
+                                                                    server_name_c.clone().unwrap(),
+                                                                    audio_dispatch.clone(),
+                                                                    Dispatch::<UIState>::global().get(),
+                                                                    false,
+                                                                    false,
+                                                                    None,
+                                                                );
+                                                                cb.emit(e);
+                                                            }
+                                                        });
+                                                        html! {
+                                                            <li class={classes!("ep-chapter", is_current.then_some("is-current"))} onclick={on_jump} title={chapter.title.clone()}>
+                                                                <span class="ep-chapter-play"><i class={classes!("ph", if is_active_playing { "ph-pause" } else { "ph-play" })}></i></span>
+                                                                <span class="ep-chapter-num">{ format!("{:02}", idx + 1) }</span>
+                                                                { if let Some(src) = img_url {
+                                                                    html! { <img src={src} class="ep-chapter-thumb" alt="" /> }
+                                                                } else { html! {} } }
+                                                                <span class="ep-chapter-title">{ &chapter.title }</span>
+                                                                <span class="ep-chapter-time">{ format_time(start) }</span>
+                                                            </li>
+                                                        }
+                                                    }) }
+                                                </ol>
+                                                if audio_state.episode_page_chapters_from.as_deref() == Some("generated") {
+                                                    <EpisodeChapters key={episode.episodeid} episode_id={episode.episodeid} made=true
+                                                        approximate={audio_state.episode_page_chapters_approximate} />
+                                                }
+                                            </div>
+                                        }
+                                    },
+                                    EpisodeTab::Transcript => html! {
+                                        <TranscriptTab
+                                            key={episode.episodeid}
+                                            episode_id={episode.episodeid}
+                                            is_youtube={episode.is_youtube}
+                                            feed_transcripts={audio_state.episode_page_transcript.clone().unwrap_or_default()}
+                                            server_name={server_name.clone().unwrap_or_default()}
+                                            api_key={api_key.clone().unwrap_or_default().unwrap_or_default()}
+                                            ai_available={*ai_available}
+                                            ads_available={*ads_available}
+                                            downloaded={*download_status}
+                                            on_seek={Some(on_seek.clone())}
+                                            focus_time={transcript_link.0}
+                                            initial_query={transcript_link.1.clone()}
+                                            prefer_source={transcript_link.2.clone()}
+                                            notes_target={my_notes.is_some().then(|| NoteTarget::of_episode(episode.episodeid, episode.is_youtube))}
+                                            episode_title={episode.episodetitle.clone()}
+                                            {can_upload}
+                                        />
+                                    },
+                                    EpisodeTab::MyNotes => html! {
+                                        <NotesSection target={NoteTarget::of_episode(episode.episodeid, episode.is_youtube)} />
+                                    },
+                                    EpisodeTab::People => html! {
+                                        <div class="ep-pane">
+                                            <PeopleStrip
+                                                people={episode_people_rc.clone()}
+                                                layout={PeopleLayout::Cards}
+                                                on_add={Some(open_add_people.clone())}
+                                                empty_text={i18n.t("people.none_on_episode")}
+                                            />
+                                        </div>
+                                    },
+                                } }
+
+                                { if *show_add_people && *ep_in_db {
+                                    let show_add_people = show_add_people.clone();
+                                    let dispatch = audio_dispatch.clone();
+                                    html! {
+                                        <AddPeopleSheet
+                                            podcast_id={episode.podcastid}
+                                            episode_id={Some(episode.episodeid)}
+                                            current={episode_people_rc.clone()}
+                                            on_close={Callback::from(move |_: ()| show_add_people.set(false))}
+                                            on_added={Callback::from(move |people: Vec<CreditedPerson>| {
+                                                dispatch.reduce_mut(|state| state.episode_page_people = Some(people));
+                                            })}
+                                        />
+                                    }
+                                } else { html! {} } }
+                                </>
+                            }
+                        };
+
+                        let layout = if is_mobile {
                             html! {
                                 <div class="mobile-layout ep-mobile-page">
 
@@ -2474,104 +2418,7 @@ fn episode_page() -> Html {
                                         }
                                     }}
 
-                                    // ── People ──
-                                    { if *ep_in_db && !episode.is_youtube {
-                                        html! {
-                                            <PeopleStrip
-                                                people={episode_people_rc.clone()}
-                                                layout={PeopleLayout::Chips}
-                                                label={i18n_in_this_episode.clone()}
-                                                on_add={episode_people_loaded.then(|| open_add_people.clone())}
-                                                empty_text={i18n.t("people.none_on_episode")}
-                                                class={classes!("ep-mobile-hosts")}
-                                            />
-                                        }
-                                    } else { html! {} }}
-
-                                    // ── Transcript (built-in + AI, #726) ──
-                                    { {
-                                        let feed = audio_state.episode_page_transcript.clone().unwrap_or_default();
-                                        let has_feed = !feed.is_empty();
-                                        let can_upload = *ep_in_db && !episode.is_youtube;
-                                        if has_feed || *ai_available || can_upload {
-                                            // Opens the shared transcript modal with the chosen source(s).
-                                            let on_view = Callback::from(move |sources: Vec<Transcript>| {
-                                                Dispatch::<EpisodeDetailState>::global().reduce_mut(move |s| {
-                                                    s.show_transcript_modal = Some(true);
-                                                    s.current_transcripts = Some(sources);
-                                                });
-                                            });
-                                            html! {
-                                                <>
-                                                <MobileTranscript
-                                                    key={episode.episodeid}
-                                                    episode_id={episode.episodeid}
-                                                    is_youtube={episode.is_youtube}
-                                                    feed_transcripts={feed}
-                                                    server_name={server_name.clone().unwrap_or_default()}
-                                                    api_key={api_key.clone().unwrap_or_default().unwrap_or_default()}
-                                                    ai_available={*ai_available}
-                                                    ads_available={*ads_available}
-                                                    downloaded={*download_status}
-                                                    {on_view}
-                                                    episode_title={episode.episodetitle.clone()}
-                                                    {can_upload}
-                                                />
-                                                if let Some(show_modal) = episode_detail_state.show_transcript_modal {
-                                                    if show_modal {
-                                                        <TranscriptModal
-                                                            transcripts={episode_detail_state.current_transcripts.clone().unwrap_or_default()}
-                                                            server_name={server_name.clone().unwrap_or_default()}
-                                                            api_key={api_key.clone().unwrap_or_default().unwrap_or_default()}
-                                                            onclose={Callback::from(move |_| {
-                                                                Dispatch::<EpisodeDetailState>::global().reduce_mut(|s| {
-                                                                    s.show_transcript_modal = Some(false);
-                                                                });
-                                                            })}
-                                                        />
-                                                    }
-                                                }
-                                                </>
-                                            }
-                                        } else { html! {} }
-                                    } }
-
-                                    // ── Summary ──
-                                    { if *ep_in_db && !episode.is_youtube {
-                                        let play = episode.clone();
-                                        html! {
-                                            <>
-                                                <EpisodeSummary episode_id={episode.episodeid}
-                                                    on_seek={Callback::from(move |(t, e): (f64, MouseEvent)| play_from(play.clone(), t, e))} />
-                                                if audio_state.episode_page_chapters.as_ref().is_some_and(|c| c.is_empty()) {
-                                                    <EpisodeChapters key={episode.episodeid} episode_id={episode.episodeid} />
-                                                }
-                                            </>
-                                        }
-                                    } else { html! {} }}
-
-                                    // ── Description ──
-                                    <div class="ep-mobile-desc episode-single-desc episode-description">
-                                        <div class="item_container-text episode-description-container">
-                                            <SafeHtml
-                                                html={description}
-                                                episode_url={Some(episode.episodeurl.clone())}
-                                                episode_title={Some(episode.episodetitle.clone())}
-                                                episode_description={Some(episode.episodedescription.clone())}
-                                                episode_release_date={Some(episode.episodepubdate.clone())}
-                                                episode_artwork={Some(episode.episodeartwork.clone())}
-                                                episode_duration={episode.episodeduration}
-                                                episode_id={Some(episode.episodeid)}
-                                                is_youtube={episode.is_youtube}
-                                                is_video={Some(episode.is_video)}
-                                            />
-                                        </div>
-                                    </div>
-
-                                    // ── My notes ──
-                                    { if *ep_in_db {
-                                        html! { <NotesSection target={NoteTarget::of_episode(episode.episodeid, episode.is_youtube)} /> }
-                                    } else { html! {} }}
+                                    { body }
                                 </div>
                             }
                         } else {
@@ -2686,248 +2533,7 @@ fn episode_page() -> Html {
                                         </div>
                                     </div>
 
-                                    // ===== SUMMARY =====
-                                    { if *ep_in_db && !episode.is_youtube {
-                                        let play = episode.clone();
-                                        html! {
-                                            <>
-                                                <EpisodeSummary episode_id={episode.episodeid}
-                                                    on_seek={Callback::from(move |(t, e): (f64, MouseEvent)| play_from(play.clone(), t, e))} />
-                                                if audio_state.episode_page_chapters.as_ref().is_some_and(|c| c.is_empty()) {
-                                                    <EpisodeChapters key={episode.episodeid} episode_id={episode.episodeid} />
-                                                }
-                                            </>
-                                        }
-                                    } else { html! {} }}
-
-                                    // ===== TABBED BODY (notes / chapters / transcript / people) =====
-                                    {{
-                                        let chapter_count = audio_state.episode_page_chapters.as_ref().map_or(0, |c| c.len());
-                                        let has_chapters = chapter_count > 0;
-                                        let has_feed_transcript = audio_state.episode_page_transcript.as_ref().map_or(false, |t| !t.is_empty());
-                                        // The Transcript tab is available if there's a built-in transcript, or the
-                                        // user can generate or upload one.
-                                        let can_upload = *ep_in_db && !episode.is_youtube;
-                                        let has_transcript = has_feed_transcript || *ai_available || can_upload;
-                                        // Always offered for library episodes, so people can be added when none are listed.
-                                        let has_people = *ep_in_db && !episode.is_youtube && episode_people_loaded;
-                                        let people_count = episode_people_rc.len();
-                                        let effective_tab = match *active_tab {
-                                            EpisodeTab::Chapters if has_chapters => EpisodeTab::Chapters,
-                                            EpisodeTab::Transcript if has_transcript => EpisodeTab::Transcript,
-                                            EpisodeTab::People if has_people => EpisodeTab::People,
-                                            EpisodeTab::MyNotes if my_notes.is_some() => EpisodeTab::MyNotes,
-                                            _ => EpisodeTab::Notes,
-                                        };
-                                        let tab_btn = |tab: EpisodeTab, icon: &'static str, label: String, badge: Option<usize>| -> Html {
-                                            let active_tab = active_tab.clone();
-                                            let is_active = effective_tab == tab;
-                                            let onclick = Callback::from(move |_| active_tab.set(tab));
-                                            html! {
-                                                <button class={classes!("ep-tab", is_active.then_some("is-active"))} onclick={onclick}>
-                                                    <i class={classes!("ph", icon)}></i>
-                                                    <span>{ label }</span>
-                                                    { if let Some(b) = badge { html! { <span class="ep-tab-badge">{ b }</span> } } else { html! {} } }
-                                                </button>
-                                            }
-                                        };
-                                        html! {
-                                            <>
-                                            <div class="ep-tabs" role="tablist">
-                                                { tab_btn(EpisodeTab::Notes, "ph-note", i18n.t("episode.episode_notes").to_string(), None) }
-                                                { if has_chapters { tab_btn(EpisodeTab::Chapters, "ph-list-numbers", i18n.t("audio.chapters").to_string(), Some(chapter_count)) } else { html! {} } }
-                                                { if has_transcript { tab_btn(EpisodeTab::Transcript, "ph-scroll", i18n_transcript.clone(), None) } else { html! {} } }
-                                                { if has_people { tab_btn(EpisodeTab::People, "ph-users-three", i18n_in_this_episode.clone(), (people_count > 0).then_some(people_count)) } else { html! {} } }
-                                                { if let Some(mine) = &my_notes { tab_btn(EpisodeTab::MyNotes, "ph-note-pencil", i18n.t("notes.my_notes").to_string(), (!mine.is_empty()).then_some(mine.len())) } else { html! {} } }
-                                            </div>
-
-                                            { match effective_tab {
-                                                EpisodeTab::Notes => html! {
-                                                    <div class="ep-pane ep-about">
-                                                        <div class="item_container-text episode-description-container">
-                                                            <SafeHtml
-                                                                html={description}
-                                                                episode_url={Some(episode.episodeurl.clone())}
-                                                                episode_title={Some(episode.episodetitle.clone())}
-                                                                episode_description={Some(episode.episodedescription.clone())}
-                                                                episode_release_date={Some(episode.episodepubdate.clone())}
-                                                                episode_artwork={Some(episode.episodeartwork.clone())}
-                                                                episode_duration={episode.episodeduration}
-                                                                episode_id={Some(episode.episodeid)}
-                                                                is_youtube={episode.is_youtube}
-                                                                is_video={Some(episode.is_video)}
-                                                            />
-                                                        </div>
-                                                    </div>
-                                                },
-                                                EpisodeTab::Chapters => {
-                                                    let chapters = audio_state.episode_page_chapters.as_deref().unwrap_or(&[]);
-                                                    let loaded = audio_state.currently_playing.as_ref().map_or(false, |c| c.episode_id == episode_id);
-                                                    let now_playing = audio_state.audio_playing.unwrap_or(false);
-                                                    let cur = audio_state.current_time_seconds;
-                                                    html! {
-                                                        <div class="ep-pane">
-                                                            <ol class="ep-chapters">
-                                                                { for chapters.iter().enumerate().map(|(idx, chapter)| {
-                                                                    let start = chapter.startTime.unwrap_or(0);
-                                                                    let end = chapters.get(idx + 1).and_then(|c| c.startTime).unwrap_or(i32::MAX);
-                                                                    let is_current = loaded && cur >= start as f64 && cur < end as f64;
-                                                                    let is_active_playing = is_current && now_playing;
-                                                                    let server = server_name.clone().unwrap_or_default();
-                                                                    let img_url = chapter.img.as_ref()
-                                                                        .filter(|u| !u.is_empty())
-                                                                        .map(|url| format!("{}/api/proxy/image?url={}", server, urlencoding::encode(url)));
-                                                                    let audio_dispatch = audio_dispatch.clone();
-                                                                    let episode_for_play = episode.clone();
-                                                                    let api_key_c = api_key.clone();
-                                                                    let server_name_c = server_name.clone();
-                                                                    let on_jump = Callback::from(move |e: MouseEvent| {
-                                                                        // If this chapter is the one currently playing, the button pauses.
-                                                                        if is_active_playing {
-                                                                            audio_dispatch.reduce_mut(|state| {
-                                                                                if let Some(media_element) = state.media_element.as_ref() {
-                                                                                    let _ = media_element.pause();
-                                                                                } else if let Some(audio_element) = state.audio_element.as_ref() {
-                                                                                    let _ = audio_element.pause();
-                                                                                }
-                                                                                state.audio_playing = Some(false);
-                                                                            });
-                                                                            return;
-                                                                        }
-                                                                        let loaded = Dispatch::<UIState>::global().get()
-                                                                            .currently_playing.as_ref()
-                                                                            .map_or(false, |c| c.episode_id == episode_id);
-                                                                        if loaded {
-                                                                            let st = start as f64;
-                                                                            audio_dispatch.reduce_mut(|state| {
-                                                                                let hours = (st / 3600.0).floor() as i32;
-                                                                                let minutes = ((st % 3600.0) / 60.0).floor() as i32;
-                                                                                let seconds = (st % 60.0).floor() as i32;
-                                                                                let fmt = format!("{:02}:{:02}:{:02}", hours, minutes, seconds);
-                                                                                if let Some(media_element) = state.media_element.as_ref() {
-                                                                                    media_element.set_current_time(st);
-                                                                                    let _ = media_element.play();
-                                                                                    state.current_time_seconds = st;
-                                                                                    state.current_time_formatted = fmt;
-                                                                                } else if let Some(audio_element) = state.audio_element.as_ref() {
-                                                                                    audio_element.set_current_time(st);
-                                                                                    let _ = audio_element.play();
-                                                                                    state.current_time_seconds = st;
-                                                                                    state.current_time_formatted = fmt;
-                                                                                }
-                                                                                state.audio_playing = Some(true);
-                                                                            });
-                                                                        } else {
-                                                                            let mut ep = episode_for_play.clone();
-                                                                            ep.listenduration = start;
-                                                                            let cb = on_play_click(
-                                                                                ep,
-                                                                                api_key_c.clone().unwrap().unwrap(),
-                                                                                user_id.unwrap(),
-                                                                                server_name_c.clone().unwrap(),
-                                                                                audio_dispatch.clone(),
-                                                                                Dispatch::<UIState>::global().get(),
-                                                                                false,
-                                                                                false,
-                                                                                None,
-                                                                            );
-                                                                            cb.emit(e);
-                                                                        }
-                                                                    });
-                                                                    html! {
-                                                                        <li class={classes!("ep-chapter", is_current.then_some("is-current"))} onclick={on_jump} title={chapter.title.clone()}>
-                                                                            <span class="ep-chapter-play"><i class={classes!("ph", if is_active_playing { "ph-pause" } else { "ph-play" })}></i></span>
-                                                                            <span class="ep-chapter-num">{ format!("{:02}", idx + 1) }</span>
-                                                                            { if let Some(src) = img_url {
-                                                                                html! { <img src={src} class="ep-chapter-thumb" alt="" /> }
-                                                                            } else { html! {} } }
-                                                                            <span class="ep-chapter-title">{ &chapter.title }</span>
-                                                                            <span class="ep-chapter-time">{ format_time(start) }</span>
-                                                                        </li>
-                                                                    }
-                                                                }) }
-                                                            </ol>
-                                                            if audio_state.episode_page_chapters_from.as_deref() == Some("generated") {
-                                                                <EpisodeChapters key={episode.episodeid} episode_id={episode.episodeid} made=true
-                                                                    approximate={audio_state.episode_page_chapters_approximate} />
-                                                            }
-                                                        </div>
-                                                    }
-                                                },
-                                                EpisodeTab::Transcript => html! {
-                                                    <TranscriptTab
-                                                        key={episode.episodeid}
-                                                        episode_id={episode.episodeid}
-                                                        is_youtube={episode.is_youtube}
-                                                        feed_transcripts={audio_state.episode_page_transcript.clone().unwrap_or_default()}
-                                                        server_name={server_name.clone().unwrap_or_default()}
-                                                        api_key={api_key.clone().unwrap_or_default().unwrap_or_default()}
-                                                        ai_available={*ai_available}
-                                                        ads_available={*ads_available}
-                                                        downloaded={*download_status}
-                                                        on_seek={{
-                                                            let episode = episode.clone();
-                                                            Some(Callback::from(move |(t, e): (f64, MouseEvent)| play_from(episode.clone(), t, e)))
-                                                        }}
-                                                        focus_time={transcript_link.0}
-                                                        initial_query={transcript_link.1.clone()}
-                                                        prefer_source={transcript_link.2.clone()}
-                                                        notes_target={my_notes.is_some().then(|| NoteTarget::of_episode(episode.episodeid, episode.is_youtube))}
-                                                        episode_title={episode.episodetitle.clone()}
-                                                        {can_upload}
-                                                    />
-                                                },
-                                                EpisodeTab::MyNotes => html! {
-                                                    <NotesSection target={NoteTarget::of_episode(episode.episodeid, episode.is_youtube)} />
-                                                },
-                                                EpisodeTab::People => html! {
-                                                    <div class="ep-pane">
-                                                        <PeopleStrip
-                                                            people={episode_people_rc.clone()}
-                                                            layout={PeopleLayout::Cards}
-                                                            on_add={Some(open_add_people.clone())}
-                                                            empty_text={i18n.t("people.none_on_episode")}
-                                                        />
-                                                    </div>
-                                                },
-                                            } }
-                                            </>
-                                        }
-                                    }}
-
-                                    { if *show_add_people && *ep_in_db {
-                                        let show_add_people = show_add_people.clone();
-                                        let dispatch = audio_dispatch.clone();
-                                        html! {
-                                            <AddPeopleSheet
-                                                podcast_id={episode.podcastid}
-                                                episode_id={Some(episode.episodeid)}
-                                                current={episode_people_rc.clone()}
-                                                on_close={Callback::from(move |_: ()| show_add_people.set(false))}
-                                                on_added={Callback::from(move |people: Vec<CreditedPerson>| {
-                                                    dispatch.reduce_mut(|state| state.episode_page_people = Some(people));
-                                                })}
-                                            />
-                                        }
-                                    } else { html! {} } }
-
-                                    // ===== TRANSCRIPT MODAL =====
-                                    { if let Some(show_modal) = episode_detail_state.show_transcript_modal {
-                                        if show_modal {
-                                            html! {
-                                                <TranscriptModal
-                                                    transcripts={episode_detail_state.current_transcripts.clone().unwrap_or_default()}
-                                                    server_name={server_name.clone().unwrap_or_default()}
-                                                    api_key={api_key.clone().unwrap().unwrap_or_default()}
-                                                    onclose={Callback::from(move |_| {
-                                                        Dispatch::<EpisodeDetailState>::global().reduce_mut(|s| {
-                                                            s.show_transcript_modal = Some(false);
-                                                        });
-                                                    })}
-                                                />
-                                            }
-                                        } else { html! {} }
-                                    } else { html! {} } }
+                                    { body }
                                 </div>
                             }
                         };
