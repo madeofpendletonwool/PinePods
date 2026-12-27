@@ -25,6 +25,17 @@ const SCOPES: [(&str, &str, &str); 5] = [
     ("interface", "plugins.scope_interface", "plugins.scope_interface_desc"),
 ];
 
+/// Where plugins other people made are listed. Only ever linked to, never asked for anything.
+const STORE: &str = "https://www.pinepods.online/plugins";
+
+fn store_link(i18n: &Translations, class: &'static str) -> Html {
+    html! {
+        <a class={classes!("btn", class)} href={STORE} target="_blank" rel="noopener noreferrer">
+            <i class="ph ph-arrow-square-out"></i>{ i18n.t("plugins.browse") }
+        </a>
+    }
+}
+
 fn failed(message: impl ToString) {
     toast_error(&Dispatch::global(), message.to_string());
 }
@@ -185,6 +196,7 @@ pub fn plugins_section() -> Html {
                 <div class="settings-row-desc tn-intro">{ i18n.t("plugins.intro") }</div>
                 <div class="settings-row-control">
                     if plugins.as_ref().is_some_and(|p| !p.is_empty()) {
+                        { store_link(&i18n, "btn-ghost") }
                         <button type="button" class="btn btn-ghost" onclick={changed.reform(|_: MouseEvent| ())} title={i18n.t("plugins.refresh")} aria-label={i18n.t("plugins.refresh")}>
                             <i class="ph ph-arrows-clockwise"></i>
                         </button>
@@ -196,7 +208,12 @@ pub fn plugins_section() -> Html {
             </div>
             if let Some(list) = &*plugins {
                 if list.is_empty() {
-                    <div class="settings-row"><div class="settings-row-desc">{ i18n.t("plugins.none") }</div></div>
+                    <div class="plugin-none">
+                        <i class="ph ph-plugs"></i>
+                        <div class="settings-row-label">{ i18n.t("plugins.none") }</div>
+                        <div class="settings-row-desc">{ i18n.t("plugins.none_desc") }</div>
+                        { store_link(&i18n, "btn-secondary") }
+                    </div>
                 }
                 { for list.iter().map(|p| plugin_row(&i18n, p, false, &ask_revoke, interfaces.iter().find(|i| i.id == p.id), Some(&open))) }
             }
@@ -404,6 +421,10 @@ pub fn plugin_admin_section() -> Html {
                         <span class="toggle-track"><span class="toggle-thumb"></span></span>
                     </label>
                 </div>
+            </div>
+            <div class="settings-row">
+                <div class="settings-row-desc">{ i18n.t("plugins.browse_desc") }</div>
+                <div class="settings-row-control">{ store_link(&i18n, "btn-ghost") }</div>
             </div>
             if s.enabled || !s.plugins.is_empty() {
                 <div class="settings-subsection-title">{ i18n.t("plugins.everyones") }</div>

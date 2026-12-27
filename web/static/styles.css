@@ -8542,6 +8542,9 @@ button.queue-manage-btn-danger {
 /* Plugins */
 .plugin-name { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; overflow-wrap: anywhere; }
 .plugin-name > span:first-child { min-width: 0; }
+.plugin-none { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 24px 20px; text-align: center; }
+.plugin-none > i { font-size: 30px; color: var(--text-secondary-color); }
+.plugin-none .btn { margin-top: 10px; }
 .plugin-chip-off { color: var(--text-secondary-color); }
 .plugin-about { overflow-wrap: anywhere; }
 .plugin-status { display: flex; align-items: flex-start; gap: 6px; margin: 4px 0; font-size: 12px; line-height: 1.4; color: var(--text-color); overflow-wrap: anywhere; }

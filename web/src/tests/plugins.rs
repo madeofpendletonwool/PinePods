@@ -540,3 +540,21 @@ async fn many_controls_are_folded_and_unknown_ones_left_out() {
     close_drawer(root, app);
     assert!(none);
 }
+
+#[wasm_bindgen_test]
+async fn the_store_is_only_linked_to() {
+    let page = "https://www.pinepods.online/plugins";
+    let empty = json!({ "plugins": [] });
+    start(json!({ "/api/data/plugins": empty, INTERFACES: empty, "/api/data/plugins/admin": { "enabled": true, "plugins": [] } }), true);
+    for shown in [Page::Plugins, Page::PluginAdmin] {
+        let (root, app) = render(shown).await;
+        text_once_shown(&root, &["Browse plugins"]).await;
+        let link: Element = find(&root, &format!("a[href='{page}']"));
+        let (target, rel) = (link.get_attribute("target"), link.get_attribute("rel"));
+        close(root, app);
+        assert_eq!((target.as_deref(), rel.as_deref()), (Some("_blank"), Some("noopener noreferrer")));
+    }
+    assert_eq!(api_calls("pinepods.online"), 0);
+    sign_out();
+    Dispatch::<AppState>::global().reduce_mut(|state| state.server_details = None);
+}
