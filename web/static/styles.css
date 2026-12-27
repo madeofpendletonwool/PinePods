@@ -14527,7 +14527,11 @@ button.ask-send:disabled { opacity: .35; cursor: default; }
 }
 .ask-source-head { display: flex; align-items: center; gap: 12px; }
 .ask-source-head > div { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
-.ask-source-art { flex: none; width: 44px; height: 44px; border-radius: var(--radius-sm); object-fit: cover; }
+button.ask-source-open { flex: none; padding: 0; border: none; background: none; cursor: pointer; }
+.ask-source .ts-moment-text { flex: 1; min-width: 0; }
+.ask-moment-tools { flex: none; align-self: flex-start; display: inline-flex; margin-top: -4px; }
+.ask-moment-tools button.ln-icon-btn.is-on { color: var(--accent-color); }
+.ask-source-art { display: block; flex: none; width: 44px; height: 44px; border-radius: var(--radius-sm); object-fit: cover; }
 
 /* Search page entry */
 .ask-entry, button.ask-entry {

@@ -254,6 +254,8 @@ async fn an_answer_cites_what_was_said_and_when() {
     assert_eq!(a["sources"].as_array().unwrap().len(), 1);
     assert_eq!(a["sources"][0]["episode_id"], s.episodes[0]);
     assert_eq!(a["sources"][0]["start"], 100.0);
+    let end = a["sources"][0]["end"].as_f64().unwrap();
+    assert!((110.0..=199.0).contains(&end), "{end}");
     assert!(a["sources"][0]["text"].as_str().unwrap().starts_with("my sourdough starter is called Clint"));
     assert_eq!(a["episodes"][0]["title"], "Episode 1");
     assert_eq!(a["episodes"][0]["podcast_id"], s.pod);

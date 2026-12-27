@@ -278,7 +278,7 @@ async fn summarise(state: &AppState, user_id: i32, key: JobKey, t: &ReadableTran
             match ask(part, false).await {
                 Ok(reply) => {
                     for (text, line) in prompts::read_points(&reply, part.len()).unwrap_or_default() {
-                        found.push(Line { start: part[line - 1].start, text });
+                        found.push(Line { start: part[line - 1].start, end: None, text });
                     }
                 }
                 Err(ModelFailure::Fatal(f)) => return Err(f),
@@ -319,7 +319,7 @@ mod tests {
 
     #[test]
     fn long_transcripts_are_read_in_parts_from_start_to_end() {
-        let lines: Vec<Line> = (0..400).map(|i| Line { start: Some(i as f64), text: "word ".repeat(20) }).collect();
+        let lines: Vec<Line> = (0..400).map(|i| Line { start: Some(i as f64), end: None, text: "word ".repeat(20) }).collect();
         let all = parts(&lines, 1000, 1000);
         assert_eq!(all.first().unwrap().0, 0);
         assert_eq!(all.last().unwrap().1, 400);

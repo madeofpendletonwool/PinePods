@@ -60,10 +60,9 @@ Future<void> clipCurrentMoment(BuildContext context) async {
   if (context.mounted) await createClip(context, target, start, end, justAdded: true);
 }
 
-/// Store a clip and open it. Without a connection it's kept as a highlight, to be made a clip later.
-Future<void> createClip(BuildContext context, NoteTarget target, double start, double end, {bool justAdded = false}) async {
+/// Clip the episode in the player.
+Future<void> createClip(BuildContext context, NoteTarget target, double start, double end, {bool justAdded = false}) {
   final playing = Provider.of<AudioPlayerService>(context, listen: false).nowPlaying;
-  final messenger = ScaffoldMessenger.maybeOf(context);
   final draft = ListeningNote(
     clientId: ListeningNotesStore.newClientId(),
     item: target.item,
@@ -75,6 +74,12 @@ Future<void> createClip(BuildContext context, NoteTarget target, double start, d
     podcastName: playing?.podcast,
     artwork: playing?.imageUrl,
   );
+  return saveClip(context, draft, justAdded: justAdded);
+}
+
+/// Store a clip and open it. Without a connection it's kept as a highlight, to be made a clip later.
+Future<void> saveClip(BuildContext context, ListeningNote draft, {bool justAdded = false}) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
   try {
     final clip = await _store.addClip(draft, snap: justAdded);
     if (context.mounted) await showClipEditor(context, clip, justAdded: justAdded);
