@@ -10321,3 +10321,71 @@ def migration_163_resume_recap(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "167",
+    "plugins",
+    "Plugins: tokens for outside programs, each for one user with some scopes; AppSettings.PluginsEnabled",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_167_plugins(conn, db_type: str) -> None:
+    """Only the SHA-256 of a token is stored. Scopes are comma-separated."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "Plugins" (
+                    PluginID SERIAL PRIMARY KEY,
+                    UserID INT NOT NULL REFERENCES "Users"(UserID) ON DELETE CASCADE,
+                    Name VARCHAR(255) NOT NULL,
+                    TokenHash VARCHAR(64) NOT NULL UNIQUE,
+                    Scopes VARCHAR(255) NOT NULL,
+                    CreatedAt TIMESTAMP NOT NULL,
+                    LastSeen TIMESTAMP
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_plugins_userid ON "Plugins"(UserID)')
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "Plugins" (
+                    pluginid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    userid INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    tokenhash TEXT NOT NULL,
+                    scopes TEXT NOT NULL,
+                    createdat TIMESTAMP NOT NULL,
+                    lastseen TIMESTAMP,
+                    UNIQUE (tokenhash),
+                    FOREIGN KEY (userid) REFERENCES "Users"(userid) ON DELETE CASCADE
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_plugins_userid ON "Plugins"(userid)')
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS Plugins (
+                    PluginID INT AUTO_INCREMENT PRIMARY KEY,
+                    UserID INT NOT NULL,
+                    Name VARCHAR(255) NOT NULL,
+                    TokenHash VARCHAR(64) NOT NULL UNIQUE,
+                    Scopes VARCHAR(255) NOT NULL,
+                    CreatedAt DATETIME NOT NULL,
+                    LastSeen DATETIME,
+                    INDEX idx_plugins_userid (UserID),
+                    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE
+                )
+            """)
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("AppSettings")')
+            if "pluginsenabled" not in {row[1].lower() for row in cursor.fetchall()}:
+                cursor.execute('ALTER TABLE "AppSettings" ADD COLUMN pluginsenabled BOOLEAN NOT NULL DEFAULT 0')
+        elif not _column_exists(cursor, db_type, "AppSettings", "PluginsEnabled"):
+            table = '"AppSettings"' if db_type == "postgresql" else "AppSettings"
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN PluginsEnabled BOOLEAN NOT NULL DEFAULT FALSE")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

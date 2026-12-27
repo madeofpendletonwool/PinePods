@@ -123,6 +123,7 @@ async fn run() -> AppResult<()> {
         ask: Default::default(),
         merged_episodes: Default::default(),
         cast: services::cast::CastHub::new(config.cast.clone()),
+        plugins: Default::default(),
     };
 
     // Apply the admin's AI on/off switch before anything can queue AI work.

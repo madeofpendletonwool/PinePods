@@ -70,6 +70,7 @@ pub struct AppState {
     pub merged_episodes: crate::services::episode_aliases::MergedEpisodes,
     /// The speakers and TVs this process runs.
     pub cast: crate::services::cast::CastHub,
+    pub plugins: crate::services::plugins::PluginHub,
 }
 
 impl AppState {
@@ -107,6 +108,7 @@ pub fn openapi_router() -> OpenApiRouter<AppState> {
         .nest("/api/sync", create_sync_routes())
         .nest("/api/feed", create_feed_routes())
         .nest("/api/auth", create_auth_routes())
+        .nest("/api/plugin/v1", create_plugin_routes())
         .nest("/ws", OpenApiRouter::from(create_websocket_routes()))
 }
 
@@ -204,6 +206,13 @@ mod tests {
         assert_eq!(super::redacted_uri(&uri), "/ws/api/tasks/2?api_key=<redacted>&device_name=Web&Token=<redacted>");
         assert_eq!(super::redacted_uri(&"/api/health".parse().unwrap()), "/api/health");
     }
+}
+
+/// What plugins use. Handlers start with `services::plugins::authorize`; an API key opens none of it.
+fn create_plugin_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(handlers::plugins::plugin_me))
+        .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
 }
 
 fn create_data_routes() -> OpenApiRouter<AppState> {

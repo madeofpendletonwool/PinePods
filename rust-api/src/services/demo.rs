@@ -149,6 +149,10 @@ pub fn is_blocked(method: &Method, path: &str) -> bool {
     if under("/api/2") || under("/subscriptions") {
         return true;
     }
+    // Plugins, whose tokens would outlive the visit.
+    if under("/api/plugin") || under("/ws/api/plugin") {
+        return true;
+    }
     // Sync with outside servers, and app passwords.
     if under("/api/sync") || under("/api/gpodder") {
         return write || path == "/api/gpodder/test-connection";

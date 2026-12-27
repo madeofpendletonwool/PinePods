@@ -175,6 +175,7 @@ impl TestApp {
         let cast = pinepods_api::services::cast::CastHub::new(config.cast.clone());
         let state = AppState {
             cast,
+            plugins: Default::default(),
             db_pool,
             redis_client: redis_client.clone(),
             config,
