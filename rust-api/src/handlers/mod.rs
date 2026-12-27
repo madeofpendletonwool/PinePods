@@ -33,6 +33,7 @@ pub mod audio_only;
 pub mod podcast_bulk;
 pub mod nowplaying;
 pub mod plugins;
+pub mod plugin_playback;
 pub mod people;
 pub mod transcript_search;
 pub mod transcript_upload;

@@ -63,7 +63,7 @@ impl Spec {
                 let plugin = schemes.contains(&"plugin_token");
                 // One route never takes both, and where it lives says which.
                 assert!(!plugin || schemes == ["plugin_token"], "{method} {path}: {schemes:?}");
-                assert_eq!(plugin, path.starts_with("/api/plugin/"), "{method} {path}: {schemes:?}");
+                assert_eq!(plugin, secured && path.starts_with("/api/plugin/"), "{method} {path}: {schemes:?}");
                 out.push(Operation { method, template: path.clone(), secured, plugin, op: op.clone() });
             }
         }

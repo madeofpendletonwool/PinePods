@@ -48,6 +48,7 @@ const PUBLIC: &[(&str, Public)] = &[
     ("POST /api/data/verify_and_reset_password", Public::Gated("emailed reset code")),
     ("GET /api/data/episode_by_url/{url_key}", Public::Gated("share link key")),
     ("GET /api/data/cast/media/{name}", Public::Gated("random key of one device's playback in ?token")),
+    ("GET /api/plugin/v1/media/{name}", Public::Gated("random key of one episode's link in ?token")),
     ("GET /api/feed/{user_id}", Public::Gated("per-user RSS key in ?api_key")),
     ("POST /api/init/startup_tasks", Public::Gated("background-tasks user's key in body")),
 ];
