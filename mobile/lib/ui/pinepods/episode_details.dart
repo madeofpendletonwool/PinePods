@@ -878,6 +878,12 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
                               title: _episode!.episodeTitle,
                               onPlayFrom: _playFrom,
                             ),
+                          if (_userId != null && _episode!.episodeId > 0 && !_episode!.isYoutube)
+                            EpisodeChaptersSection(
+                              episodeId: _episode!.episodeId,
+                              onPlayFrom: _playFrom,
+                              onMade: () => _audioService?.refreshChapters(_episode!, _userId!),
+                            ),
                           if (_userId != null && _episode!.episodeId > 0)
                             NotesSection(
                               target: NoteTarget.episode(_episode!.episodeId, isYoutube: _episode!.isYoutube),

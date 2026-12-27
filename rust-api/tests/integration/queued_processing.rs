@@ -113,7 +113,7 @@ async fn playing_and_bulk_adds_count_as_queueing() {
 async fn the_server_wide_setting_covers_every_podcast_and_a_podcast_can_take_every_new_episode() {
     let (app, user, pod) = setup().await;
     let set = server_wide(&app, json!({ "auto_transcribe_all": true, "auto_queued_only": true })).await;
-    assert_eq!(set, json!({ "auto_transcribe_all": true, "auto_detect_ads_all": false, "auto_queued_only": true }));
+    assert_eq!(set, json!({ "auto_transcribe_all": true, "auto_detect_ads_all": false, "auto_queued_only": true, "auto_chapters": false }));
     assert_eq!(status(&app, &user).await["auto_queued_only"], true);
 
     let two = new_episode(&app, &user, pod).await;

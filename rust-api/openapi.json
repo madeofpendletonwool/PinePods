@@ -1224,6 +1224,103 @@
         ]
       }
     },
+    "/api/data/ask/chapters": {
+      "get": {
+        "tags": [
+          "ask"
+        ],
+        "summary": "The chapters made from an episode's transcript, or how far they are",
+        "description": "Chapters from the feed or the audio file aren't here; `/fetch_podcasting_2_data` has whichever apply.",
+        "operationId": "get_chapters",
+        "parameters": [
+          {
+            "name": "episode_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChaptersView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "Not one of your episodes"
+          },
+          "503": {
+            "description": "AI is off or has no language model"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "ask"
+        ],
+        "summary": "Make chapters from an episode's transcript",
+        "description": "For episodes without chapters. Made once and kept. Those made from a transcript you uploaded are only yours; otherwise everybody with the episode shares them.",
+        "operationId": "start_chapters",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChaptersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Being made, or already there",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChaptersView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The episode has chapters of its own, no transcript, or one without times"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "Not one of your episodes"
+          },
+          "429": {
+            "description": "Too many in the last hour, or the server is busy"
+          },
+          "503": {
+            "description": "AI is off or has no language model"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/ask/summary": {
       "get": {
         "tags": [
@@ -13858,6 +13955,86 @@
         ]
       }
     },
+    "/api/data/stream_chapters/{episode_id}": {
+      "get": {
+        "tags": [
+          "podcasts"
+        ],
+        "summary": "Chapters as Podcasting 2.0 JSON, authorised by an RSS or API key",
+        "description": "Those written in the podcast's feed, found in the audio file or made from the transcript.",
+        "operationId": "stream_chapters",
+        "parameters": [
+          {
+            "name": "api_key",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "audio_only",
+            "in": "query",
+            "description": "For a downloaded video episode: send its sound as an audio file instead of the video. The first\nrequest for an episode waits while the server takes the sound out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "episode_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The chapters",
+            "content": {
+              "application/json+chapters": {}
+            }
+          },
+          "401": {
+            "description": "Invalid or missing key"
+          },
+          "404": {
+            "description": "No chapters for this episode"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/stream_transcript/{episode_id}": {
       "get": {
         "tags": [
@@ -18467,6 +18644,13 @@
               "null"
             ],
             "description": "Transcribe and detect ads only for episodes in a user's queue, not for every new one."
+          },
+          "auto_chapters": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Make chapters for transcribed episodes that have none. Needs a language model."
           }
         }
       },
@@ -19033,7 +19217,8 @@
         "required": [
           "auto_transcribe_all",
           "auto_detect_ads_all",
-          "auto_queued_only"
+          "auto_queued_only",
+          "auto_chapters"
         ],
         "properties": {
           "auto_transcribe_all": {
@@ -19045,6 +19230,10 @@
           "auto_queued_only": {
             "type": "boolean",
             "description": "Both only for episodes in a user's queue, rather than every new episode."
+          },
+          "auto_chapters": {
+            "type": "boolean",
+            "description": "Make chapters for transcribed episodes that have none."
           }
         }
       },
@@ -19823,6 +20012,91 @@
           "podcast_id": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "Chapter": {
+        "type": "object",
+        "description": "As in Podcasting 2.0's JSON chapters.",
+        "required": [
+          "startTime",
+          "title"
+        ],
+        "properties": {
+          "startTime": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds into the episode."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "ChaptersRequest": {
+        "type": "object",
+        "required": [
+          "episode_id"
+        ],
+        "properties": {
+          "episode_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "again": {
+            "type": "boolean",
+            "description": "Replace the ones made before."
+          }
+        }
+      },
+      "ChaptersView": {
+        "type": "object",
+        "required": [
+          "episode_id",
+          "status",
+          "progress",
+          "chapters",
+          "has_own"
+        ],
+        "properties": {
+          "episode_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SummaryStatus"
+          },
+          "progress": {
+            "type": "number",
+            "format": "double",
+            "description": "While running, from 0 to 1."
+          },
+          "stage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Stage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed: `stopped`, `unreachable`, `refused`, `timeout` or `failed`."
+          },
+          "chapters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Chapter"
+            }
+          },
+          "has_own": {
+            "type": "boolean",
+            "description": "The episode has some from its feed or audio file, which are shown instead."
           }
         }
       },
@@ -29142,7 +29416,7 @@
     },
     {
       "name": "ask",
-      "description": "Questions about podcast transcripts, and episode summaries. Only there while AI is on and a language model is set up"
+      "description": "Questions about podcast transcripts, and episode summaries and chapters. Only there while AI is on and a language model is set up"
     },
     {
       "name": "settings",

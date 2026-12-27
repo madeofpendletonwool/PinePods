@@ -1927,7 +1927,7 @@ pub async fn fetch_podcasting_2_data(
     require_episode_owner(&state, user_id, episode_id, false).await?;
     
     // Call the database method to fetch podcasting 2.0 data
-    let data = state.db_pool.fetch_podcasting_2_data(episode_id, user_id).await?;
+    let data = crate::services::chapters::podcasting_2_data(&state, user_id, episode_id).await?;
     
     Ok(Json(data))
 }
@@ -3762,6 +3762,45 @@ pub async fn stream_transcript(
         .ok_or_else(|| AppError::not_found("This episode has no finished transcript."))?;
     axum::response::Response::builder()
         .header(axum::http::header::CONTENT_TYPE, TranscriptFormat::Srt.content_type())
+        .body(axum::body::Body::from(body))
+        .map_err(|e| AppError::internal(&format!("Failed to build response: {}", e)))
+}
+
+/// An episode's chapters as Podcasting 2.0 JSON, authorised like `/stream/{episode_id}` so podcast
+/// apps reading a Pinepods RSS feed can fetch them.
+#[utoipa::path(
+    get,
+    path = "/stream_chapters/{episode_id}",
+    tag = "podcasts",
+    summary = "Chapters as Podcasting 2.0 JSON, authorised by an RSS or API key",
+    description = "Those written in the podcast's feed, found in the audio file or made from the transcript.",
+    params(StreamQuery, ("episode_id" = i32, Path)),
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "The chapters", content_type = "application/json+chapters"),
+        (status = 401, description = "Invalid or missing key"),
+        (status = 404, description = "No chapters for this episode"),
+    ),
+)]
+pub async fn stream_chapters(
+    State(state): State<crate::AppState>,
+    Path(episode_id): Path<i32>,
+    Query(query): Query<StreamQuery>,
+) -> Result<axum::response::Response, AppError> {
+    let none = || AppError::not_found("This episode has no chapters.");
+    authorize_stream_key(&state, &query, episode_id).await?;
+    if query.source_type.as_deref() == Some("youtube") {
+        return Err(none());
+    }
+    crate::handlers::require_episode_owner(&state, query.user_id, episode_id, false).await?;
+    let mut chapters = crate::services::people::store::episode_extras(&state.db_pool, episode_id).await?.inline_chapters;
+    if chapters.is_empty() {
+        let (_, stored) = crate::services::chapters::stored(&state, query.user_id, episode_id).await?.ok_or_else(none)?;
+        chapters = stored.iter().map(serde_json::to_value).collect::<Result<_, _>>()?;
+    }
+    let body = serde_json::json!({ "version": "1.2.0", "chapters": chapters }).to_string();
+    axum::response::Response::builder()
+        .header(axum::http::header::CONTENT_TYPE, "application/json+chapters")
         .body(axum::body::Body::from(body))
         .map_err(|e| AppError::internal(&format!("Failed to build response: {}", e)))
 }

@@ -566,6 +566,25 @@ class PinepodsAudioService {
     }
   }
 
+  /// Give the player the chapters just made for [episode], if that's what is playing.
+  Future<void> refreshChapters(PinepodsEpisode episode, int userId) async {
+    bool stillPlaying() => _currentEpisodeId == episode.episodeId && !_isYoutube;
+    final guid = _audioPlayerService.nowPlaying?.guid;
+    if (guid == null || !stillPlaying()) return;
+    try {
+      final data = await _pinepodsService.fetchPodcasting2Data(episode.episodeId, userId);
+      if (data == null || !stillPlaying()) return;
+      final chapters = _convertToEpisode(
+        episode,
+        PlayEpisodeDetails(playbackSpeed: 1.0, startSkip: 0, endSkip: 0),
+        data,
+      ).chapters;
+      _audioPlayerService.updateNowPlayingDetails(guid, (e) => e.chapters = chapters);
+    } catch (e) {
+      log.fine('Could not refresh chapters (continuing): $e');
+    }
+  }
+
   /// Play an episode the server has no record of straight from its feed URL,
   /// with no position sync, history, queue or skip ranges. Clears the previous
   /// episode's tracking so its timers don't keep reporting under the old id.

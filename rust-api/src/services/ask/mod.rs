@@ -1,10 +1,13 @@
-//! Asking questions about the transcripts of a user's podcasts, and summaries of episodes.
+//! Asking questions about the transcripts of a user's podcasts, and summaries and chapters of
+//! episodes.
 //!
 //! Exists only while there is a language model to answer with ([`available`]); without one the
 //! endpoints refuse and running work stops. What a user may ask about is what they may read (see
 //! `database::ask`). The model gets excerpts and returns text: it has no tools, and only the lines
 //! it was sent can be cited. Questions, transcripts and answers are never logged.
 
+mod chapters;
+mod jobs;
 pub mod passages;
 pub mod prompts;
 mod summary;
@@ -25,6 +28,7 @@ use crate::AppState;
 use passages::{CitedLine, Excerpts, Finder, Source, Term};
 use prompts::{Claim, Turn};
 
+pub use chapters::{chapters_view, run_due as make_due_chapters, start_chapters, ChaptersView};
 pub use summary::{catch_up, start_catch_up, start_summary, summary_view, SummaryPoint, SummaryStatus, SummaryView};
 
 pub const MAX_QUESTION_CHARS: usize = 500;
@@ -39,9 +43,9 @@ const SHOWN_MATCHES: (usize, usize) = (5, 2);
 /// For one chat, from its turn on. Waiting for others doesn't count.
 const CHAT_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const HOUR: Duration = Duration::from_secs(3600);
-/// Questions and summaries one user can start in an hour (`ASK_LIMIT_PER_HOUR`, 0 for no limit).
+/// Questions, summaries and chapters one user can start in an hour (`ASK_LIMIT_PER_HOUR`, 0 for no limit).
 const DEFAULT_PER_HOUR: usize = 40;
-/// Questions and summaries running or waiting on the whole server.
+/// Questions, summaries and chapters running or waiting on the whole server.
 const MAX_WAITING: usize = 25;
 
 /// A question being answered.
@@ -56,7 +60,10 @@ struct Running {
 pub struct AskJobs {
     /// What each running question is doing, by id. One that's gone from here isn't wanted anymore.
     questions: Mutex<HashMap<i32, Running>>,
-    summaries: Mutex<HashMap<summary::JobKey, summary::Job>>,
+    summaries: jobs::Jobs,
+    chapters: jobs::Jobs,
+    /// Versions of transcripts that were divided into chapters without being asked, or couldn't be.
+    chapters_tried: Mutex<HashSet<String>>,
     started: Mutex<HashMap<i32, VecDeque<Instant>>>,
     /// One chat at a time on this server's own model, a few on a remote one. Taken per chat, so a
     /// question gets its turn in the middle of a long summary.
@@ -68,7 +75,9 @@ impl Default for AskJobs {
     fn default() -> Self {
         Self {
             questions: Mutex::default(),
-            summaries: Mutex::default(),
+            summaries: jobs::Jobs::default(),
+            chapters: jobs::Jobs::default(),
+            chapters_tried: Mutex::default(),
             started: Mutex::default(),
             local: Semaphore::new(1),
             remote: Semaphore::new(3),
@@ -106,7 +115,7 @@ impl Stage {
     }
 }
 
-/// Why a question or summary failed; clients translate the code.
+/// Why a question, a summary or chapters failed; clients translate the code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
     /// AI was turned off, or the question was deleted.
@@ -174,7 +183,7 @@ impl AskJobs {
     }
 
     fn waiting(&self) -> usize {
-        lock(&self.questions).len() + lock(&self.summaries).values().filter(|j| j.running()).count()
+        lock(&self.questions).len() + self.summaries.running() + self.chapters.running()
     }
 
     fn admit(&self, user: i32, n: usize) -> AppResult<()> {

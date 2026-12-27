@@ -62,6 +62,7 @@ class _Server {
   Object aiStatus = _on;
   Object? thread;
   Object summary = {'status': 'none'};
+  Object chapters = {'status': 'none'};
   Map<String, Object?> answer = _answered('');
   final seen = <http.Request>[];
 
@@ -77,6 +78,7 @@ class _Server {
     if (path.endsWith('/ask/11')) return ok(answer);
     if (path.endsWith('/ask/threads')) return ok({'threads': [if (thread != null) thread]});
     if (path.endsWith('/ask/summary')) return ok(summary);
+    if (path.endsWith('/ask/chapters')) return ok(chapters);
     if (path.endsWith('/ask/catch_up')) {
       return ok({
         'episodes': [
@@ -121,6 +123,7 @@ void main() {
     child: Column(children: [
       const AskSearchEntry(query: 'bread'),
       EpisodeSummarySection(episodeId: 7, title: 'Bread at home', onPlayFrom: (_) {}),
+      EpisodeChaptersSection(episodeId: 7, onPlayFrom: (_) {}, onMade: () {}),
       const PodcastAskActions(podcastId: 3, title: 'Kitchen Talk'),
       const AskRemoteNotice(),
     ]),
@@ -223,6 +226,39 @@ void main() {
     expect(find.byType(MomentButton), findsOneWidget);
     await tester.tap(find.byType(MomentButton));
     expect(played, [83.0]);
+  });
+
+  testAsk('chapters are made on request, played from, and handed to the player once', (tester) async {
+    final played = <double>[];
+    var made = 0;
+    await show(tester, EpisodeChaptersSection(episodeId: 7, onPlayFrom: played.add, onMade: () => made++));
+    server.chapters = {'status': 'running', 'progress': 0.5, 'stage': 'reading'};
+    await tester.tap(find.text('Make chapters'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Make chapters'), findsNothing);
+    expect(jsonDecode(server.asked.last.body), {'episode_id': 7, 'again': false});
+    server.chapters = {
+      'status': 'ready',
+      'chapters': [
+        {'startTime': 0, 'title': 'Hello'},
+        {'startTime': 200, 'title': 'Bread'},
+      ],
+    };
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(made, 1);
+    await tester.tap(find.byType(MomentButton).last);
+    expect(played, [200.0]);
+    await tester.tap(find.text('Make them again'));
+    await tester.pump();
+    expect(jsonDecode(server.asked.last.body), {'episode_id': 7, 'again': true});
+  });
+
+  testAsk('an episode with chapters of its own is offered none', (tester) async {
+    server.chapters = {'status': 'none', 'has_own': true};
+    await show(tester, EpisodeChaptersSection(episodeId: 7, onPlayFrom: (_) {}, onMade: () {}));
+    expect(find.byType(Text), findsNothing);
   });
 
   Future<void> openPage(WidgetTester tester) async {

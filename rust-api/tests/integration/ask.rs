@@ -15,7 +15,7 @@ use crate::transcript_search::insert_generated;
 use crate::transcript_upload::upload;
 
 /// Everything the stub model was sent, as `system\nuser`.
-type Prompts = Arc<Mutex<Vec<String>>>;
+pub(crate) type Prompts = Arc<Mutex<Vec<String>>>;
 
 /// An OpenAI-compatible model that answers like [`chat_reply`].
 async fn llm_server() -> (String, Prompts, tokio::task::JoinHandle<()>) {
@@ -52,48 +52,48 @@ async fn held_llm_server() -> (String, Arc<tokio::sync::Semaphore>) {
     (url, held)
 }
 
-async fn save_settings(app: &TestApp, changes: Value) {
+pub(crate) async fn save_settings(app: &TestApp, changes: Value) {
     let mut body = json!({ "transcription_model": "base", "llm_backend": "local", "llm_model": "" });
     body.as_object_mut().unwrap().extend(changes.as_object().unwrap().clone());
     let admin = app.admin().await.clone();
     app.post("/api/data/ai_settings").key(&admin).json(&body).send().await.assert_ok();
 }
 
-async fn use_remote(app: &TestApp) -> (Prompts, tokio::task::JoinHandle<()>) {
+pub(crate) async fn use_remote(app: &TestApp) -> (Prompts, tokio::task::JoinHandle<()>) {
     let (url, prompts, server) = llm_server().await;
     save_settings(app, json!({ "llm_backend": "remote", "llm_url": url, "llm_model": "stub" })).await;
     (prompts, server)
 }
 
-async fn use_local(app: &TestApp, model: &str) {
+pub(crate) async fn use_local(app: &TestApp, model: &str) {
     app.connect_ai().await;
     save_settings(app, json!({ "llm_backend": "local", "llm_model": model })).await;
 }
 
-async fn set_enabled(app: &TestApp, enabled: bool) {
+pub(crate) async fn set_enabled(app: &TestApp, enabled: bool) {
     let admin = app.admin().await.clone();
     app.post("/api/data/ai_enabled").key(&admin).json(&json!({ "enabled": enabled })).send().await.assert_ok();
 }
 
-async fn add_transcript(app: &TestApp, episode: i32, source: &str, lines: &[&str]) {
+pub(crate) async fn add_transcript(app: &TestApp, episode: i32, source: &str, lines: &[&str]) {
     let segments: Vec<Value> =
         lines.iter().enumerate().map(|(i, t)| json!({ "start": i as f64 * 100.0, "end": i as f64 * 100.0 + 99.0, "text": format!("{t}. {}", "Filler words go here. ".repeat(10)) })).collect();
     insert_generated(app, episode, &lines.join(" "), &json!(segments).to_string()).await;
     exec(app, &format!(r#"UPDATE "EpisodeTranscripts" SET Source = '{source}' WHERE EpisodeID = {episode} AND UserID IS NULL"#)).await;
 }
 
-struct Setup {
-    app: TestApp,
-    user: TestUser,
-    pod: i32,
+pub(crate) struct Setup {
+    pub app: TestApp,
+    pub user: TestUser,
+    pub pod: i32,
     /// Episodes 1 to 3 of the user's show.
-    episodes: Vec<i32>,
-    prompts: Prompts,
-    server: tokio::task::JoinHandle<()>,
+    pub episodes: Vec<i32>,
+    pub prompts: Prompts,
+    pub server: tokio::task::JoinHandle<()>,
 }
 
 /// A show with three episodes; the first two have transcripts, and a remote model is set up.
-async fn setup() -> Setup {
+pub(crate) async fn setup() -> Setup {
     let app = TestApp::new().await;
     let user = app.user("alice").await;
     let pod = app.subscribe(&user, &app.feed("show.xml", &Feed::with_episodes("Bread Show", 3)), 3).await;
@@ -156,6 +156,8 @@ async fn assert_gone(app: &TestApp, user: &TestUser, pod: i32, episode: i32) {
         app.delete("/api/data/ask/threads/1"),
         app.get("/api/data/ask/summary").query("episode_id", episode),
         app.post("/api/data/ask/summary").json(&json!({ "episode_id": episode })),
+        app.get("/api/data/ask/chapters").query("episode_id", episode),
+        app.post("/api/data/ask/chapters").json(&json!({ "episode_id": episode })),
         app.get("/api/data/ask/catch_up").query("podcast_id", pod),
         app.post("/api/data/ask/catch_up").json(&json!({ "podcast_id": pod })),
     ];

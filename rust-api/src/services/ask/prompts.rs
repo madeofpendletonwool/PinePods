@@ -12,6 +12,7 @@ use crate::services::ad_detection_llm::{as_index, extract_json};
 /// Longest sentence kept from a reply.
 const MAX_CLAIM_CHARS: usize = 600;
 const MAX_CLAIMS: usize = 8;
+const MAX_TITLE_CHARS: usize = 100;
 const MAX_SOURCES: usize = 4;
 pub const MAX_POINTS: usize = 8;
 
@@ -59,6 +60,17 @@ not that it was discussed.\n\
 - \"line\": the number of the line where it starts.\n\
 - Use only what the transcript says.\n\
 - Reply with JSON only: {\"points\": [{\"text\": \"...\", \"line\": 1}]}";
+
+pub const CHAPTERS_SYSTEM: &str = "You divide a podcast episode into chapters from its transcript. Each line starts with \
+its number in square brackets.\n\
+- Start a chapter only where the conversation really moves on to another subject. A subject that goes on for a long \
+time is one chapter.\n\
+- \"title\": 2 to 7 words that name the subject, as in a table of contents, in the language of the transcript. Concrete: \
+\"Why sourdough needs steam\", not \"Discussion\" or \"The hosts talk about bread\". No numbers or times in front, and not the word \"chapter\". Every title is different.\n\
+- \"line\": the number of the first line of the chapter.\n\
+- Adverts, sponsor messages and small talk don't get a chapter.\n\
+- Use only what the transcript says.\n\
+- Reply with JSON only: {\"chapters\": [{\"title\": \"...\", \"line\": 1}]}";
 
 pub const SUMMARY_SYSTEM: &str = "You summarise a podcast episode from its transcript, or from numbered notes on it. \
 Each line starts with its number in square brackets.\n\
@@ -129,6 +141,18 @@ pub fn summary_schema() -> Value {
         "type": "object",
         "properties": { "summary": { "type": "string" }, "points": points_property(MAX_POINTS) },
         "required": ["summary", "points"],
+    })
+}
+
+pub fn chapters_schema(max: usize) -> Value {
+    json!({
+        "type": "object",
+        "properties": { "chapters": { "type": "array", "maxItems": max, "items": {
+            "type": "object",
+            "properties": { "title": { "type": "string" }, "line": { "type": "integer" } },
+            "required": ["title", "line"],
+        } } },
+        "required": ["chapters"],
     })
 }
 
@@ -324,21 +348,30 @@ pub fn read_answer(reply: &str, excerpts: &Excerpts) -> Option<(Vec<Claim>, Vec<
 /// A point of a summary and the line (from 1) it comes from.
 pub type RawPoint = (String, usize);
 
-/// The points of a reply that name one of `lines` lines, in order.
-pub fn read_points(reply: &str, lines: usize) -> Option<Vec<RawPoint>> {
+/// The items of a reply's `list` that name one of `lines` lines, in order.
+fn read_lines(reply: &str, list: &str, text: &str, max_chars: usize, lines: usize) -> Option<Vec<RawPoint>> {
     let value = read_json(reply)?;
-    let points = value.get("points")?.as_array()?;
     let mut out: Vec<RawPoint> = Vec::new();
-    for p in points {
-        let text = plain(p.get("text").and_then(Value::as_str).unwrap_or_default(), MAX_CLAIM_CHARS);
+    for p in value.get(list)?.as_array()? {
+        let text = plain(p.get(text).and_then(Value::as_str).unwrap_or_default(), max_chars);
         let line = p.get("line").and_then(as_index).and_then(|n| usize::try_from(n).ok()).filter(|n| (1..=lines).contains(n));
         if let (false, Some(line)) = (text.is_empty() || out.iter().any(|(t, _)| *t == text), line) {
             out.push((text, line));
         }
     }
     out.sort_by_key(|(_, line)| *line);
+    Some(out)
+}
+
+pub fn read_points(reply: &str, lines: usize) -> Option<Vec<RawPoint>> {
+    let mut out = read_lines(reply, "points", "text", MAX_CLAIM_CHARS, lines)?;
     out.truncate(MAX_POINTS);
     Some(out)
+}
+
+/// Titles and the lines they start at.
+pub fn read_chapters(reply: &str, lines: usize) -> Option<Vec<RawPoint>> {
+    read_lines(reply, "chapters", "title", MAX_TITLE_CHARS, lines)
 }
 
 pub fn read_summary(reply: &str, lines: usize) -> Option<(String, Vec<RawPoint>)> {

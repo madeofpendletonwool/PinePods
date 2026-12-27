@@ -10223,3 +10223,73 @@ def migration_160_youtube_ads_detected(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "162",
+    "episode_chapters",
+    "EpisodeChapters: chapters found in audio files or made from transcripts; AISettings.AutoChapters",
+    requires=["005", "056"],
+    sqlite=True,
+)
+def migration_162_episode_chapters(conn, db_type: str) -> None:
+    """Chapters the feed doesn't have. UserID is set for those made from a transcript only that user
+    can see. SourceVersion says which transcript they were made from."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "EpisodeChapters" (
+                    ChaptersID SERIAL PRIMARY KEY,
+                    EpisodeID INT NOT NULL REFERENCES "Episodes"(EpisodeID) ON DELETE CASCADE,
+                    UserID INT REFERENCES "Users"(UserID) ON DELETE CASCADE,
+                    Source VARCHAR(16) NOT NULL,
+                    SourceVersion VARCHAR(64) NOT NULL,
+                    Chapters TEXT NOT NULL,
+                    CreatedAt TIMESTAMP NOT NULL
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_episodechapters_episode ON "EpisodeChapters"(EpisodeID, UserID)')
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "EpisodeChapters" (
+                    chaptersid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    episodeid INTEGER NOT NULL,
+                    userid INTEGER,
+                    source TEXT NOT NULL,
+                    sourceversion TEXT NOT NULL,
+                    chapters TEXT NOT NULL,
+                    createdat TIMESTAMP NOT NULL,
+                    FOREIGN KEY (episodeid) REFERENCES "Episodes"(episodeid) ON DELETE CASCADE,
+                    FOREIGN KEY (userid) REFERENCES "Users"(userid) ON DELETE CASCADE
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_episodechapters_episode ON "EpisodeChapters"(episodeid, userid)')
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS EpisodeChapters (
+                    ChaptersID INT AUTO_INCREMENT PRIMARY KEY,
+                    EpisodeID INT NOT NULL,
+                    UserID INT,
+                    Source VARCHAR(16) NOT NULL,
+                    SourceVersion VARCHAR(64) NOT NULL,
+                    Chapters MEDIUMTEXT NOT NULL,
+                    CreatedAt DATETIME NOT NULL,
+                    INDEX idx_episodechapters_episode (EpisodeID, UserID),
+                    FOREIGN KEY (EpisodeID) REFERENCES Episodes(EpisodeID) ON DELETE CASCADE,
+                    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE
+                )
+            """)
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("AISettings")')
+            if "autochapters" not in {row[1].lower() for row in cursor.fetchall()}:
+                cursor.execute('ALTER TABLE "AISettings" ADD COLUMN autochapters BOOLEAN NOT NULL DEFAULT 0')
+        elif not _column_exists(cursor, db_type, "AISettings", "AutoChapters"):
+            table = '"AISettings"' if db_type == "postgresql" else "AISettings"
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN AutoChapters BOOLEAN NOT NULL DEFAULT FALSE")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

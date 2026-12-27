@@ -1,5 +1,5 @@
-//! Asking about the transcripts of one's podcasts, episode summaries, and catching up on a
-//! podcast. Every call acts for the user the API key belongs to. While there is no language model
+//! Asking about the transcripts of one's podcasts, episode summaries and chapters, and catching up
+//! on a podcast. Every call acts for the user the API key belongs to. While there is no language model
 //! to answer (AI off, its container down, none set up) all of it answers 503.
 
 use axum::{
@@ -13,7 +13,8 @@ use crate::{
     database::ask::{AskEpisode, AskScope, StoredQuestion},
     error::{AppError, AppResult},
     handlers::{extract_api_key, require_episode_owner, require_podcast_owner, require_valid_api_key},
-    services::ask::{self, prompts::Claim, NothingFound, Stage, StoredAnswer, SummaryView},
+    services::chapters,
+    services::ask::{self, prompts::Claim, ChaptersView, NothingFound, Stage, StoredAnswer, SummaryView},
     AppState,
 };
 
@@ -402,6 +403,63 @@ pub async fn start_summary(State(state): State<AppState>, headers: HeaderMap, Js
     require_episode_owner(&state, user_id, request.episode_id, false).await?;
     ask::start_summary(&state, user_id, request.episode_id).await?;
     Ok(Json(ask::summary_view(&state, user_id, request.episode_id).await?))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct ChaptersRequest {
+    pub episode_id: i32,
+    /// Replace the ones made before.
+    #[serde(default)]
+    pub again: bool,
+}
+
+#[utoipa::path(
+    get,
+    path = "/ask/chapters",
+    tag = "ask",
+    summary = "The chapters made from an episode's transcript, or how far they are",
+    description = "Chapters from the feed or the audio file aren't here; `/fetch_podcasting_2_data` has whichever apply.",
+    params(SummaryRequest),
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = ChaptersView),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 404, description = "Not one of your episodes"),
+        (status = 503, description = "AI is off or has no language model"),
+    ),
+)]
+pub async fn get_chapters(State(state): State<AppState>, headers: HeaderMap, Query(request): Query<SummaryRequest>) -> Result<Json<ChaptersView>, AppError> {
+    let user_id = caller(&state, &headers).await?;
+    require_episode_owner(&state, user_id, request.episode_id, false).await?;
+    Ok(Json(ask::chapters_view(&state, user_id, request.episode_id).await?))
+}
+
+#[utoipa::path(
+    post,
+    path = "/ask/chapters",
+    tag = "ask",
+    summary = "Make chapters from an episode's transcript",
+    description = "For episodes without chapters. Made once and kept. Those made from a transcript you uploaded are only yours; otherwise everybody with the episode shares them.",
+    request_body = ChaptersRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Being made, or already there", body = ChaptersView),
+        (status = 400, description = "The episode has chapters of its own, no transcript, or one without times"),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 404, description = "Not one of your episodes"),
+        (status = 429, description = "Too many in the last hour, or the server is busy"),
+        (status = 503, description = "AI is off or has no language model"),
+    ),
+)]
+pub async fn start_chapters(State(state): State<AppState>, headers: HeaderMap, Json(request): Json<ChaptersRequest>) -> Result<Json<ChaptersView>, AppError> {
+    let user_id = caller(&state, &headers).await?;
+    require_episode_owner(&state, user_id, request.episode_id, false).await?;
+    let now = chapters::podcasting_2_data(&state, user_id, request.episode_id).await?;
+    if now["chapters_source"].as_str().is_some_and(|s| s != chapters::GENERATED) {
+        return Err(AppError::bad_request("This episode has chapters of its own."));
+    }
+    ask::start_chapters(&state, user_id, request.episode_id, request.again).await?;
+    Ok(Json(ask::chapters_view(&state, user_id, request.episode_id).await?))
 }
 
 async fn catch_up_view(state: &AppState, user_id: i32, podcast_id: i32) -> AppResult<Json<CatchUp>> {

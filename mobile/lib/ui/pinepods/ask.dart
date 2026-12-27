@@ -1,6 +1,6 @@
 // lib/ui/pinepods/ask.dart
-// Ask about the transcripts of one's podcasts, plus the summary on the episode page and "catch me
-// up" on the podcast page. Everything here is wrapped in [AskOnly]: while the server has no
+// Ask about the transcripts of one's podcasts, plus the summary and chapters on the episode page and
+// "catch me up" on the podcast page. Everything here is wrapped in [AskOnly]: while the server has no
 // language model to answer with, none of it exists.
 import 'dart:async';
 
@@ -983,6 +983,121 @@ class _EpisodeSummarySectionState extends State<EpisodeSummarySection> {
                   ),
                 ],
               ),
+            ],
+          );
+        },
+      );
+}
+
+/// On the episode page: chapters made from the transcript, or a way to get them. Only for episodes
+/// with a transcript and without chapters of their own.
+class EpisodeChaptersSection extends StatefulWidget {
+  final int episodeId;
+  final void Function(double seconds) onPlayFrom;
+
+  /// New ones were made; the player may be playing the episode.
+  final VoidCallback onMade;
+
+  const EpisodeChaptersSection({super.key, required this.episodeId, required this.onPlayFrom, required this.onMade});
+
+  @override
+  State<EpisodeChaptersSection> createState() => _EpisodeChaptersSectionState();
+}
+
+class _EpisodeChaptersSectionState extends State<EpisodeChaptersSection> {
+  EpisodeChapters? _chapters;
+  Timer? _poll;
+
+  @override
+  void initState() {
+    super.initState();
+    _ask.feature.addListener(_load);
+    unawaited(_load());
+  }
+
+  @override
+  void didUpdateWidget(EpisodeChaptersSection old) {
+    super.didUpdateWidget(old);
+    if (old.episodeId != widget.episodeId) {
+      _chapters = null;
+      unawaited(_load());
+    }
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    _ask.feature.removeListener(_load);
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    _poll?.cancel();
+    if (!_ask.feature.value.ready) return;
+    final id = widget.episodeId;
+    try {
+      _show(id, await _ask.chapters(id));
+    } catch (_) {
+      if (mounted) _again();
+    }
+  }
+
+  void _show(int id, EpisodeChapters chapters) {
+    if (!mounted || id != widget.episodeId) return;
+    final made = (_chapters?.running ?? false) && chapters.status == 'ready';
+    setState(() => _chapters = chapters);
+    if (made) widget.onMade();
+    _again();
+  }
+
+  void _again() {
+    _poll?.cancel();
+    if (_chapters?.running ?? false) _poll = Timer(const Duration(seconds: 2), _load);
+  }
+
+  Future<void> _make({bool again = false}) async {
+    final id = widget.episodeId;
+    try {
+      _show(id, await _ask.makeChapters(id, again: again));
+    } catch (e) {
+      if (mounted) _showError(context, e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AskOnly(
+        builder: (context, _) {
+          final c = _chapters;
+          if (c == null || c.hasOwn || c.status == 'no_transcript') return const SizedBox.shrink();
+          final l = L.of(context)!;
+          final theme = Theme.of(context);
+          final ready = c.status == 'ready';
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: 20),
+              Text(l.chapters_label, style: theme.textTheme.titleMedium!.copyWith(fontWeight: FontWeight.bold)),
+              for (final chapter in c.chapters)
+                _Moment(text: chapter.title, start: chapter.start, onPlay: widget.onPlayFrom),
+              if (c.running) _Working(stage: c.stage, progress: c.progress),
+              if (c.status == 'failed') _Fine(_failure(l, c.error)),
+              if (c.status == 'none') ...[_Fine(l.ask_chapters_hint), const AskRemoteNotice()],
+              if (ready) _Fine(l.ask_chapters_note),
+              if (!c.running) ...[
+                const SizedBox(height: 10),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: OutlinedButton.icon(
+                    onPressed: () => _make(again: ready),
+                    icon: const Icon(PhosphorIconsRegular.listNumbers, size: 18),
+                    label: Text(switch (c.status) {
+                      'ready' => l.ask_chapters_again,
+                      'failed' => l.ask_try_again,
+                      _ => l.ask_make_chapters,
+                    }),
+                  ),
+                ),
+              ],
             ],
           );
         },

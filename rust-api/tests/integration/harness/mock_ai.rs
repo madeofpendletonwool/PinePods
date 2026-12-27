@@ -125,7 +125,9 @@ async fn chat(log: Log, headers: HeaderMap, Json(body): Json<Value>) -> Response
 
 /// What the stub model says. Asked for search terms, it offers "levain". Asked a question, it
 /// cites every line with "sourdough" or "levain", plus a line that doesn't exist. Asked for a
-/// summary, it uses the first line. Asked to check answers, it turns down those about rye.
+/// summary, it uses the first line. Asked for chapters, it starts one at every line that says
+/// "chapter" (and one at a line that doesn't exist).
+/// Asked to check answers, it turns down those about rye.
 pub fn chat_reply(system: &str, user: &str) -> String {
     let numbered: Vec<(i64, &str)> = user
         .lines()
@@ -145,6 +147,19 @@ pub fn chat_reply(system: &str, user: &str) -> String {
             claims.push(json!({ "text": "Everybody knows this.", "sources": [999] }));
         }
         json!({ "answer": claims })
+    } else if system.contains("divide a podcast episode into chapters") {
+        let mut chapters: Vec<Value> = numbered
+            .iter()
+            .filter_map(|(n, text)| {
+                let title: Vec<&str> = text.split_once("chapter ")?.1.split(['.', ' ']).take(1).collect();
+                Some(json!({ "title": title[0], "line": n }))
+            })
+            .collect();
+        chapters.push(json!({ "title": "Made up", "line": 9999 }));
+        json!({ "chapters": chapters })
+    } else if system.contains("shorten the table of contents") {
+        let kept: Vec<Value> = numbered.iter().take(3).map(|(n, _)| json!({ "title": format!("Kept {n}"), "line": n })).collect();
+        json!({ "chapters": kept })
     } else if system.contains("may be shown") {
         // Whatever is said about rye is off.
         let matches: Vec<&str> =

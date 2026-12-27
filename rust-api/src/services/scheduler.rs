@@ -29,6 +29,7 @@ pub enum JobKind {
     Cleanup,
     FeedTranscripts,
     SponsorBlock,
+    Chapters,
 }
 
 impl JobKind {
@@ -40,6 +41,7 @@ impl JobKind {
             JobKind::Cleanup => "cleanup",
             JobKind::FeedTranscripts => "feed transcripts",
             JobKind::SponsorBlock => "SponsorBlock check",
+            JobKind::Chapters => "chapters",
         }
     }
 }
@@ -47,7 +49,7 @@ impl JobKind {
 /// At most one run per job kind at a time; a run that would overlap the previous one is skipped.
 #[derive(Default)]
 pub struct SingleFlight {
-    running: [AtomicBool; 6],
+    running: [AtomicBool; 7],
 }
 
 impl SingleFlight {
@@ -210,6 +212,15 @@ impl BackgroundScheduler {
             })
         })?;
 
+        // Make chapters for newly transcribed episodes, when an admin turned that on.
+        let chapters_state = app_state.clone();
+        let chapters_job = Job::new_async("20 * * * * *", move |_uuid, _l| {
+            let state = chapters_state.clone();
+            Box::pin(async move {
+                guarded(JobKind::Chapters, crate::services::ask::make_due_chapters(&state)).await;
+            })
+        })?;
+
         // Add jobs to scheduler
         self.scheduler.add(refresh_job).await?;
         self.scheduler.add(sync_job).await?;
@@ -221,6 +232,7 @@ impl BackgroundScheduler {
         self.scheduler.add(ytdlp_job).await?;
         self.scheduler.add(transcripts_job).await?;
         self.scheduler.add(sponsorblock_job).await?;
+        self.scheduler.add(chapters_job).await?;
 
         // A public demo deletes its visitors' accounts once their session is over.
         if app_state.config.demo.enabled {

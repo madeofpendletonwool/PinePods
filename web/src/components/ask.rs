@@ -2,17 +2,17 @@
 //! the search, episode and podcast pages. Every one of them shows nothing unless the server says
 //! it's ready, which takes AI being on and a language model that answers.
 
-use crate::components::context::NotificationState;
+use crate::components::context::{NotificationState, UIState};
 use crate::components::gen_components::{FallbackImage, DEFAULT_EPISODE_ART};
 use crate::components::gen_funcs::{format_date, format_time_rm_hour};
 use crate::components::i18n::{use_translation, I18n};
 use crate::components::labels::{creds, use_signed_in};
 use crate::components::modal::Modal;
 use crate::components::transcript_hits::play_from;
-use crate::requests::ask_req::{self, AskEpisode, AskError, CatchUp, Summary};
+use crate::requests::ask_req::{self, AskEpisode, AskError, CatchUp, Chapters, Summary};
 use crate::requests::episode::Episode;
 use crate::requests::notify::toast_error;
-use crate::requests::pod_req::call_get_ai_status_full;
+use crate::requests::pod_req::{call_fetch_podcasting_2_data, call_get_ai_status_full, FetchPodcasting2DataRequest};
 use gloo_events::EventListener;
 use gloo_timers::callback::{Interval, Timeout};
 use wasm_bindgen_futures::spawn_local;
@@ -234,13 +234,13 @@ fn summary_text(props: &PointsProps) -> Html {
     }
 }
 
-fn progress(i18n: &I18n, s: &Summary) -> Html {
+fn progress(i18n: &I18n, stage: Option<&str>, progress: f64) -> Html {
     html! {
         <div class="ask-working" role="status">
             <i class="ph ph-circle-notch ts-spin"></i>
-            <span>{ stage_text(i18n, s.stage.as_deref()) }</span>
-            if s.progress > 0.0 {
-                <span class="ask-bar"><span style={format!("width:{:.0}%", s.progress.clamp(0.0, 1.0) * 100.0)}></span></span>
+            <span>{ stage_text(i18n, stage) }</span>
+            if progress > 0.0 {
+                <span class="ask-bar"><span style={format!("width:{:.0}%", progress.clamp(0.0, 1.0) * 100.0)}></span></span>
             }
         </div>
     }
@@ -327,10 +327,139 @@ pub fn episode_summary(props: &EpisodeSummaryProps) -> Html {
                         <p class="ask-fine">{ i18n.t(if s.source.as_deref() == Some("upload") { "ask.summary_yours" } else { "ask.summary_note" }) }</p>
                     </>
                 },
-                "running" => progress(&i18n, &s),
+                "running" => progress(&i18n, s.stage.as_deref(), s.progress),
                 "failed" => html! { <p class="ask-fine">{ failure_text(&i18n, s.error.as_deref()) }</p> },
                 _ => html! { <><p class="ask-fine">{ i18n.t("ask.summary_hint") }</p><RemoteNotice /></> },
             } }
+        </section>
+    }
+}
+
+/// Show the chapters that were just made, on the page and in the player.
+async fn show_chapters(episode_id: i32, on_page: impl Fn() -> bool) {
+    let Some((server, api_key, user_id)) = creds() else { return };
+    let request = FetchPodcasting2DataRequest { episode_id, user_id };
+    let Ok(data) = call_fetch_podcasting_2_data(&server, &Some(api_key), &request).await else { return };
+    let on_page = on_page();
+    Dispatch::<UIState>::global().reduce_mut(|state| {
+        if state.currently_playing.as_ref().is_some_and(|c| c.episode_id == episode_id) {
+            state.episode_chapters = Some(data.chapters.clone());
+        }
+        if on_page {
+            state.episode_page_chapters = Some(data.chapters);
+            state.episode_page_chapters_from = data.chapters_source;
+            state.episode_page_chapters_approximate = data.chapters_approximate;
+        }
+    });
+}
+
+#[derive(Properties, PartialEq)]
+pub struct EpisodeChaptersProps {
+    pub episode_id: i32,
+    /// The episode shows chapters made from its transcript; otherwise it has none.
+    #[prop_or_default]
+    pub made: bool,
+    /// Their times may be off.
+    #[prop_or_default]
+    pub approximate: bool,
+}
+
+/// On the episode page: a way to get chapters for an episode without, or what to know about the
+/// ones made for it. Only for episodes with a transcript.
+#[function_component(EpisodeChapters)]
+pub fn episode_chapters(props: &EpisodeChaptersProps) -> Html {
+    let (i18n, _) = use_translation();
+    let ready = use_ask_ready();
+    let chapters = use_state(|| None::<Chapters>);
+    let round = use_state(|| 0u32);
+    let here = use_mut_ref(|| true);
+    let id = props.episode_id;
+    {
+        let here = here.clone();
+        use_effect_with((), move |_| move || *here.borrow_mut() = false);
+    }
+
+    let load = {
+        let (chapters, round, here) = (chapters.clone(), round.clone(), here.clone());
+        Callback::from(move |_: ()| {
+            let (chapters, round, here) = (chapters.clone(), round.clone(), here.clone());
+            spawn_local(async move {
+                if let Ok(now) = ask_req::call_get_chapters(id).await {
+                    let was_running = chapters.as_ref().is_some_and(|c| c.status == "running");
+                    if was_running && now.status == "ready" {
+                        show_chapters(id, || *here.borrow()).await;
+                    }
+                    chapters.set(Some(now));
+                }
+                round.set(*round + 1);
+            });
+        })
+    };
+    {
+        let load = load.clone();
+        use_effect_with((id, ready), move |(_, ready)| {
+            if *ready {
+                load.emit(());
+            }
+        });
+    }
+    use_poll(ready && chapters.as_ref().is_some_and(|c| c.status == "running"), load, *round);
+
+    let start = {
+        let (chapters, i18n, again) = (chapters.clone(), i18n.clone(), props.made);
+        Callback::from(move |_: MouseEvent| {
+            let (chapters, i18n) = (chapters.clone(), i18n.clone());
+            spawn_local(async move {
+                match ask_req::call_make_chapters(id, again).await {
+                    Ok(now) => chapters.set(Some(now)),
+                    Err(AskError::Gone) => {}
+                    Err(e) => toast_error(&Dispatch::<NotificationState>::global(), error_text(&i18n, &e)),
+                }
+            });
+        })
+    };
+    let now = (*chapters).clone().filter(|c| ready && c.status != "no_transcript");
+    let running = now.as_ref().filter(|c| c.status == "running").map(|c| progress(&i18n, c.stage.as_deref(), c.progress));
+    let failed = now.as_ref().filter(|c| c.status == "failed").map(|c| failure_text(&i18n, c.error.as_deref()));
+    let button = |label: String| html! {
+        <button type="button" class="inbox-tool ask-tool" onclick={start.clone()}>
+            <i class="ph ph-list-numbers"></i><span>{ label }</span>
+        </button>
+    };
+    if props.made {
+        return html! {
+            <div class="ask-chapters">
+                <p class="ask-fine">
+                    { i18n.t("ask.chapters_note") }
+                    if props.approximate { {" "}{ i18n.t("ask.chapters_approximate") } }
+                </p>
+                if let Some(running) = running {
+                    { running }
+                } else if now.is_some() {
+                    if let Some(failed) = failed { <p class="ask-fine">{ failed }</p> }
+                    { button(i18n.t("ask.chapters_again")) }
+                }
+            </div>
+        };
+    }
+    let Some(now) = now else { return html! {} };
+    let idle = now.status == "none" || now.status == "failed";
+    html! {
+        <section class="ask-card">
+            <header class="ask-card-head">
+                <h3><i class="ph ph-list-numbers"></i>{ i18n.t("audio.chapters") }</h3>
+                <div class="ask-card-tools">
+                    if idle { { button(i18n.t(if failed.is_some() { "ask.try_again" } else { "ask.make_chapters" })) } }
+                </div>
+            </header>
+            if let Some(running) = running {
+                { running }
+            } else if let Some(failed) = failed {
+                <p class="ask-fine">{ failed }</p>
+            } else if idle {
+                <p class="ask-fine">{ i18n.t("ask.chapters_hint") }</p>
+                <RemoteNotice />
+            }
         </section>
     }
 }
@@ -443,7 +572,7 @@ fn catch_up_modal(props: &CatchUpProps) -> Html {
                 </header>
                 { match s.status.as_str() {
                     "ready" => html! { <SummaryText summary={s.clone()} {on_seek} /> },
-                    "running" => progress(&i18n, s),
+                    "running" => progress(&i18n, s.stage.as_deref(), s.progress),
                     "failed" => html! { <p class="ask-fine">{ failure_text(&i18n, s.error.as_deref()) }</p> },
                     "no_transcript" => html! { <p class="ask-fine">{ i18n.t("ask.no_transcript") }</p> },
                     _ => html! { <p class="ask-fine">{ i18n.t("ask.no_summary_yet") }</p> },

@@ -177,6 +177,7 @@ async fn download_episode_and_wait(
             tracing::warn!("Could not store fingerprint for episode {}: {}", episode_id, e);
         }
     }
+    crate::services::chapters::read_from_file(db_pool, episode_id, &file_path.to_string_lossy()).await;
     crate::services::audio_processing::maybe_detect_silence_after_download(db_pool.clone(), episode_id);
     crate::services::transcription::after_download(db_pool.clone(), MediaRef::Episode(episode_id), user_id);
 
@@ -820,6 +821,9 @@ impl TaskSpawner {
                 // Kick off silence detection in the background if the podcast opted in. Runs
                 // detached so it never delays the download's completion.
                 crate::services::audio_processing::maybe_detect_silence_after_download(db_pool.clone(), episode_id);
+
+                // Before transcribing: an episode with chapters in its file needs none made.
+                crate::services::chapters::read_from_file(&db_pool, episode_id, &file_path.to_string_lossy()).await;
 
                 if let Some(fp) = &fingerprint {
                     if let Err(e) = crate::services::audio_processing::set_download_fingerprint(&db_pool, episode_id, user_id, fp).await {

@@ -219,6 +219,29 @@ class EpisodeSummary {
   bool get running => status == 'running';
 }
 
+/// Chapters made from an episode's transcript.
+class EpisodeChapters {
+  /// As for [EpisodeSummary].
+  final String status;
+  final double progress;
+  final String? stage, error;
+  final List<({String title, double start})> chapters;
+
+  /// The episode has some from its feed or audio file, which are shown instead.
+  final bool hasOwn;
+
+  EpisodeChapters.fromJson(Map<String, dynamic> json)
+      : status = json['status'] as String? ?? 'no_transcript',
+        progress = _double(json['progress']) ?? 0,
+        stage = json['stage'] as String?,
+        error = json['error'] as String?,
+        hasOwn = json['has_own'] == true,
+        chapters = _list(
+            json['chapters'], (c) => (title: c['title'] as String? ?? '', start: _double(c['startTime']) ?? 0));
+
+  bool get running => status == 'running';
+}
+
 class CatchUpEpisode {
   final AskEpisode episode;
   final EpisodeSummary summary;
@@ -327,6 +350,13 @@ class AskService {
 
   Future<EpisodeSummary> summarise(int episodeId) async =>
       EpisodeSummary.fromJson(await _send('POST', '/summary', {'episode_id': episodeId}));
+
+  Future<EpisodeChapters> chapters(int episodeId) async =>
+      EpisodeChapters.fromJson(await _send('GET', '/chapters?episode_id=$episodeId'));
+
+  /// [again] replaces the ones made before.
+  Future<EpisodeChapters> makeChapters(int episodeId, {bool again = false}) async =>
+      EpisodeChapters.fromJson(await _send('POST', '/chapters', {'episode_id': episodeId, 'again': again}));
 
   Future<List<CatchUpEpisode>> catchUp(int podcastId) async =>
       _list((await _send('GET', '/catch_up?podcast_id=$podcastId'))['episodes'], CatchUpEpisode.fromJson);

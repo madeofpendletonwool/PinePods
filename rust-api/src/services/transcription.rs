@@ -427,6 +427,10 @@ pub async fn transcribe_episode(
         }
     };
 
+    if let (MediaRef::Episode(id), true) = (media, is_temp) {
+        crate::services::chapters::read_from_file(db_pool, id, &file_path).await;
+    }
+
     let previous = analyzed_audio(db_pool, media).await;
     clear_generated(db_pool, media).await?;
     let transcript_id = insert_running(db_pool, media).await?;

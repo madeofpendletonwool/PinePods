@@ -343,7 +343,7 @@ async fn server_wide_switches_transcribe_and_scan_every_podcast() {
     app.post("/api/data/ai_auto_defaults").key(&user).json(&both).send().await.assert_status(403);
     let admin = app.admin().await.clone();
     let set = app.post("/api/data/ai_auto_defaults").key(&admin).json(&both).send().await.ok_json();
-    assert_eq!(set, json!({ "auto_transcribe_all": true, "auto_detect_ads_all": true, "auto_queued_only": false }));
+    assert_eq!(set, json!({ "auto_transcribe_all": true, "auto_detect_ads_all": true, "auto_queued_only": false, "auto_chapters": false }));
     let st = status(&app, &user).await;
     assert_eq!((st["auto_transcribe_all"].clone(), st["auto_detect_ads_all"].clone()), (json!(true), json!(true)));
 
@@ -355,7 +355,7 @@ async fn server_wide_switches_transcribe_and_scan_every_podcast() {
 
     let only_transcribe = json!({ "auto_detect_ads_all": false });
     let set = app.post("/api/data/ai_auto_defaults").key(&admin).json(&only_transcribe).send().await.ok_json();
-    assert_eq!(set, json!({ "auto_transcribe_all": true, "auto_detect_ads_all": false, "auto_queued_only": false }), "absent keeps");
+    assert_eq!(set, json!({ "auto_transcribe_all": true, "auto_detect_ads_all": false, "auto_queued_only": false, "auto_chapters": false }), "absent keeps");
 }
 
 #[tokio::test(flavor = "multi_thread")]

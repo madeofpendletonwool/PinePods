@@ -1,4 +1,5 @@
-//! Questions asked about transcripts, episode summaries, and the transcripts both are made from.
+//! Questions asked about transcripts, episode summaries, chapters, and the transcripts they are
+//! made from.
 //! Every read of a transcript goes through [`READABLE`]: episodes of the user's own podcasts, and
 //! of uploaded transcripts only the user's.
 
@@ -449,5 +450,56 @@ impl DatabasePool {
             None => execute!(self, r#"DELETE FROM "EpisodeSummaries" WHERE episodeid = $1 AND userid IS NULL"#, [episode_id]),
         };
         Ok(())
+    }
+
+    // Chapters. `owner` as for summaries.
+
+    /// The stored chapters of an episode this user may see, as (source, transcript version, JSON):
+    /// everybody's and their own.
+    pub async fn stored_chapters(&self, user_id: i32, episode_id: i32) -> AppResult<Vec<(String, String, String)>> {
+        Ok(fetch_all!(
+            self,
+            r#"SELECT source AS source, sourceversion AS sourceversion, chapters AS chapters FROM "EpisodeChapters"
+               WHERE episodeid = $1 AND (userid IS NULL OR userid = $2) ORDER BY chaptersid DESC"#,
+            [episode_id, user_id],
+            |r| (r.str("source")?, r.str("sourceversion")?, r.str("chapters")?)
+        ))
+    }
+
+    /// Store chapters in place of those from the same source before.
+    pub async fn store_chapters(&self, episode_id: i32, owner: Option<i32>, source: &str, version: &str, chapters: &str) -> AppResult<()> {
+        self.delete_chapters(episode_id, owner, source).await?;
+        execute!(
+            self,
+            r#"INSERT INTO "EpisodeChapters" (episodeid, userid, source, sourceversion, chapters, createdat) VALUES ($1, $2, $3, $4, $5, $6)"#,
+            [episode_id, owner, source, version, chapters, chrono::Utc::now().naive_utc()]
+        );
+        Ok(())
+    }
+
+    pub async fn delete_chapters(&self, episode_id: i32, owner: Option<i32>, source: &str) -> AppResult<()> {
+        const DELETE: &str = r#"DELETE FROM "EpisodeChapters" WHERE episodeid = $1 AND source = $2"#;
+        match owner {
+            Some(user) => execute!(self, format!("{DELETE} AND userid = $3"), [episode_id, source, user]),
+            None => execute!(self, format!("{DELETE} AND userid IS NULL"), [episode_id, source]),
+        };
+        Ok(())
+    }
+
+    /// Episodes transcribed here since `since` that have no chapters of their own, each with a user
+    /// who has it.
+    pub async fn episodes_to_divide(&self, since: chrono::NaiveDateTime) -> AppResult<Vec<(i32, i32)>> {
+        Ok(fetch_all!(
+            self,
+            r#"SELECT e.episodeid AS episodeid, MIN(p.userid) AS userid FROM "EpisodeTranscripts" t
+               JOIN "Episodes" e ON e.episodeid = t.episodeid
+               JOIN "Podcasts" p ON p.feedid = e.feedid
+               WHERE t.source = 'generated' AND t.status = 'complete' AND t.createdat > $1
+                 AND (e.chaptersurl IS NULL OR e.chaptersurl = '') AND e.inlinechapters IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM "EpisodeChapters" c WHERE c.episodeid = e.episodeid AND c.source = 'embedded')
+               GROUP BY e.episodeid ORDER BY e.episodeid DESC"#,
+            [since],
+            |r| (r.int("episodeid")? as i32, r.int("userid")? as i32)
+        ))
     }
 }

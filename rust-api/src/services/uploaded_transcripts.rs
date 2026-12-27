@@ -4,6 +4,7 @@
 
 use crate::database::DatabasePool;
 use crate::error::{AppError, AppResult};
+use crate::services::chapters;
 use crate::services::feed_transcripts::{clean_text, parse_cues, Parsed};
 use crate::services::people::sql::{execute, fetch_optional};
 use crate::services::transcription::{render, StoredTranscript, TranscriptFormat};
@@ -99,6 +100,7 @@ pub async fn store(db: &DatabasePool, episode_id: i32, user_id: i32, parsed: &Pa
     let stored: AppResult<()> = async {
         // Made from the transcript this one replaces.
         db.delete_summary(episode_id, Some(user_id)).await?;
+        db.delete_chapters(episode_id, Some(user_id), chapters::GENERATED).await?;
         execute!(db, sql, [episode_id, user_id, parsed.text.as_str(), segments]);
         Ok(())
     }
@@ -115,6 +117,7 @@ pub async fn store(db: &DatabasePool, episode_id: i32, user_id: i32, parsed: &Pa
 /// Remove the user's transcript of an episode; false when there was none.
 pub async fn remove(db: &DatabasePool, episode_id: i32, user_id: i32) -> AppResult<bool> {
     db.delete_summary(episode_id, Some(user_id)).await?;
+    db.delete_chapters(episode_id, Some(user_id), chapters::GENERATED).await?;
     Ok(execute!(
         db,
         r#"DELETE FROM "EpisodeTranscripts" WHERE episodeid = $1 AND userid = $2 AND source = 'upload'"#,

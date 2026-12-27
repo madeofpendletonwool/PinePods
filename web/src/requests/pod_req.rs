@@ -1978,6 +1978,12 @@ pub struct Podcasting2Data {
     pub transcripts: Vec<Transcript>,
     #[serde(default)]
     pub people: Vec<CreditedPerson>,
+    /// `feed`, `embedded` (in the audio file) or `generated` (made from the transcript).
+    #[serde(default)]
+    pub chapters_source: Option<String>,
+    /// Made from another copy of the audio than the user's download.
+    #[serde(default)]
+    pub chapters_approximate: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -4227,6 +4233,9 @@ pub struct AiStatus {
     /// The two switches above only cover episodes in a queue. None on older servers.
     #[serde(default)]
     pub auto_queued_only: Option<bool>,
+    /// Admin switch: transcribed episodes without chapters get some. None on older servers.
+    #[serde(default)]
+    pub auto_chapters: Option<bool>,
 }
 
 fn default_true() -> bool {
@@ -4263,6 +4272,7 @@ pub async fn call_set_ai_auto_defaults(
     auto_transcribe_all: Option<bool>,
     auto_detect_ads_all: Option<bool>,
     auto_queued_only: Option<bool>,
+    auto_chapters: Option<bool>,
 ) -> Result<(), Error> {
     let url = format!("{}/api/data/ai_auto_defaults", server_name);
     let api_key_ref = api_key
@@ -4272,6 +4282,7 @@ pub async fn call_set_ai_auto_defaults(
         "auto_transcribe_all": auto_transcribe_all,
         "auto_detect_ads_all": auto_detect_ads_all,
         "auto_queued_only": auto_queued_only,
+        "auto_chapters": auto_chapters,
     });
     let response = Request::post(&url)
         .header("Api-Key", api_key_ref)

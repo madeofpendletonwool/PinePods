@@ -197,7 +197,7 @@ mod tests {
     }
 
     fn server(on: bool, queued_only: bool) -> AutoDefaults {
-        AutoDefaults { auto_transcribe_all: on, auto_detect_ads_all: on, auto_queued_only: queued_only }
+        AutoDefaults { auto_transcribe_all: on, auto_detect_ads_all: on, auto_queued_only: queued_only, ..Default::default() }
     }
 
     fn transcribes(subs: &[Subscription], all: AutoDefaults, when: When) -> bool {

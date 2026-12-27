@@ -18,6 +18,14 @@ use yew::prelude::*;
 use crate::components::modal::Modal;
 use yewdux::prelude::*;
 
+/// What an automatic switch is about.
+#[derive(Clone, Copy, PartialEq)]
+enum Auto {
+    Transcribe,
+    Ads,
+    Chapters,
+}
+
 #[function_component(AiSettings)]
 pub fn ai_settings() -> Html {
     let (i18n, _) = use_translation();
@@ -295,7 +303,7 @@ pub fn ai_settings() -> Html {
     };
 
     // Server-wide auto switches, OR'd with each podcast's own opt-ins.
-    let auto_row = |label: String, desc: String, on: bool, transcribe: bool| -> Html {
+    let auto_row = |label: String, desc: String, on: bool, what: Auto| -> Html {
         let onclick = {
             let (server_name, api_key) = (server_name.clone(), api_key.clone());
             let (toggling, refresh) = (toggling.clone(), refresh.clone());
@@ -304,10 +312,11 @@ pub fn ai_settings() -> Html {
                 let Some(server_name) = server_name.clone() else { return };
                 let api_key = api_key.clone();
                 let (toggling, refresh, err_msg) = (toggling.clone(), refresh.clone(), err_msg.clone());
-                let (all_transcribe, all_ads) = if transcribe { (Some(!on), None) } else { (None, Some(!on)) };
+                let only = |this: Auto| (what == this).then_some(!on);
+                let (all_transcribe, all_ads, chapters) = (only(Auto::Transcribe), only(Auto::Ads), only(Auto::Chapters));
                 toggling.set(true);
                 wasm_bindgen_futures::spawn_local(async move {
-                    if let Err(e) = call_set_ai_auto_defaults(&server_name, &api_key, all_transcribe, all_ads, None).await {
+                    if let Err(e) = call_set_ai_auto_defaults(&server_name, &api_key, all_transcribe, all_ads, None, chapters).await {
                         Dispatch::<NotificationState>::global()
                             .reduce_mut(|s| s.error_message = Some(format!("{}: {}", err_msg, e)));
                     }
@@ -343,7 +352,7 @@ pub fn ai_settings() -> Html {
                 let (api_key, toggling, refresh, err_msg) = (api_key.clone(), toggling.clone(), refresh.clone(), err_msg.clone());
                 toggling.set(true);
                 wasm_bindgen_futures::spawn_local(async move {
-                    if let Err(e) = call_set_ai_auto_defaults(&server_name, &api_key, None, None, Some(queued)).await {
+                    if let Err(e) = call_set_ai_auto_defaults(&server_name, &api_key, None, None, Some(queued), None).await {
                         Dispatch::<NotificationState>::global()
                             .reduce_mut(|s| s.error_message = Some(format!("{}: {}", err_msg, e)));
                     }
@@ -371,10 +380,13 @@ pub fn ai_settings() -> Html {
     let auto_rows = html! {
         <>
             { auto_row(i18n.t("ai_settings.auto_transcribe_all"), i18n.t("ai_settings.auto_transcribe_all_desc"),
-                ai_status.auto_transcribe_all, true) }
+                ai_status.auto_transcribe_all, Auto::Transcribe) }
             { auto_row(i18n.t("ai_settings.auto_detect_ads_all"), i18n.t("ai_settings.auto_detect_ads_all_desc"),
-                ai_status.auto_detect_ads_all, false) }
+                ai_status.auto_detect_ads_all, Auto::Ads) }
             if ai_status.auto_transcribe_all { { auto_when_row.unwrap_or_default() } }
+            if let Some(on) = ai_status.auto_chapters {
+                { auto_row(i18n.t("ai_settings.auto_chapters"), i18n.t("ai_settings.auto_chapters_desc"), on, Auto::Chapters) }
+            }
         </>
     };
 

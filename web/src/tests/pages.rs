@@ -11,9 +11,9 @@ use yew::prelude::*;
 use yew_router::prelude::*;
 use yewdux::prelude::*;
 
-use crate::components::context::{AppState, NotificationState};
+use crate::components::context::{AppState, NotificationState, UIState};
 use crate::components::app_drawer::App_drawer;
-use crate::components::ask::{AskSearchEntry, AskState, AskWatcher, EpisodeSummary, PodcastAsk};
+use crate::components::ask::{AskSearchEntry, AskState, AskWatcher, EpisodeChapters, EpisodeSummary, PodcastAsk};
 use crate::components::clips::ClipOverlays;
 use crate::components::listening_notes::{open_new, NoteEditorOverlay};
 use crate::requests::notes_req::NoteTarget;
@@ -87,6 +87,7 @@ fn harness(props: &HarnessProps) -> Html {
                 <App_drawer />
                 <AskSearchEntry query="who bakes?" />
                 <EpisodeSummary episode_id={11} on_seek={Callback::noop()} />
+                <EpisodeChapters episode_id={11} />
                 <PodcastAsk podcast_id={3} />
             </>
         },
@@ -1190,16 +1191,16 @@ async fn a_finished_transcription_shows_by_itself() {
     assert_shows(&text_once_shown(&root, &["Detected ads"]).await, "Detected ads");
 
     // Without live updates the server's list says how it ended.
+    answer_api_with(json!({ "/api/data/detect_ads": { "task_id": "t5" } }));
+    detect();
+    assert_shows(&text_once_shown(&root, &["Looking for ads…"]).await, "Looking for ads…");
     answer_api_with(json!({
-        "/api/data/detect_ads": { "task_id": "t5" },
         "/api/tasks/user/2": [{
             "id": "t5", "user_id": 2, "item_id": 7, "task_type": "detect_ads", "progress": 0.0, "status": "FAILED",
             "message": null, "created_at": "2026-12-26T11:00:00Z", "updated_at": "2026-12-26T11:00:01Z", "result": null,
             "detail": "No space left",
         }],
     }));
-    detect();
-    assert_shows(&text_once_shown(&root, &["Looking for ads…"]).await, "Looking for ads…");
     TimeoutFuture::new(6_000).await;
     assert_shows(&text_once_shown(&root, &["No space left"]).await, "No space left");
 
@@ -1433,12 +1434,13 @@ fn ask_ready(more: Value) -> Value {
         "/api/data/ai_status": { "available": true, "enabled": true, "connected": true, "ask_ready": true, "ask_remote": true },
         "/api/data/ask/threads": { "threads": [] },
         "/api/data/ask/summary": { "episode_id": 11, "status": "none" },
+        "/api/data/ask/chapters": { "episode_id": 11, "status": "none" },
     });
     routes.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
     routes
 }
 
-const ASK_WORDS: [&str; 5] = ["Ask your library", "Ask about this", "Catch me up", "Summar", "external AI service"];
+const ASK_WORDS: [&str; 6] = ["Make chapters", "Ask your library", "Ask about this", "Catch me up", "Summar", "external AI service"];
 
 #[wasm_bindgen_test]
 async fn without_a_language_model_nothing_hints_at_asking() {
@@ -1478,7 +1480,7 @@ async fn with_a_language_model_every_entry_shows() {
     let shown = shows_when_signed_in(
         Page::AskEntries,
         ask_ready(json!({})),
-        &["Ask your library", "“who bakes?”", "Ask about this episode", "Summarise", "Ask about this podcast", "Catch me up", "external AI service"],
+        &["Ask your library", "“who bakes?”", "Ask about this episode", "Summarise", "Make chapters", "Ask about this podcast", "Catch me up", "external AI service"],
     )
     .await;
     assert_eq!(shown.matches("Ask your library").count(), 2, "search entry and drawer: {shown}");
@@ -1486,9 +1488,44 @@ async fn with_a_language_model_every_entry_shows() {
 
 #[wasm_bindgen_test]
 async fn episodes_without_a_transcript_offer_no_summary() {
-    let routes = ask_ready(json!({ "/api/data/ask/summary": { "episode_id": 11, "status": "no_transcript" } }));
+    let routes = ask_ready(json!({
+        "/api/data/ask/summary": { "episode_id": 11, "status": "no_transcript" },
+        "/api/data/ask/chapters": { "episode_id": 11, "status": "no_transcript" },
+    }));
     let shown = shows_when_signed_in(Page::AskEntries, routes, &["Ask your library"]).await;
     assert!(!shown.contains("Summar") && !shown.contains("Ask about this episode"), "{shown}");
+}
+
+#[wasm_bindgen_test]
+async fn chapters_show_on_the_page_once_they_are_made() {
+    answer_api_with(ask_ready(json!({
+        "/api/data/fetch_podcasting_2_data": {
+            "chapters": [{ "startTime": 0, "title": "Hello" }, { "startTime": 200, "title": "Bread" }],
+            "transcripts": [], "people": [], "chapters_source": "generated", "chapters_approximate": true
+        },
+    })));
+    sign_in();
+    let (root, app) = render(Page::AskEntries).await;
+    text_once_shown(&root, &["Make chapters"]).await;
+    js_sys::eval("window.__api['/api/data/ask/chapters'] = { episode_id: 11, status: 'running', progress: 0.5, stage: 'reading' }").unwrap();
+    click(&root, "button", "Make chapters").await;
+    let working = text_once_shown(&root, &["Reading what was said"]).await;
+    js_sys::eval("window.__api['/api/data/ask/chapters'] = { episode_id: 11, status: 'ready', progress: 1 }").unwrap();
+    let state = Dispatch::<UIState>::global();
+    for _ in 0..40 {
+        if state.get().episode_page_chapters.is_some() {
+            break;
+        }
+        gloo_timers::future::TimeoutFuture::new(100).await;
+    }
+    let made = state.get();
+    close(root, app);
+    sign_out();
+    state.reduce_mut(|s| s.episode_page_chapters = None);
+    assert_shows(&working, "Reading what was said");
+    let titles: Vec<&str> = made.episode_page_chapters.iter().flatten().map(|c| c.title.as_str()).collect();
+    assert_eq!(titles, ["Hello", "Bread"]);
+    assert_eq!((made.episode_page_chapters_from.as_deref(), made.episode_page_chapters_approximate), (Some("generated"), true));
 }
 
 #[wasm_bindgen_test]

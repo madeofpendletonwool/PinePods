@@ -14,6 +14,7 @@ pub(super) struct RssEpisode {
     artwork_url: Option<String>,
     media: Option<MediaRef>,
     transcript_url: Option<String>,
+    chapters_url: Option<String>,
 }
 
 impl DatabasePool {
@@ -429,6 +430,7 @@ impl DatabasePool {
             )
             .await?;
         self.add_transcript_urls(&mut episodes, domain, &user_rss_key, user_id).await?;
+        self.add_chapter_urls(&mut episodes, domain, &user_rss_key, user_id).await?;
 
         // A podcast's own feed keeps its name, so apps it is shared with (gpodder) list it as itself.
         let title = if podcast_filter { podcast_name } else { format!("Pinepods - {}", podcast_name) };
@@ -594,6 +596,13 @@ impl DatabasePool {
                 writer.write_event(Event::Empty(transcript))?;
             }
 
+            if let Some(ref chapters_url) = episode.chapters_url {
+                let mut chapters = BytesStart::new("podcast:chapters");
+                chapters.push_attribute(("url", chapters_url.as_str()));
+                chapters.push_attribute(("type", "application/json+chapters"));
+                writer.write_event(Event::Empty(chapters))?;
+            }
+
             writer.write_event(Event::End(BytesEnd::new("item")))?;
         }
 
@@ -668,6 +677,7 @@ impl DatabasePool {
             artwork_url: episodeartwork.filter(|s| !s.is_empty()).map(|a| Self::absolute_url(domain, a)),
             media: (episodeid > 0).then(|| MediaRef::new(episodeid, is_youtube)),
             transcript_url: None,
+            chapters_url: None,
         }
     }
 
@@ -728,6 +738,40 @@ impl DatabasePool {
                     yt
                 ));
             }
+        }
+        Ok(())
+    }
+
+    /// Point each episode with chapters at the feed's own file, or at the ones this server has,
+    /// authorised by the feed's key.
+    pub(super) async fn add_chapter_urls(&self, episodes: &mut [RssEpisode], domain: &str, rss_key: &str, user_id: i32) -> AppResult<()> {
+        use crate::services::people::sql::fetch_all;
+        let ids: Vec<String> = episodes.iter().filter_map(|e| e.media?.episode_id()).map(|id| id.to_string()).collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let urls: std::collections::HashMap<i32, Option<String>> = fetch_all!(
+            self,
+            format!(
+                r#"SELECT e.episodeid AS episodeid, e.chaptersurl AS url FROM "Episodes" e
+                   WHERE e.episodeid IN ({})
+                     AND ((e.chaptersurl IS NOT NULL AND e.chaptersurl <> '') OR e.inlinechapters IS NOT NULL
+                          OR EXISTS (SELECT 1 FROM "EpisodeChapters" c
+                                     WHERE c.episodeid = e.episodeid AND (c.userid IS NULL OR c.userid = $1)
+                                       AND (c.source = 'embedded'
+                                            OR EXISTS (SELECT 1 FROM "AISettings" a WHERE a.enabled = TRUE))))"#,
+                ids.join(", ")
+            ),
+            [user_id],
+            |r| (r.int("episodeid")? as i32, r.opt_str("url")?.filter(|u| !u.is_empty()))
+        )
+        .into_iter()
+        .collect();
+        for episode in episodes.iter_mut() {
+            let Some(id) = episode.media.and_then(|m| m.episode_id()) else { continue };
+            episode.chapters_url = urls.get(&id).map(|url| {
+                url.clone().unwrap_or_else(|| format!("{domain}/api/data/stream_chapters/{id}?api_key={rss_key}&user_id={user_id}"))
+            });
         }
         Ok(())
     }
@@ -890,6 +934,7 @@ impl DatabasePool {
             }
         };
         self.add_transcript_urls(&mut episodes, domain, &user_rss_key, user_id).await?;
+        self.add_chapter_urls(&mut episodes, domain, &user_rss_key, user_id).await?;
 
         Self::write_rss_document(
             &format!("Pinepods - {}", feed_name),
@@ -1119,6 +1164,7 @@ impl DatabasePool {
                         artwork_url,
                         media: Some(MediaRef::new(row.try_get("episodeid")?, row.try_get::<i32, _>("isyoutube")? != 0)),
                         transcript_url: None,
+                        chapters_url: None,
                     });
                 }
                 
@@ -1252,6 +1298,7 @@ impl DatabasePool {
                         artwork_url,
                         media: Some(MediaRef::new(row.try_get("EpisodeID")?, row.try_get::<i64, _>("IsYouTube")? != 0)),
                         transcript_url: None,
+                        chapters_url: None,
                     });
                 }
                 
@@ -1289,6 +1336,7 @@ mod tests {
             artwork_url: None,
             media: None,
             transcript_url: None,
+            chapters_url: None,
         };
         let image = "https://example.com/i.png";
         let xml = DatabasePool::write_rss_document("Feed\u{0}", "line\none\ttab", "nick", image, &[episode]).unwrap();

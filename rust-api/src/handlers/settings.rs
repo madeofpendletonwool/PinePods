@@ -4166,6 +4166,7 @@ pub async fn ai_status(
         "auto_transcribe_all": auto.auto_transcribe_all,
         "auto_detect_ads_all": auto.auto_detect_ads_all,
         "auto_queued_only": auto.auto_queued_only,
+        "auto_chapters": auto.auto_chapters,
     })))
 }
 
@@ -5087,6 +5088,9 @@ pub struct AiAutoDefaultsRequest {
     /// Transcribe and detect ads only for episodes in a user's queue, not for every new one.
     #[serde(default)]
     pub auto_queued_only: Option<bool>,
+    /// Make chapters for transcribed episodes that have none. Needs a language model.
+    #[serde(default)]
+    pub auto_chapters: Option<bool>,
 }
 
 #[utoipa::path(
@@ -5118,6 +5122,7 @@ pub async fn set_ai_auto_defaults(
         request.auto_transcribe_all,
         request.auto_detect_ads_all,
         request.auto_queued_only,
+        request.auto_chapters,
     )
     .await
     .map_err(|e| AppError::internal(&e))?;

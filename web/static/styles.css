@@ -14559,6 +14559,8 @@ button.ask-source-open { flex: none; padding: 0; border: none; background: none;
 .ask-card-head h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 600; color: var(--text-color); }
 .ask-card-tools { display: flex; gap: 6px; flex-wrap: wrap; }
 .ask-card .ask-fine, .ask-catch .ask-fine { margin-left: 0; }
+.ask-chapters { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 12px; }
+.ask-chapters .ask-fine { margin: 0; }
 .ask-card .ask-notice { margin-left: 0; }
 .ask-card .ask-working { padding-top: 12px; }
 .ask-summary { margin: 12px 0; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }

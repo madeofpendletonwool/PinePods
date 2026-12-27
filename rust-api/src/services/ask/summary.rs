@@ -2,14 +2,15 @@
 //! feed or generated transcript is everybody's who has the episode. One made from a transcript a
 //! user uploaded is theirs alone, as the transcript is. Only the transcript goes into a summary.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
 use super::passages::{quoted, Line};
 use super::prompts::{self, MAX_POINTS};
-use super::{available, chat, lock, Failure, ModelFailure, Stage};
+use super::jobs::{JobKey, JobState};
+use super::{available, chat, Failure, ModelFailure, Stage};
 use crate::database::ask::{AskEpisode, AskScope, ReadableTranscript};
 use crate::error::{AppError, AppResult};
 use crate::services::language_model::estimate_tokens;
@@ -20,24 +21,6 @@ use crate::AppState;
 const MAX_PARTS: usize = 20;
 /// Episodes one "catch me up" covers.
 pub const CATCH_UP_EPISODES: i64 = 5;
-/// How long a failure is reported before the summary can simply be asked for again.
-const KEEP_FAILED: Duration = Duration::from_secs(600);
-
-/// Episode, and the user it's private to.
-pub type JobKey = (i32, Option<i32>);
-
-pub struct Job {
-    version: String,
-    progress: f64,
-    stage: Stage,
-    failed: Option<(Failure, Instant)>,
-}
-
-impl Job {
-    pub fn running(&self) -> bool {
-        self.failed.is_none()
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SummaryPoint {
@@ -79,12 +62,12 @@ pub struct SummaryView {
     pub source: Option<String>,
 }
 
-/// The transcript a summary for this user is made from.
-async fn transcript(state: &AppState, user_id: i32, episode_id: i32) -> AppResult<Option<ReadableTranscript>> {
+/// The transcript a summary (or chapters) for this user is made from.
+pub(super) async fn transcript(state: &AppState, user_id: i32, episode_id: i32) -> AppResult<Option<ReadableTranscript>> {
     Ok(state.db_pool.readable_transcripts(user_id, AskScope::Episode(episode_id)).await?.into_iter().next())
 }
 
-fn key(t: &ReadableTranscript, user_id: i32) -> JobKey {
+pub(super) fn key(t: &ReadableTranscript, user_id: i32) -> JobKey {
     (t.episode_id, (t.source == SOURCE_UPLOAD).then_some(user_id))
 }
 
@@ -105,19 +88,17 @@ pub async fn summary_view(state: &AppState, user_id: i32, episode_id: i32) -> Ap
     view.source = Some(t.source);
     // Before looking for a stored one: a job that ends in between has stored it by then.
     view.status = SummaryStatus::None;
-    if let Some(job) = lock(&state.ask.summaries).get(&key).filter(|j| j.version == t.version) {
-        match job.failed {
-            Some((failure, at)) if at.elapsed() < KEEP_FAILED => {
-                view.status = SummaryStatus::Failed;
-                view.error = Some(failure.code());
-            }
-            Some(_) => {}
-            None => {
-                view.status = SummaryStatus::Running;
-                view.progress = job.progress;
-                view.stage = Some(job.stage);
-            }
+    match state.ask.summaries.state(key, &t.version) {
+        Some(JobState::Failed(failure)) => {
+            view.status = SummaryStatus::Failed;
+            view.error = Some(failure.code());
         }
+        Some(JobState::Running { progress, stage }) => {
+            view.status = SummaryStatus::Running;
+            view.progress = progress;
+            view.stage = Some(stage);
+        }
+        None => {}
     }
     if let Some(stored) = state.db_pool.get_summary(episode_id, key.1, &t.version).await? {
         let stored: StoredSummary = serde_json::from_str(&stored)?;
@@ -138,7 +119,7 @@ async fn start(state: &AppState, user_id: i32, episode_ids: &[i32]) -> AppResult
     for &id in episode_ids {
         let Some(t) = transcript(state, user_id, id).await? else { continue };
         let key = key(&t, user_id);
-        let running = lock(&state.ask.summaries).get(&key).is_some_and(|j| j.running() && j.version == t.version);
+        let running = state.ask.summaries.is_running(key, &t.version);
         if !running && state.db_pool.get_summary(id, key.1, &t.version).await?.is_none() {
             wanted.push((key, t));
         }
@@ -147,38 +128,19 @@ async fn start(state: &AppState, user_id: i32, episode_ids: &[i32]) -> AppResult
         return Ok(0);
     }
     state.ask.admit(user_id, wanted.len())?;
-    {
-        let mut jobs = lock(&state.ask.summaries);
-        jobs.retain(|_, j| j.failed.is_none_or(|(_, at)| at.elapsed() < KEEP_FAILED));
-        // Somebody else may have asked in the meantime.
-        wanted.retain(|(key, t)| !jobs.get(key).is_some_and(|j| j.running() && j.version == t.version));
-        for (key, t) in &wanted {
-            jobs.insert(*key, Job { version: t.version.clone(), progress: 0.0, stage: Stage::Waiting, failed: None });
-        }
-    }
+    // Somebody else may have asked in the meantime.
+    wanted.retain(|(key, t)| state.ask.summaries.claim(*key, &t.version));
     let count = wanted.len();
     let state = state.clone();
     tokio::spawn(async move {
         for (key, t) in wanted {
             let began = Instant::now();
             let result = summarise(&state, user_id, key, &t).await;
-            let mut jobs = lock(&state.ask.summaries);
-            // A newer transcript's job may have taken this one's place.
-            if !jobs.get(&key).is_some_and(|j| j.version == t.version) {
-                continue;
+            match &result {
+                Ok(()) => info!("Summarised episode {} in {:.0}s", key.0, began.elapsed().as_secs_f64()),
+                Err(failure) => info!("Episode {} wasn't summarised: {}", key.0, failure.code()),
             }
-            match result {
-                Ok(()) => {
-                    info!("Summarised episode {} in {:.0}s", key.0, began.elapsed().as_secs_f64());
-                    jobs.remove(&key);
-                }
-                Err(failure) => {
-                    info!("Episode {} wasn't summarised: {}", key.0, failure.code());
-                    if let Some(job) = jobs.get_mut(&key) {
-                        job.failed = Some((failure, Instant::now()));
-                    }
-                }
-            }
+            state.ask.summaries.finish(key, &t.version, result);
         }
     });
     Ok(count)
@@ -209,16 +171,16 @@ pub async fn start_catch_up(state: &AppState, user_id: i32, podcast_id: i32) -> 
 }
 
 /// Lines `from..to` numbered from 1, for the model.
-fn numbered(lines: &[Line]) -> String {
+pub(super) fn numbered(lines: &[Line]) -> String {
     lines.iter().enumerate().map(|(i, l)| format!("[{}] {}\n", i + 1, quoted(&l.text))).collect()
 }
 
-fn cost(text: &str) -> usize {
+pub(super) fn cost(text: &str) -> usize {
     estimate_tokens(text) + 4
 }
 
 /// `lines` in parts of at most `budget` tokens, at most `max` of them spread evenly.
-fn parts(lines: &[Line], budget: usize, max: usize) -> Vec<(usize, usize)> {
+pub(super) fn parts(lines: &[Line], budget: usize, max: usize) -> Vec<(usize, usize)> {
     let mut parts = Vec::new();
     let (mut from, mut used) = (0, 0);
     for (i, line) in lines.iter().enumerate() {
@@ -236,7 +198,7 @@ fn parts(lines: &[Line], budget: usize, max: usize) -> Vec<(usize, usize)> {
 }
 
 /// At most `max` of `items`, spread evenly from the first to the last.
-fn evenly<T: Clone>(items: Vec<T>, max: usize) -> Vec<T> {
+pub(super) fn evenly<T: Clone>(items: Vec<T>, max: usize) -> Vec<T> {
     if items.len() <= max || max < 2 {
         return items.into_iter().take(max.max(1)).collect();
     }
@@ -244,13 +206,8 @@ fn evenly<T: Clone>(items: Vec<T>, max: usize) -> Vec<T> {
 }
 
 async fn summarise(state: &AppState, user_id: i32, key: JobKey, t: &ReadableTranscript) -> Result<(), Failure> {
-    let update = |progress: Option<f64>, stage: Stage| {
-        if let Some(job) = lock(&state.ask.summaries).get_mut(&key).filter(|j| j.version == t.version) {
-            job.progress = progress.unwrap_or(job.progress);
-            job.stage = stage;
-        }
-    };
-    let wanted = || lock(&state.ask.summaries).get(&key).is_some_and(|j| j.version == t.version);
+    let update = |progress: Option<f64>, stage: Stage| state.ask.summaries.update(key, &t.version, progress, stage);
+    let wanted = || state.ask.summaries.wanted(key, &t.version);
     let model = available(state).await.ok_or(Failure::Stopped)?;
     let source = super::load(state, user_id, t).await?.ok_or(Failure::Stopped)?;
     if source.lines.is_empty() {

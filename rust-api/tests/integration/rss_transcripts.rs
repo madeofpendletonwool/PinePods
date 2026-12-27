@@ -4,12 +4,12 @@ use pinepods_api::services::media::MediaRef;
 
 use crate::harness::*;
 
-async fn rss_key(app: &TestApp, u: &TestUser) -> String {
+pub(crate) async fn rss_key(app: &TestApp, u: &TestUser) -> String {
     let body = app.get("/api/data/get_rss_key").key(u).query("user_id", u.id).send().await.ok_json();
     body["rss_key"].as_str().expect("rss_key").to_string()
 }
 
-async fn enable_rss(app: &TestApp, u: &TestUser) {
+pub(crate) async fn enable_rss(app: &TestApp, u: &TestUser) {
     let body = app.post("/api/data/toggle_rss_feeds").key(u).send().await.ok_json();
     assert_eq!(body["enabled"], true, "{body}");
 }

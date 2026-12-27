@@ -1,4 +1,4 @@
-//! Questions about transcripts, episode summaries and catching up. The server acts for the user
+//! Questions about transcripts, episode summaries and chapters, and catching up. The server acts for the user
 //! the API key belongs to, and answers 503 while AI is off or has no language model.
 
 use gloo_net::http::{Request, Response};
@@ -119,6 +119,18 @@ pub struct Summary {
     pub source: Option<String>,
 }
 
+/// How far the chapters made from a transcript are. The chapters themselves come with the
+/// Podcasting 2.0 data.
+#[derive(Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+pub struct Chapters {
+    /// As for [`Summary`].
+    pub status: String,
+    pub progress: f64,
+    pub stage: Option<String>,
+    pub error: Option<String>,
+}
+
 #[derive(Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(default)]
 pub struct CatchUpEpisode {
@@ -212,6 +224,15 @@ pub async fn call_get_summary(episode_id: i32) -> Result<Summary, AskError> {
 
 pub async fn call_start_summary(episode_id: i32) -> Result<Summary, AskError> {
     post("/summary", &serde_json::json!({ "episode_id": episode_id })).await
+}
+
+pub async fn call_get_chapters(episode_id: i32) -> Result<Chapters, AskError> {
+    get(&format!("/chapters?episode_id={episode_id}")).await
+}
+
+/// `again` replaces the ones made before.
+pub async fn call_make_chapters(episode_id: i32, again: bool) -> Result<Chapters, AskError> {
+    post("/chapters", &serde_json::json!({ "episode_id": episode_id, "again": again })).await
 }
 
 pub async fn call_get_catch_up(podcast_id: i32) -> Result<CatchUp, AskError> {

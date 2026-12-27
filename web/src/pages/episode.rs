@@ -9,7 +9,7 @@ use crate::components::gen_funcs::format_error_message;
 use crate::components::gen_funcs::{
     format_datetime, format_time, match_date_format, parse_date, sanitize_html_with_blank_target,
 };
-use crate::components::ask::EpisodeSummary;
+use crate::components::ask::{EpisodeChapters, EpisodeSummary};
 use crate::components::listening_notes::{open_new, use_item_notes, NotesSection, NotesState};
 use crate::components::loading::Loading;
 use crate::components::people::{AddPeopleSheet, PeopleLayout, PeopleStrip};
@@ -116,6 +116,8 @@ async fn fallback_to_podcast_parsing(
                                                 Some(response.transcripts);
                                             state.episode_page_people = Some(response.people);
                                             state.episode_page_chapters = Some(response.chapters);
+                                            state.episode_page_chapters_from = response.chapters_source;
+                                            state.episode_page_chapters_approximate = response.chapters_approximate;
                                         });
                                         ep_2_loading_clone.set(false);
                                     }
@@ -128,6 +130,7 @@ async fn fallback_to_podcast_parsing(
                                             state.episode_page_transcript = None;
                                             state.episode_page_people = None;
                                             state.episode_page_chapters = None;
+                                            state.episode_page_chapters_from = None;
                                         });
                                     }
                                 }
@@ -1362,6 +1365,8 @@ fn episode_page() -> Html {
                         audio_dispatch.reduce_mut(|state| {
                             state.episode_page_transcript = Some(response.transcripts);
                             state.episode_page_chapters = Some(response.chapters);
+                            state.episode_page_chapters_from = response.chapters_source;
+                            state.episode_page_chapters_approximate = response.chapters_approximate;
                         });
                         ep_2_loading.set(false);
                     }
@@ -1372,6 +1377,7 @@ fn episode_page() -> Html {
                         audio_dispatch.reduce_mut(|state| {
                             state.episode_page_transcript = None;
                             state.episode_page_chapters = None;
+                            state.episode_page_chapters_from = None;
                         });
                         ep_2_loading.set(false);
                     }
@@ -2534,8 +2540,13 @@ fn episode_page() -> Html {
                                     { if *ep_in_db && !episode.is_youtube {
                                         let play = episode.clone();
                                         html! {
-                                            <EpisodeSummary episode_id={episode.episodeid}
-                                                on_seek={Callback::from(move |(t, e): (f64, MouseEvent)| play_from(play.clone(), t, e))} />
+                                            <>
+                                                <EpisodeSummary episode_id={episode.episodeid}
+                                                    on_seek={Callback::from(move |(t, e): (f64, MouseEvent)| play_from(play.clone(), t, e))} />
+                                                if audio_state.episode_page_chapters.as_ref().is_some_and(|c| c.is_empty()) {
+                                                    <EpisodeChapters key={episode.episodeid} episode_id={episode.episodeid} />
+                                                }
+                                            </>
                                         }
                                     } else { html! {} }}
 
@@ -2679,8 +2690,13 @@ fn episode_page() -> Html {
                                     { if *ep_in_db && !episode.is_youtube {
                                         let play = episode.clone();
                                         html! {
-                                            <EpisodeSummary episode_id={episode.episodeid}
-                                                on_seek={Callback::from(move |(t, e): (f64, MouseEvent)| play_from(play.clone(), t, e))} />
+                                            <>
+                                                <EpisodeSummary episode_id={episode.episodeid}
+                                                    on_seek={Callback::from(move |(t, e): (f64, MouseEvent)| play_from(play.clone(), t, e))} />
+                                                if audio_state.episode_page_chapters.as_ref().is_some_and(|c| c.is_empty()) {
+                                                    <EpisodeChapters key={episode.episodeid} episode_id={episode.episodeid} />
+                                                }
+                                            </>
                                         }
                                     } else { html! {} }}
 
@@ -2831,6 +2847,10 @@ fn episode_page() -> Html {
                                                                     }
                                                                 }) }
                                                             </ol>
+                                                            if audio_state.episode_page_chapters_from.as_deref() == Some("generated") {
+                                                                <EpisodeChapters key={episode.episodeid} episode_id={episode.episodeid} made=true
+                                                                    approximate={audio_state.episode_page_chapters_approximate} />
+                                                            }
                                                         </div>
                                                     }
                                                 },

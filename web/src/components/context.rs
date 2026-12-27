@@ -628,6 +628,9 @@ pub struct UIState {
     pub episode_page_people: Option<Vec<CreditedPerson>>,
     pub episode_page_transcript: Option<Vec<Transcript>>,
     pub episode_page_chapters: Option<Vec<Chapter>>,
+    /// Where those are from, and whether their times may be off (see `Podcasting2Data`).
+    pub episode_page_chapters_from: Option<String>,
+    pub episode_page_chapters_approximate: bool,
     pub podcast_funding: Option<Vec<Funding>>,
     pub podcast_podroll: Option<Vec<PodrollItem>>,
     pub podcast_value4value: Option<Vec<Value>>,
