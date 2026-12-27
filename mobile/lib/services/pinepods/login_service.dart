@@ -584,6 +584,8 @@ class ApiConfig {
   final bool searchEnabled;
   /// False when the server has PodPeopleDB turned off.
   final bool peopleEnabled;
+  /// Servers from before plugins don't say.
+  final bool pluginsEnabled;
 
   ApiConfig({
     this.apiUrl,
@@ -595,6 +597,7 @@ class ApiConfig {
     this.peopleUrl,
     this.searchEnabled = true,
     this.peopleEnabled = true,
+    this.pluginsEnabled = false,
   });
 
   factory ApiConfig.fromJson(Map<String, dynamic> json) {
@@ -608,6 +611,7 @@ class ApiConfig {
       peopleUrl: json['people_url'],
       searchEnabled: json['search_enabled'] != false,
       peopleEnabled: json['people_enabled'] != false,
+      pluginsEnabled: json['plugins_enabled'] == true,
     );
   }
 }
