@@ -236,6 +236,10 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::cast::update_cast_device, handlers::cast::remove_cast_device))
         .routes(routes!(handlers::cast::update_cast_user))
         .routes(routes!(handlers::cast::cast_media))
+        // Plugins: people's own, and the admin's switch
+        .routes(routes!(handlers::plugins::list_plugins, handlers::plugins::create_plugin))
+        .routes(routes!(handlers::plugins::get_plugin_admin, handlers::plugins::set_plugin_admin))
+        .routes(routes!(handlers::plugins::revoke_plugin))
         // Durable in-app notifications (Activity center messages)
         .routes(routes!(handlers::notifications::list_notifications))
         .routes(routes!(handlers::notifications::mark_notification_read))

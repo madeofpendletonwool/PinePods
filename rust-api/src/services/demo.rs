@@ -54,6 +54,7 @@ const BLOCKED_ANY_METHOD: &[&str] = &[
     "generate_mfa_secret",
     // Devices on the server's own network.
     "cast",
+    "plugins",
     // Fetches a whole episode and runs ffmpeg.
     "notes/audio",
     "notes/share",
@@ -366,6 +367,8 @@ mod tests {
             "/api/data/trusted_networks/check",
             "/api/data/find_linked_episode",
             "/api/data/add_single_episode",
+            "/api/data/plugins",
+            "/api/plugin/v1/me",
         ] {
             assert!(is_blocked(&Method::POST, path), "{path} should be blocked");
         }
@@ -396,6 +399,8 @@ mod tests {
         assert!(is_blocked(&Method::GET, "/api/data/search_youtube_channels"));
         assert!(is_blocked(&Method::GET, "/api/data/generate_mfa_secret/4"));
         assert!(is_blocked(&Method::GET, "/api/gpodder/test-connection"));
+        assert!(is_blocked(&Method::GET, "/api/data/plugins/admin"));
+        assert!(is_blocked(&Method::GET, "/api/plugin/v1/me"));
         assert!(is_blocked(&Method::GET, "/api/2/subscriptions/demo"));
         assert!(is_blocked(&Method::POST, "/api/2/auth/demo/login.json"));
         assert!(is_blocked(&Method::GET, "/subscriptions/demo"));

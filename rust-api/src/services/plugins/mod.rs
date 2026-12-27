@@ -131,13 +131,18 @@ fn new_token() -> AppResult<String> {
     Ok(format!("{TOKEN_PREFIX}{}", hex::encode(secret)))
 }
 
+/// Whether plugins are on. They never are on a demo.
+pub async fn enabled(state: &AppState) -> AppResult<bool> {
+    Ok(!state.config.demo.enabled && db::enabled(&state.db_pool).await?)
+}
+
 /// Whether the plugin's token exists and plugins are on.
 pub async fn is_active(state: &AppState, plugin_id: i32) -> AppResult<bool> {
     Ok(active_owner(state, plugin_id).await?.is_some())
 }
 
 async fn active_owner(state: &AppState, plugin_id: i32) -> AppResult<Option<i32>> {
-    if state.config.demo.enabled || !db::enabled(&state.db_pool).await? {
+    if !enabled(state).await? {
         return Ok(None);
     }
     db::owner(&state.db_pool, plugin_id).await

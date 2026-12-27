@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use pinepods_api::services::plugins::{self, PluginCaller, Scope};
 
+use super::demo::{demo_app, start};
 use crate::harness::*;
 use crate::support::openapi::Spec;
 
@@ -217,4 +218,206 @@ async fn last_seen_is_written_about_once_a_minute() {
     exec(&app, &format!(r#"UPDATE "Plugins" SET LastSeen = '2025-01-01 00:00:00' WHERE PluginID = {}"#, plugin.id)).await;
     app.get(ME).bearer(&plugin.token).send().await.assert_ok();
     assert!(seen().await.unwrap() >= first);
+}
+
+const MINE: &str = "/api/data/plugins";
+const ADMIN: &str = "/api/data/plugins/admin";
+
+async fn switch(app: &TestApp, who: &TestUser, on: bool) -> crate::harness::http::TestResponse {
+    app.put(ADMIN).key(who).json(&json!({ "enabled": on })).send().await
+}
+
+async fn create(app: &TestApp, who: &TestUser, name: &str, scopes: Value) -> crate::harness::http::TestResponse {
+    app.post(MINE).key(who).json(&json!({ "name": name, "scopes": scopes })).send().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_user_makes_plugins_once_an_admin_allows_it() {
+    let app = TestApp::new().await;
+    let admin = app.admin().await.clone();
+    let user = app.user("owner").await;
+    let config = || async { app.get("/api/data/config").key(&user).send().await.ok_json()["plugins_enabled"].clone() };
+
+    // Off until an admin says so.
+    assert_eq!(config().await, false);
+    assert_eq!(app.get(ADMIN).key(&admin).send().await.ok_json(), json!({ "enabled": false, "plugins": [] }));
+    create(&app, &user, "Early", json!(["queue"])).await.assert_status(403);
+    switch(&app, &user, true).await.assert_status(403);
+    app.get(ADMIN).key(&user).send().await.assert_status(403);
+    assert_eq!(switch(&app, &admin, true).await.ok_json()["enabled"], true);
+    assert_eq!(config().await, true);
+
+    let made = create(&app, &user, "  Music Assistant ", json!(["queue", "devices"])).await.ok_json();
+    let token = made["token"].as_str().expect("token").to_string();
+    assert!(token.starts_with("ppl_") && token.len() == 68);
+    let plugin = &made["plugin"];
+    assert_eq!(plugin["name"], "Music Assistant");
+    assert_eq!(plugin["scopes"], json!(["devices", "queue"]));
+    assert_eq!(plugin["username"], user.username.as_str());
+    assert_eq!(plugin["last_seen"], Value::Null);
+    app.get(ME).bearer(&token).send().await.assert_ok();
+
+    // Neither the token nor its hash is ever shown again.
+    let stored = text(&app, &format!(r#"SELECT TokenHash FROM "Plugins" WHERE PluginID = {}"#, plugin["id"])).await.unwrap();
+    assert!(!stored.contains(&token[4..]));
+    for (path, who) in [(MINE, &user), (ADMIN, &admin)] {
+        let resp = app.get(path).key(who).send().await;
+        let list = resp.ok_json();
+        assert_eq!(list["plugins"][0]["id"], plugin["id"], "{list}");
+        assert!(list["plugins"][0]["last_seen"].is_string(), "{list}");
+        assert!(list["plugins"][0].as_object().unwrap().keys().all(|k| !k.contains("token")), "{list}");
+        assert!(!resp.text().contains(&token[4..]) && !resp.text().contains(&stored));
+    }
+
+    // Off again: refused at once, and nothing new.
+    switch(&app, &admin, false).await.assert_ok();
+    app.get(ME).bearer(&token).send().await.assert_status(403);
+    create(&app, &user, "Late", json!(["queue"])).await.assert_status(403);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unusable_plugins_are_refused_and_there_is_a_limit() {
+    let app = TestApp::new().await;
+    app.enable_plugins().await;
+    let user = app.user("owner").await;
+    let long = "x".repeat(65);
+    for (name, scopes, status) in [
+        ("", json!(["queue"]), 400),
+        ("   ", json!(["queue"]), 400),
+        (long.as_str(), json!(["queue"]), 400),
+        ("two\nlines", json!(["queue"]), 400),
+        ("No scopes", json!([]), 400),
+        ("Unknown", json!(["queue", "admin"]), 422),
+        ("Wrong case", json!(["Queue"]), 422),
+        ("Not a list", json!("queue"), 422),
+    ] {
+        create(&app, &user, name, scopes).await.assert_status(status);
+    }
+    app.post(MINE).key(&user).json(&json!({ "name": "For another", "scopes": ["queue"], "user_id": 1 })).send().await.assert_status(422);
+    assert_eq!(app.get(MINE).key(&user).send().await.ok_json()["plugins"], json!([]));
+
+    // All at once, so none of them sees the others coming.
+    let attempts = (0..plugins::MAX_PER_USER + 5).map(|n| {
+        let (app, user) = (&app, &user);
+        async move { create(app, user, &format!("Plugin {n} \u{1f399}"), json!(["queue"])).await.status.as_u16() }
+    });
+    let answers = futures::future::join_all(attempts).await;
+    let made = answers.iter().filter(|s| **s == 200).count();
+    assert_eq!(made as i64, plugins::MAX_PER_USER, "{answers:?}");
+    assert_eq!(answers.iter().filter(|s| **s == 409).count(), 5, "{answers:?}");
+    // Someone else still can.
+    let other = app.user("other").await;
+    create(&app, &other, "Mine", json!(["queue"])).await.assert_ok();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_owner_and_admins_see_and_revoke_a_plugin() {
+    let app = TestApp::new().await;
+    let admin = app.admin().await.clone();
+    let (alice, bob) = (app.user("alice").await, app.user("bob").await);
+    let (first, second) = (app.plugin(&alice, &[Scope::Queue]).await, app.plugin(&alice, &[Scope::Queue]).await);
+    let bobs = app.plugin(&bob, &[Scope::Queue]).await;
+    let path = |id: i32| format!("{MINE}/{id}");
+    let ids = |list: Value| list["plugins"].as_array().unwrap().iter().map(|p| p["id"].as_i64().unwrap() as i32).collect::<Vec<_>>();
+
+    assert_eq!(ids(app.get(MINE).key(&bob).send().await.ok_json()), [bobs.id]);
+    assert_eq!(ids(app.get(MINE).key(&admin).send().await.ok_json()), Vec::<i32>::new(), "an admin's own");
+    assert_eq!(ids(app.get(ADMIN).key(&admin).send().await.ok_json()), [first.id, second.id, bobs.id]);
+
+    // Someone else's looks like a missing one, and goes on working.
+    let foreign = app.delete(&path(first.id)).key(&bob).send().await;
+    let missing = app.delete(&path(i32::MAX)).key(&bob).send().await;
+    foreign.assert_status(404);
+    assert_eq!(foreign.text(), missing.text());
+    app.get(ME).bearer(&first.token).send().await.assert_ok();
+    // A plugin can't manage plugins, its own included.
+    app.delete(&path(first.id)).bearer(&first.token).send().await.assert_status(401);
+
+    let open = keep_open(&app.state, &first);
+    app.delete(&path(first.id)).key(&alice).send().await.assert_ok();
+    app.get(ME).bearer(&first.token).send().await.assert_status(401);
+    stops("revoked by its user", open).await;
+    app.delete(&path(first.id)).key(&alice).send().await.assert_status(404);
+
+    app.delete(&path(second.id)).key(&admin).send().await.assert_ok();
+    app.get(ME).bearer(&second.token).send().await.assert_status(401);
+    app.get(ME).bearer(&bobs.token).send().await.assert_ok();
+    // Users can still clean up while plugins are off.
+    switch(&app, &admin, false).await.assert_ok();
+    app.delete(&path(bobs.id)).key(&bob).send().await.assert_ok();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_demo_has_no_plugins() {
+    let app = demo_app(|demo| demo.seed_feeds.clear()).await;
+    let visitor = start(&app, &format!("198.51.100.{}", app.tag)).await;
+    // Even with the switch on.
+    exec(&app, r#"UPDATE "AppSettings" SET PluginsEnabled = TRUE"#).await;
+    create(&app, &visitor, "Demo", json!(["queue"])).await.assert_status(403);
+    app.get(MINE).key(&visitor).send().await.assert_status(403);
+    app.get(ME).send().await.assert_status(403);
+    assert_eq!(app.get("/api/data/config").key(&visitor).send().await.ok_json()["plugins_enabled"], false);
+    assert!(plugins::create(&app.state, visitor.id, "Demo", &[Scope::Queue]).await.is_err());
+}
+
+#[derive(Clone, Default)]
+struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+// One thread, so everything the server does is logged to this test's subscriber.
+#[tokio::test]
+async fn a_token_never_reaches_the_logs() {
+    let app = TestApp::new().await;
+    let admin = app.admin().await.clone();
+    app.enable_plugins().await;
+
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::new("trace"))
+        .with_writer(move || writer.clone())
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    let made = create(&app, &admin, "Logged", json!(["queue"])).await.ok_json();
+    let token = made["token"].as_str().unwrap().to_string();
+    app.get(ME).bearer(&token).send().await.assert_ok();
+    app.get(ME).query("token", &token).send().await.assert_status(401);
+    app.get(MINE).api_key(&token).send().await.assert_status(401);
+    app.delete(&format!("{MINE}/{}", made["plugin"]["id"])).key(&admin).send().await.assert_ok();
+    app.get(ME).bearer(&token).send().await.assert_status(401);
+    drop(guard);
+
+    let log = String::from_utf8_lossy(&log.0.lock().unwrap()).into_owned();
+    assert!(log.contains("created plugin") && log.contains(ME), "nothing was captured: {log}");
+    assert!(!log.contains(&token[4..]), "{}", log.lines().filter(|l| l.contains(&token[4..])).collect::<Vec<_>>().join("\n"));
+}
+
+/// Running it again on a database that has it keeps what's there.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_migration_can_run_again() {
+    let app = TestApp::new().await;
+    if app.upgrade_tests_unsupported() {
+        return;
+    }
+    let user = app.user("owner").await;
+    let plugin = app.plugin(&user, &[Scope::Queue]).await;
+    rerun_migrations(&app, &["167"]).await;
+    app.get(ME).bearer(&plugin.token).send().await.assert_ok();
+
+    // And from a database without it.
+    exec(&app, r#"DROP TABLE "Plugins""#).await;
+    exec(&app, r#"ALTER TABLE "AppSettings" DROP COLUMN PluginsEnabled"#).await;
+    rerun_migrations(&app, &["167"]).await;
+    assert!(!plugins::db::enabled(app.db()).await.unwrap(), "off after an upgrade");
+    let plugin = app.plugin(&user, &[Scope::Queue]).await;
+    app.get(ME).bearer(&plugin.token).send().await.assert_ok();
 }
