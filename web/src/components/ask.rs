@@ -119,14 +119,21 @@ pub fn stage_text(i18n: &I18n, stage: Option<&str>) -> String {
     })
 }
 
+#[derive(Properties, PartialEq)]
+pub struct RemoteNoticeProps {
+    /// What is sent, as a translation key.
+    #[prop_or("ask.remote_notice")]
+    pub text: &'static str,
+}
+
 /// Said wherever something can be asked while the model runs elsewhere.
 #[function_component(RemoteNotice)]
-pub fn remote_notice() -> Html {
+pub fn remote_notice(props: &RemoteNoticeProps) -> Html {
     let (i18n, _) = use_translation();
     let remote = use_selector(|s: &AskState| s.remote);
     html! {
         if *remote {
-            <p class="ask-notice"><i class="ph ph-cloud-arrow-up"></i><span>{ i18n.t("ask.remote_notice") }</span></p>
+            <p class="ask-notice"><i class="ph ph-cloud-arrow-up"></i><span>{ i18n.t(props.text) }</span></p>
         }
     }
 }
@@ -194,7 +201,7 @@ pub fn ask_search_entry(props: &AskSearchEntryProps) -> Html {
 
 /// Call `f` in a while, dropping the call before it.
 #[hook]
-fn use_poll(again: bool, f: Callback<()>, round: u32) {
+pub fn use_poll(again: bool, f: Callback<()>, round: u32) {
     use_effect_with((again, round), move |(again, _)| {
         let timer = again.then(|| Timeout::new(1500, move || f.emit(())));
         move || drop(timer)
@@ -234,7 +241,7 @@ fn summary_text(props: &PointsProps) -> Html {
     }
 }
 
-fn progress(i18n: &I18n, stage: Option<&str>, progress: f64) -> Html {
+pub fn progress(i18n: &I18n, stage: Option<&str>, progress: f64) -> Html {
     html! {
         <div class="ask-working" role="status">
             <i class="ph ph-circle-notch ts-spin"></i>

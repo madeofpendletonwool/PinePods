@@ -75,7 +75,7 @@ const PAGES: &[PageDef] = &[
         title: "settings.page_playback",
         group: Group::Personal,
         sections: &[
-            sec("playback", "ph-play-circle", "settings.playback_settings", Some("playback_settings.playback_preferences_description"), "speed volume skip forward back seek queue autoplay silence trim sponsorblock youtube sponsor intro"),
+            sec("playback", "ph-play-circle", "settings.playback_settings", Some("playback_settings.playback_preferences_description"), "speed volume skip forward back seek queue autoplay silence trim sponsorblock youtube sponsor intro recap resume"),
             sec("auto_delete", "ph-trash", "settings.auto_delete_settings", Some("auto_delete_settings.description"), "downloads cleanup storage finished remove keep latest newest"),
             sec("new_podcasts", "ph-plus-circle", "settings.new_podcast_settings", Some("new_podcast_settings.description"), "defaults new podcasts subscribe auto download notifications silence"),
         ],

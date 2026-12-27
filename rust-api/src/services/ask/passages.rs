@@ -155,7 +155,24 @@ struct Segment {
 
 /// A transcript as lines of about [`LINE_CHARS`].
 pub fn lines(segments_json: Option<&str>, text: Option<&str>) -> Vec<Line> {
-    let segments: Vec<Segment> = segments_json.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+    to_lines(segments_json.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default(), text)
+}
+
+/// The lines of what was over by `until`. Goes by whole segments: where in one a sentence was said
+/// is only a guess.
+pub fn lines_until(segments_json: Option<&str>, until: f64) -> Vec<Line> {
+    let mut segments: Vec<Segment> = segments_json.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+    for i in 0..segments.len() {
+        if segments[i].end <= segments[i].start {
+            // Not every feed says when a segment ends.
+            segments[i].end = segments.get(i + 1).map_or(f64::INFINITY, |next| next.start);
+        }
+    }
+    segments.retain(|s| s.end > s.start && s.end <= until);
+    to_lines(segments, None)
+}
+
+fn to_lines(segments: Vec<Segment>, text: Option<&str>) -> Vec<Line> {
     let mut pieces: Vec<(Option<f64>, Option<f64>, String)> = Vec::new();
     if segments.is_empty() {
         pieces.extend(split_long(text.unwrap_or_default()).into_iter().map(|t| (None, None, t)));

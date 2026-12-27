@@ -14,9 +14,11 @@ use yewdux::prelude::*;
 use crate::components::context::{AppState, NotificationState, UIState};
 use crate::components::app_drawer::App_drawer;
 use crate::components::ask::{AskSearchEntry, AskState, AskWatcher, EpisodeChapters, EpisodeSummary, PodcastAsk};
+use crate::components::audio::AudioPlayerProps;
 use crate::components::clips::ClipOverlays;
 use crate::components::listening_notes::{open_new, NoteEditorOverlay};
 use crate::requests::notes_req::NoteTarget;
+use crate::components::recap::{self, RecapCard, RecapSettings, RecapState};
 use crate::components::setting_components::sponsorblock_settings::SponsorBlockSettings;
 use crate::components::triage::{set_hidden, CompleteEpisodesModal, HiddenState};
 use crate::components::setting_components::shared_links::SharedLinks;
@@ -63,6 +65,7 @@ enum Page {
     Playlists,
     Podcasts,
     Queue,
+    Recap,
     Saved,
     Search,
     Settings,
@@ -109,6 +112,7 @@ fn harness(props: &HarnessProps) -> Html {
         Page::Search => html! { <SearchNew /> },
         Page::Settings => html! { <Settings /> },
         Page::SponsorBlock => html! { <SponsorBlockSettings /> },
+        Page::Recap => html! { <><AskWatcher /><RecapCard /><RecapSettings /></> },
         Page::SettingsCards => html! {
             <>
                 <StartPageOptions />
@@ -1574,6 +1578,126 @@ async fn chapters_show_on_the_page_once_they_are_made() {
     let titles: Vec<&str> = made.episode_page_chapters.iter().flatten().map(|c| c.title.as_str()).collect();
     assert_eq!(titles, ["Hello", "Bread"]);
     assert_eq!((made.episode_page_chapters_from.as_deref(), made.episode_page_chapters_approximate), (Some("generated"), true));
+}
+
+fn plays(episode_id: i32) {
+    let props = AudioPlayerProps {
+        episode: crate::requests::episode::Episode { episodeid: episode_id, ..Default::default() },
+        src: String::new(),
+        title: "Loaves".to_string(),
+        description: String::new(),
+        release_date: String::new(),
+        artwork_url: String::new(),
+        duration: "3600".to_string(),
+        episode_id,
+        duration_sec: 3600.0,
+        start_pos_sec: 754.0,
+        end_pos_sec: 0.0,
+        offline: false,
+        is_youtube: false,
+        is_video: false,
+    };
+    Dispatch::<UIState>::global().reduce_mut(|s| s.currently_playing = Some(props));
+}
+
+/// Leave nothing playing for the tests after this one.
+fn recap_over(root: web_sys::Element, app: yew::AppHandle<Harness>) {
+    close(root, app);
+    sign_out();
+    Dispatch::<UIState>::global().reduce_mut(|s| s.currently_playing = None);
+    Dispatch::<RecapState>::global().set(RecapState::default());
+    Dispatch::<AskState>::global().set(AskState::default());
+}
+
+/// How often `path` was requested.
+fn requests_to(path: &str) -> f64 {
+    js_sys::eval(&format!("window.__apiCalls.filter(u => new URL(u).pathname === '{path}').length")).unwrap().as_f64().unwrap()
+}
+
+fn recap_routes(mode: &str) -> Value {
+    ask_ready(json!({
+        "/api/data/ask/recap_offer": { "offer": true, "mode": mode, "days": 4 },
+        "/api/data/ask/recap_settings": { "mode": mode, "after_days": 3 },
+        "/api/data/ask/recap": { "episode_id": 11, "position": 754, "status": "running", "stage": "reading" },
+    }))
+}
+
+const RECAP_DONE: &str = "window.__api['/api/data/ask/recap'] = { episode_id: 11, position: 754, status: 'ready', earlier: 'It was about bread.', \
+    recent: 'They compared ovens.', moments: [{ text: 'Rye takes longer', start: 700 }] }";
+
+#[wasm_bindgen_test]
+async fn a_recap_is_made_only_when_asked_for() {
+    answer_api_with(recap_routes("ask"));
+    sign_in();
+    let (root, app) = render(Page::Recap).await;
+    text_once_shown(&root, &["Offer a recap after"]).await;
+    plays(11);
+    recap::started(11, false, 754.0, true);
+    let offered = text_once_shown(&root, &["4 days ago", "external AI service"]).await;
+    let made_before = requests_to("/api/data/ask/recap");
+    click(&root, ".recap-card .ask-tool", "Recap").await;
+    let working = text_once_shown(&root, &["Reading what was said"]).await;
+    js_sys::eval(RECAP_DONE).unwrap();
+    let done = text_once_shown(&root, &["They compared ovens.", "Rye takes longer"]).await;
+    click(&root, ".recap-off", "").await;
+    TimeoutFuture::new(100).await;
+    let after = text(&root);
+    recap_over(root, app);
+    assert_shows(&offered, "Want a short recap");
+    assert_eq!(made_before, 0.0, "nothing is sent before it's asked for");
+    assert_shows(&working, "Reading what was said");
+    for part in ["It was about bread.", "11:40", "Back to 12:34", "Don't offer recaps"] {
+        assert_shows(&done, part);
+    }
+    assert!(!after.contains("They compared ovens."), "turning recaps off closes the card: {after}");
+}
+
+#[wasm_bindgen_test]
+async fn a_recap_can_come_by_itself_and_be_dismissed() {
+    answer_api_with(recap_routes("auto"));
+    js_sys::eval(RECAP_DONE).unwrap();
+    sign_in();
+    let (root, app) = render(Page::Recap).await;
+    text_once_shown(&root, &["Offer a recap after"]).await;
+    plays(11);
+    recap::started(11, false, 754.0, true);
+    let shown = text_once_shown(&root, &["They compared ovens."]).await;
+    plays(12);
+    TimeoutFuture::new(50).await;
+    let other = text(&root);
+    plays(11);
+    TimeoutFuture::new(50).await;
+    click(&root, ".recap-card header button", "").await;
+    let dismissed = text(&root);
+    recap_over(root, app);
+    assert_shows(&shown, "They compared ovens.");
+    assert!(!other.contains("They compared ovens."), "another episode plays: {other}");
+    assert!(!dismissed.contains("They compared ovens."), "{dismissed}");
+}
+
+#[wasm_bindgen_test]
+async fn a_recap_is_offered_only_when_going_on_where_one_left_off() {
+    answer_api_with(recap_routes("ask"));
+    sign_in();
+    let (root, app) = render(Page::Recap).await;
+    text_once_shown(&root, &["Offer a recap after"]).await;
+    plays(11);
+    recap::started(11, false, 754.0, false);
+    recap::started(11, true, 754.0, true);
+    recap::started(0, false, 754.0, true);
+    recap::started(11, false, 0.0, true);
+    TimeoutFuture::new(200).await;
+    let asked = requests_to("/api/data/ask/recap_offer");
+    // The feature going away takes a card that's showing with it.
+    recap::started(11, false, 754.0, true);
+    let offered = text_once_shown(&root, &["4 days ago"]).await;
+    Dispatch::<AskState>::global().set(AskState::default());
+    TimeoutFuture::new(50).await;
+    let gone = text(&root);
+    recap_over(root, app);
+    assert_eq!(asked, 0.0, "a picked moment, a video, an unknown episode and a fresh start");
+    assert_shows(&offered, "4 days ago");
+    assert!(gone.trim().is_empty(), "{gone}");
 }
 
 #[wasm_bindgen_test]

@@ -158,6 +158,9 @@ async fn assert_gone(app: &TestApp, user: &TestUser, pod: i32, episode: i32) {
         app.post("/api/data/ask/summary").json(&json!({ "episode_id": episode })),
         app.get("/api/data/ask/chapters").query("episode_id", episode),
         app.post("/api/data/ask/chapters").json(&json!({ "episode_id": episode })),
+        app.get("/api/data/ask/recap_offer").query("episode_id", episode).query("position", 900),
+        app.get("/api/data/ask/recap").query("episode_id", episode).query("position", 900),
+        app.post("/api/data/ask/recap").json(&json!({ "episode_id": episode, "position": 900 })),
         app.get("/api/data/ask/catch_up").query("podcast_id", pod),
         app.post("/api/data/ask/catch_up").json(&json!({ "podcast_id": pod })),
     ];

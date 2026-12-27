@@ -9,7 +9,9 @@ import 'package:intl/intl.dart';
 import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
 import 'package:pinepods_mobile/l10n/app_localizations.dart';
+import 'package:pinepods_mobile/bloc/podcast/audio_bloc.dart';
 import 'package:pinepods_mobile/services/ask/ask_service.dart';
+import 'package:pinepods_mobile/services/ask/recap_service.dart';
 import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:pinepods_mobile/services/notes/listening_notes_store.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
@@ -21,6 +23,7 @@ import 'package:pinepods_mobile/ui/widgets/lazy_network_image.dart';
 import 'package:pinepods_mobile/ui/widgets/podcast_picker_sheet.dart';
 import 'package:pinepods_mobile/ui/widgets/soft_ui.dart';
 import 'package:pinepods_mobile/ui/widgets/transcript_hit_card.dart';
+import 'package:provider/provider.dart';
 
 AskService get _ask => AskService.instance;
 
@@ -170,7 +173,10 @@ class _Fine extends StatelessWidget {
 
 /// Said wherever something can be asked while the model runs elsewhere.
 class AskRemoteNotice extends StatelessWidget {
-  const AskRemoteNotice({super.key});
+  /// What is sent, when it isn't a question.
+  final String? text;
+
+  const AskRemoteNotice({super.key, this.text});
 
   @override
   Widget build(BuildContext context) => AskOnly(
@@ -182,7 +188,7 @@ class AskRemoteNotice extends StatelessWidget {
                     padding: const EdgeInsets.only(top: 9, right: 8),
                     child: Icon(PhosphorIconsRegular.cloudArrowUp, size: 16, color: Theme.of(context).hintColor),
                   ),
-                  Expanded(child: _Fine(L.of(context)!.ask_remote_notice)),
+                  Expanded(child: _Fine(text ?? L.of(context)!.ask_remote_notice)),
                 ],
               )
             : const SizedBox.shrink(),
@@ -1269,6 +1275,140 @@ class _CatchUpViewState extends State<_CatchUpView> {
                 ..._summaryBody(context, e.summary, (t) => _playFrom(context, e.episode, t)),
               ]),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// "Where was I?", by the player: offers a recap of what was heard before a break, then shows it.
+/// Takes no room while there's nothing to offer.
+class RecapCard extends StatelessWidget {
+  const RecapCard({super.key});
+
+  RecapService get _recaps => RecapService.instance;
+
+  Future<void> _make(BuildContext context) async {
+    try {
+      await _recaps.make();
+    } catch (e) {
+      if (context.mounted) _showError(context, e);
+    }
+  }
+
+  Future<void> _turnOff(BuildContext context) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final done = L.of(context)!.recap_turned_off;
+    try {
+      await _ask.setRecapSettings(mode: 'off');
+      _recaps.dismiss();
+      messenger?.showSnackBar(SnackBar(content: Text(done)));
+    } catch (e) {
+      if (context.mounted) _showError(context, e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AskOnly(
+        builder: (context, _) => ValueListenableBuilder<RecapOffer?>(
+          valueListenable: _recaps.offer,
+          builder: (context, offer, _) => offer == null ? const SizedBox.shrink() : _card(context, offer),
+        ),
+      );
+
+  Widget _card(BuildContext context, RecapOffer offer) {
+    final l = L.of(context)!;
+    final theme = Theme.of(context);
+    final recap = offer.recap;
+    final leftAt = formatTranscriptTime(offer.position.toDouble());
+    void seek(double seconds) => Provider.of<AudioBloc>(context, listen: false).transitionPosition(seconds);
+    final text = theme.textTheme.bodyMedium!.copyWith(height: 1.45);
+    Widget paragraph(InlineSpan span, [Color? color]) => Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text.rich(span, style: text.copyWith(color: color)),
+        );
+    final List<Widget> body;
+    if (recap != null && recap.running) {
+      body = [_Working(stage: recap.stage)];
+    } else if (recap != null && recap.status == 'ready') {
+      body = [
+        if (recap.earlier case final String earlier) paragraph(TextSpan(text: earlier), theme.hintColor),
+        paragraph(TextSpan(children: [
+          TextSpan(text: '${l.recap_recent} ', style: const TextStyle(fontWeight: FontWeight.w600)),
+          TextSpan(text: recap.recent ?? ''),
+        ])),
+        for (final m in recap.moments) _Moment(text: m.text, start: m.start, onPlay: seek),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton(onPressed: () => seek(offer.position.toDouble()), child: Text(l.recap_back(leftAt))),
+        ),
+        _Fine(l.recap_note(leftAt)),
+      ];
+    } else {
+      body = [
+        paragraph(TextSpan(text: recap == null ? '${l.recap_days(offer.days)} ${l.recap_offer}' : _failure(l, recap.error))),
+        AskRemoteNotice(text: l.recap_remote_notice),
+        const SizedBox(height: 10),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: FilledButton.tonalIcon(
+            onPressed: () => _make(context),
+            icon: const Icon(PhosphorIconsRegular.clockCounterClockwise, size: 18),
+            label: Text(recap == null ? l.recap_make : l.ask_try_again),
+          ),
+        ),
+      ];
+    }
+    return Semantics(
+      container: true,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.45),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+          child: Material(
+            color: theme.colorScheme.surface,
+            elevation: 4,
+            clipBehavior: Clip.antiAlias,
+            borderRadius: BorderRadius.circular(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const SizedBox(width: 16),
+                    const Icon(PhosphorIconsRegular.clockCounterClockwise, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(l.recap_title,
+                          style: theme.textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w600)),
+                    ),
+                    IconButton(
+                      icon: const Icon(PhosphorIconsRegular.x, size: 18),
+                      tooltip: l.recap_dismiss,
+                      onPressed: _recaps.dismiss,
+                    ),
+                  ],
+                ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: body),
+                  ),
+                ),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: TextButton(
+                      onPressed: () => _turnOff(context),
+                      child: Text(l.recap_turn_off, style: TextStyle(color: theme.hintColor)),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
