@@ -419,3 +419,136 @@ async fn a_downloaded_video_is_only_sound_without_a_screen() {
         assert_eq!(media.body == bytes, screen, "{} of {} bytes", media.body.len(), bytes.len());
     }
 }
+
+async fn queue(app: &TestApp, user: &TestUser, eps: &[i32]) {
+    for ep in eps {
+        app.post("/api/data/queue_pod").key(user).json(&json!({ "episode_id": ep, "user_id": user.id, "is_youtube": false })).send().await.assert_ok();
+    }
+}
+
+async fn queued(app: &TestApp, user: &TestUser) -> Vec<i32> {
+    let mut queue = app.db().get_queued_episodes(user.id).await.unwrap();
+    queue.sort_by_key(|e| e.queueposition);
+    queue.iter().map(|e| e.episodeid).collect()
+}
+
+async fn plays(app: &TestApp, user: &TestUser) -> i64 {
+    int(app, &format!(r#"SELECT PodcastsPlayed FROM "UserStats" WHERE UserID = {}"#, user.id)).await.unwrap_or(0)
+}
+
+/// Report the start of an episode, with more fields in `extra`.
+async fn start(app: &TestApp, plugin: &TestPlugin, ep: i32, extra: Value) -> TestResponse {
+    let mut update = json!({ "episode_id": ep, "position": 0, "started": true });
+    update.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    report(app, plugin, json!({ "updates": [update] })).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_does_to_the_queue_and_the_count_what_casting_does() {
+    let app = TestApp::new().await;
+    let user = app.user("listener").await;
+    let plugin = app.plugin(&user, &Scope::ALL).await;
+    let (pod, eps) = show(&app, &user, 3).await;
+    queue(&app, &user, &eps[..2]).await;
+    // Asking what to play, again and again, does nothing.
+    for _ in 0..3 {
+        link(&app, &plugin, eps[2]).await;
+    }
+    assert_eq!((queued(&app, &user).await, plays(&app, &user).await), (vec![eps[0], eps[1]], 0));
+
+    start(&app, &plugin, eps[1], json!({})).await.assert_ok();
+    assert_eq!((queued(&app, &user).await, plays(&app, &user).await), (vec![eps[1], eps[0]], 1));
+    start(&app, &plugin, eps[2], json!({})).await.assert_ok();
+    assert_eq!((queued(&app, &user).await, plays(&app, &user).await), (vec![eps[2], eps[1], eps[0]], 2), "one that wasn't queued");
+
+    // The same start again, after a lost answer or a new connection.
+    for _ in 0..2 {
+        start(&app, &plugin, eps[2], json!({ "position": 30 })).await.assert_ok();
+    }
+    assert_eq!((queued(&app, &user).await, plays(&app, &user).await), (vec![eps[2], eps[1], eps[0]], 2));
+
+    // What came next leaves the queue as it is, and still counts.
+    start(&app, &plugin, eps[0], json!({ "from_next": true })).await.assert_ok();
+    assert_eq!((queued(&app, &user).await, plays(&app, &user).await), (vec![eps[2], eps[1], eps[0]], 3));
+
+    // A podcast that plays on by itself doesn't need the queue.
+    exec(&app, &format!(r#"UPDATE "Podcasts" SET AutoPlayNext = TRUE WHERE PodcastID = {pod}"#)).await;
+    start(&app, &plugin, eps[1], json!({})).await.assert_ok();
+    assert_eq!(queued(&app, &user).await, vec![eps[2], eps[1], eps[0]]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_from_a_playlist_leaves_the_queue_alone() {
+    let (app, user, plugin, _, eps) = scene().await;
+    let other = app.user("other").await;
+    queue(&app, &user, &eps[..1]).await;
+    let mut lists = Vec::new();
+    for u in [&user, &other] {
+        exec(&app, &format!(r#"INSERT INTO "Playlists" (UserID, Name) VALUES ({}, 'Mine')"#, u.id)).await;
+        lists.push(int(&app, &format!(r#"SELECT MAX(PlaylistID) FROM "Playlists" WHERE UserID = {}"#, u.id)).await.unwrap());
+    }
+    let theirs = start(&app, &plugin, eps[1], json!({ "playlist_id": lists[1] })).await;
+    let nobodys = start(&app, &plugin, eps[1], json!({ "playlist_id": 987_654_321 })).await;
+    let no_episode = start(&app, &plugin, 987_654_321, json!({})).await;
+    theirs.assert_status(404);
+    assert_eq!((theirs.json(), theirs.json()), (nobodys.json(), no_episode.json()));
+    let saved = int(&app, &format!(r#"SELECT COUNT(*) FROM "UserEpisodeHistory" WHERE UserID = {}"#, user.id)).await;
+    assert_eq!((plays(&app, &user).await, saved), (0, Some(0)), "a refused start does nothing");
+
+    start(&app, &plugin, eps[1], json!({ "playlist_id": lists[0] })).await.assert_ok();
+    assert_eq!((queued(&app, &user).await, plays(&app, &user).await), (vec![eps[0]], 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn starts_kept_while_offline_are_counted_but_come_too_late_for_the_queue() {
+    let (app, user, plugin, _, eps) = scene().await;
+    queue(&app, &user, &eps[..1]).await;
+    let old = json!({ "sent_at": 90_000_000, "updates": [{ "episode_id": eps[1], "position": 0, "at": 80_000_000, "started": true }] });
+    report(&app, &plugin, old).await.assert_ok();
+    assert_eq!((queued(&app, &user).await, plays(&app, &user).await), (vec![eps[0]], 1));
+    // Started and finished in one request: it isn't left in the queue.
+    let short = json!({ "updates": [{ "episode_id": eps[1], "position": 1800, "started": true, "finished": true }] });
+    report(&app, &plugin, short).await.assert_ok();
+    assert_eq!(queued(&app, &user).await, vec![eps[0]]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_is_dead_once_the_plugin_is_someone_elses() {
+    let (app, user, plugin, _, eps) = scene().await;
+    let other = app.user("other").await;
+    let path = link(&app, &plugin, eps[0]).await;
+    app.get(&path).send().await.assert_ok();
+    // As after restoring a backup in which this id was another user's plugin.
+    let give = async |to: i32| exec(&app, &format!(r#"UPDATE "Plugins" SET UserID = {to} WHERE PluginID = {}"#, plugin.id)).await;
+    give(other.id).await;
+    assert!(plugins::is_active(&app.state, plugin.id).await.unwrap());
+    dead(&app, &path).await;
+    give(user.id).await;
+    app.get(&path).send().await.assert_ok();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn revoking_a_plugin_cuts_off_what_is_being_sent() {
+    let (app, _user, plugin, _, eps) = scene().await;
+    // More than fits in the buffers on the way.
+    let size = 48 << 20;
+    app.fixtures().serve("audio-1.mp3", Fixture::new("audio/mpeg", vec![7u8; size]));
+    let port = app.listen().await;
+    let path = link(&app, &plugin, eps[0]).await;
+    let mut response = reqwest::get(format!("http://127.0.0.1:{port}{path}")).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let mut got = response.chunk().await.unwrap().expect("the first part").len();
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(plugins::revoke(&app.state, plugin.id, None).await.unwrap());
+    let end = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        loop {
+            match response.chunk().await {
+                Ok(Some(part)) => got += part.len(),
+                other => break other,
+            }
+        }
+    })
+    .await
+    .expect("the stream ends");
+    assert!(end.is_err() && got < size, "{got} of {size} bytes, then {end:?}");
+}

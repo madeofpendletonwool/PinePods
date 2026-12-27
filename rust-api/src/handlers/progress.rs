@@ -105,7 +105,7 @@ fn whole_seconds(value: f64) -> i32 {
 }
 
 /// Seconds between an update's observation and the request being sent.
-fn age_secs(sent_at: Option<i64>, at: Option<i64>) -> i64 {
+pub(super) fn age_secs(sent_at: Option<i64>, at: Option<i64>) -> i64 {
     match (sent_at, at) {
         (Some(sent), Some(at)) => (sent.saturating_sub(at) / 1000).clamp(0, MAX_AGE_SECS),
         _ => 0,

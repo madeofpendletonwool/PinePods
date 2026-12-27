@@ -7,15 +7,17 @@
 //! restart without Valkey the plugin asks again.
 
 use axum::{
+    body::Body,
     extract::{Path, Query, State},
     http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Json, Response},
 };
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 
 use super::cast::MediaQuery;
 use super::media_stream::serve_item;
-use super::progress::{record_updates, ProgressRequest, ProgressResponse};
+use super::progress::{age_secs, record_updates, ProgressRequest, ProgressResponse, ProgressUpdate};
 use crate::database::ListenClient;
 use crate::error::{AppError, AppResult};
 use crate::services::cast::{driver::hash_key, source};
@@ -29,6 +31,10 @@ const MIN_LINK_SECS: u64 = 12 * 3600;
 const MAX_LINK_SECS: u64 = 48 * 3600;
 /// Updates a plugin can send in one request.
 const MAX_UPDATES: usize = 100;
+/// A plugin's starts of one episode within this are one play.
+const ONE_PLAY_SECS: u64 = 12 * 3600;
+/// A start reported later than this doesn't touch the queue any more.
+const LATE_START_SECS: i64 = 10 * 60;
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct PlaybackRequest {
@@ -208,11 +214,69 @@ pub async fn plugin_media(State(state): State<AppState>, Path(name): Path<String
     let (plugin_id, slot) = parse_name(&name).filter(|_| q.token.len() == 64).ok_or_else(gone)?;
     let stored = state.redis_client.get::<String>(&link_key(plugin_id, slot)).await?.ok_or_else(gone)?;
     let link: Link = serde_json::from_str(&stored)?;
-    if link.key_hash != hash_key(&q.token) || !plugins::is_active(&state, plugin_id).await? {
+    if link.key_hash != hash_key(&q.token) || !plugins::is_active_for(&state, plugin_id, link.user_id).await? {
         return Err(gone());
     }
     let item = source::resolve(&state, link.user_id, link.episode_id, link.is_youtube, !link.sound_only).await?.map_err(|_| gone())?;
-    serve_item(&item, link.sound_only, method, &headers).await
+    let head = method == Method::HEAD;
+    let response = serve_item(&item, link.sound_only, method, &headers).await?;
+    if head {
+        return Ok(response);
+    }
+    // A long episode stops when the plugin is revoked, not when it ends.
+    let caller = PluginCaller { plugin_id, user_id: link.user_id, name: String::new() };
+    let revoked = Box::pin(async move { plugins::until_revoked(&state, &caller).await });
+    Ok(response.map(|body| Body::from_stream(body.into_data_stream().take_until(revoked))))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct PluginProgressRequest {
+    /// The plugin's clock when it sent this, in unix milliseconds. Only its difference from each
+    /// update's `at` is used.
+    #[serde(default)]
+    pub sent_at: Option<i64>,
+    /// `music_assistant` or `speaker`, for the user's statistics.
+    #[serde(default)]
+    pub client: Option<String>,
+    pub updates: Vec<PluginProgressUpdate>,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct PluginProgressUpdate {
+    #[serde(flatten)]
+    pub progress: ProgressUpdate,
+    /// The episode was started: count the play and put the episode at the top of the queue.
+    #[serde(default)]
+    pub started: bool,
+    /// The playlist it was started from; the queue is left alone.
+    #[serde(default)]
+    pub playlist_id: Option<i32>,
+    /// It was started because it came next, not picked by the user; the queue is left alone.
+    #[serde(default)]
+    pub from_next: bool,
+}
+
+impl PluginProgressUpdate {
+    /// What a cast device does when an episode starts.
+    async fn start(&self, state: &AppState, caller: &PluginCaller, age: i64) -> AppResult<()> {
+        let (db, redis, user_id) = (&state.db_pool, &state.redis_client, caller.user_id);
+        let (id, is_youtube) = (self.progress.episode_id, self.progress.is_youtube);
+        if id <= 0 || !db.episode_belongs_to_user(id, user_id, is_youtube).await? {
+            return Ok(());
+        }
+        let counted = format!("plugin_started:{}:{}:{id}", caller.plugin_id, if is_youtube { "video" } else { "episode" });
+        if redis.set_nx_ex(&counted, 1, ONE_PLAY_SECS).await? {
+            if let Err(e) = db.increment_played(user_id).await {
+                let _ = redis.delete(&counted).await;
+                return Err(e);
+            }
+        }
+        if self.playlist_id.is_none() && !self.from_next && age <= LATE_START_SECS {
+            let podcast_id = db.get_podcast_id_from_episode(id, user_id, is_youtube).await?.unwrap_or(0);
+            db.queue_started_episode(id, podcast_id, user_id, is_youtube).await?;
+        }
+        Ok(())
+    }
 }
 
 #[utoipa::path(
@@ -220,21 +284,27 @@ pub async fn plugin_media(State(state): State<AppState>, Path(name): Path<String
     path = "/progress",
     tag = "plugins",
     summary = "Save how far the user got",
-    description = "Works like `POST /api/data/progress`, for the token's user: the newest observation of an episode wins. `client` can be `music_assistant` or `speaker`. Needs the `progress` scope.",
-    request_body = ProgressRequest,
+    description = "Works like `POST /api/data/progress`, for the token's user: the newest observation of an episode wins. With `started`, also what starting an episode does: a play is counted, once in 12 hours per episode, and the episode goes to the top of the queue. Needs the `progress` scope.",
+    request_body = PluginProgressRequest,
     security(("plugin_token" = [])),
     responses(
         (status = 200, description = "The stored state of each episode after its update", body = ProgressResponse),
         (status = 400, description = "No updates, or more than 100"),
         (status = 401, description = "Invalid or missing plugin token"),
         (status = 403, description = "The token doesn't have the scope"),
-        (status = 404, description = "The user has none of these episodes"),
+        (status = 404, description = "The user has none of these episodes, or not one of the playlists"),
     ),
 )]
-pub async fn plugin_progress(State(state): State<AppState>, headers: HeaderMap, Json(request): Json<ProgressRequest>) -> AppResult<Json<ProgressResponse>> {
+pub async fn plugin_progress(State(state): State<AppState>, headers: HeaderMap, Json(request): Json<PluginProgressRequest>) -> AppResult<Json<ProgressResponse>> {
     let caller = plugins::authorize(&state, &headers, Scope::Progress).await?;
+    let missing = || AppError::not_found("The user has no such episode or playlist");
     if request.updates.is_empty() || request.updates.len() > MAX_UPDATES {
         return Err(AppError::bad_request(format!("Send 1 to {MAX_UPDATES} updates")));
+    }
+    for playlist in request.updates.iter().filter_map(|u| u.playlist_id) {
+        if !state.db_pool.playlist_belongs_to_user(playlist, caller.user_id).await? {
+            return Err(missing());
+        }
     }
     // Never one of the apps.
     let client = match request.client.as_deref() {
@@ -242,9 +312,17 @@ pub async fn plugin_progress(State(state): State<AppState>, headers: HeaderMap, 
         Some("speaker") => ListenClient::Speaker,
         _ => ListenClient::Unknown,
     };
-    let results = record_updates(&state, caller.user_id, client, &request).await?;
+    // Starts come first: one that also finished leaves the queue again below.
+    let mut starts: Vec<_> = request.updates.iter().filter(|u| u.started).map(|u| (age_secs(request.sent_at, u.progress.at), u)).collect();
+    starts.sort_by_key(|(age, _)| std::cmp::Reverse(*age));
+    for (age, update) in starts {
+        update.start(&state, &caller, age).await?;
+    }
+    let updates = request.updates.into_iter().map(|u| u.progress).collect();
+    let progress = ProgressRequest { sent_at: request.sent_at, client: None, updates };
+    let results = record_updates(&state, caller.user_id, client, &progress).await?;
     if results.iter().all(|r| !r.found) {
-        return Err(AppError::not_found("The user has no such episode"));
+        return Err(missing());
     }
     Ok(Json(ProgressResponse { results }))
 }

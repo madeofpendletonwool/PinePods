@@ -614,6 +614,24 @@ impl DatabasePool {
         Ok(())
     }
 
+    pub async fn playlist_belongs_to_user(&self, playlist_id: i32, user_id: i32) -> AppResult<bool> {
+        let found = dialect_match!(self, {
+            pg(pool) => q::query(r#"SELECT 1 FROM "Playlists" WHERE playlistid = $1 AND userid = $2"#)
+                .bind(playlist_id)
+                .bind(user_id)
+                .fetch_optional(pool)
+                .await?
+                .is_some(),
+            mysql(pool) => sqlx::query("SELECT 1 FROM Playlists WHERE PlaylistID = ? AND UserID = ?")
+                .bind(playlist_id)
+                .bind(user_id)
+                .fetch_optional(pool)
+                .await?
+                .is_some(),
+        });
+        Ok(found)
+    }
+
     pub async fn get_next_playlist_episode(&self, episode_id: i32, playlist_id: i32, user_id: i32) -> AppResult<Option<crate::models::QueuedEpisode>> {
         // Use the same dynamic query as the playlist display so the playback order exactly
         // matches what the user sees in the UI. PlaylistContents was previously used, but it

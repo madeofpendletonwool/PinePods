@@ -662,9 +662,8 @@ impl Actor {
         let db = &self.state.db_pool;
         let follow_up = async {
             db.increment_played(start.user_id).await?;
-            let plays_on = !start.is_youtube && db.get_auto_play_next_status(item.podcast_id, start.user_id).await? == Some(true);
-            if start.anchor && !plays_on {
-                db.move_queue_episode_to_top(start.episode_id, start.user_id, start.is_youtube).await?;
+            if start.anchor {
+                db.queue_started_episode(start.episode_id, item.podcast_id, start.user_id, start.is_youtube).await?;
             }
             AppResult::Ok(())
         };
