@@ -3746,7 +3746,7 @@ async fn sync_error(response: gloo_net::http::Response) -> Error {
     Error::msg(message)
 }
 
-async fn sync_send<T: serde::de::DeserializeOwned>(request: Result<Request, gloo_net::Error>) -> Result<T, Error> {
+pub(crate) async fn sync_send<T: serde::de::DeserializeOwned>(request: Result<Request, gloo_net::Error>) -> Result<T, Error> {
     let response = request?.send().await?;
     if response.ok() {
         Ok(response.json::<T>().await?)

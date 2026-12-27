@@ -52,6 +52,8 @@ pub const ADMIN_ONLY: &[&str] = &[
     "POST /api/data/delete_backup_file",
     // (GET /api/data/list_local_directories is any-user by design: local podcasts are a
     //  per-user setting, and the handler confines browsing to the local-media root.)
+    "GET /api/data/plugins/admin",
+    "PUT /api/data/plugins/admin",
     // Server-wide jobs
     "GET /api/data/refresh_pods",
     "GET /api/data/refresh_gpodder_subscriptions",

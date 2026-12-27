@@ -202,6 +202,29 @@ void main() {
     verify(() => audio.stop()).called(1);
   });
 
+  test("a device's own control is a command, and its refusal is said", () async {
+    sockets.first.add(jsonEncode({
+      'type': 'devices',
+      'devices': [
+        {'device_id': 'plugin:3:a', 'device_name': 'Kitchen', 'device_type': 'Speaker'},
+      ],
+    }));
+    await _until(() => service.devices.value.isNotEmpty);
+    final device = service.devices.value.single;
+    final outcome = service.setControl(device, 'bass', 4);
+    await _until(() => received.any((m) => m['action'] == 'control'));
+    final command = received.last;
+    expect(command['target_device_id'], 'plugin:3:a');
+    expect(command['args'], {'id': 'bass', 'value': 4});
+    sockets.first.add(jsonEncode(
+        {'type': 'ack', 'ok': false, 'reason': 'failed', 'cmd_id': command['cmd_id'], 'target_device_id': 'plugin:3:a'}));
+    expect(await outcome, "Kitchen didn't do that.");
+    expect(service.lastCommandError.value, "Kitchen didn't do that.");
+
+    service.disconnect();
+    expect(await service.setControl(device, 'bass', 5), isNotNull, reason: 'it was not sent');
+  });
+
   test('it stays open while the app is on screen', () async {
     report(playing: false);
     await idleTime();

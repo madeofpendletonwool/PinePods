@@ -4,7 +4,9 @@ use crate::desktop::DeviceDownloadItem;
 use crate::requests::episode::Episode;
 
 use crate::components::gen_funcs::format_error_message;
+use crate::components::plugin_ui::PluginMenuItems;
 use crate::components::remote_devices::device_label;
+use crate::requests::plugin_req::ActionTarget;
 use crate::requests::notify::toast_info;
 use crate::requests::now_playing::{play_on_device, NowPlayingState};
 use crate::requests::pod_req::{
@@ -189,6 +191,8 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
     });
     let dropdown_ref = use_node_ref();
     let button_ref = use_node_ref();
+    // How many items plugins add, which can arrive once the menu is open.
+    let plugin_items = use_state(|| 0usize);
 
     // Concrete auth values for collection actions
     let cm_server = server_name.clone().unwrap_or_default();
@@ -291,7 +295,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
         let dropdown_state = dropdown_state.clone();
         let dropdown_ref = dropdown_ref.clone();
         let button_ref = button_ref.clone();
-        use_effect_with(dropdown_open, move |open| {
+        use_effect_with((dropdown_open, *plugin_items), move |(open, _)| {
             let mut listeners: Vec<EventListener> = Vec::new();
             if *open {
                 let reposition = {
@@ -1373,6 +1377,19 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
             </>
         },
         }
+    };
+
+    let action_buttons = html! {
+        <>
+            { action_buttons }
+            if signed_in {
+                <PluginMenuItems
+                    target={ActionTarget::Episode { episode_id: props.episode.episodeid, is_youtube: props.episode.is_youtube }}
+                    on_done={close_dropdown.clone()}
+                    on_resize={let plugin_items = plugin_items.clone(); Callback::from(move |n| plugin_items.set(n))}
+                />
+            }
+        </>
     };
 
     let block_row_activation = Callback::from(|e: MouseEvent| e.stop_propagation());

@@ -175,6 +175,7 @@ impl TestApp {
         let cast = pinepods_api::services::cast::CastHub::new(config.cast.clone());
         let state = AppState {
             cast,
+            plugins: Default::default(),
             db_pool,
             redis_client: redis_client.clone(),
             config,
@@ -310,9 +311,9 @@ impl TestApp {
     pub async fn listen(&self) -> u16 {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let router = self.router.clone();
+        let (router, state) = (self.router.clone(), self.state.clone());
         tokio::spawn(async move {
-            let _ = axum::serve(listener, router).await;
+            let _ = pinepods_api::server::serve(listener, router, state, std::future::pending()).await;
         });
         port
     }

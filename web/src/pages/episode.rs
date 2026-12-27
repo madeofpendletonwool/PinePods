@@ -1,4 +1,6 @@
+use crate::components::plugin_ui::PluginMenuButton;
 use crate::components::triage::HideEpisodeButton;
+use crate::requests::plugin_req::ActionTarget;
 use crate::components::app_drawer::App_drawer;
 use crate::components::audio::on_play_click;
 use crate::components::audio::AudioPlayer;
@@ -2318,6 +2320,7 @@ fn episode_page() -> Html {
                         };
                         let episode_url_check = episode_url_clone;
                         let should_show_buttons = !episode_url_check.is_empty();
+                        let plugin_target = ActionTarget::Episode { episode_id: episode.episodeid, is_youtube: episode.is_youtube };
 
                         // Before creating the play toggle handler, add this:
                         let listen_duration_percentage =
@@ -2443,6 +2446,7 @@ fn episode_page() -> Html {
                                                             }}
                                                         </button>
                                                         <HideEpisodeButton episode={episode.clone()} class="ep-mobile-action-btn" active_class="ep-mobile-active" compact={true} />
+                                                        <PluginMenuButton target={plugin_target} class="ep-mobile-action-btn" />
                                                         </>
                                                     }
                                                 } else { html! {} }}
@@ -2640,6 +2644,7 @@ fn episode_page() -> Html {
                                                                     <span>{ if *completion_status { &i18n_mark_episode_incomplete } else { &i18n_mark_episode_complete } }</span>
                                                                 </button>
                                                                 <HideEpisodeButton episode={episode.clone()} class="ep-action" active_class="is-active" />
+                                                                <PluginMenuButton target={plugin_target} class="ep-action" labelled={true} />
                                                                 </>
                                                             }
                                                         } else {

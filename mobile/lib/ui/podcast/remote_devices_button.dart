@@ -9,10 +9,12 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:pinepods_mobile/ui/widgets/soft_ui.dart';
 
 import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:pinepods_mobile/services/nowplaying/nowplaying_service.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
+import 'package:pinepods_mobile/ui/podcast/device_controls.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
 
 String _fmtTime(double secs) {
@@ -264,7 +266,7 @@ class _RemoteDevicesSheet extends StatelessWidget {
                     itemCount: deviceList.length,
                     separatorBuilder: (_, _) => const Divider(height: 1),
                     itemBuilder: (context, index) =>
-                        _DeviceRow(service: service, device: deviceList[index]),
+                        _DeviceRow(key: ValueKey(deviceList[index].deviceId), service: service, device: deviceList[index]),
                   );
                 },
               ),
@@ -315,7 +317,7 @@ class _AirPlayRow extends StatelessWidget {
 }
 
 class _DeviceRow extends StatelessWidget {
-  const _DeviceRow({required this.service, required this.device});
+  const _DeviceRow({super.key, required this.service, required this.device});
 
   final NowPlayingService service;
   final NowPlayingDevice device;
@@ -388,6 +390,7 @@ class _DeviceRow extends StatelessWidget {
           ],
           if (device.volumeLevel != null && device.supports('volume_set'))
             _RemoteVolume(service: service, device: device),
+          if (device.controls.isNotEmpty) DeviceControls(service: service, device: device),
           if (hasEpisode || canSend)
             Align(
               alignment: AlignmentDirectional.centerEnd,
@@ -395,6 +398,7 @@ class _DeviceRow extends StatelessWidget {
                 children: [
                   if (hasEpisode && device.supports('stop'))
                     TextButton.icon(
+                      style: accentTextButton(context),
                       icon: const Icon(PhosphorIconsRegular.stop, size: 18),
                       label: Text(l.device_stop),
                       onPressed: () => send('stop'),
@@ -402,6 +406,7 @@ class _DeviceRow extends StatelessWidget {
                   if (canSend) _sendHereButton(context, label),
                   if (hasEpisode)
                     TextButton.icon(
+                      style: accentTextButton(context),
                       icon: const Icon(PhosphorIconsRegular.playCircle, size: 18),
                       label: Text(l.play_here),
                       onPressed: () {
@@ -468,6 +473,7 @@ class _DeviceRow extends StatelessWidget {
   /// player pauses once the server confirms delivery.
   Widget _sendHereButton(BuildContext context, String label) {
     return TextButton.icon(
+      style: accentTextButton(context),
       icon: const Icon(PhosphorIconsRegular.screencast, size: 18),
       label: Text(L.of(context)!.send_to_device(label)),
       onPressed: () {

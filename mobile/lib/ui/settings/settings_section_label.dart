@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 import 'package:flutter/material.dart';
+import 'package:pinepods_mobile/ui/widgets/soft_ui.dart';
 
 class SettingsDividerLabel extends StatelessWidget {
   final String label;
@@ -24,7 +25,7 @@ class SettingsDividerLabel extends StatelessWidget {
           label,
           style: Theme.of(context).textTheme.titleSmall!.copyWith(
                 fontSize: 12.0,
-                color: Theme.of(context).primaryColor,
+                color: readableAccent(Theme.of(context), Theme.of(context).scaffoldBackgroundColor),
               ),
         ),
       ),

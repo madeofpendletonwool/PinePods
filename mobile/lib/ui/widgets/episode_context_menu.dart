@@ -9,6 +9,8 @@ import 'package:pinepods_mobile/l10n/L.dart';
 import 'package:pinepods_mobile/ui/pinepods/collection_sheets.dart';
 import 'package:pinepods_mobile/ui/pinepods/labels.dart';
 import 'package:pinepods_mobile/ui/pinepods/hidden_episodes.dart';
+import 'package:pinepods_mobile/entities/plugin.dart';
+import 'package:pinepods_mobile/ui/widgets/plugin_actions.dart';
 
 class EpisodeContextMenu extends StatefulWidget {
   final PinepodsEpisode episode;
@@ -251,6 +253,14 @@ class _EpisodeContextMenuState extends State<EpisodeContextMenu> {
                     if (episode.episodeId > 0) _buildHideOption(context),
 
                     _buildPlayOnOption(context),
+
+                    if (episode.episodeId > 0)
+                      PluginMenuSection(
+                        target: PluginTarget.episode(episode.episodeId, isYoutube: episode.isYoutube),
+                        headerPadding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+                        onPicked: onDismiss,
+                        row: (icon, text, onTap) => _buildMenuOption(context, icon: icon, text: text, onTap: onTap),
+                      ),
                   ],
                   ),
                   ),

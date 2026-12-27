@@ -13,6 +13,7 @@ pub mod http;
 pub mod mock_ai;
 pub mod mock_gpodder;
 pub mod mock_smtp;
+pub mod plugins;
 pub mod rss;
 pub mod sql;
 pub mod youtube;
@@ -23,6 +24,8 @@ pub use app::{hash_password, TestApp, TestUser};
 pub use env::Backend;
 #[allow(unused_imports)]
 pub use fixtures::Fixture;
+#[allow(unused_imports)]
+pub use plugins::{Log, TestPlugin};
 #[allow(unused_imports)]
 pub use rss::{Episode, Feed};
 #[allow(unused_imports)]
