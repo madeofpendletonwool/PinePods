@@ -114,7 +114,7 @@ impl DatabasePool {
     /// by meaning turned off.
     pub async fn store_transcript_vectors(&self, v: TranscriptVectors<'_>) -> AppResult<bool> {
         let (text, _) = self.cast_types();
-        self.delete_transcript_vectors(v.transcript_id).await?;
+        execute!(self, r#"DELETE FROM "TranscriptVectors" WHERE transcriptid = $1 AND model <> $2"#, [v.transcript_id, v.model]);
         // The database can't tell what kind of value a bare placeholder in a SELECT is.
         let (int, bytes, name) = match self {
             DatabasePool::Postgres(_) => ("::int", "::bytea", "::varchar"),
@@ -135,11 +135,6 @@ impl DatabasePool {
             ),
             [v.model, v.dimensions, v.passages, v.vectors, v.transcript_id, v.version]
         ) > 0)
-    }
-
-    pub async fn delete_transcript_vectors(&self, transcript_id: i32) -> AppResult<()> {
-        execute!(self, r#"DELETE FROM "TranscriptVectors" WHERE transcriptid = $1"#, [transcript_id]);
-        Ok(())
     }
 
     /// Forget the vectors of the transcript this user uploaded, which is about to be replaced.
