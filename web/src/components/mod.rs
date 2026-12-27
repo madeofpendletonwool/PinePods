@@ -7,6 +7,7 @@ pub(crate) mod clips;
 pub(crate) mod collection_picker_modal;
 pub(crate) mod inbox_actions;
 pub(crate) mod ask;
+pub(crate) mod recap;
 pub(crate) mod listening_notes;
 pub(crate) mod labels;
 pub(crate) mod triage;

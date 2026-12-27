@@ -2858,5 +2858,30 @@
     "skip_phrases_hint": "One word or phrase per line, in any case.",
     "saved": "Auto-queue filter saved",
     "save_failed": "Couldn't save the auto-queue filter"
+  },
+  "recap": {
+    "title": "Where was I?",
+    "one_day": "You last played this yesterday.",
+    "days": "You last played this {count} days ago.",
+    "offer": "Want a short recap of what you've heard so far?",
+    "make": "Recap",
+    "recent": "Just before you stopped:",
+    "back": "Back to {time}",
+    "note": "Written by AI from the transcript up to {time}, which can be wrong.",
+    "remote_notice": "The transcript up to where you stopped is sent to the external AI service your admin set up.",
+    "dismiss": "Dismiss",
+    "turn_off": "Don't offer recaps",
+    "turned_off": "Recaps won't be offered anymore. You can turn them on again in Settings.",
+    "setting": "Where was I?",
+    "setting_description": "When you go on with an episode after a break, get a recap of what you've already heard. It never gives away what's next. Only for episodes with a transcript.",
+    "mode_off": "Off",
+    "mode_ask": "Ask me",
+    "mode_auto": "Show automatically",
+    "after": "Offer a recap after",
+    "after_description": "How long you haven't played the episode.",
+    "after_1": "1 day",
+    "after_3": "3 days",
+    "after_7": "1 week",
+    "after_14": "2 weeks"
   }
 }

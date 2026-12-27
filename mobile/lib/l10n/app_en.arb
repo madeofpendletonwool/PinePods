@@ -3452,5 +3452,47 @@
         "type": "int"
       }
     }
-  }
+  },
+  "recap_title": "Where was I?",
+  "recap_days": "{count, plural, =1{You last played this yesterday.} other{You last played this {count} days ago.}}",
+  "@recap_days": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "recap_offer": "Want a short recap of what you've heard so far?",
+  "recap_make": "Recap",
+  "recap_recent": "Just before you stopped:",
+  "recap_back": "Back to {time}",
+  "@recap_back": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "recap_note": "Written by AI from the transcript up to {time}, which can be wrong.",
+  "@recap_note": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "recap_remote_notice": "The transcript up to where you stopped is sent to the external AI service your admin set up.",
+  "recap_dismiss": "Dismiss",
+  "recap_turn_off": "Don't offer recaps",
+  "recap_turned_off": "Recaps won't be offered anymore. You can turn them on again in Settings.",
+  "recap_setting_description": "When you go on with an episode after a break, get a recap of what you've already heard. It never gives away what's next. Only for episodes with a transcript.",
+  "recap_mode_off": "Off",
+  "recap_mode_ask": "Ask me",
+  "recap_mode_auto": "Show automatically",
+  "recap_after": "Offer a recap after",
+  "recap_after_description": "How long you haven't played the episode.",
+  "recap_after_1": "1 day",
+  "recap_after_3": "3 days",
+  "recap_after_7": "1 week",
+  "recap_after_14": "2 weeks"
 }

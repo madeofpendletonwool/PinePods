@@ -14564,6 +14564,28 @@ button.ask-source-open { flex: none; padding: 0; border: none; background: none;
 .ask-card .ask-notice { margin-left: 0; }
 .ask-card .ask-working { padding-top: 12px; }
 .ask-summary { margin: 12px 0; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
+/* "Where was I?" above the player bar */
+.recap-card {
+    position: fixed; right: 16px; bottom: calc(72px + 12px + env(safe-area-inset-bottom)); z-index: 60;
+    display: flex; flex-direction: column; box-sizing: border-box; width: min(400px, calc(100vw - 32px)); max-height: min(56vh, 480px);
+    padding: 14px 16px 10px; border: 1px solid color-mix(in srgb, var(--text-color) 14%, transparent); border-radius: var(--radius-lg, 16px);
+    background: var(--secondary-background); color: var(--text-color); box-shadow: 0 10px 34px rgba(0, 0, 0, .35);
+    animation: ask-in 260ms ease-out;
+}
+.recap-card.is-over { bottom: auto; top: calc(64px + env(safe-area-inset-top)); }
+.recap-card header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.recap-card h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 600; color: var(--text-color); }
+.recap-body { min-height: 0; overflow-y: auto; }
+.recap-text { margin: 8px 0 0; font-size: 14.5px; line-height: 1.55; color: var(--text-color); overflow-wrap: anywhere; }
+.recap-earlier { color: var(--text-secondary-color); }
+.recap-card .ts-moments { margin-top: 8px; }
+.recap-card .ask-notice { margin-left: 0; }
+.recap-card .ask-fine { margin: 6px 0 0; }
+.recap-tools { display: flex; margin-top: 10px; }
+.recap-tools .ask-link, button.recap-off { padding-left: 0; }
+button.recap-off { align-self: flex-start; margin-top: 8px; }
+@media (max-width: 640px) { .recap-card { right: 12px; width: calc(100vw - 24px); } }
+
 .ask-podcast { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .ask-tool { background: none; }
 @media (max-width: 768px) {

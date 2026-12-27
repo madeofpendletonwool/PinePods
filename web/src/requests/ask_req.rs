@@ -1,4 +1,4 @@
-//! Questions about transcripts, episode summaries and chapters, and catching up. The server acts for the user
+//! Questions about transcripts, episode summaries, chapters and recaps, and catching up. The server acts for the user
 //! the API key belongs to, and answers 503 while AI is off or has no language model.
 
 use gloo_net::http::{Request, Response};
@@ -131,6 +131,37 @@ pub struct Chapters {
     pub error: Option<String>,
 }
 
+/// Whether to offer a recap of an episode the user goes on with.
+#[derive(Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+pub struct RecapOffer {
+    pub offer: bool,
+    /// `ask`, or `auto` to make it right away.
+    pub mode: String,
+    /// Since it was last played.
+    pub days: i64,
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+pub struct Recap {
+    /// As for [`Summary`].
+    pub status: String,
+    pub stage: Option<String>,
+    pub error: Option<String>,
+    pub earlier: Option<String>,
+    pub recent: Option<String>,
+    pub moments: Vec<SummaryPoint>,
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+pub struct RecapSettings {
+    /// `off`, `ask` or `auto`.
+    pub mode: String,
+    pub after_days: i32,
+}
+
 #[derive(Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(default)]
 pub struct CatchUpEpisode {
@@ -233,6 +264,28 @@ pub async fn call_get_chapters(episode_id: i32) -> Result<Chapters, AskError> {
 /// `again` replaces the ones made before.
 pub async fn call_make_chapters(episode_id: i32, again: bool) -> Result<Chapters, AskError> {
     post("/chapters", &serde_json::json!({ "episode_id": episode_id, "again": again })).await
+}
+
+/// Ask before reporting progress: that ends the break.
+pub async fn call_get_recap_offer(episode_id: i32, position: i32) -> Result<RecapOffer, AskError> {
+    get(&format!("/recap_offer?episode_id={episode_id}&position={position}")).await
+}
+
+pub async fn call_get_recap(episode_id: i32, position: i32) -> Result<Recap, AskError> {
+    get(&format!("/recap?episode_id={episode_id}&position={position}")).await
+}
+
+pub async fn call_start_recap(episode_id: i32, position: i32) -> Result<Recap, AskError> {
+    post("/recap", &serde_json::json!({ "episode_id": episode_id, "position": position })).await
+}
+
+pub async fn call_get_recap_settings() -> Result<RecapSettings, AskError> {
+    get("/recap_settings").await
+}
+
+/// `change` has `mode`, `after_days` or both.
+pub async fn call_update_recap_settings(change: &serde_json::Value) -> Result<RecapSettings, AskError> {
+    post("/recap_settings", change).await
 }
 
 pub async fn call_get_catch_up(podcast_id: i32) -> Result<CatchUp, AskError> {

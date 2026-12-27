@@ -10,6 +10,7 @@ import 'package:pinepods_mobile/entities/chapter.dart';
 import 'package:pinepods_mobile/entities/person.dart';
 import 'package:pinepods_mobile/entities/transcript.dart';
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
+import 'package:pinepods_mobile/services/ask/recap_service.dart';
 import 'package:pinepods_mobile/services/nowplaying/nowplaying_service.dart';
 import 'package:pinepods_mobile/services/offline/offline_action_queue.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
@@ -324,6 +325,7 @@ class PinepodsAudioService {
           resume: resume,
           skipQueue: skipQueue,
           initialPosition: initialPosition,
+          leftOff: resume && startAt == null,
           playDetails: null,
           lateDetails: null,
           podcast2Data: null,
@@ -384,6 +386,7 @@ class PinepodsAudioService {
         resume: resume,
         skipQueue: skipQueue,
         initialPosition: initialPosition,
+        leftOff: resume && startAt == null,
         playDetails: playDetails,
         lateDetails: playDetails == null ? playDetailsFetch : null,
         podcast2Data: podcast2Data,
@@ -432,6 +435,7 @@ class PinepodsAudioService {
     required bool resume,
     required bool skipQueue,
     required double initialPosition,
+    required bool leftOff,
     required PlayEpisodeDetails? playDetails,
     required Future<PlayEpisodeDetails?>? lateDetails,
     required Future<Map<String, dynamic>?>? podcast2Data,
@@ -441,6 +445,7 @@ class PinepodsAudioService {
     // last saved somewhere, not something heard here.
     _awaitedStart = initialPosition;
     _audibleSince = null;
+    unawaited(_offerRecap(pinepodsEpisode, leftOff ? initialPosition : null));
 
     _startHeartbeat();
     _isPlaying = true;
@@ -458,6 +463,16 @@ class PinepodsAudioService {
       lateDetails: lateDetails,
       podcast2Data: podcast2Data,
     ));
+  }
+
+  /// After a break, offer a recap of what was heard up to [position]: where the
+  /// episode was left, or null when it starts somewhere else.
+  Future<void> _offerRecap(PinepodsEpisode episode, double? position) async {
+    final recaps = RecapService.instance..dismiss();
+    if (position == null || episode.isYoutube) return;
+    // Heard on this device and not sent yet: the server can't know when that was.
+    if (await _actionQueue?.pendingProgress(episode.episodeId, false) != null) return;
+    if (_currentEpisodeId == episode.episodeId) await recaps.resumed(episode.episodeId, position);
   }
 
   /// Best-effort, background application of everything that doesn't need to
@@ -593,6 +608,7 @@ class PinepodsAudioService {
       throw Exception('Episode has no audio URL');
     }
     _stopHeartbeat();
+    RecapService.instance.dismiss();
     _currentEpisodeId = null;
     _currentPodcastId = null;
     transcriptCues.value = const [];

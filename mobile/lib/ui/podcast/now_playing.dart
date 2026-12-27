@@ -22,6 +22,7 @@ import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
 import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:pinepods_mobile/services/notes/listening_notes_store.dart';
 import 'package:pinepods_mobile/entities/listening_note.dart';
+import 'package:pinepods_mobile/ui/pinepods/ask.dart';
 import 'package:pinepods_mobile/ui/pinepods/clips.dart';
 import 'package:pinepods_mobile/ui/pinepods/listening_notes.dart';
 import 'package:pinepods_mobile/ui/podcast/player_position_controls.dart';
@@ -204,10 +205,10 @@ class _PlayerSurface extends StatelessWidget {
                       child: Row(
                         children: [
                           Expanded(
-                            child: _Picture(
+                            child: _withRecap(_Picture(
                               episode: episode,
                               padding: const EdgeInsets.fromLTRB(32, 8, 16, 24),
-                            ),
+                            )),
                           ),
                           Expanded(
                             child: Padding(
@@ -226,10 +227,10 @@ class _PlayerSurface extends StatelessWidget {
                 children: [
                   _Header(episode: episode),
                   Expanded(
-                    child: _Picture(
+                    child: _withRecap(_Picture(
                       episode: episode,
                       padding: const EdgeInsets.fromLTRB(32, 8, 32, 24),
-                    ),
+                    )),
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
@@ -244,6 +245,12 @@ class _PlayerSurface extends StatelessWidget {
     );
   }
 }
+
+/// The recap card covers the picture, never the controls.
+Widget _withRecap(Widget picture) => Stack(
+      fit: StackFit.expand,
+      children: [picture, const Align(alignment: Alignment.bottomCenter, child: RecapCard())],
+    );
 
 /// Close the player and open the playing episode's podcast in the app.
 void _goToPodcast(BuildContext context, Episode episode) {

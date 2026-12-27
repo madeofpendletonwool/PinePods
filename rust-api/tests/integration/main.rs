@@ -18,6 +18,7 @@ mod auto_queue_filter;
 mod backups;
 mod cast;
 mod chapters;
+mod recap;
 mod clips;
 mod cross_user;
 mod demo;

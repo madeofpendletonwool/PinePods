@@ -10293,3 +10293,31 @@ def migration_162_episode_chapters(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "163",
+    "resume_recap",
+    "UserSettings.RecapMode and RecapAfterDays: a recap when an episode is resumed after a break",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_163_resume_recap(conn, db_type: str) -> None:
+    """RecapMode is 'off', 'ask' or 'auto'."""
+    cursor = conn.cursor()
+    columns = [("RecapMode", "VARCHAR(8)", "TEXT", "'ask'"), ("RecapAfterDays", "INT", "INTEGER", "3")]
+    try:
+        for name, kind, lite_kind, default in columns:
+            if db_type == "sqlite":
+                cursor.execute('PRAGMA table_info("UserSettings")')
+                if name.lower() not in {row[1].lower() for row in cursor.fetchall()}:
+                    cursor.execute(f'ALTER TABLE "UserSettings" ADD COLUMN {name.lower()} {lite_kind} NOT NULL DEFAULT {default}')
+            elif not _column_exists(cursor, db_type, "UserSettings", name):
+                table = '"UserSettings"' if db_type == "postgresql" else "UserSettings"
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind} NOT NULL DEFAULT {default}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

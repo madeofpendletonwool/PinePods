@@ -3,9 +3,12 @@
 //! Every read of a transcript goes through [`READABLE`]: episodes of the user's own podcasts, and
 //! of uploaded transcripts only the user's.
 
+use chrono::NaiveDateTime;
+
 use super::DatabasePool;
 use crate::error::AppResult;
 use crate::services::ask::passages::Term;
+use crate::services::ask::recap::RecapMode;
 use crate::services::people::sql::{execute, fetch_all, fetch_optional};
 
 /// What a question or a search covers.
@@ -30,6 +33,13 @@ pub struct ReadableTranscript {
     pub date: String,
     /// Changes whenever the transcript does.
     pub version: String,
+}
+
+pub struct LastPlayed {
+    pub seconds_ago: i64,
+    /// Of the episode, 0 when unknown.
+    pub duration: i32,
+    pub completed: bool,
 }
 
 /// The user must have the podcast (a feed is only shared by those with its credentials), and an
@@ -450,6 +460,82 @@ impl DatabasePool {
             None => execute!(self, r#"DELETE FROM "EpisodeSummaries" WHERE episodeid = $1 AND userid IS NULL"#, [episode_id]),
         };
         Ok(())
+    }
+
+    // Recaps.
+
+    /// When recaps are offered, and after how many days.
+    pub async fn recap_settings(&self, user_id: i32) -> AppResult<(RecapMode, i32)> {
+        let row = fetch_optional!(
+            self,
+            r#"SELECT recapmode AS recapmode, recapafterdays AS recapafterdays FROM "UserSettings" WHERE userid = $1"#,
+            [user_id],
+            |r| (r.str("recapmode")?, r.int("recapafterdays")? as i32)
+        );
+        let (mode, days) = row.unwrap_or(("ask".to_string(), 3));
+        Ok((RecapMode::parse(&mode), days.max(1)))
+    }
+
+    pub async fn set_recap_settings(&self, user_id: i32, mode: RecapMode, after_days: i32) -> AppResult<()> {
+        super::dialect_match!(self, {
+            pg(pool) => {
+                q::query(
+                    r#"INSERT INTO "UserSettings" (userid, recapmode, recapafterdays, theme) VALUES ($1, $2, $3, 'Nordic')
+                       ON CONFLICT (userid) DO UPDATE SET recapmode = EXCLUDED.recapmode, recapafterdays = EXCLUDED.recapafterdays"#,
+                )
+                .bind(user_id)
+                .bind(mode.as_str())
+                .bind(after_days)
+                .execute(pool)
+                .await?;
+            },
+            mysql(pool) => {
+                sqlx::query(
+                    "INSERT INTO UserSettings (UserID, RecapMode, RecapAfterDays, Theme) VALUES (?, ?, ?, 'Nordic')
+                     ON DUPLICATE KEY UPDATE RecapMode = VALUES(RecapMode), RecapAfterDays = VALUES(RecapAfterDays)",
+                )
+                .bind(user_id)
+                .bind(mode.as_str())
+                .bind(after_days)
+                .execute(pool)
+                .await?;
+            },
+        });
+        Ok(())
+    }
+
+    /// When the user last played an episode. None if they never did.
+    pub async fn last_played(&self, user_id: i32, episode_id: i32) -> AppResult<Option<LastPlayed>> {
+        // On the database's clock, which is what the date was written with.
+        let row: Option<(Option<NaiveDateTime>, NaiveDateTime, Option<i32>, bool)> = super::dialect_match!(self, {
+            pg(pool) => {
+                q::query_as(
+                    r#"SELECT h.listendate, NOW()::timestamp, e.episodeduration,
+                              EXISTS (SELECT 1 FROM "UserEpisodeState" s WHERE s.episodeid = e.episodeid AND s.userid = h.userid AND s.completed)
+                       FROM "UserEpisodeHistory" h JOIN "Episodes" e ON e.episodeid = h.episodeid
+                       WHERE h.userid = $1 AND h.episodeid = $2"#,
+                )
+                .bind(user_id)
+                .bind(episode_id)
+                .fetch_optional(pool)
+                .await?
+            },
+            mysql(pool) => {
+                sqlx::query_as(
+                    "SELECT CAST(h.ListenDate AS DATETIME), CAST(NOW() AS DATETIME), e.EpisodeDuration,
+                            EXISTS (SELECT 1 FROM UserEpisodeState s WHERE s.EpisodeID = e.EpisodeID AND s.UserID = h.UserID AND s.Completed)
+                     FROM UserEpisodeHistory h JOIN Episodes e ON e.EpisodeID = h.EpisodeID
+                     WHERE h.UserID = ? AND h.EpisodeID = ?",
+                )
+                .bind(user_id)
+                .bind(episode_id)
+                .fetch_optional(pool)
+                .await?
+            },
+        });
+        Ok(row.and_then(|(at, now, duration, completed)| {
+            Some(LastPlayed { seconds_ago: (now - at?).num_seconds(), duration: duration.unwrap_or(0), completed })
+        }))
     }
 
     // Chapters. `owner` as for summaries.
