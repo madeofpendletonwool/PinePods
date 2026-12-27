@@ -79,10 +79,11 @@ use futures::{sink::SinkExt, stream::StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::{mpsc, oneshot, RwLock};
+use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
 
 use crate::{
     error::AppError,
@@ -200,6 +201,9 @@ type DeviceSenders = HashMap<String, DeviceConn>;
 pub struct NowPlayingManager {
     connections: RwLock<HashMap<i32, DeviceSenders>>,
     next_conn_id: AtomicU64,
+    /// Held per user while their device list is read and sent, so an older list never
+    /// arrives after a newer one.
+    sending: Mutex<HashMap<i32, Arc<Mutex<()>>>>,
 }
 
 impl NowPlayingManager {
@@ -283,6 +287,14 @@ impl NowPlayingManager {
             .and_then(|devs| devs.get(device_id))
             .map(|c| c.send(msg))
             .unwrap_or(false)
+    }
+
+    /// Send the list `read` returns to all of a user's connected devices except the origin.
+    async fn broadcast_list(&self, user_id: i32, except_device: &str, read: impl Future<Output = Vec<NowPlayingSnapshot>>) {
+        let turn = self.sending.lock().await.entry(user_id).or_default().clone();
+        let _turn = turn.lock().await;
+        let devices = read.await;
+        self.broadcast_user_except(user_id, except_device, to_ws(&ServerMsg::Devices { devices })).await;
     }
 
     /// Send a message to all of a user's connected devices except the origin.
@@ -692,15 +704,8 @@ fn idle_snapshot(
 /// Push the freshly-computed device list to all of the user's *other* connected
 /// devices on THIS instance.
 async fn broadcast_devices(state: &AppState, user_id: i32, origin_device: &str) {
-    let devices = state
-        .redis_client
-        .get_now_playing_devices(user_id)
-        .await
-        .unwrap_or_default();
-    state
-        .now_playing_manager
-        .broadcast_user_except(user_id, origin_device, to_ws(&ServerMsg::Devices { devices }))
-        .await;
+    let read = async { state.redis_client.get_now_playing_devices(user_id).await.unwrap_or_default() };
+    state.now_playing_manager.broadcast_list(user_id, origin_device, read).await;
 }
 
 // ======================= Multi-replica pub/sub bridge =======================
@@ -896,6 +901,30 @@ mod tests {
         // After removal the device is no longer addressable.
         assert!(mgr.remove(1, "B", b_conn).await);
         assert!(!mgr.send_to_device(1, "B", txt("cmd")).await);
+    }
+
+    #[tokio::test]
+    async fn an_older_device_list_never_arrives_last() {
+        let mgr = NowPlayingManager::new();
+        let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
+        mgr.add(1, "A".to_string(), tx).await;
+        let listed = std::sync::Mutex::new(vec![idle_snapshot("S", "S", "Speaker", &[])]);
+        let slow = mgr.broadcast_list(1, "", async {
+            let devices = listed.lock().unwrap().clone();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            devices
+        });
+        let gone = async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            listed.lock().unwrap().clear();
+            mgr.broadcast_list(1, "", async { listed.lock().unwrap().clone() }).await;
+        };
+        tokio::join!(slow, gone);
+        let mut last = None;
+        while let Ok(message) = rx.try_recv() {
+            last = Some(message);
+        }
+        assert_eq!(last, Some(to_ws(&ServerMsg::Devices { devices: Vec::new() })));
     }
 
     #[tokio::test]
