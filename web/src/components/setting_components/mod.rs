@@ -17,6 +17,7 @@ pub mod nextcloud_options;
 pub mod notifications;
 pub mod oidc;
 pub mod playback_settings;
+pub mod plugins;
 pub mod podcast_index_matching;
 pub mod restore_server;
 pub mod rss_feeds;

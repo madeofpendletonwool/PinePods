@@ -42,6 +42,7 @@ use crate::pages::search_new::SearchNew;
 use crate::pages::settings::Settings;
 use crate::components::setting_components::keep_latest_settings::KeepLatestDownloads;
 use crate::components::setting_components::new_podcast_settings::NewPodcastSettings;
+use crate::components::setting_components::plugins::{PluginAdminSection, PluginsSection};
 use crate::pages::user_stats::UserStats;
 use crate::requests::login_requests::{GetUserDetails, LoginServerRequest};
 
@@ -63,6 +64,8 @@ enum Page {
     NotFound,
     Notes,
     Playlists,
+    PluginAdmin,
+    Plugins,
     Podcasts,
     Queue,
     Recap,
@@ -106,6 +109,8 @@ fn harness(props: &HarnessProps) -> Html {
         Page::NewPodcasts => html! { <NewPodcastSettings /> },
         Page::NotFound => html! { <NotFound /> },
         Page::Playlists => html! { <Playlists /> },
+        Page::PluginAdmin => html! { <PluginAdminSection /> },
+        Page::Plugins => html! { <PluginsSection /> },
         Page::Podcasts => html! { <Podcasts /> },
         Page::Queue => html! { <Queue /> },
         Page::Saved => html! { <Saved /> },
@@ -464,6 +469,102 @@ async fn an_older_server_shows_no_sponsorblock_setting() {
     close(root, app);
     sign_out();
     assert_eq!(shown.trim(), "");
+}
+
+// Plugins.
+
+fn plugins_are(on: bool) {
+    let details = serde_json::from_value(json!({ "plugins_enabled": on })).unwrap();
+    Dispatch::<AppState>::global().reduce_mut(|state| state.server_details = Some(details));
+}
+
+fn api_calls(part: &str) -> usize {
+    js_sys::eval(&format!("window.__apiCalls.filter(u => u.includes('{part}')).length")).unwrap().as_f64().unwrap() as usize
+}
+
+#[wasm_bindgen_test]
+async fn settings_say_nothing_of_plugins_while_they_are_off() {
+    let api = || json!({ "/api/data/user_admin_check/2": { "is_admin": false }, "/api/data/plugins": { "plugins": [], "limit": 20 } });
+    answer_api_with(api());
+    sign_in();
+    plugins_are(false);
+    let (root, app) = render(Page::Settings).await;
+    let shown = text_once_shown(&root, &["Account"]).await;
+    let calls = api_calls("plugins");
+    close(root, app);
+    assert_shows(&shown, "Account");
+    assert!(!shown.contains("Plugin"), "{shown}");
+    assert_eq!(calls, 0);
+
+    answer_api_with(api());
+    plugins_are(true);
+    let (root, app) = render(Page::Settings).await;
+    let shown = text_once_shown(&root, &["Plugins"]).await;
+    let calls = api_calls("plugins");
+    close(root, app);
+    sign_out();
+    Dispatch::<AppState>::global().reduce_mut(|state| state.server_details = None);
+    assert_shows(&shown, "Plugins");
+    assert!(!shown.contains("Plugin access"), "{shown}");
+    assert_eq!(calls, 0, "nothing is asked before the page is opened");
+}
+
+#[wasm_bindgen_test]
+async fn a_new_plugins_token_is_shown_once() {
+    let plugin = json!({ "id": 4, "name": "Kitchen bridge", "scopes": ["queue"], "created": "2026-03-01T10:00:00.5Z",
+        "last_seen": null, "user_id": 2, "username": "listener" });
+    let token = "ppl_0123";
+    answer_api_with(json!({ "/api/data/plugins": { "plugins": [plugin], "limit": 20, "plugin": plugin, "token": token } }));
+    sign_in();
+    let (root, app) = render(Page::Plugins).await;
+    let body: web_sys::Element = web_sys::window().unwrap().document().unwrap().body().unwrap().into();
+    let shown = text_once_shown(&body, &["Kitchen bridge", "See what's next", "Never used"]).await;
+    assert_shows(&shown, "Never used");
+    assert!(!shown.contains(token));
+
+    button("Create plugin").click();
+    TimeoutFuture::new(100).await;
+    let send = body.query_selector(".pm-btn--primary").unwrap().unwrap().unchecked_into::<web_sys::HtmlElement>();
+    assert!(send.has_attribute("disabled"), "it needs a name and a scope");
+    let input = body.query_selector("#plugin-create .pm-input").unwrap().unwrap().unchecked_into::<web_sys::HtmlInputElement>();
+    input.set_value("Kitchen bridge");
+    let options = web_sys::InputEventInit::new();
+    options.set_bubbles(true);
+    input.dispatch_event(&web_sys::InputEvent::new_with_event_init_dict("input", &options).unwrap()).unwrap();
+    let boxes = switches(&body.query_selector("#plugin-create").unwrap().unwrap());
+    assert_eq!(boxes.len(), 4);
+    boxes[3].click();
+    TimeoutFuture::new(100).await;
+    assert!(!send.has_attribute("disabled"));
+    send.click();
+    let shown = text_once_shown(&body, &[token]).await;
+    assert_shows(&shown, token);
+    assert_shows(&shown, "It won't be shown again");
+    button("Done").click();
+    TimeoutFuture::new(100).await;
+    let after = text(&body);
+    close(root, app);
+    sign_out();
+    assert!(!after.contains(token), "{after}");
+}
+
+#[wasm_bindgen_test]
+async fn admins_see_whose_plugins_there_are() {
+    answer_api_with(json!({ "/api/data/plugins/admin": { "enabled": true, "plugins": [
+        { "id": 4, "name": "Kitchen bridge", "scopes": ["devices", "queue"], "created": "2026-03-01T10:00:00Z",
+          "last_seen": "2026-03-02T10:00:00Z", "user_id": 3, "username": "someone-else" }
+    ] } }));
+    sign_in();
+    let (root, app) = render(Page::PluginAdmin).await;
+    let expected = ["Allow plugins", "Kitchen bridge", "someone-else", "Add devices · See what's next", "Last used"];
+    let shown = text_once_shown(&root, &expected).await;
+    let on = switches(&root)[0].checked();
+    close(root, app);
+    sign_out();
+    for e in expected {
+        assert_shows(&shown, e);
+    }
+    assert!(on);
 }
 
 // Data from the server reaches the screen.
