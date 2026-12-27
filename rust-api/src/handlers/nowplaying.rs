@@ -96,7 +96,7 @@ use crate::{
         plugin_devices::{act_here, Ask, PluginConnections, ACTION_WITHIN},
     },
     models::NowPlayingSnapshot,
-    services::plugin_devices::{Outcome, Target},
+    services::{plugin_devices::Outcome, plugins::subject::Subject},
     AppState,
 };
 
@@ -829,7 +829,7 @@ enum NpBridgeMsg {
     /// A plugin connected to another replica; an older connection here has to go.
     PluginConnected { plugin_id: i32, instance_id: String },
     /// For whichever replica has the plugin: do this, and answer with the [`Outcome`].
-    PluginAction { plugin_id: i32, action: String, target: Target, question: String, instance_id: String },
+    PluginAction { plugin_id: i32, action: String, target: Subject, question: String, instance_id: String },
     /// For whichever replica has the plugin: tell it.
     PluginSettingsChanged { plugin_id: i32, instance_id: String },
     /// The answer to a question of the replica `to`.
@@ -906,7 +906,7 @@ pub async fn announce_plugin(state: &AppState, plugin_id: i32) {
 }
 
 /// Have a plugin connected to another replica do an action.
-pub async fn ask_plugin_elsewhere(state: &AppState, plugin_id: i32, action: &str, target: Target) -> Outcome {
+pub async fn ask_plugin_elsewhere(state: &AppState, plugin_id: i32, action: &str, target: Subject) -> Outcome {
     let question = Question::new(&state.now_playing_manager.questions);
     let msg = NpBridgeMsg::PluginAction {
         plugin_id,

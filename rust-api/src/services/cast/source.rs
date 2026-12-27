@@ -176,7 +176,7 @@ pub async fn resolve(state: &AppState, user_id: i32, episode_id: i32, is_youtube
 }
 
 /// Whether anyone could fetch `url`: no login in it, and nothing on a private network.
-async fn is_public_address(url: &str) -> bool {
+pub(crate) async fn is_public_address(url: &str) -> bool {
     let Ok(parsed) = url::Url::parse(url) else { return false };
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return false;

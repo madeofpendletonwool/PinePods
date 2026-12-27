@@ -35,8 +35,8 @@ use crate::{
     services::{
         cast::driver::clean_text,
         episode_aliases::current_ids,
-        plugin_devices::{relay_prefix, Actions, Allowance, Devices, Episode, Outcome, PluginMsg, Problem, Registration, Report, ServerMsg, Target, MAX_FRAME},
-        plugins::{self, PluginCaller, Scope},
+        plugin_devices::{relay_prefix, Actions, Allowance, Devices, Episode, Outcome, PluginMsg, Problem, Registration, Report, ServerMsg, MAX_FRAME},
+        plugins::{self, subject::Subject, PluginCaller, Scope},
     },
     AppState,
 };
@@ -97,7 +97,7 @@ pub enum Ask {
     /// Its settings changed.
     SettingsChanged,
     /// Do an action. Dropping `reply` means it's offline.
-    Action { action: String, target: Target, reply: oneshot::Sender<Outcome> },
+    Action { action: String, target: Subject, reply: oneshot::Sender<Outcome> },
 }
 
 struct Live {
@@ -175,7 +175,7 @@ pub async fn is_connected(state: &AppState, plugin_id: i32) -> bool {
 }
 
 /// Have the plugin do an action, if it's connected here. `None` if it isn't.
-pub async fn act_here(state: &AppState, plugin_id: i32, action: String, target: Target) -> Option<Outcome> {
+pub async fn act_here(state: &AppState, plugin_id: i32, action: String, target: Subject) -> Option<Outcome> {
     let (reply, outcome) = oneshot::channel();
     if !state.now_playing_manager.plugins.ask(plugin_id, Ask::Action { action, target, reply }) {
         return None;
@@ -187,7 +187,7 @@ pub async fn act_here(state: &AppState, plugin_id: i32, action: String, target: 
 }
 
 /// Have the plugin do an action, wherever it's connected.
-pub async fn act(state: &AppState, plugin_id: i32, action: &str, target: Target) -> Outcome {
+pub async fn act(state: &AppState, plugin_id: i32, action: &str, target: Subject) -> Outcome {
     if let Some(outcome) = act_here(state, plugin_id, action.to_string(), target.clone()).await {
         return outcome;
     }

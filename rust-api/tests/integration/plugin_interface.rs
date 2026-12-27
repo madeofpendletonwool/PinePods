@@ -388,7 +388,7 @@ async fn an_action_reaches_the_plugin_and_its_answer_the_user() {
         (
             "send",
             json!({ "kind": "episode", "episode_id": episode, "title": "from the app" }),
-            json!({ "kind": "episode", "episode_id": episode, "is_youtube": false }),
+            json!({ "kind": "episode", "episode_id": episode, "is_youtube": false, "title": "Episode 1" }),
             json!({ "ok": true, "message": long }),
             json!({ "ok": true, "message": cut }),
         ),
@@ -404,7 +404,10 @@ async fn an_action_reaches_the_plugin_and_its_answer_the_user() {
         let asked = run(&s.app, &s.user, &s.plugin, action, target);
         let plugin = async {
             let msg = socket.expect("action").await;
-            assert_eq!((&msg["action"], &msg["target"]), (&json!(action), &sent), "{msg}");
+            assert_eq!(msg["action"], action, "{msg}");
+            for (name, value) in sent.as_object().unwrap() {
+                assert_eq!(&msg["target"][name], value, "{msg}");
+            }
             socket.send(json!({ "type": "result", "cmd_id": "made-up", "ok": true })).await;
             let mut reply = answer;
             reply.as_object_mut().unwrap().extend([("type".into(), json!("result")), ("cmd_id".into(), msg["cmd_id"].clone())]);
@@ -501,7 +504,8 @@ async fn it_works_from_another_replica() {
     }
     let (_, second_port) = second_replica(&s.app).await;
     let mut socket = Plugin::connect(second_port, &s.plugin.token).await;
-    let test = || run(&s.app, &s.user, &s.plugin, "test", json!({ "kind": "settings" }));
+    let (_, episode) = s.show(&s.user).await;
+    let test = || run(&s.app, &s.user, &s.plugin, "send", json!({ "kind": "episode", "episode_id": episode }));
     let connected = || async { s.app.get(INTERFACES).key(&s.user).send().await.ok_json()["plugins"][0]["connected"].clone() };
     assert_eq!(connected().await, true);
 
@@ -523,7 +527,7 @@ async fn it_works_from_another_replica() {
     ] {
         let plugin = async {
             let msg = socket.expect("action").await;
-            assert_eq!((&msg["action"], &msg["target"]["kind"]), (&json!("test"), &json!("settings")));
+            assert_eq!((&msg["action"], &msg["target"]["title"], &msg["target"]["podcast"]), (&json!("send"), &json!("Episode 1"), &json!(format!("Show {}", s.user.id))), "{msg}");
             socket.send(json!({ "type": "result", "cmd_id": msg["cmd_id"], "ok": ok, "message": message })).await;
         };
         let (got, ()) = tokio::join!(test(), plugin);
@@ -543,4 +547,93 @@ async fn it_works_from_another_replica() {
     assert_eq!(connected().await, false);
     assert_eq!(test().await.ok_json()["reason"], "offline");
     assert!(started.elapsed() < Duration::from_secs(19), "{:?}", started.elapsed());
+}
+
+/// What the plugin gets for a target.
+async fn told(s: &Scene, socket: &mut Plugin, target: Value) -> Value {
+    let plugin = async {
+        let msg = socket.expect("action").await;
+        socket.send(json!({ "type": "result", "cmd_id": msg["cmd_id"], "ok": true })).await;
+        msg["target"].clone()
+    };
+    let (got, target) = tokio::join!(run(&s.app, &s.user, &s.plugin, "send", target), plugin);
+    got.assert_ok();
+    target
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_is_told_what_was_chosen() {
+    let s = scene().await;
+    let mut socket = s.connect().await;
+    let (pod, ep) = s.show(&s.user).await;
+    // Address literals, so nothing is looked up.
+    let set = async |table: &str, id: &str, values: &str| exec(&s.app, &format!(r#"UPDATE "{table}" SET {values} WHERE {id}"#)).await;
+    let (is_pod, is_ep) = (format!("PodcastID = {pod}"), format!("EpisodeID = {ep}"));
+    set("Podcasts", &is_pod, "PodcastName = 'The Show', Author = 'Someone', FeedURL = 'https://93.184.215.14/show.xml', WebsiteURL = 'https://93.184.215.14/', ArtworkURL = 'https://93.184.215.14/show.jpg'").await;
+    set("Episodes", &is_ep, "EpisodeURL = 'https://93.184.215.14/1.mp3', EpisodeArtwork = '', EpisodeDuration = 1800, EpisodePubDate = '2026-12-27 10:00:00'").await;
+    let chosen = json!({ "kind": "episode", "episode_id": ep, "title": "from the app", "url": "https://evil.example", "podcast": "x", "extra": 1 });
+    let public = json!({
+        "kind": "episode", "episode_id": ep, "is_youtube": false, "title": "Episode 1", "podcast": "The Show", "duration": 1800,
+        "published": "2026-12-27T10:00:00Z", "url": "https://93.184.215.14/1.mp3", "artwork": "https://93.184.215.14/show.jpg"
+    });
+    assert_eq!(told(&s, &mut socket, chosen.clone()).await, public);
+    let show = json!({ "kind": "podcast", "podcast_id": pod, "feed_url": "https://evil.example" });
+    assert_eq!(
+        told(&s, &mut socket, show.clone()).await,
+        json!({
+            "kind": "podcast", "podcast_id": pod, "title": "The Show", "author": "Someone", "url": "https://93.184.215.14/",
+            "feed_url": "https://93.184.215.14/show.xml", "artwork": "https://93.184.215.14/show.jpg"
+        })
+    );
+
+    // Nothing on the server's own network, and no login or key in an address.
+    set("Episodes", &is_ep, "EpisodeURL = 'http://user:pw@93.184.215.14/1.mp3', EpisodeArtwork = 'http://10.0.0.5/a.jpg', EpisodeDuration = 0").await;
+    set("Podcasts", &is_pod, "WebsiteURL = 'https://93.184.215.14/?token=abc', Author = '', ArtworkURL = 'http://127.0.0.1/a.jpg'").await;
+    let t = told(&s, &mut socket, chosen.clone()).await;
+    assert_eq!([&t["url"], &t["artwork"], &t["duration"]], [&Value::Null; 3], "{t}");
+    let t = told(&s, &mut socket, show.clone()).await;
+    assert_eq!([&t["url"], &t["artwork"], &t["author"]], [&Value::Null; 3], "{t}");
+
+    // A feed with a login keeps every address to itself, also the harmless ones.
+    set("Episodes", &is_ep, "EpisodeURL = 'https://93.184.215.14/1.mp3', EpisodeArtwork = 'https://93.184.215.14/1.jpg'").await;
+    set("Podcasts", &is_pod, "Username = 'listener7', Password = 'hunter2', WebsiteURL = 'https://93.184.215.14/', ArtworkURL = 'https://93.184.215.14/show.jpg'").await;
+    for target in [chosen, show] {
+        let t = told(&s, &mut socket, target).await;
+        assert!(t["title"].is_string(), "{t}");
+        for secret in ["93.184", "listener7", "hunter2", "http"] {
+            assert!(!t.to_string().contains(secret), "{t}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_file_is_only_named_by_its_title() {
+    let s = scene().await;
+    let mut socket = s.connect().await;
+    let name = format!("plugin-ui-{}", s.app.tag);
+    std::fs::write(files::local_media_folder(&name).join("one.mp3"), files::mp3_bytes()).unwrap();
+    let body = json!({ "user_id": s.user.id, "directory_path": name, "podcast_name": "Folder" });
+    let added = s.app.post("/api/data/add_local_podcast").key(&s.user).json(&body).send().await.ok_json();
+    let pod = added["data"]["podcastid"].as_i64().unwrap() as i32;
+    let ep = s.app.episodes(&s.user, pod).await[0]["Episodeid"].as_i64().unwrap();
+    for target in [json!({ "kind": "episode", "episode_id": ep }), json!({ "kind": "podcast", "podcast_id": pod })] {
+        let t = told(&s, &mut socket, target).await;
+        assert!(t["title"].is_string() && t["url"].is_null() && t["artwork"].is_null(), "{t}");
+        assert!(!t.to_string().contains("one.mp3") && !t.to_string().contains("local://") && !t.to_string().contains(&name), "{t}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_comes_with_its_public_page() {
+    let s = scene().await;
+    let mut socket = s.connect().await;
+    let channel = s.app.youtube_channel("plugin-ui").video(1, 2);
+    s.app.publish_channel(&channel);
+    let pod = s.app.subscribe_channel(&s.user, &channel, 30).await;
+    let video = int(&s.app, &format!(r#"SELECT VideoID FROM "YouTubeVideos" WHERE PodcastID = {pod}"#)).await.unwrap();
+    let t = told(&s, &mut socket, json!({ "kind": "episode", "episode_id": video, "is_youtube": true })).await;
+    assert_eq!((&t["is_youtube"], &t["url"]), (&json!(true), &json!(format!("https://www.youtube.com/watch?v={}", channel.video_id(1)))), "{t}");
+    assert!(t["title"].is_string(), "{t}");
+    let t = told(&s, &mut socket, json!({ "kind": "podcast", "podcast_id": pod })).await;
+    assert!(t["url"].as_str().unwrap().starts_with("https://www.youtube.com/channel/") && t["feed_url"].is_null(), "{t}");
 }
