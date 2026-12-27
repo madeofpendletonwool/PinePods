@@ -14,7 +14,7 @@ fn ffmpeg(args: &[&str], input: Option<&std::path::Path>) -> std::process::Outpu
 }
 
 /// Three seconds of a test picture with a tone.
-fn video_bytes(tag: &str, audio_codec: &str) -> Vec<u8> {
+pub(crate) fn video_bytes(tag: &str, audio_codec: &str) -> Vec<u8> {
     let path = std::env::temp_dir().join(format!("video-{tag}-{audio_codec}.mp4"));
     let out = ffmpeg(
         &[

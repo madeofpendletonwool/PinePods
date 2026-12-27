@@ -148,6 +148,12 @@ async fn active_owner(state: &AppState, plugin_id: i32) -> AppResult<Option<i32>
     db::owner(&state.db_pool, plugin_id).await
 }
 
+/// Whether the plugin may still act for `user_id`. After a restored backup its id can be another
+/// user's plugin.
+pub async fn is_active_for(state: &AppState, plugin_id: i32, user_id: i32) -> AppResult<bool> {
+    Ok(active_owner(state, plugin_id).await? == Some(user_id))
+}
+
 // ---- Management ----
 
 /// Turn plugins on or off for the whole server.

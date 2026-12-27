@@ -1,3 +1,6 @@
+use std::sync::LazyLock;
+use std::time::Duration;
+
 use axum::{
     body::Body,
     http::{header, HeaderMap, Method, Request, StatusCode},
@@ -6,7 +9,12 @@ use axum::{
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
-use crate::error::AppError;
+use crate::error::{AppError, AppResult};
+use crate::services::{
+    audio_only,
+    cast::{self, source},
+    url_guard,
+};
 
 // The caller must authorize access to this path before serving it.
 pub(super) async fn serve_episode_file(
@@ -67,6 +75,90 @@ pub(super) async fn serve_episode_file(
         }
     }
     Ok(response.map(Body::new))
+}
+
+static MEDIA_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    url_guard::guarded_client()
+        .user_agent(crate::services::http::PINEPODS_USER_AGENT)
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(60))
+        .build()
+        .expect("media client")
+});
+
+/// Serve an episode to a speaker or TV: its file, or what its feed's server sends. `sound_only`
+/// takes the sound of a video file. The caller must have checked the link.
+pub(super) async fn serve_item(item: &source::Item, sound_only: bool, method: Method, headers: &HeaderMap) -> AppResult<Response> {
+    let mut response = match &item.origin {
+        source::Origin::File(path) => {
+            let sound;
+            let path = if sound_only {
+                sound = audio_only::sound_of(path).await?;
+                &sound
+            } else {
+                path
+            };
+            serve_episode_file(&path.to_string_lossy(), method, headers).await?
+        }
+        source::Origin::Remote { url, login } => pass_on(url, login.as_ref(), item.content_type, method, headers).await?,
+    };
+    let h = response.headers_mut();
+    // The type it was announced with; a file's own guess goes by its name.
+    if let (source::Origin::File(_), Ok(value)) = (&item.origin, item.content_type.parse()) {
+        h.insert(header::CONTENT_TYPE, value);
+    }
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, header::HeaderValue::from_static("nosniff"));
+    h.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    h.insert("transferMode.dlna.org", header::HeaderValue::from_static("Streaming"));
+    h.insert("contentFeatures.dlna.org", header::HeaderValue::from_static(cast::upnp::DLNA));
+    Ok(response)
+}
+
+/// Fetch an episode for a device that can't, or mustn't, do it itself.
+async fn pass_on(url: &str, login: Option<&(String, String)>, announced: &str, method: Method, headers: &HeaderMap) -> AppResult<Response> {
+    let failed = |why: String| {
+        tracing::warn!("Fetching an episode for a speaker failed: {why}");
+        AppError::external_error("The episode couldn't be fetched")
+    };
+    url_guard::ensure_safe_public_url_async(url).await.map_err(failed)?;
+    let ask = async |method: Method| {
+        let mut request = MEDIA_CLIENT.request(method, url).header(header::ACCEPT_ENCODING, "identity");
+        if let Some((user, password)) = login {
+            request = request.basic_auth(user, Some(password));
+        }
+        for name in [header::RANGE, header::IF_RANGE] {
+            if let Some(value) = headers.get(&name) {
+                request = request.header(name, value);
+            }
+        }
+        request.send().await.map_err(|e| failed(e.without_url().to_string()))
+    };
+    let usable = |status: StatusCode| matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT | StatusCode::RANGE_NOT_SATISFIABLE);
+    let head = method == Method::HEAD;
+    let mut upstream = ask(method).await?;
+    if head && !usable(upstream.status()) {
+        // Some hosts refuse to be asked about a file they do send.
+        upstream = ask(Method::GET).await?;
+    }
+    let status = upstream.status();
+    if !usable(status) {
+        return Err(failed(format!("HTTP {status}")));
+    }
+    let kind = crate::services::http::content_type_of(&upstream);
+    if kind.starts_with("text/") || kind.contains("html") || kind.contains("xml") {
+        return Err(failed(format!("it's {}", cast::driver::clean_text(&kind, 60))));
+    }
+    let mut response = Response::builder().status(status);
+    let known = ["audio/", "video/", "application/ogg"].iter().any(|k| kind.starts_with(k));
+    let kind = if known { kind } else { announced.to_string() };
+    response = response.header(header::CONTENT_TYPE, kind);
+    for name in [header::CONTENT_LENGTH, header::CONTENT_RANGE, header::ACCEPT_RANGES, header::ETAG, header::LAST_MODIFIED] {
+        if let Some(value) = upstream.headers().get(&name) {
+            response = response.header(name, value);
+        }
+    }
+    let body = if head { Body::empty() } else { Body::from_stream(upstream.bytes_stream()) };
+    response.body(body).map_err(|e| failed(e.to_string()))
 }
 
 #[cfg(test)]

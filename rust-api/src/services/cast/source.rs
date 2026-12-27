@@ -21,11 +21,13 @@ pub enum Origin {
     Remote { url: String, login: Option<(String, String)> },
 }
 
-/// A part to jump over.
-#[derive(Clone, Debug, PartialEq)]
+/// A part to jump over, in seconds.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, utoipa::ToSchema)]
+#[schema(as = PlaybackSkip)]
 pub struct Skip {
     pub start: f64,
     pub end: f64,
+    /// An ad, rather than silence or another part the user skips.
     pub ad: bool,
 }
 
@@ -222,20 +224,31 @@ impl Item {
         self.ads_from_length.is_none_or(|expected| duration > 0.0 && (duration - expected).abs() <= (expected * 0.003).max(2.0))
     }
 
-    /// The address to hand the device, or why there's none.
-    pub fn address(&self, kind: Kind, server: Option<&str>, key: &str) -> Result<String, &'static str> {
-        let stream = self.content_type == "application/x-mpegurl";
-        if let Origin::Remote { url, .. } = &self.origin {
-            if kind == Kind::Cast && self.public {
-                return Ok(url.clone());
-            }
+    /// The feed's own address for it, when anyone may have that.
+    pub fn own_address(&self) -> Option<&str> {
+        match &self.origin {
+            Origin::Remote { url, .. } if self.public => Some(url),
+            _ => None,
         }
-        if stream {
+    }
+
+    /// The last part of a link through this server, or why it can't go through one.
+    pub fn link_name(&self, stem: impl std::fmt::Display) -> Result<String, &'static str> {
+        if self.content_type == "application/x-mpegurl" {
             // A playlist's parts can't go through one link.
             return Err("unplayable");
         }
+        Ok(format!("{stem}.{}", extension(self.content_type)))
+    }
+
+    /// The address to hand the device, or why there's none.
+    pub fn address(&self, kind: Kind, server: Option<&str>, key: &str) -> Result<String, &'static str> {
+        if let (Kind::Cast, Some(url)) = (kind, self.own_address()) {
+            return Ok(url.to_string());
+        }
+        let name = self.link_name(self.episode_id)?;
         let server = server.ok_or("no_server_address")?;
-        Ok(format!("{server}/api/data/cast/media/{}.{}?token={key}", self.episode_id, extension(self.content_type)))
+        Ok(format!("{server}/api/data/cast/media/{name}?token={key}"))
     }
 
     /// Artwork the device can load.
@@ -300,6 +313,54 @@ mod tests {
         let ip = "127.0.0.1".parse().unwrap();
         assert_eq!(server_address(Some("http://10.0.0.2:8040/"), 1, ip).await.as_deref(), Some("http://10.0.0.2:8040"));
         assert_eq!(server_address(None, 8040, ip).await.as_deref(), Some("http://127.0.0.1:8040"));
+    }
+
+    fn item(origin: Origin, public: bool, content_type: &'static str) -> Item {
+        Item {
+            episode_id: 7,
+            is_youtube: false,
+            podcast_id: 1,
+            title: String::new(),
+            podcast: String::new(),
+            artwork: String::new(),
+            device_artwork: None,
+            duration: 0.0,
+            left_off: 0.0,
+            resume: 0.0,
+            start_skip: 0.0,
+            end_skip: 0.0,
+            speed: 1.0,
+            video: false,
+            sound_only: false,
+            origin,
+            public,
+            content_type,
+            skips: vec![],
+            ads_from_length: None,
+        }
+    }
+
+    #[test]
+    fn only_public_addresses_leave_the_server() {
+        let remote = || Origin::Remote { url: "https://cdn.example/a.mp3".into(), login: None };
+        let (server, link) = (Some("http://10.0.0.2:8040"), "http://10.0.0.2:8040/api/data/cast/media/7.mp3?token=k");
+        let public = item(remote(), true, "audio/mpeg");
+        assert_eq!(public.own_address(), Some("https://cdn.example/a.mp3"));
+        assert_eq!(public.address(Kind::Cast, None, "k").as_deref(), Ok("https://cdn.example/a.mp3"));
+        assert_eq!(public.address(Kind::Upnp, server, "k").as_deref(), Ok(link));
+        assert_eq!(public.address(Kind::Upnp, None, "k"), Err("no_server_address"));
+        for private in [item(remote(), false, "audio/mpeg"), item(Origin::File("/downloads/a.mp3".into()), false, "audio/mpeg")] {
+            assert_eq!(private.own_address(), None);
+            assert_eq!(private.address(Kind::Cast, server, "k").as_deref(), Ok(link));
+        }
+    }
+
+    #[test]
+    fn a_playlist_of_parts_only_plays_from_its_own_address() {
+        let stream = |public| item(Origin::Remote { url: "https://cdn.example/a.m3u8".into(), login: None }, public, "application/x-mpegurl");
+        assert_eq!(stream(true).address(Kind::Cast, None, "k").as_deref(), Ok("https://cdn.example/a.m3u8"));
+        assert_eq!(stream(true).address(Kind::Upnp, None, "k"), Err("unplayable"));
+        assert_eq!(stream(false).address(Kind::Cast, Some("http://x"), "k"), Err("unplayable"));
     }
 
     #[test]

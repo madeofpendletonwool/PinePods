@@ -51,6 +51,7 @@ mod playback;
 mod plugin_next;
 mod plugins;
 mod plugin_devices;
+mod plugin_playback;
 mod podcast_defaults;
 mod podcast_bulk;
 mod podcast_details;

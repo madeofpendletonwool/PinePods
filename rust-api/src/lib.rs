@@ -204,15 +204,21 @@ mod tests {
     fn credentials_are_redacted_from_logged_uris() {
         let uri = "/ws/api/tasks/2?api_key=secret123&device_name=Web&Token=x".parse().unwrap();
         assert_eq!(super::redacted_uri(&uri), "/ws/api/tasks/2?api_key=<redacted>&device_name=Web&Token=<redacted>");
+        let link = "/api/plugin/v1/media/3-1.mp3?token=5f0c".parse().unwrap();
+        assert_eq!(super::redacted_uri(&link), "/api/plugin/v1/media/3-1.mp3?token=<redacted>");
         assert_eq!(super::redacted_uri(&"/api/health".parse().unwrap()), "/api/health");
     }
 }
 
 /// What plugins use. Handlers start with `services::plugins::authorize`; an API key opens none of it.
+/// Only `plugin_media` takes a key of its own instead.
 fn create_plugin_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(handlers::plugins::plugin_me))
         .routes(routes!(handlers::plugin_next::plugin_next))
+        .routes(routes!(handlers::plugin_playback::plugin_playback))
+        .routes(routes!(handlers::plugin_playback::plugin_media))
+        .routes(routes!(handlers::plugin_playback::plugin_progress))
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
 }
 
