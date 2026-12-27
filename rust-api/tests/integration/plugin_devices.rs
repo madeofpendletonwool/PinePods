@@ -15,13 +15,31 @@ use crate::now_playing::{find, has, Device};
 
 const ALL: &[&str] = &["play", "pause", "seek", "play_episode", "volume_set"];
 
-struct Plugin {
-    socket: tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+pub struct Plugin {
+    pub socket: tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+}
+
+/// A second server process on the same database and Valkey, connected both ways.
+pub async fn second_replica(app: &TestApp) -> (pinepods_api::AppState, u16) {
+    let mut state = app.state.clone();
+    state.now_playing_manager = Arc::new(NowPlayingManager::new());
+    state.instance_id = Arc::from(format!("second-{}", app.tag).as_str());
+    state.plugins = Default::default();
+    let router = {
+        let state = state.clone();
+        std::thread::Builder::new().stack_size(8 << 20).spawn(move || pinepods_api::create_app(state)).unwrap().join().unwrap()
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    spawn_nowplaying_bridge(app.state.clone());
+    spawn_nowplaying_bridge(state.clone());
+    (state, port)
 }
 
 /// The HTTP status of a refused connection.
-async fn dial(port: u16, query: &str, headers: &[(&'static str, String)]) -> Result<Plugin, u16> {
-    let mut request = format!("ws://127.0.0.1:{port}/ws/api/plugin/devices{query}").into_client_request().unwrap();
+pub async fn dial(port: u16, query: &str, headers: &[(&'static str, String)]) -> Result<Plugin, u16> {
+    let mut request = format!("ws://127.0.0.1:{port}/ws/api/plugin/connect{query}").into_client_request().unwrap();
     for (name, value) in headers {
         request.headers_mut().insert(*name, value.parse().unwrap());
     }
@@ -33,19 +51,19 @@ async fn dial(port: u16, query: &str, headers: &[(&'static str, String)]) -> Res
 }
 
 impl Plugin {
-    async fn connect(port: u16, token: &str) -> Plugin {
+    pub async fn connect(port: u16, token: &str) -> Plugin {
         let mut plugin = dial(port, "", &[("authorization", format!("Bearer {token}"))]).await.expect("connect");
         let ready = plugin.expect("ready").await;
         assert_eq!(ready["protocol"], 1, "{ready}");
         plugin
     }
 
-    async fn send(&mut self, message: Value) {
+    pub async fn send(&mut self, message: Value) {
         self.socket.send(Message::text(message.to_string())).await.unwrap();
     }
 
     /// The next message, which has to be of `kind`.
-    async fn expect(&mut self, kind: &str) -> Value {
+    pub async fn expect(&mut self, kind: &str) -> Value {
         let wait = async {
             loop {
                 match self.socket.next().await {
@@ -60,25 +78,25 @@ impl Plugin {
         value
     }
 
-    async fn quiet(&mut self) {
+    pub async fn quiet(&mut self) {
         let next = tokio::time::timeout(Duration::from_millis(300), self.socket.next()).await;
         assert!(next.is_err(), "{next:?}");
     }
 
     /// Register a device; returns its id on the relay.
-    async fn register(&mut self, id: &str, capabilities: &[&str]) -> String {
+    pub async fn register(&mut self, id: &str, capabilities: &[&str]) -> String {
         self.send(json!({ "type": "register", "device_id": id, "name": format!("{id} speaker"), "device_type": "speaker", "capabilities": capabilities })).await;
         let registered = self.expect("registered").await;
         assert_eq!(registered["device_id"], id, "{registered}");
         registered["relay_id"].as_str().unwrap().to_string()
     }
 
-    async fn report(&mut self, id: &str, episode: i32, position: f64) {
+    pub async fn report(&mut self, id: &str, episode: i32, position: f64) {
         self.send(json!({ "type": "report", "device_id": id, "episode_id": episode, "position_sec": position, "playing": true, "volume_level": 40 })).await;
     }
 
     /// The close code the server ends this with.
-    async fn closed(&mut self) -> u16 {
+    pub async fn closed(&mut self) -> u16 {
         let wait = async {
             loop {
                 match self.socket.next().await {
@@ -92,11 +110,11 @@ impl Plugin {
     }
 }
 
-async fn command(from: &mut Device, target: &str, action: &str, args: Value) {
+pub async fn command(from: &mut Device, target: &str, action: &str, args: Value) {
     from.send(json!({ "type": "command", "cmd_id": "c", "target_device_id": target, "action": action, "args": args })).await;
 }
 
-async fn refused(from: &mut Device, target: &str, action: &str, reason: &str) {
+pub async fn refused(from: &mut Device, target: &str, action: &str, reason: &str) {
     command(from, target, action, json!({})).await;
     let ack = from.expect("ack", |_| true).await;
     assert_eq!((&ack["ok"], &ack["reason"]), (&json!(false), &json!(reason)), "{ack}");
@@ -133,7 +151,11 @@ impl Scene {
     }
 
     async fn phone(&self) -> Device {
-        Device::connect(self.port, &self.user, "phone").await
+        self.phone_named("phone").await
+    }
+
+    async fn phone_named(&self, name: &str) -> Device {
+        Device::connect(self.port, &self.user, name).await
     }
 
     async fn episode(&self, user: &TestUser, title: &str) -> i32 {
@@ -301,19 +323,7 @@ async fn a_newer_connection_replaces_one_on_another_replica() {
     if !s.app.state.redis_client.is_shared() {
         return; // nothing to share it with
     }
-    let mut state = s.app.state.clone();
-    state.now_playing_manager = Arc::new(NowPlayingManager::new());
-    state.instance_id = Arc::from(format!("second-{}", s.app.tag).as_str());
-    state.plugins = Default::default();
-    let router = {
-        let state = state.clone();
-        std::thread::Builder::new().stack_size(8 << 20).spawn(move || pinepods_api::create_app(state)).unwrap().join().unwrap()
-    };
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let second_port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, router).await });
-    spawn_nowplaying_bridge(s.app.state.clone());
-    spawn_nowplaying_bridge(state.clone());
+    let (_, second_port) = second_replica(&s.app).await;
 
     let mut phone = Device::connect(second_port, &s.user, "phone").await;
     let mut old = s.connect().await;
@@ -446,6 +456,7 @@ async fn mistakes_are_answered_and_forgiven() {
         (json!({ "type": "register", "device_id": "two words", "name": "x" }), "invalid_device"),
         (json!({ "type": "register", "device_id": "x", "name": " " }), "invalid_device"),
         (json!({ "type": "report", "device_id": "never-registered", "episode_id": 0 }), "unknown_device"),
+        (json!({ "type": "register", "device_id": "x", "name": "x", "controls": [{ "id": "a", "type": "knob", "label": "A" }] }), "invalid_controls"),
         (json!({ "type": "unregister", "device_id": "never-registered" }), "unknown_device"),
     ] {
         plugin.send(message.clone()).await;
@@ -475,4 +486,92 @@ async fn only_a_plugin_token_in_the_header_opens_it() {
     // And the apps' own socket doesn't take a plugin's token.
     let apps = format!("ws://127.0.0.1:{}/ws/api/nowplaying/{}?api_key={token}&device_id=x", s.port, s.user.id);
     assert!(tokio_tungstenite::connect_async(apps).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_has_controls_of_its_own() {
+    let s = Scene::new().await;
+    let mut phone = s.phone().await;
+    let mut plugin = s.connect().await;
+    let options = json!([{ "value": "a", "label": "A" }, { "value": "b", "label": "B" }]);
+    plugin
+        .send(json!({ "type": "register", "device_id": "kitchen", "name": "Kitchen", "capabilities": ["pause"], "controls": [
+            { "id": "source", "type": "select", "label": "So\u{202e}urce\n", "icon": "tv", "options": options },
+            { "id": "night", "type": "toggle", "label": "Night mode", "icon": "nonsense" },
+            { "id": "bass", "type": "slider", "label": "Bass", "min": -10, "max": 10, "step": 1 },
+            { "id": "group", "type": "multi_select", "label": "Play together with", "options": options },
+            { "id": "chime", "type": "button", "label": "Find speaker" }
+        ] }))
+        .await;
+    let kitchen = plugin.expect("registered").await["relay_id"].as_str().unwrap().to_string();
+    let den = plugin.register("den", ALL).await;
+    plugin.send(json!({ "type": "report", "device_id": "kitchen", "controls": { "night": true, "bass": 3, "group": ["a", "gone"], "source": "gone", "made-up": 1 } })).await;
+    let list = phone.until_devices(|d| has(d, &den) && has(d, &kitchen) && find(d, &kitchen)["controls"][1]["value"] == true).await;
+    assert_eq!(
+        find(&list, &kitchen)["controls"],
+        json!([
+            { "id": "source", "type": "select", "label": "Source", "icon": "tv", "options": options },
+            { "id": "night", "type": "toggle", "label": "Night mode", "icon": "plug", "value": true },
+            { "id": "bass", "type": "slider", "label": "Bass", "min": -10, "max": 10, "step": 1, "value": 3 },
+            { "id": "group", "type": "multi_select", "label": "Play together with", "options": options, "value": ["a"] },
+            { "id": "chime", "type": "button", "label": "Find speaker" }
+        ])
+    );
+    assert!(find(&list, &den).get("controls").is_none(), "other devices look as they always did");
+    let over_http = listed(&s.app, &s.user).await;
+    assert_eq!(find(&over_http, &kitchen)["controls"], find(&list, &kitchen)["controls"]);
+
+    for (args, sent) in [
+        (json!({ "id": "bass", "value": -10, "from": "the app" }), json!({ "id": "bass", "value": -10 })),
+        (json!({ "id": "source", "value": "b" }), json!({ "id": "source", "value": "b" })),
+        (json!({ "id": "group", "value": ["b", "b"] }), json!({ "id": "group", "value": ["b"] })),
+        (json!({ "id": "chime" }), json!({ "id": "chime" })),
+    ] {
+        command(&mut phone, &kitchen, "control", args).await;
+        let got = plugin.expect("command").await;
+        assert_eq!((&got["action"], &got["args"]), (&json!("control"), &sent), "{got}");
+        plugin.send(json!({ "type": "result", "cmd_id": got["cmd_id"], "ok": true })).await;
+        assert_eq!(phone.expect("ack", |_| true).await["ok"], true);
+    }
+    for (device, args, reason) in [
+        (&kitchen, json!({ "id": "bass", "value": 11 }), "invalid"),
+        (&kitchen, json!({ "id": "night", "value": "yes" }), "invalid"),
+        (&kitchen, json!({ "id": "source", "value": "gone" }), "invalid"),
+        (&kitchen, json!({ "id": "group", "value": ["a", "gone"] }), "invalid"),
+        (&kitchen, json!({ "id": "treble", "value": 1 }), "unsupported"),
+        (&den, json!({ "id": "bass", "value": 1 }), "unsupported"),
+    ] {
+        command(&mut phone, device, "control", args.clone()).await;
+        let ack = phone.expect("ack", |_| true).await;
+        assert_eq!((&ack["ok"], &ack["reason"]), (&json!(false), &json!(reason)), "{args}");
+    }
+    plugin.quiet().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_from_another_replica_comes_back_with_its_result() {
+    let s = Scene::new().await;
+    if !s.app.state.redis_client.is_shared() {
+        return; // nothing to share it with
+    }
+    let (_, second_port) = second_replica(&s.app).await;
+    let mut phone = Device::connect(second_port, &s.user, "phone").await;
+    let mut tablet = s.phone_named("tablet").await;
+    let mut plugin = s.connect().await;
+    let kitchen = plugin.register("kitchen", ALL).await;
+    phone.until_devices(|d| has(d, &kitchen) && has(d, "tablet")).await;
+    // Once both sides listen, a client over there gets it too.
+    command(&mut phone, "tablet", "pause", json!({})).await;
+    tablet.expect("command", |c| c["action"] == "pause").await;
+    let ack = phone.expect("ack", |_| true).await;
+    assert_eq!((&ack["ok"], &ack["detail"]), (&json!(true), &json!("relayed to another instance")), "{ack}");
+
+    for (ok, detail, reason) in [(true, "done", Value::Null), (false, "refused by the device", json!("unplayable"))] {
+        command(&mut phone, &kitchen, "play", json!({})).await;
+        let sent = plugin.expect("command").await;
+        plugin.send(json!({ "type": "result", "cmd_id": sent["cmd_id"], "ok": ok, "reason": "unplayable" })).await;
+        let ack = phone.expect("ack", |_| true).await;
+        assert_eq!((&ack["ok"], &ack["detail"], &ack["reason"]), (&json!(ok), &json!(detail), &reason), "{ack}");
+    }
+    refused(&mut phone, &kitchen, "next", "unsupported").await;
 }

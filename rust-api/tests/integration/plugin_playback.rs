@@ -73,6 +73,22 @@ async fn a_public_episode_is_played_from_its_own_address() {
     assert_eq!(r["url"], "https://93.184.215.14/1.mp3", "{r}");
     assert!(r["path"].is_null() && r["expires_at"].is_null(), "{r}");
     assert_eq!((&r["content_type"], &r["title"], &r["podcast"]), (&json!("audio/mpeg"), &json!("Episode 1"), &json!("Public")));
+
+    // A speaker without internet access gets it through the server.
+    let via_server = |ep: i32| app.post("/api/plugin/v1/playback").bearer(&plugin.token).json(&json!({ "episode_id": ep, "via_server": true })).send();
+    let r = via_server(ep).await.ok_json();
+    assert!(r["url"].is_null() && r["expires_at"].is_i64(), "{r}");
+    let path = r["path"].as_str().unwrap().to_string();
+    let audio = app.fixtures().serve("one.mp3", Fixture::new("audio/mpeg", mp3_bytes()));
+    exec(&app, &format!(r#"UPDATE "Episodes" SET EpisodeURL = '{audio}' WHERE EpisodeID = {ep}"#)).await;
+    assert_eq!(app.get(&path).send().await.assert_ok().body, mp3_bytes());
+
+    // A live stream only has its own address.
+    exec(&app, &format!(r#"UPDATE "Episodes" SET EpisodeURL = 'https://93.184.215.14/live.m3u8' WHERE EpisodeID = {ep}"#)).await;
+    assert_eq!(ask(&app, &plugin, ep, false).await.ok_json()["url"], "https://93.184.215.14/live.m3u8");
+    let refusal = via_server(ep).await;
+    refusal.assert_status(422);
+    assert_eq!(refusal.json()["error"], "unplayable");
 }
 
 #[tokio::test(flavor = "multi_thread")]

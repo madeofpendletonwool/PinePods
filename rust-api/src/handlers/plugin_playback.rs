@@ -44,11 +44,14 @@ pub struct PlaybackRequest {
     /// The player can show video. Otherwise it gets a video's sound where possible.
     #[serde(default)]
     pub video: bool,
+    /// Always give a link through this server, for a player without internet access.
+    #[serde(default)]
+    pub via_server: bool,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct PlaybackResponse {
-    /// The feed's own address, for an episode anyone can fetch. Either this or `path` is set.
+    /// The feed's own address, for an episode anyone can fetch, unless `via_server` was asked for. Either this or `path` is set.
     pub url: Option<String>,
     /// A link through this server: append it to the address the plugin uses for PinePods. Anyone
     /// who has it can play the episode, so it's as secret as the episode.
@@ -166,7 +169,7 @@ pub async fn plugin_playback(State(state): State<AppState>, headers: HeaderMap, 
         Ok(item) => item,
         Err(code) => return Ok(refused(code)),
     };
-    let url = item.own_address().map(str::to_string);
+    let url = item.own_address().filter(|_| !request.via_server).map(str::to_string);
     let (path, expires_at) = match url {
         Some(_) => (None, None),
         None => match create_link(&state, &caller, &item).await? {

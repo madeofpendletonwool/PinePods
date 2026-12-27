@@ -60,6 +60,9 @@
 //! `sleep_timer {mode, minutes?, episodes?}` with `mode` one of `off`, `minutes`,
 //! `end_of_episode`, `episodes`.
 //!
+//! Only devices with `controls` in their snapshot: `control {id, value}`, `value` being what
+//! that control can have (left out for a button).
+//!
 //! ## Speakers
 //! A device doesn't have to be a PinePods client. The server can register a speaker or TV
 //! it controls itself ([`NowPlayingManager::add_speaker`]) under a user. It then sits in the
@@ -88,8 +91,12 @@ use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
 
 use crate::{
     error::AppError,
-    handlers::{check_user_access, extract_api_key, plugin_devices::PluginConnections},
+    handlers::{
+        check_user_access, extract_api_key,
+        plugin_devices::{act_here, Ask, PluginConnections, ACTION_WITHIN},
+    },
     models::NowPlayingSnapshot,
+    services::{plugin_devices::Outcome, plugins::subject::Subject},
     AppState,
 };
 
@@ -206,8 +213,50 @@ pub struct NowPlayingManager {
     /// Held per user while their device list is read and sent, so an older list never
     /// arrives after a newer one.
     sending: Mutex<HashMap<i32, Arc<Mutex<()>>>>,
-    /// The plugins that bring devices.
+    /// The plugins that are connected.
     pub plugins: PluginConnections,
+    questions: Questions,
+}
+
+/// Where the answers to questions put to other replicas go, by question.
+type Questions = Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<Value>>>>;
+
+/// A question put to whichever replica can answer it.
+struct Question {
+    id: String,
+    answer: oneshot::Receiver<Value>,
+    questions: Questions,
+}
+
+impl Question {
+    fn new(questions: &Questions) -> Self {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let (tx, answer) = oneshot::channel();
+        questions.lock().unwrap().insert(id.clone(), tx);
+        Self { id, answer, questions: questions.clone() }
+    }
+
+    async fn answer<T: serde::de::DeserializeOwned>(mut self, within: Duration) -> Option<T> {
+        let answer = tokio::time::timeout(within, &mut self.answer).await.ok()?.ok()?;
+        serde_json::from_value(answer).ok()
+    }
+}
+
+impl Drop for Question {
+    fn drop(&mut self) {
+        self.questions.lock().unwrap().remove(&self.id);
+    }
+}
+
+/// What came of a command on another replica.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Relayed {
+    /// Handed to a client.
+    Sent,
+    /// Done by a speaker.
+    Done,
+    Refused(String),
 }
 
 impl NowPlayingManager {
@@ -368,7 +417,7 @@ enum ServerMsg {
         detail: String,
         /// Why a speaker couldn't do it.
         #[serde(skip_serializing_if = "Option::is_none")]
-        reason: Option<&'static str>,
+        reason: Option<String>,
         cmd_id: Option<String>,
         target_device_id: String,
     },
@@ -598,12 +647,12 @@ async fn handle_now_playing_socket(
                             cmd_id,
                         }) => {
                             let (tx, target) = (reader_tx.clone(), target_device_id.clone());
-                            let ack = move |result: Result<&'static str, &'static str>| {
+                            let ack = move |result: Result<&'static str, String>| {
                                 let _ = tx.send(to_ws(&ServerMsg::Ack {
                                     ok: result.is_ok(),
-                                    detail: match result {
+                                    detail: match &result {
                                         Ok(detail) => detail,
-                                        Err("offline") => "device offline",
+                                        Err(reason) if reason == "offline" => "device offline",
                                         Err(_) => "refused by the device",
                                     }
                                     .to_string(),
@@ -614,11 +663,22 @@ async fn handle_now_playing_socket(
                             };
                             // Handed over here, so commands arrive in the order they came in.
                             match deliver(&reader_state, user_id, &reader_device, &target_device_id, &action, args).await {
-                                Delivery::Done(result) => ack(result),
+                                Delivery::Done(result) => ack(result.map_err(str::to_string)),
                                 // A speaker answers when it has done it.
                                 Delivery::Speaker(reply) => {
                                     let within = reader_state.cast.config().answer_within;
-                                    tokio::spawn(async move { ack(reply.result(within).await.map(|()| "done")) });
+                                    tokio::spawn(async move { ack(reply.result(within).await.map(|()| "done").map_err(str::to_string)) });
+                                }
+                                Delivery::Elsewhere(question) => {
+                                    let within = reader_state.cast.config().answer_within;
+                                    tokio::spawn(async move {
+                                        ack(match question.answer(within).await {
+                                            Some(Relayed::Sent) => Ok("relayed to another instance"),
+                                            Some(Relayed::Done) => Ok("done"),
+                                            Some(Relayed::Refused(reason)) => Err(reason),
+                                            None => Err("offline".to_string()),
+                                        })
+                                    });
                                 }
                             }
                         }
@@ -659,6 +719,8 @@ async fn handle_now_playing_socket(
 enum Delivery {
     Done(Result<&'static str, &'static str>),
     Speaker(SpeakerReply),
+    /// The replica it's connected to answers.
+    Elsewhere(Question),
 }
 
 /// Hand a command to the user's device, wherever it's connected.
@@ -673,9 +735,10 @@ async fn deliver(state: &AppState, user_id: i32, from: &str, target: &str, actio
     // Target isn't on this instance — fan the command out over pub/sub so whichever replica
     // holds it delivers. Another replica merely *listening* doesn't mean it holds the target:
     // also require the target to still be present (every live device keeps a snapshot).
-    let other_instance = publish_command(state, user_id, target, from, action, &args).await;
+    let question = Question::new(&state.now_playing_manager.questions);
+    let other_instance = publish_command(state, user_id, target, from, action, &args, &question.id).await;
     if other_instance && state.redis_client.now_playing_exists(user_id, target).await.unwrap_or(false) {
-        Delivery::Done(Ok("relayed to another instance"))
+        Delivery::Elsewhere(question)
     } else {
         Delivery::Done(Err("offline"))
     }
@@ -758,10 +821,19 @@ enum NpBridgeMsg {
         from_device_id: String,
         action: String,
         args: Value,
+        /// Send what came of it as the answer to this question.
+        #[serde(default)]
+        question: Option<String>,
         instance_id: String,
     },
     /// A plugin connected to another replica; an older connection here has to go.
     PluginConnected { plugin_id: i32, instance_id: String },
+    /// For whichever replica has the plugin: do this, and answer with the [`Outcome`].
+    PluginAction { plugin_id: i32, action: String, target: Subject, question: String, instance_id: String },
+    /// For whichever replica has the plugin: tell it.
+    PluginSettingsChanged { plugin_id: i32, instance_id: String },
+    /// The answer to a question of the replica `to`.
+    Answer { question: String, to: String, answer: Value, instance_id: String },
 }
 
 impl NpBridgeMsg {
@@ -770,6 +842,9 @@ impl NpBridgeMsg {
             NpBridgeMsg::DevicesChanged { instance_id, .. } => instance_id,
             NpBridgeMsg::Command { instance_id, .. } => instance_id,
             NpBridgeMsg::PluginConnected { instance_id, .. } => instance_id,
+            NpBridgeMsg::PluginAction { instance_id, .. } => instance_id,
+            NpBridgeMsg::PluginSettingsChanged { instance_id, .. } => instance_id,
+            NpBridgeMsg::Answer { instance_id, .. } => instance_id,
         }
     }
 }
@@ -809,6 +884,7 @@ async fn publish_command(
     from_device_id: &str,
     action: &str,
     args: &Value,
+    question: &str,
 ) -> bool {
     let msg = NpBridgeMsg::Command {
         user_id,
@@ -816,6 +892,7 @@ async fn publish_command(
         from_device_id: from_device_id.to_string(),
         action: action.to_string(),
         args: args.clone(),
+        question: Some(question.to_string()),
         instance_id: state.instance_id.to_string(),
     };
     // Subscriber count includes our own bridge subscription, so >1 means another
@@ -826,6 +903,36 @@ async fn publish_command(
 /// Tell the other replicas that a plugin is connected here now.
 pub async fn announce_plugin(state: &AppState, plugin_id: i32) {
     let _ = publish_bridge(state, &NpBridgeMsg::PluginConnected { plugin_id, instance_id: state.instance_id.to_string() }).await;
+}
+
+/// Have a plugin connected to another replica do an action.
+pub async fn ask_plugin_elsewhere(state: &AppState, plugin_id: i32, action: &str, target: Subject) -> Outcome {
+    let question = Question::new(&state.now_playing_manager.questions);
+    let msg = NpBridgeMsg::PluginAction {
+        plugin_id,
+        action: action.to_string(),
+        target,
+        question: question.id.clone(),
+        instance_id: state.instance_id.to_string(),
+    };
+    if publish_bridge(state, &msg).await <= 1 {
+        return Outcome::Offline;
+    }
+    question.answer(ACTION_WITHIN).await.unwrap_or(Outcome::Timeout)
+}
+
+/// Tell a plugin connected to another replica that its settings changed.
+pub async fn tell_settings_changed(state: &AppState, plugin_id: i32) {
+    let _ = publish_bridge(state, &NpBridgeMsg::PluginSettingsChanged { plugin_id, instance_id: state.instance_id.to_string() }).await;
+}
+
+/// Answer another replica's question once `answer` is there, if it comes to one.
+fn answer_later<T: Serialize>(state: &AppState, question: String, to: String, answer: impl Future<Output = Option<T>> + Send + 'static) {
+    let state = state.clone();
+    tokio::spawn(async move {
+        let Some(answer) = answer.await.and_then(|a| serde_json::to_value(a).ok()) else { return };
+        let _ = publish_bridge(&state, &NpBridgeMsg::Answer { question, to, answer, instance_id: state.instance_id.to_string() }).await;
+    });
 }
 
 /// Start the Valkey pub/sub subscriber that relays now-playing events from other
@@ -874,18 +981,43 @@ async fn run_nowplaying_bridge(state: &AppState) -> crate::error::AppResult<()> 
                 broadcast_devices(state, user_id, &origin_device).await;
             }
             NpBridgeMsg::PluginConnected { plugin_id, .. } => state.now_playing_manager.plugins.recheck(plugin_id),
+            NpBridgeMsg::PluginAction { plugin_id, action, target, question, instance_id } => {
+                let asked = state.clone();
+                answer_later(state, question, instance_id, async move { act_here(&asked, plugin_id, action, target).await });
+            }
+            NpBridgeMsg::PluginSettingsChanged { plugin_id, .. } => {
+                state.now_playing_manager.plugins.ask(plugin_id, Ask::SettingsChanged);
+            }
+            NpBridgeMsg::Answer { question, to, answer, .. } => {
+                if to == *state.instance_id {
+                    if let Some(asker) = state.now_playing_manager.questions.lock().unwrap().remove(&question) {
+                        let _ = asker.send(answer);
+                    }
+                }
+            }
             NpBridgeMsg::Command {
                 user_id,
                 target_device_id,
                 from_device_id,
                 action,
                 args,
-                ..
+                question,
+                instance_id,
             } => {
+                // Handed over here, so commands arrive in order; only the answer is waited for elsewhere.
                 let speaker = state.now_playing_manager.command_speaker(user_id, &target_device_id, action.clone(), args.clone()).await;
-                if speaker.is_none() {
+                let sent = speaker.is_none() && {
                     let relay = to_ws(&ServerMsg::Command { from_device_id, action, args });
-                    let _ = state.now_playing_manager.send_to_device(user_id, &target_device_id, relay).await;
+                    state.now_playing_manager.send_to_device(user_id, &target_device_id, relay).await
+                };
+                let Some(question) = question else { continue };
+                let within = state.cast.config().answer_within;
+                if let Some(reply) = speaker {
+                    answer_later(state, question, instance_id, async move {
+                        Some(reply.result(within).await.map_or_else(|reason| Relayed::Refused(reason.into()), |()| Relayed::Done))
+                    });
+                } else if sent {
+                    answer_later(state, question, instance_id, async { Some(Relayed::Sent) });
                 }
             }
         }

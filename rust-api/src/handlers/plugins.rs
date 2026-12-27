@@ -15,7 +15,7 @@ use crate::{
     AppState,
 };
 
-async fn signed_in(state: &AppState, headers: &HeaderMap) -> AppResult<i32> {
+pub(super) async fn signed_in(state: &AppState, headers: &HeaderMap) -> AppResult<i32> {
     let api_key = extract_api_key(headers)?;
     require_valid_api_key(state, &api_key).await?;
     state.db_pool.get_user_id_from_api_key(&api_key).await

@@ -219,7 +219,20 @@ fn create_plugin_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::plugin_playback::plugin_playback))
         .routes(routes!(handlers::plugin_playback::plugin_media))
         .routes(routes!(handlers::plugin_playback::plugin_progress))
+        .routes(routes!(handlers::plugin_interface::put_plugin_interface))
+        .routes(routes!(handlers::plugin_interface::put_plugin_status))
+        .routes(routes!(handlers::plugin_interface::get_plugin_setting_values))
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
+}
+
+/// Plugins' settings and actions in the apps.
+fn create_plugin_interface_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(handlers::plugin_interface::list_plugin_interfaces))
+        .routes(routes!(handlers::plugin_interface::get_plugin_settings, handlers::plugin_interface::update_plugin_settings))
+        .routes(routes!(handlers::plugin_interface::run_plugin_action))
+        // Room for every setting at its longest.
+        .layer(axum::extract::DefaultBodyLimit::max(512 * 1024))
 }
 
 fn create_data_routes() -> OpenApiRouter<AppState> {
@@ -247,6 +260,7 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::plugins::list_plugins, handlers::plugins::create_plugin))
         .routes(routes!(handlers::plugins::get_plugin_admin, handlers::plugins::set_plugin_admin))
         .routes(routes!(handlers::plugins::revoke_plugin))
+        .merge(create_plugin_interface_routes())
         // Durable in-app notifications (Activity center messages)
         .routes(routes!(handlers::notifications::list_notifications))
         .routes(routes!(handlers::notifications::mark_notification_read))
@@ -692,7 +706,7 @@ fn create_websocket_routes() -> Router<AppState> {
         .route("/api/tasks/{user_id}", get(handlers::websocket::task_progress_websocket))
         .route("/api/data/episodes/{user_id}", get(handlers::refresh::websocket_refresh_episodes))
         .route("/api/nowplaying/{user_id}", get(handlers::nowplaying::now_playing_websocket))
-        .route("/api/plugin/devices", get(handlers::plugin_devices::plugin_devices_websocket))
+        .route("/api/plugin/connect", get(handlers::plugin_devices::plugin_websocket))
 }
 
 fn create_auth_routes() -> OpenApiRouter<AppState> {

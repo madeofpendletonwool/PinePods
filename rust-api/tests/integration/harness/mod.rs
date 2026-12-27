@@ -25,7 +25,7 @@ pub use env::Backend;
 #[allow(unused_imports)]
 pub use fixtures::Fixture;
 #[allow(unused_imports)]
-pub use plugins::TestPlugin;
+pub use plugins::{Log, TestPlugin};
 #[allow(unused_imports)]
 pub use rss::{Episode, Feed};
 #[allow(unused_imports)]

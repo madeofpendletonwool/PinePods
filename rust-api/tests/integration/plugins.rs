@@ -56,7 +56,7 @@ async fn a_token_does_only_what_its_scopes_say() {
 
     let caller = plugins::authorize(&app.state, &headers, Scope::Playback).await.unwrap();
     assert_eq!(caller, PluginCaller { plugin_id: plugin.id, user_id: user.id, name: "Test plugin".into() });
-    for scope in [Scope::Devices, Scope::Progress, Scope::Queue] {
+    for scope in [Scope::Devices, Scope::Progress, Scope::Queue, Scope::Interface] {
         let refused = plugins::authorize(&app.state, &headers, scope).await.unwrap_err();
         assert!(matches!(refused, pinepods_api::error::AppError::Authorization(_)), "{refused}");
     }
@@ -360,19 +360,6 @@ async fn a_demo_has_no_plugins() {
     assert!(plugins::create(&app.state, visitor.id, "Demo", &[Scope::Queue]).await.is_err());
 }
 
-#[derive(Clone, Default)]
-struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for Log {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 // One thread, so everything the server does is logged to this test's subscriber.
 #[tokio::test]
 async fn a_token_never_reaches_the_logs() {
@@ -380,15 +367,7 @@ async fn a_token_never_reaches_the_logs() {
     let admin = app.admin().await.clone();
     app.enable_plugins().await;
 
-    let log = Log::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::new("trace"))
-        .with_writer(move || writer.clone())
-        .finish();
-    // With only one subscriber alive, a log line another test reaches first is off for good.
-    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
-    let guard = tracing::subscriber::set_default(subscriber);
+    let (log, guard) = Log::capture();
     let made = create(&app, &admin, "Logged", json!(["queue"])).await.ok_json();
     let token = made["token"].as_str().unwrap().to_string();
     app.get(ME).bearer(&token).send().await.assert_ok();
@@ -398,7 +377,7 @@ async fn a_token_never_reaches_the_logs() {
     app.get(ME).bearer(&token).send().await.assert_status(401);
     drop(guard);
 
-    let log = String::from_utf8_lossy(&log.0.lock().unwrap()).into_owned();
+    let log = log.text();
     assert!(log.contains("created plugin") && log.contains(ME), "nothing was captured: {log}");
     assert!(!log.contains(&token[4..]), "{}", log.lines().filter(|l| l.contains(&token[4..])).collect::<Vec<_>>().join("\n"));
 }

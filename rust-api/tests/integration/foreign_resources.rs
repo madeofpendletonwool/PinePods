@@ -46,6 +46,8 @@ const VICTIM_VIEWS: &[&str] = &[
     "GET /api/data/get_user_shared_links/{user_id}",
     "GET /api/data/notes",
     "GET /api/data/plugins",
+    "GET /api/data/plugins/interfaces",
+    "GET /api/data/plugins/{plugin_id}/settings",
     "GET /api/sync/devices",
     "GET /api/sync/server/app-passwords",
 ];
@@ -247,6 +249,13 @@ async fn users_cannot_reach_each_others_resources_by_id() {
     let app_password = app.post("/api/sync/server/app-passwords").key(&victim).json(&json!({ "label": "victim" })).send().await.ok_json();
     let devices = fetch("/api/sync/devices".into()).await;
     let note = app.post("/api/data/notes").key(&victim).json(&json!({ "episode_id": episode, "start": 1, "end": 2, "text": secret })).send().await.ok_json();
+    let plugin = app.plugin(&victim, &pinepods_api::services::plugins::Scope::ALL).await;
+    app.put("/api/plugin/v1/interface")
+        .bearer(&plugin.token)
+        .json(&json!({ "settings": [{ "key": "url", "type": "text", "label": "Address" }], "actions": [{ "id": "send", "label": "Send", "places": ["episode"] }] }))
+        .send()
+        .await
+        .assert_ok();
     let v_ids = Ids {
         collection: id_of_named(&collections, &marker).unwrap_or_else(|| panic!("collection id in {collections}")),
         playlist: id_of_named(&playlists, &marker).unwrap_or_else(|| panic!("playlist id in {playlists}")),
@@ -259,7 +268,7 @@ async fn users_cannot_reach_each_others_resources_by_id() {
             .unwrap_or_else(|| panic!("device id in {devices}")) as i32,
         app_password: app_password["id"].as_i64().unwrap() as i32,
         note: note["note_id"].as_i64().unwrap() as i32,
-        plugin: app.plugin(&victim, &pinepods_api::services::plugins::Scope::ALL).await.id,
+        plugin: plugin.id,
         ..partial
     };
     // Put the private episode in the victim's queue/saved/collection so tampering is visible.
