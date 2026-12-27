@@ -1462,6 +1462,37 @@ class PinepodsService {
   Future<bool> adjustAutoTranscribe(int userId, int podcastId, bool enabled) =>
       _setPodcastEnabled('adjust_auto_transcribe', userId, podcastId, enabled);
 
+  /// Whether a podcast is searched by meaning. Null where that isn't up to its
+  /// listeners: it's off, covers every podcast, or the server doesn't know it.
+  Future<bool?> getPodcastSemanticSearch(int podcastId) async {
+    try {
+      final response = await _get(
+        Uri.parse('$_server/api/data/podcast_semantic_search?podcast_id=$podcastId'),
+        headers: {'Api-Key': _apiKey!},
+      );
+      if (response.statusCode != 200) return null;
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return data['available'] == true ? data['enabled'] == true : null;
+    } catch (e) {
+      _devLog('Error getting search by meaning: $e');
+      return null;
+    }
+  }
+
+  Future<bool> setPodcastSemanticSearch(int podcastId, bool enabled) async {
+    try {
+      final response = await _post(
+        Uri.parse('$_server/api/data/podcast_semantic_search'),
+        headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
+        body: jsonEncode({'podcast_id': podcastId, 'enabled': enabled}),
+      );
+      return response.statusCode == 200;
+    } catch (e) {
+      _devLog('Error setting search by meaning: $e');
+      return false;
+    }
+  }
+
   Future<bool> getAutoAdDetect(int userId, int podcastId) =>
       _getPodcastEnabled('get_auto_ad_detect', userId, podcastId, false);
   Future<bool> adjustAutoAdDetect(int userId, int podcastId, bool enabled) =>

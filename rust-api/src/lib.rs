@@ -548,6 +548,8 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::settings::set_ai_enabled))
         .routes(routes!(handlers::settings::set_ai_auto_defaults))
         .routes(routes!(handlers::semantic::semantic_status, handlers::semantic::update_semantic, handlers::semantic::delete_semantic_index))
+        .routes(routes!(handlers::semantic::update_semantic_model))
+        .routes(routes!(handlers::semantic::podcast_semantic, handlers::semantic::choose_podcast_semantic))
         .routes(routes!(handlers::settings::get_ytdlp_settings, handlers::settings::update_ytdlp_settings))
         .routes(routes!(handlers::settings::trigger_ytdlp_update))
         .routes(routes!(handlers::settings::get_ai_models))

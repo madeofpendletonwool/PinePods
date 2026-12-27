@@ -7,18 +7,18 @@ use crate::harness::sql::{exec, int, text};
 use crate::harness::*;
 use crate::transcript_upload::upload;
 
-async fn status(app: &TestApp) -> Value {
+pub(crate) async fn status(app: &TestApp) -> Value {
     let admin = app.admin().await.clone();
     app.get("/api/data/semantic_search").key(&admin).send().await.ok_json()
 }
 
-async fn switch(app: &TestApp, on: bool, delete_index: bool) -> Value {
+pub(crate) async fn switch(app: &TestApp, on: bool, delete_index: bool) -> Value {
     let admin = app.admin().await.clone();
     app.post("/api/data/semantic_search").key(&admin).json(&json!({ "enabled": on, "delete_index": delete_index })).send().await.ok_json()
 }
 
 /// Run the job until everything is indexed; turning the switch on starts one of its own.
-async fn index(app: &TestApp) {
+pub(crate) async fn index(app: &TestApp) {
     eventually("the index", || async {
         pinepods_api::services::semantic::update_index(&app.state).await.unwrap();
         (status(app).await["state"] == "ready").then_some(())
@@ -26,12 +26,12 @@ async fn index(app: &TestApp) {
     .await
 }
 
-async fn rows(app: &TestApp) -> i64 {
+pub(crate) async fn rows(app: &TestApp) -> i64 {
     int(app, r#"SELECT COUNT(*) FROM "TranscriptVectors""#).await.unwrap()
 }
 
 /// [`setup`] with search by meaning on and both transcripts indexed.
-async fn indexed() -> Setup {
+pub(crate) async fn indexed() -> Setup {
     let s = setup().await;
     s.app.connect_ai().await;
     switch(&s.app, true, false).await;
@@ -40,7 +40,7 @@ async fn indexed() -> Setup {
 }
 
 /// The excerpts the model was given to answer `question` with; None when there were none.
-async fn excerpts(s: &Setup, user: &TestUser, question: &str, scope: Value) -> Option<String> {
+pub(crate) async fn excerpts(s: &Setup, user: &TestUser, question: &str, scope: Value) -> Option<String> {
     s.prompts.lock().unwrap().clear();
     let mut body = json!({ "question": question });
     body.as_object_mut().unwrap().extend(scope.as_object().unwrap().clone());
@@ -54,7 +54,7 @@ async fn excerpts(s: &Setup, user: &TestUser, question: &str, scope: Value) -> O
 }
 
 /// Says "engines and wheels" in the transcript, without any word of the question.
-const MOTORING: &str = "What's new in motoring?";
+pub(crate) const MOTORING: &str = "What's new in motoring?";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_is_indexed_until_an_admin_turns_it_on() {

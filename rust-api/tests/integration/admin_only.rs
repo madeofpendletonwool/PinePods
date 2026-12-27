@@ -39,6 +39,7 @@ pub const ADMIN_ONLY: &[&str] = &[
     "GET /api/data/semantic_search",
     "POST /api/data/semantic_search",
     "DELETE /api/data/semantic_search",
+    "POST /api/data/semantic_search/model",
     "GET /api/data/ai_models",
     "POST /api/data/ai_pull_model",
     "GET /api/data/ytdlp_settings",

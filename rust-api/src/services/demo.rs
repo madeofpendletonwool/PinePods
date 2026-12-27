@@ -129,6 +129,8 @@ const BLOCKED_WRITES: &[&str] = &[
     "ai_enabled",
     "ai_settings",
     "ai_pull_model",
+    "semantic_search",
+    "podcast_semantic_search",
     // YouTube (yt-dlp, and its audio is downloaded to the server)
     "youtube/subscribe",
     "ytdlp_settings",

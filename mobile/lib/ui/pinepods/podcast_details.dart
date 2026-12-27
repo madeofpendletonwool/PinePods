@@ -141,6 +141,8 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
   // AI features (#726/#790) per-podcast settings. Only surfaced when the server
   // reports the AI sidecar as available.
   bool _aiAvailable = false;
+  // Null when there's no choice to make.
+  bool? _semanticSearch;
   bool _autoTranscribe = false;
   // Only episodes added to the queue; null when the server can't do that.
   bool? _autoQueuedOnly;
@@ -639,6 +641,8 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
           settings.pinepodsServer!, settings.pinepodsApiKey!);
       final userId = settings.pinepodsUserId!;
 
+      final semantic = await _pinepodsService.getPodcastSemanticSearch(podcastId);
+      if (mounted) setState(() => _semanticSearch = semantic);
       final status = await _pinepodsService.getAiStatus();
       if (!status.available) {
         if (mounted) setState(() => _aiAvailable = false);
@@ -708,6 +712,10 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
           ok = await _pinepodsService.setServerAutoDownload(userId, podcastId, value);
           if (ok) _serverAutoDownload = value;
           break;
+        case 'semantic':
+          ok = await _pinepodsService.setPodcastSemanticSearch(podcastId, value);
+          if (ok) _semanticSearch = value;
+          break;
         default:
           ok = false;
       }
@@ -748,53 +756,62 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
                           .copyWith(fontWeight: FontWeight.bold),
                     ),
                   ),
-                  SwitchListTile(
-                    title: Text(L.of(context)!.auto_transcribe),
-                    subtitle: Text(
-                        L.of(context)!.auto_transcribe_description),
-                    value: _autoTranscribe,
-                    onChanged: (v) => toggle('transcribe', v),
-                  ),
-                  if (_queuedServerWide)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                      child: Text(L.of(context)!.auto_queued_server_wide,
-                          style: Theme.of(context).textTheme.bodySmall),
-                    ),
-                  if (_autoTranscribe && _autoQueuedOnly != null)
+                  if (_aiAvailable) ...[
                     SwitchListTile(
-                      title: Text(L.of(context)!.auto_queued_only),
-                      subtitle: Text(L.of(context)!.auto_queued_only_description),
-                      value: _autoQueuedOnly!,
-                      onChanged: (v) => toggle('queued_only', v),
+                      title: Text(L.of(context)!.auto_transcribe),
+                      subtitle: Text(
+                          L.of(context)!.auto_transcribe_description),
+                      value: _autoTranscribe,
+                      onChanged: (v) => toggle('transcribe', v),
                     ),
-                  SwitchListTile(
-                    title: Text(L.of(context)!.auto_detect_ads),
-                    subtitle: Text(_autoTranscribe
-                        ? L.of(context)!.auto_detect_ads_description
-                        : L.of(context)!.enable_auto_transcribe_first),
-                    value: _autoAdDetect,
-                    onChanged:
-                        _autoTranscribe ? (v) => toggle('ad_detect', v) : null,
-                  ),
-                  if (_autoTranscribe && _autoAdDetect)
+                    if (_queuedServerWide)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                        child: Text(L.of(context)!.auto_queued_server_wide,
+                            style: Theme.of(context).textTheme.bodySmall),
+                      ),
+                    if (_autoTranscribe && _autoQueuedOnly != null)
+                      SwitchListTile(
+                        title: Text(L.of(context)!.auto_queued_only),
+                        subtitle: Text(L.of(context)!.auto_queued_only_description),
+                        value: _autoQueuedOnly!,
+                        onChanged: (v) => toggle('queued_only', v),
+                      ),
                     SwitchListTile(
-                      title: Text(L.of(context)!.auto_skip_detected_ads),
-                      subtitle: Text(_adSkipAutoActivate
-                          ? L.of(context)!.auto_skip_ads_on
-                          : L.of(context)!.auto_skip_ads_off),
-                      value: _adSkipAutoActivate,
-                      onChanged: (v) => toggle('ad_skip_auto', v),
+                      title: Text(L.of(context)!.auto_detect_ads),
+                      subtitle: Text(_autoTranscribe
+                          ? L.of(context)!.auto_detect_ads_description
+                          : L.of(context)!.enable_auto_transcribe_first),
+                      value: _autoAdDetect,
+                      onChanged:
+                          _autoTranscribe ? (v) => toggle('ad_detect', v) : null,
                     ),
-                  // Queued episodes are downloaded to the server for this anyway.
-                  if (_autoAdDetect && _autoQueuedOnly != true)
-                    _AdDownloadNotice(
-                      serverAutoDownload: _serverAutoDownload,
-                      onEnable: () => toggle('server_download', true),
-                      onServerDownloads: () {
-                        Navigator.pop(sheetContext);
-                        _showServerDownloadsSheet();
-                      },
+                    if (_autoTranscribe && _autoAdDetect)
+                      SwitchListTile(
+                        title: Text(L.of(context)!.auto_skip_detected_ads),
+                        subtitle: Text(_adSkipAutoActivate
+                            ? L.of(context)!.auto_skip_ads_on
+                            : L.of(context)!.auto_skip_ads_off),
+                        value: _adSkipAutoActivate,
+                        onChanged: (v) => toggle('ad_skip_auto', v),
+                      ),
+                    // Queued episodes are downloaded to the server for this anyway.
+                    if (_autoAdDetect && _autoQueuedOnly != true)
+                      _AdDownloadNotice(
+                        serverAutoDownload: _serverAutoDownload,
+                        onEnable: () => toggle('server_download', true),
+                        onServerDownloads: () {
+                          Navigator.pop(sheetContext);
+                          _showServerDownloadsSheet();
+                        },
+                      ),
+                  ],
+                  if (_semanticSearch != null)
+                    SwitchListTile(
+                      title: Text(L.of(context)!.search_by_meaning),
+                      subtitle: Text(L.of(context)!.search_by_meaning_description),
+                      value: _semanticSearch!,
+                      onChanged: (v) => toggle('semantic', v),
                     ),
                   const SizedBox(height: 8),
                 ],
@@ -2869,7 +2886,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
                 title: Text(L.of(context)!.refresh_details_from_feed),
               ),
             ),
-          if (_aiAvailable)
+          if (_aiAvailable || _semanticSearch != null)
             PopupMenuItem<String>(
               value: 'ai',
               child: ListTile(
