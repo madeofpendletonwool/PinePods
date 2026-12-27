@@ -23,6 +23,7 @@ pub struct AiAvailability {
     available: Arc<AtomicBool>,
     enabled: Arc<AtomicBool>,
     chat: Arc<RwLock<SidecarChat>>,
+    embed_model: Arc<RwLock<Option<String>>>,
     remote: Arc<Mutex<Option<RemoteCheck>>>,
 }
 
@@ -54,6 +55,7 @@ impl AiAvailability {
             available: Arc::new(AtomicBool::new(false)),
             enabled: Arc::new(AtomicBool::new(true)),
             chat: Arc::default(),
+            embed_model: Arc::default(),
             remote: Arc::default(),
         }
     }
@@ -84,6 +86,11 @@ impl AiAvailability {
     /// What the connected sidecar can run chats with.
     pub fn sidecar_chat(&self) -> SidecarChat {
         self.chat.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The model the connected sidecar makes embeddings with; None for older ones, which can't.
+    pub fn embed_model(&self) -> Option<String> {
+        self.embed_model.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// The sidecar didn't answer: count it as gone until the next health check finds it.
@@ -274,8 +281,15 @@ pub struct PullSpec {
     pub url: Option<String>,
 }
 
-/// Probe the sidecar's `/health`: what it can chat with, or None if unconfigured or unreachable.
-pub async fn check_health() -> Option<SidecarChat> {
+/// What a sidecar can do, from its health check.
+#[derive(Debug, Default)]
+pub struct SidecarHealth {
+    pub chat: SidecarChat,
+    pub embed_model: Option<String>,
+}
+
+/// Probe the sidecar's `/health`: what it can do, or None if unconfigured or unreachable.
+pub async fn check_health() -> Option<SidecarHealth> {
     #[derive(Deserialize, Default)]
     #[serde(default)]
     struct Health {
@@ -283,6 +297,7 @@ pub async fn check_health() -> Option<SidecarChat> {
         llm_local: Vec<String>,
         llm_default: Option<String>,
         llm_n_ctx: Option<usize>,
+        embed_model: Option<String>,
     }
     let base = ai_base_url()?;
     let mut request = client().get(format!("{}/health", base)).timeout(Duration::from_secs(5));
@@ -292,11 +307,15 @@ pub async fn check_health() -> Option<SidecarChat> {
     match request.send().await {
         Ok(resp) if resp.status().is_success() => {
             let health: Health = resp.json().await.unwrap_or_default();
-            Some(SidecarChat {
-                supported: health.features.iter().any(|f| f == "chat"),
-                models: health.llm_local,
-                default_model: health.llm_default.unwrap_or_default(),
-                context: health.llm_n_ctx.unwrap_or(4096),
+            let has = |feature: &str| health.features.iter().any(|f| f == feature);
+            Some(SidecarHealth {
+                embed_model: health.embed_model.clone().filter(|_| has("embed")),
+                chat: SidecarChat {
+                    supported: has("chat"),
+                    models: health.llm_local,
+                    default_model: health.llm_default.unwrap_or_default(),
+                    context: health.llm_n_ctx.unwrap_or(4096),
+                },
             })
         }
         Ok(_) => None,
@@ -493,6 +512,53 @@ pub async fn list_models(remote_url: Option<&str>) -> Result<ModelsInfo, String>
     resp.json::<ModelsInfo>().await.map_err(|e| format!("Failed to parse models list: {}", e))
 }
 
+/// What a text to embed is: the model is told, and treats them differently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmbedKind {
+    Query,
+    Passage,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum EmbedError {
+    /// It isn't there, or went away.
+    #[error("{0}")]
+    Unreachable(String),
+    /// It couldn't do it. Never has any of the texts.
+    #[error("{0}")]
+    Failed(String),
+}
+
+/// A vector for each text from the sidecar's embedding model.
+pub async fn embed(kind: EmbedKind, texts: &[String], timeout: Duration) -> Result<Vec<Vec<f32>>, EmbedError> {
+    use base64::Engine as _;
+    #[derive(Deserialize)]
+    struct Embeddings {
+        vectors: Vec<String>,
+    }
+    let base = ai_base_url().ok_or_else(|| EmbedError::Unreachable("AI service not configured".to_string()))?;
+    let mut request =
+        client().post(format!("{}/embed", base)).timeout(timeout).json(&serde_json::json!({ "kind": kind, "texts": texts }));
+    if let Some(token) = ai_token() {
+        request = request.header("X-AI-Token", token);
+    }
+    let response = request.send().await.map_err(|e| EmbedError::Unreachable(e.without_url().to_string()))?;
+    if !response.status().is_success() {
+        return Err(EmbedError::Failed(format!("the AI container answered {}", response.status())));
+    }
+    let found: Embeddings = response.json().await.map_err(|e| EmbedError::Unreachable(e.without_url().to_string()))?;
+    found
+        .vectors
+        .iter()
+        .map(|v| {
+            let bytes = base64::engine::general_purpose::STANDARD.decode(v).ok()?;
+            Some(bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect())
+        })
+        .collect::<Option<Vec<Vec<f32>>>>()
+        .ok_or_else(|| EmbedError::Failed("unreadable vectors".to_string()))
+}
+
 /// Spawn a background loop that keeps `availability` in sync with the sidecar's health.
 /// No-op logging churn: only transitions are logged.
 pub fn spawn_health_monitor(availability: AiAvailability) {
@@ -505,7 +571,9 @@ pub fn spawn_health_monitor(availability: AiAvailability) {
         loop {
             let health = check_health().await;
             let ok = health.is_some();
-            *availability.chat.write().unwrap_or_else(|e| e.into_inner()) = health.unwrap_or_default();
+            let health = health.unwrap_or_default();
+            *availability.chat.write().unwrap_or_else(|e| e.into_inner()) = health.chat;
+            *availability.embed_model.write().unwrap_or_else(|e| e.into_inner()) = health.embed_model;
             if last != Some(ok) {
                 if ok {
                     info!("AI sidecar is available");

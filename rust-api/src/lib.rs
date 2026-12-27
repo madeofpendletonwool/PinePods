@@ -66,6 +66,8 @@ pub struct AppState {
     pub ai_available: crate::services::ai_client::AiAvailability,
     /// Questions and summaries being worked on, and how many each user has asked for.
     pub ask: Arc<crate::services::ask::AskJobs>,
+    /// What indexing transcripts for search by meaning ran into.
+    pub semantic: Arc<crate::services::semantic::SemanticState>,
     /// Whether episode ids of merged copies exist, for following them in requests.
     pub merged_episodes: crate::services::episode_aliases::MergedEpisodes,
     /// The speakers and TVs this process runs.
@@ -545,6 +547,7 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::settings::get_ai_settings, handlers::settings::update_ai_settings))
         .routes(routes!(handlers::settings::set_ai_enabled))
         .routes(routes!(handlers::settings::set_ai_auto_defaults))
+        .routes(routes!(handlers::semantic::semantic_status, handlers::semantic::update_semantic, handlers::semantic::delete_semantic_index))
         .routes(routes!(handlers::settings::get_ytdlp_settings, handlers::settings::update_ytdlp_settings))
         .routes(routes!(handlers::settings::trigger_ytdlp_update))
         .routes(routes!(handlers::settings::get_ai_models))

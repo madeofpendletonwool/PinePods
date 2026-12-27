@@ -19,6 +19,7 @@ use crate::components::listening_notes::{open_new, NoteEditorOverlay};
 use crate::requests::notes_req::NoteTarget;
 use crate::components::setting_components::sponsorblock_settings::SponsorBlockSettings;
 use crate::components::triage::{set_hidden, CompleteEpisodesModal, HiddenState};
+use crate::components::setting_components::semantic_settings::SemanticSettings;
 use crate::components::setting_components::shared_links::SharedLinks;
 use crate::components::setting_components::start_page_options::StartPageOptions;
 use crate::components::setting_components::theme_options::ThemeOptions;
@@ -65,6 +66,7 @@ enum Page {
     Queue,
     Saved,
     Search,
+    Semantic,
     Settings,
     SponsorBlock,
     SettingsCards,
@@ -107,6 +109,7 @@ fn harness(props: &HarnessProps) -> Html {
         Page::Queue => html! { <Queue /> },
         Page::Saved => html! { <Saved /> },
         Page::Search => html! { <SearchNew /> },
+        Page::Semantic => html! { <SemanticSettings /> },
         Page::Settings => html! { <Settings /> },
         Page::SponsorBlock => html! { <SponsorBlockSettings /> },
         Page::SettingsCards => html! {
@@ -1926,4 +1929,48 @@ async fn a_reloaded_episode_page_waits_for_the_sign_in() {
     sign_out();
     history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&before)).unwrap();
     assert_shows(&shown, "Rye at last");
+}
+
+fn semantic(enabled: bool, state: &str, indexed: i64) -> Value {
+    json!({ "/api/data/semantic_search": {
+        "enabled": enabled, "supported": state != "waiting", "state": state, "problem": null,
+        "indexed": indexed, "transcripts": 40, "passages": 100, "bytes": indexed * 1_048_576,
+    } })
+}
+
+#[wasm_bindgen_test]
+async fn the_index_of_transcripts_shows_how_far_it_is() {
+    shows_when_signed_in(Page::Semantic, semantic(true, "indexing", 12), &["12 of 40", "12 MB"]).await;
+    shows_when_signed_in(Page::Semantic, semantic(true, "ready", 40), &["All 40 transcripts"]).await;
+    shows_when_signed_in(Page::Semantic, semantic(true, "waiting", 12), &["can't be reached"]).await;
+    let off = shows_when_signed_in(Page::Semantic, semantic(false, "off", 12), &["Delete index"]).await;
+    assert!(off.contains("still takes 12 MB"), "{off}");
+    let never = shows_when_signed_in(Page::Semantic, semantic(false, "off", 0), &["by meaning"]).await;
+    assert!(!never.contains("Search index"), "{never}");
+}
+
+#[wasm_bindgen_test]
+async fn turning_search_by_meaning_off_asks_about_the_index_first() {
+    answer_api_with(semantic(true, "ready", 40));
+    sign_in();
+    let (root, app) = render(Page::Semantic).await;
+    text_once_shown(&root, &["All 40 transcripts"]).await;
+    let switch: web_sys::HtmlElement = root.query_selector(".semantic-switch").unwrap().unwrap().unchecked_into();
+    switch.click();
+    TimeoutFuture::new(100).await;
+    let page = gloo_utils::document().body().unwrap().inner_text();
+    assert!(page.contains("Also delete the index (40 MB)"), "{page}");
+    close(root, app);
+    sign_out();
+}
+
+#[wasm_bindgen_test]
+async fn an_older_server_shows_no_search_by_meaning() {
+    answer_api_with(json!({}));
+    sign_in();
+    let (root, app) = render(Page::Semantic).await;
+    TimeoutFuture::new(200).await;
+    assert_eq!(text(&root), "");
+    close(root, app);
+    sign_out();
 }

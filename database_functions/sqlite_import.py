@@ -17,7 +17,7 @@ import sqlite3
 import sys
 
 HEADER = "-- Pinepods SQLite backup"
-SKIP = {"sessions", "gpoddersessions", "schema_migrations"}
+SKIP = {"sessions", "gpoddersessions", "transcriptvectors", "schema_migrations"}
 BATCH = 1000
 
 

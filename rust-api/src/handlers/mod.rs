@@ -1,5 +1,6 @@
 mod media_stream;
 pub mod ask;
+pub mod semantic;
 pub mod auth;
 pub mod demo;
 pub mod health;

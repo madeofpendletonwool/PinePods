@@ -47,6 +47,7 @@ pub use in_app_notifications::StoredInAppNotification;
 mod downloads;
 mod transcripts;
 pub mod ask;
+pub mod semantic;
 pub use transcripts::{TranscriptMatch, TranscriptSearchEpisode};
 mod youtube;
 mod rss;

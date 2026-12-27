@@ -13,6 +13,7 @@ Capabilities:
     back to audio time ranges.
   - Chat with the local GGUF model, for answers and summaries the API builds from transcripts.
     Remote LLMs are called by the API itself.
+  - Embeddings: transcript passages and questions as vectors, for search by meaning.
   - Model management: list installed models and pull new ones.
 
 The active models are chosen by the PinePods API (stored in its DB) and passed on each
@@ -23,10 +24,13 @@ Endpoints:
   POST /transcribe   -> { file_path, language?, model? } -> NDJSON progress + result
   POST /detect_ads   -> { segments[], language?, llm{} }  -> NDJSON progress + result
   POST /chat         -> { messages[], llm{}, schema? }    -> NDJSON progress + result
+  POST /embed        -> { texts[], kind }                 -> vectors
   GET  /models       -> installed whisper + local GGUFs (+ remote enumerate)
   POST /models/pull  -> download a model, NDJSON progress
 """
 
+import base64
+import ctypes
 import gc
 import glob
 import json
@@ -36,7 +40,7 @@ import shutil
 import threading
 import time
 from contextlib import contextmanager
-from typing import Optional
+from typing import Literal, Optional
 
 import anyio
 import requests
@@ -67,6 +71,20 @@ IDLE_UNLOAD_SECS = int(os.getenv("PINEPODS_AI_IDLE_UNLOAD", "300"))
 # Transcriptions run at the same time; more wait their turn.
 MAX_TRANSCRIBE_JOBS = max(1, int(os.getenv("PINEPODS_AI_MAX_TRANSCRIBE_JOBS", "1")))
 
+# The embedding model: 118 MB, MIT licence, about 100 languages. It ships as ONNX, so it runs on the
+# onnxruntime faster-whisper already brings along. Pinned, as vectors of different versions don't
+# compare; change EMBED_MODEL whenever the files or how they're used change.
+EMBED_REPO = "intfloat/multilingual-e5-small"
+EMBED_REVISION = "614241f622f53c4eeff9890bdc4f31cfecc418b3"
+EMBED_FILES = ("onnx/model_qint8_avx512_vnni.onnx", "tokenizer.json")
+EMBED_MODEL = "multilingual-e5-small-int8"
+EMBED_DIMENSIONS = 384
+EMBED_MAX_TOKENS = 512
+EMBED_MAX_TEXTS = 64
+EMBED_BATCH = 8
+# Indexing goes on in the background for hours: leave the other cores to everything else.
+EMBED_THREADS = min(2, os.cpu_count() or 1)
+
 # Whisper model sizes faster-whisper can pull on demand (surfaced in /models).
 KNOWN_WHISPER_MODELS = [
     "tiny", "tiny.en", "base", "base.en", "small", "small.en",
@@ -74,6 +92,14 @@ KNOWN_WHISPER_MODELS = [
 ]
 
 app = FastAPI(title="PinePods AI", version="0.2.0")
+
+
+def _give_back_memory():
+    """glibc keeps what's freed for itself: hundreds of MB after a model is unloaded."""
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (AttributeError, OSError):
+        pass  # not glibc
 
 
 class _ModelCache:
@@ -121,6 +147,7 @@ class _ModelCache:
                 log.info("Unloaded idle %s model %s", self._kind, key)
         if idle:
             gc.collect()
+            _give_back_memory()
 
     def loaded(self) -> list:
         # No lock: a load can hold it for minutes, and /health must answer meanwhile.
@@ -162,13 +189,47 @@ def _load_llama(model: str):
     return llm
 
 
+def _embed_dir() -> str:
+    return os.path.join(MODELS_DIR, "embedding", EMBED_MODEL)
+
+
+def _embed_installed() -> bool:
+    return all(os.path.isfile(os.path.join(_embed_dir(), f)) for f in EMBED_FILES)
+
+
+def _load_embedder(_key):
+    import onnxruntime  # imported lazily
+    from huggingface_hub import hf_hub_download
+    from tokenizers import Tokenizer
+
+    if not _embed_installed():
+        log.info("Downloading the embedding model")
+    paths = [hf_hub_download(EMBED_REPO, f, revision=EMBED_REVISION, local_dir=_embed_dir())
+             if not os.path.isfile(os.path.join(_embed_dir(), f)) else os.path.join(_embed_dir(), f)
+             for f in EMBED_FILES]
+    options = onnxruntime.SessionOptions()
+    options.intra_op_num_threads = EMBED_THREADS
+    # Otherwise memory for the longest batch so far is kept.
+    options.enable_cpu_mem_arena = False
+    session = onnxruntime.InferenceSession(paths[0], options, providers=["CPUExecutionProvider"])
+    tokenizer = Tokenizer.from_file(paths[1])
+    tokenizer.enable_truncation(EMBED_MAX_TOKENS)
+    tokenizer.no_padding()
+    log.info("Embedding model loaded")
+    return session, tokenizer
+
+
 _whisper_models = _ModelCache("whisper", _load_whisper)
+_embed_models = _ModelCache("embedding", _load_embedder)
 _llama_models = _ModelCache("llm", _load_llama, close=lambda m: m.close())
 
 # Heavy jobs share the machine one (or MAX_TRANSCRIBE_JOBS) at a time. llama.cpp in particular
 # isn't safe to run from two threads at once: overlapping ad detections crash the process.
 _transcribe_slots = threading.Semaphore(MAX_TRANSCRIBE_JOBS)
 _llm_lock = threading.Lock()
+# Embedding has its own turn, held for one small batch at a time: it never makes a transcription or a
+# chat wait, and a question gets in between the batches of an index being built.
+_embed_lock = threading.Lock()
 
 
 def _queued_line(progress: float = 0.0) -> str:
@@ -196,6 +257,7 @@ def _idle_unloader():
         time.sleep(30)
         _whisper_models.unload_idle(IDLE_UNLOAD_SECS)
         _llama_models.unload_idle(IDLE_UNLOAD_SECS)
+        _embed_models.unload_idle(IDLE_UNLOAD_SECS)
 
 
 if IDLE_UNLOAD_SECS > 0:
@@ -237,6 +299,11 @@ class ChatRequest(BaseModel):
     llm: LlmSpec = LlmSpec()
     json_schema: Optional[dict] = None  # constrain the reply to this JSON schema
     max_tokens: Optional[int] = None
+
+
+class EmbedRequest(BaseModel):
+    texts: list[str]
+    kind: Literal["query", "passage"] = "passage"
 
 
 class PullRequest(BaseModel):
@@ -284,11 +351,13 @@ async def health(x_ai_token: Optional[str] = Header(default=None)):
         "whisper_loaded": [n for (n, _, _) in _whisper_models.loaded()],
         "llm_loaded": _llama_models.loaded(),
         "idle_unload_secs": IDLE_UNLOAD_SECS,
-        # What the API needs to know before offering features built on /chat, which needs the token.
-        "features": ["chat"] if not AUTH_TOKEN or x_ai_token == AUTH_TOKEN else [],
+        # What the API needs to know before offering features built on these, which need the token.
+        "features": ["chat", "embed"] if not AUTH_TOKEN or x_ai_token == AUTH_TOKEN else [],
         "llm_local": _list_local_ggufs(),
         "llm_default": LLM_MODEL_DEFAULT,
         "llm_n_ctx": LLM_N_CTX,
+        "embed_model": EMBED_MODEL,
+        "embed_installed": _embed_installed(),
     }
 
 
@@ -559,6 +628,59 @@ def _chat(req: ChatRequest, model: str):
         log.error("Chat failed: %s", type(e).__name__)
         too_long = isinstance(e, ValueError) and "context window" in str(e)
         yield json.dumps({"type": "error", "error": "prompt too long" if too_long else f"chat failed: {type(e).__name__}"}) + "\n"
+
+
+# --- Embeddings ------------------------------------------------------------------
+
+# Texts are transcript passages and questions: never log them.
+
+@app.post("/embed")
+def embed(req: EmbedRequest, x_ai_token: Optional[str] = Header(default=None)):
+    """Vectors for `texts`, each as base64 of little-endian 32-bit floats, normalised to length 1.
+    The first passages download the model; a question doesn't wait for that."""
+    _check_auth(x_ai_token)
+    if not 0 < len(req.texts) <= EMBED_MAX_TEXTS:
+        raise HTTPException(status_code=400, detail=f"send 1 to {EMBED_MAX_TEXTS} texts")
+    if req.kind == "query" and not _embed_installed():
+        raise HTTPException(status_code=503, detail="the embedding model isn't installed yet")
+    try:
+        with _embed_models.use(EMBED_MODEL) as (session, tokenizer):
+            vectors = _embed(session, tokenizer, [f"{req.kind}: {t}" for t in req.texts])
+    except Exception as e:
+        # The type only: a message could repeat part of a text.
+        log.error("Embedding failed: %s", type(e).__name__)
+        raise HTTPException(status_code=500, detail=f"embedding failed: {type(e).__name__}") from None
+    return {
+        "model": EMBED_MODEL,
+        "dimensions": EMBED_DIMENSIONS,
+        "vectors": [base64.b64encode(v.astype("<f4").tobytes()).decode() for v in vectors],
+    }
+
+
+def _embed(session, tokenizer, texts: list[str]):
+    import numpy as np
+
+    encoded = [e.ids for e in tokenizer.encode_batch(texts)]
+    names = {i.name for i in session.get_inputs()}
+    out = [None] * len(encoded)
+    # Texts of about the same length together, so little of a batch is padding.
+    order = sorted(range(len(encoded)), key=lambda i: len(encoded[i]))
+    for at in range(0, len(order), EMBED_BATCH):
+        batch = order[at:at + EMBED_BATCH]
+        width = max(len(encoded[i]) for i in batch)
+        ids = np.ones((len(batch), width), np.int64)  # 1 is the padding token
+        mask = np.zeros((len(batch), width), np.int64)
+        for row, i in enumerate(batch):
+            ids[row, :len(encoded[i])] = encoded[i]
+            mask[row, :len(encoded[i])] = 1
+        inputs = {"input_ids": ids, "attention_mask": mask, "token_type_ids": np.zeros_like(ids)}
+        with _embed_lock:
+            hidden = session.run(None, {k: v for k, v in inputs.items() if k in names})[0]
+        mean = (hidden * mask[..., None]).sum(axis=1) / mask.sum(axis=1, keepdims=True)
+        mean /= np.linalg.norm(mean, axis=1, keepdims=True)
+        for row, i in enumerate(batch):
+            out[i] = mean[row]
+    return out
 
 
 # --- Model management ------------------------------------------------------------

@@ -1,4 +1,4 @@
-//! Stands in for the `pinepods-ai` sidecar: `/health`, `/transcribe`, `/detect_ads`, `/chat`, `/models`
+//! Stands in for the `pinepods-ai` sidecar: `/health`, `/transcribe`, `/detect_ads`, `/chat`, `/embed`, `/models`
 //! and `/models/pull`, speaking its real NDJSON protocol over a real socket. One per test
 //! process, because the server finds it through `PINEPODS_AI_URL`.
 //!
@@ -58,7 +58,8 @@ impl MockAi {
                         .route("/health", get(|| async {
                             Json(json!({
                                 "status": "ok",
-                                "features": ["chat"],
+                                "features": ["chat", "embed"],
+                                "embed_model": "stub-embedder",
                                 "llm_local": [MODEL_CHAT, MODEL_CHAT_SLOW, MODEL_CHAT_CRASH],
                                 "llm_n_ctx": 8192,
                             }))
@@ -67,6 +68,7 @@ impl MockAi {
                         .route("/transcribe", post(transcribe))
                         .route("/detect_ads", post(detect_ads))
                         .route("/chat", post(chat))
+                        .route("/embed", post(embed))
                         .route("/models/pull", post(pull))
                         .with_state(state);
                     axum::serve(listener, app).await.unwrap();
@@ -121,6 +123,33 @@ async fn chat(log: Log, headers: HeaderMap, Json(body): Json<Value>) -> Response
             json!({ "type": "result", "text": chat_reply(text(0), text(1)), "truncated": false }),
         ]),
     }
+}
+
+/// Subjects the stub embedder knows, by words for them. A text's vector is how many words of each
+/// it has, so "vehicles" is close to "engines and wheels" and far from "sourdough".
+const SUBJECTS: [&[&str]; 3] = [&["sourdough", "levain", "starter", "loaf"], &["cars", "engines", "wheels", "vehicles", "motoring"], &["rye", "grain"]];
+/// A passage with this can't be embedded.
+pub const EMBED_ERROR: &str = "unembeddable";
+
+pub fn stub_vector(text: &str) -> Vec<f32> {
+    let words: Vec<String> = text.to_lowercase().split(|c: char| !c.is_alphanumeric()).map(str::to_string).collect();
+    let count = |subject: &[&str]| words.iter().filter(|w| subject.contains(&w.as_str())).count() as f32;
+    SUBJECTS.iter().map(|s| count(s)).chain([0.1]).collect()
+}
+
+async fn embed(log: Log, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    use base64::Engine as _;
+    record(&log, "/embed", &headers, body.clone(), None);
+    let texts: Vec<&str> = body["texts"].as_array().unwrap().iter().map(|t| t.as_str().unwrap()).collect();
+    if texts.iter().any(|t| t.contains(EMBED_ERROR)) {
+        return Response::builder().status(StatusCode::INTERNAL_SERVER_ERROR).body(Body::empty()).unwrap();
+    }
+    let encode = |t: &&str| {
+        let bytes: Vec<u8> = stub_vector(t).into_iter().flat_map(f32::to_le_bytes).collect();
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    };
+    let reply = json!({ "model": "stub-embedder", "dimensions": 4, "vectors": texts.iter().map(encode).collect::<Vec<_>>() });
+    Response::builder().header("Content-Type", "application/json").body(Body::from(reply.to_string())).unwrap()
 }
 
 /// What the stub model says. Asked for search terms, it offers "levain". Asked a question, it

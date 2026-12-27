@@ -37,7 +37,7 @@ fn sort_params(sort: &str) -> (&'static str, &'static str) {
     }
 }
 
-fn format_size(bytes: i64) -> String {
+pub fn format_size(bytes: i64) -> String {
     let b = bytes.max(0) as f64;
     const GB: f64 = 1024.0 * 1024.0 * 1024.0;
     const MB: f64 = 1024.0 * 1024.0;

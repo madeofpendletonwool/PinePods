@@ -150,7 +150,7 @@ const PAGES: &[PageDef] = &[
         title: "settings.ai",
         group: Group::Personal,
         sections: &[
-            sec("ai", "ph-sparkle", "settings.ai", Some("ai_settings.intro"), "ai transcription transcript whisper ads ad detection llm model ollama"),
+            sec("ai", "ph-sparkle", "settings.ai", Some("ai_settings.intro"), "ai transcription transcript whisper ads ad detection llm model ollama semantic search meaning index"),
         ],
     },
     PageDef {

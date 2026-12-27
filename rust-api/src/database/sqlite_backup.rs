@@ -17,7 +17,7 @@ use crate::error::{AppError, AppResult};
 pub const HEADER: &str = "-- Pinepods SQLite backup";
 
 /// Login-token tables: their rows are never backed up or restored.
-const SKIP_DATA: &[&str] = &["Sessions", "GpodderSessions"];
+const SKIP_DATA: &[&str] = &["Sessions", "GpodderSessions", "TranscriptVectors"];
 
 /// Records the migrations applied to this database; a restore keeps the live one.
 const MIGRATIONS: &str = "schema_migrations";
