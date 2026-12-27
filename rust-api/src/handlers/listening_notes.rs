@@ -41,6 +41,9 @@ pub struct NotesQuery {
     /// Only clips (highlights with a title), the newest first.
     #[serde(default)]
     pub clips: bool,
+    /// Only clips with a working link, the newest first.
+    #[serde(default)]
+    pub shared: bool,
     /// Only notes with this in their text, the episode's title or the podcast's name.
     pub search: Option<String>,
     /// Include the words of the transcript around each note, where there is one.
@@ -63,6 +66,7 @@ impl NotesQuery {
             podcast_id: self.podcast_id,
             search: self.search.clone(),
             clips: self.clips,
+            shared: self.shared,
         }
     }
 }

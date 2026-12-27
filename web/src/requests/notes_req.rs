@@ -142,6 +142,20 @@ pub async fn call_get_notes(server: &str, api_key: &str, search: &str, clips: bo
     if response.ok() { Ok(response.json().await?) } else { Err(fail(response).await) }
 }
 
+/// The user's clips that have a working link; there can be 200 of them. Servers too old to pick
+/// them out answer with every note.
+pub async fn call_get_shared_clips(server: &str, api_key: &str, now: i64) -> Result<Vec<Note>, Error> {
+    let response = Request::get(&format!("{server}/api/data/notes?shared=true&clips=true&limit=500")).header("Api-Key", api_key).send().await?;
+    match response.status() {
+        404 | 405 => Ok(Vec::new()),
+        _ if response.ok() => {
+            let page: NotesPage = response.json().await?;
+            Ok(page.notes.into_iter().filter(|n| n.share.as_ref().is_some_and(|s| s.is_live(now))).collect())
+        }
+        _ => Err(fail(response).await),
+    }
+}
+
 #[derive(Serialize)]
 struct CreateBody<'a> {
     client_id: &'a str,

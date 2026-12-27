@@ -8616,6 +8616,15 @@
             }
           },
           {
+            "name": "shared",
+            "in": "query",
+            "description": "Only clips with a working link, the newest first.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "search",
             "in": "query",
             "description": "Only notes with this in their text, the episode's title or the podcast's name.",

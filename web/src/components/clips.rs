@@ -587,12 +587,12 @@ fn delete_clip(props: &DeleteClipProps) -> Html {
 }
 
 /// A date for a time in unix seconds, as the browser writes them.
-fn date_text(seconds: i64) -> String {
+pub fn date_text(seconds: i64) -> String {
     let date = js_sys::Date::new(&(seconds as f64 * 1000.0).into());
     date.to_locale_date_string("default", &js_sys::Object::new()).into()
 }
 
-fn now() -> i64 {
+pub fn now() -> i64 {
     (js_sys::Date::now() / 1000.0) as i64
 }
 

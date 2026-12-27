@@ -94,7 +94,7 @@
   },
   "shared_links": {
     "title": "Shared Links",
-    "description": "Manage episode links you have shared. You can extend their expiry or remove them before they expire.",
+    "description": "Manage the episode and clip links you have shared. You can change when they expire or remove them before that.",
     "episode": "Episode",
     "podcast": "Podcast",
     "expires": "Expires",
@@ -107,7 +107,15 @@
     "delete_link_confirm": "Are you sure you want to delete this shared link? Anyone with the link will lose access.",
     "extend_link": "Extend Shared Link",
     "extend_link_description": "How many days would you like to add to this link's expiry?",
-    "days_to_extend": "Days to extend"
+    "days_to_extend": "Days to extend",
+    "episodes": "Episodes",
+    "clips": "Clips",
+    "clip": "Clip",
+    "no_clip_links": "You have no shared clips.",
+    "copy_link": "Copy link",
+    "link_copied": "Link copied",
+    "change_end": "Change expiry",
+    "works_for": "From today, the link works for"
   },
   "api_keys": {
     "api_id": "API ID",

@@ -1368,6 +1368,54 @@ async fn clips_have_a_tab_of_their_own() {
     assert_shows(&shown, "1:05 – 1:35");
 }
 
+/// Links of clips are managed next to those of whole episodes.
+#[wasm_bindgen_test]
+async fn settings_list_the_links_of_clips() {
+    let mut answer = clip_answer(false);
+    let notes = answer["/api/data/notes"]["notes"].as_array_mut().unwrap();
+    let with = |id: i32, title: &str, share: serde_json::Value, available: bool| {
+        let mut note = notes[0].clone();
+        note["note_id"] = json!(id);
+        note["title"] = json!(title);
+        note["share"] = share;
+        note["available"] = json!(available);
+        note
+    };
+    let key = |expires: serde_json::Value| json!({ "key": "k", "path": "/clip/k", "url": null, "expires_at": expires });
+    *notes = vec![
+        with(1, "Forever", key(json!(null)), true),
+        with(2, "Unsubscribed", key(json!(4102444800i64)), false),
+        with(3, "Ended", key(json!(1000)), true),
+        with(4, "Never shared", json!(null), true),
+    ];
+    answer_api_with(answer);
+    sign_in();
+    let (root, app) = render(Page::SettingsCards).await;
+    let shown = text_once_shown(&root, &["Forever", "Unsubscribed"]).await;
+    let press = |label: &str| {
+        let buttons = root.query_selector_all("td button, .pm-btn").unwrap();
+        (0..buttons.length())
+            .filter_map(|i| buttons.item(i)?.dyn_into::<web_sys::HtmlElement>().ok())
+            .find(|b| b.text_content().is_some_and(|t| t.trim() == label))
+            .expect("the button")
+            .click()
+    };
+    press("Change expiry");
+    let dialog = text_once_shown(&root, &["From today, the link works for"]).await;
+    press("Save");
+    TimeoutFuture::new(300).await;
+    let calls = js_sys::eval("window.__apiCalls.join(' ')").unwrap().as_string().unwrap();
+    close(root, app);
+    sign_out();
+    for text in ["No end date", "A Clipped Episode", "Clipped Show"] {
+        assert_shows(&shown, text);
+    }
+    assert!(!shown.contains("Ended") && !shown.contains("Never shared"), "{shown}");
+    assert_eq!(shown.matches("Change expiry").count(), 1, "only where the server can renew it: {shown}");
+    assert_shows(&dialog, "From today, the link works for");
+    assert!(calls.contains("/notes/share/1"), "{calls}");
+}
+
 #[wasm_bindgen_test]
 async fn a_server_without_clips_shows_no_tab() {
     let shown = shows_when_signed_in(
