@@ -18,6 +18,7 @@ import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
 import 'package:pinepods_mobile/ui/pinepods/clips.dart';
 import 'package:pinepods_mobile/ui/pinepods/episode_details.dart';
+import 'package:pinepods_mobile/ui/pinepods/podcast_nav.dart';
 import 'package:pinepods_mobile/ui/widgets/lazy_network_image.dart';
 import 'package:pinepods_mobile/ui/widgets/soft_ui.dart';
 import 'package:provider/provider.dart';
@@ -690,6 +691,9 @@ class _ListeningNotesPageState extends State<ListeningNotesPage> {
     final first = group.first;
     final podcast = first.podcastName ?? '';
     final onPodcast = first.item == NoteItem.podcast;
+    final openPodcast = first.available && first.podcastId != null
+        ? () => navigateToPodcastById(context, first.podcastId, fallbackTitle: podcast)
+        : null;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
       child: Column(
@@ -697,7 +701,11 @@ class _ListeningNotesPageState extends State<ListeningNotesPage> {
         children: [
           InkWell(
             borderRadius: BorderRadius.circular(10),
-            onTap: first.available && !onPodcast ? () => _open(first) : null,
+            onTap: !first.available
+                ? null
+                : onPodcast
+                    ? openPodcast
+                    : () => _open(first),
             child: Row(
               children: [
                 LazyNetworkImage(
@@ -718,10 +726,16 @@ class _ListeningNotesPageState extends State<ListeningNotesPage> {
                         style: theme.textTheme.titleSmall!.copyWith(fontWeight: FontWeight.bold),
                       ),
                       if (!onPodcast && podcast.isNotEmpty)
-                        Text(podcast,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall!.copyWith(color: theme.hintColor)),
+                        InkWell(
+                          onTap: openPodcast,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Text(podcast,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall!.copyWith(color: theme.hintColor)),
+                          ),
+                        ),
                       if (!first.available)
                         Text(l.listening_notes_gone, style: theme.textTheme.bodySmall!.copyWith(color: theme.hintColor)),
                     ],

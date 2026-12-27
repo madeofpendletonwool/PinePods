@@ -79,6 +79,9 @@ pub struct Person {
     pub name: String,
     pub img: Option<String>,
     pub href: Option<String>,
+    /// Who they are, as plain text. Only on the person's own page.
+    #[serde(default)]
+    pub bio: Option<String>,
     pub followed: bool,
 }
 

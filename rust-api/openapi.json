@@ -23834,6 +23834,13 @@
               "null"
             ]
           },
+          "bio": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who they are, as plain text. Only on the person's own page."
+          },
           "followed": {
             "type": "boolean"
           }
@@ -27487,6 +27494,14 @@
           "user_id": {
             "type": "integer",
             "format": "int32"
+          },
+          "item_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "What the task is about, usually an episode."
           },
           "status": {
             "$ref": "#/components/schemas/TaskStatus"

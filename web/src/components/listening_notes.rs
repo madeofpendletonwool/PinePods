@@ -2,6 +2,7 @@
 //! episodes and podcasts. One store holds what's loaded per item; the player, its seek bar, the
 //! episode and podcast pages and the editor overlay (mounted once at the app root) all use it.
 
+use crate::components::click_events::open_podcast_by_id;
 use crate::components::context::{NotificationState, UIState};
 use crate::components::gen_funcs::save_bytes;
 use crate::components::i18n::use_translation;
@@ -10,6 +11,7 @@ use crate::components::modal::{ConfirmModal, Modal, ModalSize};
 use crate::components::player_ui::{fmt_time, position_and_rate, seek_to, set_playing};
 use crate::components::transcript_hits::play_from;
 use crate::requests::notes_req::{self, Note, NoteTarget};
+use crate::pages::routes::Route;
 use crate::requests::now_playing::speaker_plays_from;
 use crate::requests::notify::{toast_error, toast_info};
 use crate::requests::pod_req::{call_get_episode_metadata, EpisodeRequest};
@@ -17,7 +19,25 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
+use yew_router::history::BrowserHistory;
+use yew_router::prelude::Link;
 use yewdux::prelude::*;
+
+/// The name of a note's podcast, opening its page while it's still in the library.
+pub fn podcast_name(note: &Note, class: &'static str) -> Html {
+    let name = note.podcast_name.clone().unwrap_or_default();
+    match note.podcast_id.filter(|id| note.available && *id > 0) {
+        Some(id) => {
+            let onclick = Callback::from(move |e: MouseEvent| {
+                if let Some((server, api_key, user_id)) = creds() {
+                    open_podcast_by_id(server, api_key, user_id, id, BrowserHistory::new(), e);
+                }
+            });
+            html! { <button type="button" class={class} {onclick}>{ name }</button> }
+        }
+        None => html! { <span class={class}>{ name }</span> },
+    }
+}
 
 /// What the editor overlay is open for.
 #[derive(Clone, PartialEq)]
@@ -613,6 +633,7 @@ pub fn notes_section(props: &NotesSectionProps) -> Html {
             <div class="ln-section-head">
                 <h2 class="ln-section-title"><i class="ph ph-note-pencil"></i>{ i18n.t("notes.my_notes") }</h2>
                 <div class="inbox-actions">
+                    <Link<Route> to={Route::Notes} classes="ln-see-all">{ i18n.t("notes.see_all") }</Link<Route>>
                     if *playing_here {
                         <button type="button" class="inbox-tool" onclick={mark}>
                             <i class="ph ph-flag"></i>{ i18n.t("notes.mark_now") }

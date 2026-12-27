@@ -1422,7 +1422,10 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
                     <i class="ph ph-dots-three"></i>
                 </button>
             }
-            { dropdown_html }
+            // In the body: a row that is pressed is scaled, which would move a fixed menu inside it.
+            if let Some(body) = window().and_then(|w| w.document()).and_then(|d| d.body()) {
+                { create_portal(dropdown_html, body.into()) }
+            }
         </div>
     }
 }

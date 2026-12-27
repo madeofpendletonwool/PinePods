@@ -107,6 +107,9 @@ class PersonInfo {
   final String name;
   final String? img;
   final String? href;
+
+  /// Who they are, as plain text.
+  final String? bio;
   final bool followed;
 
   const PersonInfo({
@@ -115,6 +118,7 @@ class PersonInfo {
     required this.name,
     this.img,
     this.href,
+    this.bio,
     this.followed = false,
   });
 
@@ -125,6 +129,7 @@ class PersonInfo {
       name: json['name'] as String? ?? '',
       img: _nonEmpty(json['img']),
       href: _nonEmpty(json['href']),
+      bio: _nonEmpty(json['bio']),
       followed: json['followed'] as bool? ?? false,
     );
   }
@@ -135,6 +140,7 @@ class PersonInfo {
         name: name,
         img: img,
         href: href,
+        bio: bio,
         followed: followed ?? this.followed,
       );
 }

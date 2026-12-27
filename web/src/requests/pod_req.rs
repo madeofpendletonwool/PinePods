@@ -3947,11 +3947,7 @@ pub async fn call_transcribe_episode(
     if response.ok() {
         Ok(())
     } else {
-        let error_text = response
-            .text()
-            .await
-            .unwrap_or_else(|_| "Failed to read error message".to_string());
-        Err(Error::msg(format!("Failed to start transcription: {}", error_text)))
+        Err(refusal(response).await)
     }
 }
 
@@ -4303,11 +4299,7 @@ pub async fn call_detect_ads(
     if response.ok() {
         Ok(())
     } else {
-        let error_text = response
-            .text()
-            .await
-            .unwrap_or_else(|_| "Failed to read error message".to_string());
-        Err(Error::msg(format!("Failed to start ad detection: {}", error_text)))
+        Err(refusal(response).await)
     }
 }
 

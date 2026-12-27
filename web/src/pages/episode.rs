@@ -7,7 +7,7 @@ use crate::components::context::{AppState, EpisodeDetailState, EpisodeNavigation
 use crate::components::gen_components::{empty_message, FallbackImage, Search_nav, UseScrollToTop};
 use crate::components::gen_funcs::format_error_message;
 use crate::components::gen_funcs::{
-    format_datetime, format_time, match_date_format, parse_date, save_bytes, sanitize_html_with_blank_target,
+    format_datetime, format_time, match_date_format, parse_date, sanitize_html_with_blank_target,
 };
 use crate::components::ask::EpisodeSummary;
 use crate::components::listening_notes::{open_new, use_item_notes, NotesSection, NotesState};
@@ -15,7 +15,8 @@ use crate::components::loading::Loading;
 use crate::components::people::{AddPeopleSheet, PeopleLayout, PeopleStrip};
 use crate::components::safehtml::SafeHtml;
 use crate::components::transcript_hits::{highlight_terms, play_from};
-use crate::components::transcript_upload::{is_upload, uploaded_transcript_entry, TranscriptUpload};
+use crate::components::transcript_tools::{use_transcript_tools, TranscriptToolsArgs};
+use crate::components::transcript_upload::{is_upload, uploaded_transcript_entry};
 use crate::requests::notes_req::NoteTarget;
 use crate::requests::people_req::{call_get_episode_people, CreditedPerson};
 use crate::requests::pod_req;
@@ -26,10 +27,7 @@ use crate::requests::pod_req::{
     call_remove_downloaded_episode, call_remove_queued_episode, call_remove_saved_episode,
     call_save_episode, DownloadEpisodeRequest, EpisodeRequest, FetchPodcasting2DataRequest,
     MarkEpisodeCompletedRequest, QueuePodcastRequest, SavePodcastRequest, Transcript,
-    call_get_episode_transcript, call_transcribe_episode, StoredTranscript,
-    call_export_episode_transcript,
-    call_get_episode_skip_segments, SkipSegment, AdAudio, call_get_ai_status_full, call_detect_ads, call_adjust_ad_segment_review,
-    AdSegmentReviewRequest,
+    call_get_ai_status_full,
 };
 use crate::requests::search_pods::{call_get_podcast_details_dynamic, call_parse_podcast_url};
 use crate::components::i18n::use_translation;
@@ -932,42 +930,26 @@ fn ai_transcript_entry(episode_id: i32) -> Transcript {
     }
 }
 
-/// Fire a transcription request for `episode_id`, showing a notification and flipping the local
-/// state to "running" optimistically. Shared by the desktop tab and the mobile actions.
-fn spawn_transcribe(
-    server_name: String,
-    api_key: Option<String>,
-    user_id: i32,
-    episode_id: i32,
-    submitting: UseStateHandle<bool>,
-    transcript: UseStateHandle<Option<StoredTranscript>>,
-    started_msg: String,
-    error_msg: String,
-) {
-    // Regenerating replaces a finished transcript, which the server only does when forced.
-    let force = transcript.as_ref().is_some_and(|t| t.status == "complete");
-    submitting.set(true);
-    wasm_bindgen_futures::spawn_local(async move {
-        match call_transcribe_episode(&server_name, &api_key, episode_id, user_id, force).await {
-            Ok(_) => {
-                Dispatch::<NotificationState>::global()
-                    .reduce_mut(|s| s.info_message = Some(started_msg));
-                transcript.set(Some(StoredTranscript {
-                    source: "generated".to_string(),
-                    language: None,
-                    model: None,
-                    status: "running".to_string(),
-                    full_text: None,
-                    segments: None,
-                }));
-            }
-            Err(e) => {
-                Dispatch::<NotificationState>::global()
-                    .reduce_mut(|s| s.error_message = Some(format!("{}: {}", error_msg, e)));
-            }
+/// Feeds publish one transcript in several formats: the easiest to read of each language, in the
+/// feed's order.
+pub(crate) fn one_per_language(transcripts: &[Transcript]) -> Vec<Transcript> {
+    let rank = |t: &Transcript| match t.mime_type.as_str() {
+        "text/vtt" => 0,
+        "application/srt" | "application/x-subrip" => 1,
+        "text/html" => 2,
+        "text/plain" => 3,
+        _ => 4,
+    };
+    let language = |t: &Transcript| t.language.as_deref().unwrap_or("").to_lowercase();
+    let mut kept: Vec<Transcript> = Vec::new();
+    for t in transcripts {
+        match kept.iter_mut().find(|k| language(k) == language(t)) {
+            Some(k) if rank(t) < rank(k) => *k = t.clone(),
+            Some(_) => {}
+            None => kept.push(t.clone()),
         }
-        submitting.set(false);
-    });
+    }
+    kept
 }
 
 #[derive(Properties, PartialEq)]
@@ -1003,103 +985,30 @@ pub struct TranscriptTabProps {
     pub notes_target: Option<NoteTarget>,
 }
 
-/// Unified transcript view for the episode's Transcript tab (#726): shows the built-in transcript
-/// if present, an AI transcript if one exists, the user's own upload, a source selector when there
-/// is a choice, and buttons to upload one or to generate (or regenerate) an AI transcript.
+/// The episode's Transcript tab: a bar with the available transcripts and what can be done with
+/// them, then the transcript itself.
 #[function_component(TranscriptTab)]
 pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
     let (i18n, _) = use_translation();
-    let (app, _) = use_store::<AppState>();
-    let user_id = app.user_details.as_ref().map(|ud| ud.UserID);
-
-    let ai_transcript = use_state(|| Option::<StoredTranscript>::None);
-    let uploaded = use_state(|| Option::<StoredTranscript>::None);
-    let upload_supported = use_state(|| false);
     let clips = use_selector(|s: &NotesState| s.clips);
-    // How often the upload changed here: reloads it, and shows it over a search hit's source.
-    let upload_changes = use_state(|| 0u32);
-    // None until the listener picks a source.
-    let selected = use_state(|| Option::<usize>::None);
-    let submitting = use_state(|| false);
+    // The transcript the listener picked, and how many changes there had been then: one that is
+    // made or uploaded later is shown instead.
+    let selected = use_state(|| Option::<(usize, u32)>::None);
     let episode_id = props.episode_id;
+    let tools = use_transcript_tools(TranscriptToolsArgs {
+        episode_id,
+        episode_title: props.episode_title.clone(),
+        server_name: props.server_name.clone(),
+        api_key: props.api_key.clone(),
+        ai_available: props.ai_available,
+        ads_available: props.ads_available,
+        can_upload: props.can_upload,
+        downloaded: props.downloaded,
+        has_feed: !props.feed_transcripts.is_empty(),
+    });
 
-    // Load the stored transcripts of this episode.
-    {
-        let ai_transcript = ai_transcript.clone();
-        let uploaded = uploaded.clone();
-        let upload_supported = upload_supported.clone();
-        let server_name = props.server_name.clone();
-        let api_key = props.api_key.clone();
-        use_effect_with((episode_id, user_id), move |(episode_id, user_id)| {
-            let episode_id = *episode_id;
-            if let Some(user_id) = *user_id {
-                wasm_bindgen_futures::spawn_local(async move {
-                    if let Ok(t) = call_get_episode_transcript(&server_name, &Some(api_key), user_id, episode_id).await {
-                        ai_transcript.set(t.generated);
-                        uploaded.set(t.uploaded);
-                        upload_supported.set(t.can_upload);
-                    }
-                });
-            }
-            || ()
-        });
-    }
-
-    // Load detected ad segments for inline review + transcript highlighting (#790), and which
-    // audio copy they were found on.
-    let ad_segments = use_state(Vec::<SkipSegment>::new);
-    let ad_audio = use_state(|| Option::<AdAudio>::None);
-    let ad_refresh = use_state(|| 0u32);
-    {
-        let ad_segments = ad_segments.clone();
-        let ad_audio = ad_audio.clone();
-        let server_name = props.server_name.clone();
-        let api_key = props.api_key.clone();
-        let refresh = *ad_refresh;
-        use_effect_with((episode_id, user_id, refresh), move |(episode_id, user_id, _)| {
-            let episode_id = *episode_id;
-            if let Some(user_id) = *user_id {
-                wasm_bindgen_futures::spawn_local(async move {
-                    if let Ok(info) = call_get_episode_skip_segments(&server_name, &Some(api_key), user_id, episode_id, false).await {
-                        ad_segments.set(info.segments.into_iter().filter(|s| s.kind == "ad").collect());
-                        ad_audio.set(info.ad_audio);
-                    }
-                });
-            }
-            || ()
-        });
-    }
-
-    // Whether the admin allows server downloads (offered as the accurate way to detect ads).
-    let downloads_enabled = use_state(|| false);
-    {
-        let downloads_enabled = downloads_enabled.clone();
-        let server_name = props.server_name.clone();
-        let api_key = props.api_key.clone();
-        use_effect_with(props.ai_available, move |ai_available| {
-            if *ai_available {
-                wasm_bindgen_futures::spawn_local(async move {
-                    if let Ok(st) = call_get_ai_status_full(&server_name, &Some(api_key)).await {
-                        downloads_enabled.set(st.downloads_enabled);
-                    }
-                });
-            }
-            || ()
-        });
-    }
-    let (episode_status, _) = use_store::<EpisodeStatusState>();
-    // The store is only filled from the downloads page, so also trust the episode's own flag.
-    let on_server = props.downloaded || episode_status.downloaded_episodes.is_server_download(episode_id);
-    let ad_ranges: Vec<(f64, f64)> = ad_segments.iter().map(|s| (s.start_time, s.end_time)).collect();
-
-    let status = ai_transcript.as_ref().map(|t| t.status.clone());
-    let ai_complete = status.as_deref() == Some("complete");
-    let is_running = matches!(status.as_deref(), Some("running") | Some("pending"));
-
-    // Assemble selectable sources: built-in feed transcript(s), the AI one (if complete) and the
-    // user's own.
     let mut sources: Vec<(String, Transcript)> = Vec::new();
-    for t in &props.feed_transcripts {
+    for t in &one_per_language(&props.feed_transcripts) {
         let label = t
             .language
             .clone()
@@ -1107,66 +1016,67 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
             .unwrap_or_else(|| i18n.t("episode.transcript_builtin").to_string());
         sources.push((label, t.clone()));
     }
-    if ai_complete {
+    let ai_idx = tools.generated.then(|| {
         sources.push((i18n.t("episode.transcript_ai").to_string(), ai_transcript_entry(episode_id)));
-    }
-    let ai_idx = ai_complete.then(|| sources.len() - 1);
-    if let Some(t) = uploaded.as_ref() {
+        sources.len() - 1
+    });
+    let upload_idx = tools.uploaded.as_ref().map(|t| {
         sources.push((i18n.t("episode.transcript_uploaded_source"), uploaded_transcript_entry(episode_id, t)));
-    }
-    let upload_idx = uploaded.as_ref().map(|_| sources.len() - 1);
+        sources.len() - 1
+    });
 
-    let on_transcribe = {
-        let server_name = props.server_name.clone();
-        let api_key = props.api_key.clone();
-        let submitting = submitting.clone();
-        let ai_transcript = ai_transcript.clone();
-        let started = i18n.t("episode.transcription_started").to_string();
-        let err = i18n.t("episode.transcription_start_error").to_string();
-        Callback::from(move |_: MouseEvent| {
-            if let Some(user_id) = user_id {
-                spawn_transcribe(
-                    server_name.clone(), Some(api_key.clone()), user_id, episode_id,
-                    submitting.clone(), ai_transcript.clone(), started.clone(), err.clone(),
-                );
-            }
-        })
-    };
-
-    // A search hit opens the transcript it was found in; else the one the user went to the trouble
-    // of uploading comes first.
-    let preferred = match props.prefer_source.as_deref().filter(|_| *upload_changes == 0) {
+    // One just added here comes first, then the one a search hit was found in, then the one the
+    // user went to the trouble of uploading.
+    let wanted = if tools.changes > 0 { tools.newest } else { props.prefer_source.as_deref() };
+    let preferred = match wanted {
         Some("generated") => ai_idx,
         Some("feed") => None,
         _ => upload_idx,
     }
     .unwrap_or(0);
-    let sel_idx = (*selected).unwrap_or(preferred).min(sources.len().saturating_sub(1));
+    let shown = selected
+        .filter(|(_, changes)| *changes == tools.changes)
+        .map_or(preferred, |(i, _)| i)
+        .min(sources.len().saturating_sub(1));
 
-    // Source selector — only when there's a real choice.
-    let selector = if sources.len() > 1 {
-        html! {
-            <div class="ep-transcript-sources">
-                { for sources.iter().enumerate().map(|(i, (label, _))| {
-                    let selected = selected.clone();
-                    let onclick = Callback::from(move |_: MouseEvent| selected.set(Some(i)));
-                    let cls = if i == sel_idx { "ep-transcript-source-btn active" } else { "ep-transcript-source-btn" };
-                    html! { <button class={cls} {onclick}>{ label.clone() }</button> }
-                }) }
+    let Some((_, transcript)) = sources.get(shown) else {
+        return html! {
+            <div class="ep-pane tt">
+                if tools.loaded {
+                    <div class="tt-empty">
+                        <i class="ph ph-scroll"></i>
+                        <p>{ i18n.t("episode.no_transcript") }</p>
+                        { tools.actions }
+                    </div>
+                }
+                { tools.panels }
             </div>
-        }
-    } else {
-        html! {}
+        };
     };
-
-    let content = if let Some((_, t)) = sources.get(sel_idx) {
-        html! {
+    html! {
+        <div class="ep-pane tt">
+            <div class="tt-bar">
+                <div class="ep-transcript-sources">
+                    if sources.len() > 1 {
+                        { for sources.iter().enumerate().map(|(i, (label, _))| {
+                            let (selected, changes) = (selected.clone(), tools.changes);
+                            let onclick = Callback::from(move |_: MouseEvent| selected.set(Some((i, changes))));
+                            html! {
+                                <button type="button" class={classes!("ep-transcript-source-btn", (i == shown).then_some("active"))}
+                                    aria-pressed={(i == shown).to_string()} {onclick}>{ label.clone() }</button>
+                            }
+                        }) }
+                    }
+                </div>
+                if tools.has_actions { { tools.actions } }
+            </div>
+            { tools.panels }
             <TranscriptInline
-                key={format!("{}#{}", t.url, *upload_changes)}
-                transcripts={vec![t.clone()]}
+                key={format!("{}#{}", transcript.url, tools.changes)}
+                transcripts={vec![transcript.clone()]}
                 server_name={props.server_name.clone()}
                 api_key={props.api_key.clone()}
-                ad_ranges={ad_ranges.clone()}
+                ad_ranges={tools.ad_ranges}
                 episode_id={episode_id}
                 on_seek={props.on_seek.clone()}
                 focus_time={props.focus_time}
@@ -1178,317 +1088,21 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
                     crate::components::clips::create(target, start, end, false);
                 }))}
             />
-        }
-    } else {
-        html! { <p class="ep-ai-transcript-status">{ i18n.t("episode.no_transcript") }</p> }
-    };
-
-    let upload = if props.can_upload && *upload_supported {
-        let on_change = {
-            let (uploaded, selected, upload_changes) = (uploaded.clone(), selected.clone(), upload_changes.clone());
-            Callback::from(move |t: Option<StoredTranscript>| {
-                uploaded.set(t);
-                selected.set(None);
-                upload_changes.set(*upload_changes + 1);
-            })
-        };
-        html! {
-            <TranscriptUpload
-                {episode_id}
-                server_name={props.server_name.clone()}
-                api_key={props.api_key.clone()}
-                has_upload={uploaded.is_some()}
-                button_class="ep-ai-transcript-btn ep-transcript-gen"
-                {on_change}
-            />
-        }
-    } else {
-        html! {}
-    };
-
-    // Generate / regenerate action (only when a transcription backend is available).
-    let action = if !props.ai_available {
-        html! {}
-    } else if is_running {
-        html! { <p class="ep-ai-transcript-status ep-transcript-gen">{ i18n.t("episode.transcribing") }</p> }
-    } else {
-        let (icon, label) = if *submitting {
-            ("ph-circle-notch", i18n.t("episode.transcribe_starting"))
-        } else if ai_complete {
-            ("ph-arrow-clockwise", i18n.t("episode.regenerate_ai_transcript"))
-        } else {
-            ("ph-text-aa", i18n.t("episode.generate_ai_transcript"))
-        };
-        html! {
-            <button class="ep-ai-transcript-btn ep-transcript-gen" onclick={on_transcribe} disabled={*submitting}>
-                <i class={format!("ph {}", icon)}></i>{ label }
-            </button>
-        }
-    };
-
-    let detect_choice = use_state(|| false);
-    // Nothing to show at all (no transcript and can't generate) — render empty.
-    if sources.is_empty() && !props.ai_available && !props.can_upload {
-        return html! {};
-    }
-
-    // Ad detection (#790): manual trigger + per-user confirm/deny of detected ads. Ads that are
-    // inserted dynamically differ between copies of an episode, so detecting on a fresh stream
-    // can give times that don't fit what the user later plays; the server copy is the reliable one.
-    let start_detect = {
-        let server_name = props.server_name.clone();
-        let api_key = props.api_key.clone();
-        let detect_choice = detect_choice.clone();
-        let started = i18n.t("episode.ad_detection_started").to_string();
-        let download_started = i18n.t("episode.ad_detection_download_started").to_string();
-        let err = i18n.t("episode.ad_detection_error").to_string();
-        Callback::from(move |download_first: bool| {
-            detect_choice.set(false);
-            if let Some(user_id) = user_id {
-                let (server_name, api_key) = (server_name.clone(), api_key.clone());
-                let msg = if download_first { download_started.clone() } else { started.clone() };
-                let err = err.clone();
-                wasm_bindgen_futures::spawn_local(async move {
-                    match call_detect_ads(&server_name, &Some(api_key), episode_id, user_id, true, download_first).await {
-                        Ok(_) => Dispatch::<NotificationState>::global().reduce_mut(|s| s.info_message = Some(msg)),
-                        Err(e) => Dispatch::<NotificationState>::global().reduce_mut(|s| s.error_message = Some(format!("{}: {}", err, e))),
-                    }
-                });
-            }
-        })
-    };
-    let offer_download = !on_server && *downloads_enabled;
-    let on_detect_ads = {
-        let start_detect = start_detect.clone();
-        let detect_choice = detect_choice.clone();
-        Callback::from(move |_: MouseEvent| {
-            if offer_download {
-                detect_choice.set(true);
-            } else {
-                start_detect.emit(false);
-            }
-        })
-    };
-
-    let review_cb = {
-        let server_name = props.server_name.clone();
-        let api_key = props.api_key.clone();
-        let ad_refresh = ad_refresh.clone();
-        Callback::from(move |(segment_id, status): (i32, String)| {
-            if let Some(user_id) = user_id {
-                let (server_name, api_key) = (server_name.clone(), api_key.clone());
-                let ad_refresh = ad_refresh.clone();
-                wasm_bindgen_futures::spawn_local(async move {
-                    let req = AdSegmentReviewRequest { segment_id, user_id, status };
-                    let _ = call_adjust_ad_segment_review(&server_name, &Some(api_key), &req).await;
-                    ad_refresh.set(*ad_refresh + 1);
-                });
-            }
-        })
-    };
-
-    let detect_action = if props.ads_available {
-        html! {
-            <button class="ep-ai-transcript-btn ep-transcript-gen" onclick={on_detect_ads}>
-                <i class="ph ph-magnifying-glass"></i>{ i18n.t("episode.detect_ads") }
-            </button>
-        }
-    } else {
-        html! {}
-    };
-
-    let detect_choice_panel = if *detect_choice {
-        let download = { let s = start_detect.clone(); Callback::from(move |_: MouseEvent| s.emit(true)) };
-        let stream = { let s = start_detect.clone(); Callback::from(move |_: MouseEvent| s.emit(false)) };
-        let cancel = { let c = detect_choice.clone(); Callback::from(move |_: MouseEvent| c.set(false)) };
-        html! {
-            <div class="ep-ad-notice">
-                <i class="ph ph-warning"></i>
-                <div class="ep-ad-notice-body">
-                    <span>{ i18n.t("episode.ad_detect_not_downloaded") }</span>
-                    <div class="ep-ad-notice-actions">
-                        <button class="ep-ai-transcript-btn" onclick={download}>
-                            <i class="ph ph-cloud-arrow-down"></i>{ i18n.t("episode.ad_detect_download_first") }
-                        </button>
-                        <button class="ep-ai-transcript-btn" onclick={stream}>{ i18n.t("episode.ad_detect_stream_anyway") }</button>
-                        <button class="ep-ai-transcript-btn" onclick={cancel}>{ i18n.t("episode.cancel") }</button>
-                    </div>
-                </div>
-            </div>
-        }
-    } else {
-        html! {}
-    };
-
-    // How the ad times relate to what this user plays.
-    let ad_accuracy = match (ad_segments.is_empty(), ad_audio.as_ref().map(|a| a.download.as_str())) {
-        (false, Some("match")) => html! {
-            <div class="ep-ad-notice is-ok">
-                <i class="ph ph-check-circle"></i>
-                <div class="ep-ad-notice-body"><span>{ i18n.t("episode.ad_accuracy_match") }</span></div>
-            </div>
-        },
-        (false, Some("mismatch")) => html! {
-            <div class="ep-ad-notice">
-                <i class="ph ph-warning"></i>
-                <div class="ep-ad-notice-body"><span>{ i18n.t("episode.ad_accuracy_mismatch") }</span></div>
-            </div>
-        },
-        (false, Some("none")) => {
-            let download = { let s = start_detect.clone(); Callback::from(move |_: MouseEvent| s.emit(true)) };
-            html! {
-                <div class="ep-ad-notice">
-                    <i class="ph ph-warning"></i>
-                    <div class="ep-ad-notice-body">
-                        <span>{ i18n.t("episode.ad_accuracy_streaming") }</span>
-                        if *downloads_enabled {
-                            <div class="ep-ad-notice-actions">
-                                <button class="ep-ai-transcript-btn" onclick={download}>
-                                    <i class="ph ph-cloud-arrow-down"></i>{ i18n.t("episode.ad_detect_download_first") }
-                                </button>
-                            </div>
-                        }
-                    </div>
-                </div>
-            }
-        }
-        _ => html! {},
-    };
-
-    let ad_review = if !ad_segments.is_empty() {
-        html! {
-            <div class="ep-ad-review">
-                <h4 class="ep-ad-review-title">{ i18n.t("episode.detected_ads") }</h4>
-                { for ad_segments.iter().map(|seg| {
-                    let seg_id = seg.segment_id;
-                    let status = seg.status.clone().unwrap_or_default();
-                    let range = format!("{} – {}", format_time(seg.start_time as i32), format_time(seg.end_time as i32));
-                    let skipping = matches!(status.as_str(), "active" | "confirmed");
-                    let confirm = { let r = review_cb.clone(); Callback::from(move |_: MouseEvent| r.emit((seg_id, "confirmed".to_string()))) };
-                    let deny = { let r = review_cb.clone(); Callback::from(move |_: MouseEvent| r.emit((seg_id, "rejected".to_string()))) };
-                    html! {
-                        <div class="ep-ad-review-row">
-                            <span class="ep-ad-review-range">{ range }</span>
-                            <span class={ if skipping { "ep-ad-status skipping" } else { "ep-ad-status kept" } }>
-                                { if skipping { i18n.t("episode.ad_skipping") } else { i18n.t("episode.ad_kept") } }
-                            </span>
-                            <button class="ep-ad-btn confirm" onclick={confirm} title={i18n.t("episode.ad_skip_this").to_string()}>
-                                <i class="ph ph-check"></i>
-                            </button>
-                            <button class="ep-ad-btn deny" onclick={deny} title={i18n.t("episode.ad_keep_this").to_string()}>
-                                <i class="ph ph-x"></i>
-                            </button>
-                        </div>
-                    }
-                }) }
-            </div>
-        }
-    } else {
-        html! {}
-    };
-
-    let download = if ai_complete {
-        html! {
-            <TranscriptDownload
-                episode_id={episode_id}
-                episode_title={props.episode_title.clone()}
-                server_name={props.server_name.clone()}
-                api_key={props.api_key.clone()}
-            />
-        }
-    } else {
-        html! {}
-    };
-
-    html! {
-        <div class="ep-pane">
-            { selector }
-            { content }
-            { download }
-            { upload }
-            { action }
-            { detect_action }
-            { detect_choice_panel }
-            { ad_accuracy }
-            { ad_review }
         </div>
     }
 }
 
 #[derive(Properties, PartialEq)]
-pub struct TranscriptDownloadProps {
-    pub episode_id: i32,
-    pub episode_title: String,
-    pub server_name: String,
-    pub api_key: String,
-}
-
-/// Save the generated transcript as an SRT, WebVTT or text file.
-#[function_component(TranscriptDownload)]
-pub fn transcript_download(props: &TranscriptDownloadProps) -> Html {
-    let (i18n, _) = use_translation();
-    let (app, _) = use_store::<AppState>();
-    let user_id = app.user_details.as_ref().map(|ud| ud.UserID);
-    let failed = i18n.t("episode.transcript_download_failed").to_string();
-
-    let download = |format: &'static str| {
-        let server_name = props.server_name.clone();
-        let api_key = props.api_key.clone();
-        let episode_id = props.episode_id;
-        let title = props.episode_title.clone();
-        let failed = failed.clone();
-        Callback::from(move |_: MouseEvent| {
-            let Some(user_id) = user_id else { return };
-            let (server_name, api_key, title, failed) = (server_name.clone(), api_key.clone(), title.clone(), failed.clone());
-            spawn_local(async move {
-                match call_export_episode_transcript(&server_name, &api_key, user_id, episode_id, format).await {
-                    Ok(content) => save_text_file(&transcript_file_name(&title, episode_id, format), &content),
-                    Err(e) => Dispatch::<NotificationState>::global()
-                        .reduce_mut(|s| s.error_message = Some(format!("{}: {}", failed, e))),
-                }
-            });
-        })
-    };
-
-    html! {
-        <div class="ep-transcript-download">
-            <span class="ep-transcript-download-label">
-                <i class="ph ph-download-simple"></i>{ i18n.t("episode.download_transcript") }
-            </span>
-            <button class="ep-ai-transcript-btn" onclick={download("srt")} title="SubRip subtitles">{ "SRT" }</button>
-            <button class="ep-ai-transcript-btn" onclick={download("vtt")} title="WebVTT subtitles">{ "VTT" }</button>
-            <button class="ep-ai-transcript-btn" onclick={download("txt")} title="Plain text">{ "TXT" }</button>
-        </div>
-    }
-}
-
-/// "<episode title> - transcript.<ext>", with characters file systems reject replaced.
-fn transcript_file_name(title: &str, episode_id: i32, ext: &str) -> String {
-    let clean: String = title
-        .chars()
-        .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() { '_' } else { c })
-        .collect();
-    let clean = clean.trim();
-    if clean.is_empty() {
-        format!("episode-{} - transcript.{}", episode_id, ext)
-    } else {
-        format!("{} - transcript.{}", clean, ext)
-    }
-}
-
-/// Hand `content` to the browser as a download named `file_name`.
-fn save_text_file(file_name: &str, content: &str) {
-    save_bytes(file_name, "text/plain;charset=utf-8", content.as_bytes());
-}
-
-#[derive(Properties, PartialEq)]
-pub struct MobileTranscriptActionsProps {
+pub struct MobileTranscriptProps {
     pub episode_id: i32,
     pub server_name: String,
     pub api_key: String,
+    pub feed_transcripts: Vec<Transcript>,
     pub ai_available: bool,
     #[prop_or_default]
     pub ads_available: bool,
+    #[prop_or_default]
+    pub downloaded: bool,
     /// Opens the transcript modal with the given source(s).
     pub on_view: Callback<Vec<Transcript>>,
     #[prop_or_default]
@@ -1497,154 +1111,53 @@ pub struct MobileTranscriptActionsProps {
     pub can_upload: bool,
 }
 
-/// Transcript actions for the mobile transcript section: view the AI or uploaded transcript in the
-/// same modal used for feed transcripts, generate/regenerate one, and upload one.
-#[function_component(MobileTranscriptActions)]
-pub fn mobile_transcript_actions(props: &MobileTranscriptActionsProps) -> Html {
+/// The transcript section on small screens: transcripts open in a dialog.
+#[function_component(MobileTranscript)]
+pub fn mobile_transcript(props: &MobileTranscriptProps) -> Html {
     let (i18n, _) = use_translation();
-    let (app, _) = use_store::<AppState>();
-    let user_id = app.user_details.as_ref().map(|ud| ud.UserID);
-
-    let ai_transcript = use_state(|| Option::<StoredTranscript>::None);
-    let uploaded = use_state(|| Option::<StoredTranscript>::None);
-    let upload_supported = use_state(|| false);
-    let submitting = use_state(|| false);
     let episode_id = props.episode_id;
+    let tools = use_transcript_tools(TranscriptToolsArgs {
+        episode_id,
+        episode_title: props.episode_title.clone(),
+        server_name: props.server_name.clone(),
+        api_key: props.api_key.clone(),
+        ai_available: props.ai_available,
+        ads_available: props.ads_available,
+        can_upload: props.can_upload,
+        downloaded: props.downloaded,
+        has_feed: !props.feed_transcripts.is_empty(),
+    });
 
-    {
-        let ai_transcript = ai_transcript.clone();
-        let uploaded = uploaded.clone();
-        let upload_supported = upload_supported.clone();
-        let server_name = props.server_name.clone();
-        let api_key = props.api_key.clone();
-        use_effect_with((episode_id, user_id), move |(episode_id, user_id)| {
-            let episode_id = *episode_id;
-            if let Some(user_id) = *user_id {
-                wasm_bindgen_futures::spawn_local(async move {
-                    if let Ok(t) = call_get_episode_transcript(&server_name, &Some(api_key), user_id, episode_id).await {
-                        ai_transcript.set(t.generated);
-                        uploaded.set(t.uploaded);
-                        upload_supported.set(t.can_upload);
-                    }
-                });
-            }
-            || ()
-        });
+    let mut views: Vec<(String, Vec<Transcript>)> = Vec::new();
+    if !props.feed_transcripts.is_empty() {
+        views.push((i18n.t("episode.view_transcript"), props.feed_transcripts.clone()));
     }
-
-    let status = ai_transcript.as_ref().map(|t| t.status.clone());
-    let ai_complete = status.as_deref() == Some("complete");
-    let is_running = matches!(status.as_deref(), Some("running") | Some("pending"));
-
-    let can_upload = props.can_upload && *upload_supported;
-    if !props.ai_available && !ai_complete && !can_upload {
+    if tools.generated {
+        views.push((i18n.t("episode.view_ai_transcript"), vec![ai_transcript_entry(episode_id)]));
+    }
+    if let Some(t) = &tools.uploaded {
+        views.push((i18n.t("episode.view_uploaded_transcript"), vec![uploaded_transcript_entry(episode_id, t)]));
+    }
+    if views.is_empty() && !(tools.loaded && tools.has_actions) {
         return html! {};
     }
-
-    let on_transcribe = {
-        let server_name = props.server_name.clone();
-        let api_key = props.api_key.clone();
-        let submitting = submitting.clone();
-        let ai_transcript = ai_transcript.clone();
-        let started = i18n.t("episode.transcription_started").to_string();
-        let err = i18n.t("episode.transcription_start_error").to_string();
-        Callback::from(move |_: MouseEvent| {
-            if let Some(user_id) = user_id {
-                spawn_transcribe(
-                    server_name.clone(), Some(api_key.clone()), user_id, episode_id,
-                    submitting.clone(), ai_transcript.clone(), started.clone(), err.clone(),
-                );
-            }
-        })
-    };
-
-    let view_ai = {
-        let on_view = props.on_view.clone();
-        Callback::from(move |_: MouseEvent| on_view.emit(vec![ai_transcript_entry(episode_id)]))
-    };
-
-    let on_detect_ads = {
-        let server_name = props.server_name.clone();
-        let api_key = props.api_key.clone();
-        let started = i18n.t("episode.ad_detection_started").to_string();
-        let err = i18n.t("episode.ad_detection_error").to_string();
-        Callback::from(move |_: MouseEvent| {
-            let Some(user_id) = user_id else { return };
-            let (server_name, api_key) = (server_name.clone(), api_key.clone());
-            let (started, err) = (started.clone(), err.clone());
-            wasm_bindgen_futures::spawn_local(async move {
-                let res = call_detect_ads(&server_name, &Some(api_key), episode_id, user_id, true, false).await;
-                Dispatch::<NotificationState>::global().reduce_mut(|s| match res {
-                    Ok(_) => s.info_message = Some(started),
-                    Err(e) => s.error_message = Some(format!("{}: {}", err, e)),
-                });
-            });
-        })
-    };
-
-    let view_uploaded = uploaded.as_ref().map(|t| {
-        let on_view = props.on_view.clone();
-        let entry = uploaded_transcript_entry(episode_id, t);
-        Callback::from(move |_: MouseEvent| on_view.emit(vec![entry.clone()]))
-    });
-    let on_upload_change = { let uploaded = uploaded.clone(); Callback::from(move |t| uploaded.set(t)) };
-
     html! {
-        <>
-            if let Some(onclick) = view_uploaded {
-                <button class="ep-mobile-transcript-btn" {onclick}>
-                    <i class="ph ph-scroll"></i>{ i18n.t("episode.view_uploaded_transcript") }
-                </button>
+        <section class="ep-mobile-transcript tt">
+            <h3 class="tt-title"><i class="ph ph-scroll"></i>{ i18n.t("episode.transcript") }</h3>
+            if views.is_empty() {
+                <p class="ep-ai-transcript-status">{ i18n.t("episode.no_transcript") }</p>
+            } else {
+                <div class="tt-views">
+                    { for views.into_iter().map(|(label, transcripts)| {
+                        let on_view = props.on_view.clone();
+                        let onclick = Callback::from(move |_: MouseEvent| on_view.emit(transcripts.clone()));
+                        html! { <button type="button" class="inbox-tool tt-primary" {onclick}><i class="ph ph-scroll"></i>{ label }</button> }
+                    }) }
+                </div>
             }
-            if can_upload {
-                <TranscriptUpload
-                    {episode_id}
-                    server_name={props.server_name.clone()}
-                    api_key={props.api_key.clone()}
-                    has_upload={uploaded.is_some()}
-                    button_class="ep-mobile-transcript-btn"
-                    on_change={on_upload_change}
-                />
-            }
-            { if ai_complete {
-                html! {
-                    <>
-                        <button class="ep-mobile-transcript-btn" onclick={view_ai}>
-                            <i class="ph ph-scroll"></i>{ i18n.t("episode.view_ai_transcript") }
-                        </button>
-                        <TranscriptDownload
-                            episode_id={episode_id}
-                            episode_title={props.episode_title.clone()}
-                            server_name={props.server_name.clone()}
-                            api_key={props.api_key.clone()}
-                        />
-                    </>
-                }
-            } else { html! {} } }
-            { if is_running {
-                html! { <p class="ep-ai-transcript-status">{ i18n.t("episode.transcribing") }</p> }
-            } else if props.ai_available {
-                let (icon, label) = if *submitting {
-                    ("ph-circle-notch", i18n.t("episode.transcribe_starting"))
-                } else if ai_complete {
-                    ("ph-arrow-clockwise", i18n.t("episode.regenerate_ai_transcript"))
-                } else {
-                    ("ph-text-aa", i18n.t("episode.generate_ai_transcript"))
-                };
-                html! {
-                    <button class="ep-mobile-transcript-btn" onclick={on_transcribe} disabled={*submitting}>
-                        <i class={format!("ph {}", icon)}></i>{ label }
-                    </button>
-                }
-            } else { html! {} } }
-            { if props.ads_available {
-                html! {
-                    <button class="ep-mobile-transcript-btn" onclick={on_detect_ads}>
-                        <i class="ph ph-magnifying-glass"></i>{ i18n.t("episode.detect_ads") }
-                    </button>
-                }
-            } else { html! {} } }
-        </>
+            if tools.has_actions { { tools.actions } }
+            { tools.panels }
+        </section>
     }
 }
 
@@ -1687,7 +1200,6 @@ fn episode_page() -> Html {
     // Capture i18n strings before they get moved
     let i18n_copy_shared_link = i18n.t("episode.copy_shared_link").to_string();
     let i18n_transcript = i18n.t("episode.transcript").to_string();
-    let i18n_view_transcript = i18n.t("episode.view_transcript").to_string();
     let i18n_in_this_episode = i18n.t("episode.in_this_episode").to_string();
     let i18n_play = i18n.t("episode.play").to_string();
     let i18n_pause = i18n.t("episode.pause").to_string();
@@ -2976,33 +2488,21 @@ fn episode_page() -> Html {
                                                     s.current_transcripts = Some(sources);
                                                 });
                                             });
-                                            let on_view_feed = {
-                                                let on_view = on_view.clone();
-                                                let feed = feed.clone();
-                                                Callback::from(move |_: MouseEvent| on_view.emit(feed.clone()))
-                                            };
                                             html! {
                                                 <>
-                                                <div class="ep-mobile-transcript">
-                                                    { if has_feed {
-                                                        html! {
-                                                            <button onclick={on_view_feed} class="ep-mobile-transcript-btn font-bold">
-                                                                <i class="ph ph-scroll"></i>
-                                                                { &i18n_view_transcript }
-                                                            </button>
-                                                        }
-                                                    } else { html! {} } }
-                                                    <MobileTranscriptActions
-                                                        episode_id={episode.episodeid}
-                                                        server_name={server_name.clone().unwrap_or_default()}
-                                                        api_key={api_key.clone().unwrap_or_default().unwrap_or_default()}
-                                                        ai_available={*ai_available}
-                                                        ads_available={*ads_available}
-                                                        on_view={on_view.clone()}
-                                                        episode_title={episode.episodetitle.clone()}
-                                                        {can_upload}
-                                                    />
-                                                </div>
+                                                <MobileTranscript
+                                                    key={episode.episodeid}
+                                                    episode_id={episode.episodeid}
+                                                    feed_transcripts={feed}
+                                                    server_name={server_name.clone().unwrap_or_default()}
+                                                    api_key={api_key.clone().unwrap_or_default().unwrap_or_default()}
+                                                    ai_available={*ai_available}
+                                                    ads_available={*ads_available}
+                                                    downloaded={*download_status}
+                                                    {on_view}
+                                                    episode_title={episode.episodetitle.clone()}
+                                                    {can_upload}
+                                                />
                                                 if let Some(show_modal) = episode_detail_state.show_transcript_modal {
                                                     if show_modal {
                                                         <TranscriptModal
@@ -3328,6 +2828,7 @@ fn episode_page() -> Html {
                                                 },
                                                 EpisodeTab::Transcript => html! {
                                                     <TranscriptTab
+                                                        key={episode.episodeid}
                                                         episode_id={episode.episodeid}
                                                         feed_transcripts={audio_state.episode_page_transcript.clone().unwrap_or_default()}
                                                         server_name={server_name.clone().unwrap_or_default()}

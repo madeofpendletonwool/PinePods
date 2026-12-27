@@ -53,6 +53,9 @@ async fn only_queued_transcriptions_can_be_cancelled() {
     let queued = tm.create_task_with_item_id("transcribe_episode".into(), user.id, Some(1)).await.unwrap();
     let refresh = tm.create_task("feed_refresh".into(), user.id).await.unwrap();
 
+    let list = tasks(&app, &user).await;
+    assert_eq!(list.iter().find(|t| t["id"] == queued.as_str()).unwrap()["item_id"], 1, "says which episode: {list:#?}");
+
     app.post(&format!("/api/tasks/{refresh}/cancel")).key(&user).send().await.assert_status(400);
     assert!(tm.still_queued(&queued).await);
 

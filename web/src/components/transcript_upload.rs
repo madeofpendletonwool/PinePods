@@ -28,27 +28,29 @@ pub fn is_upload(transcript: &Transcript) -> bool {
     transcript.rel.as_deref() == Some(UPLOAD_REL)
 }
 
-#[derive(Properties, PartialEq)]
-pub struct TranscriptUploadProps {
-    pub episode_id: i32,
-    pub server_name: String,
-    pub api_key: String,
-    /// Whether the user has uploaded one already.
-    pub has_upload: bool,
-    pub button_class: AttrValue,
-    /// The transcript now stored, None once removed.
-    pub on_change: Callback<Option<StoredTranscript>>,
+/// Controls for a user's own transcript. `dialogs` holds the file input and the question before
+/// removing, and has to stay mounted while the buttons come and go.
+pub struct TranscriptUpload {
+    pub busy: bool,
+    pub pick: Callback<MouseEvent>,
+    pub ask_remove: Callback<MouseEvent>,
+    pub dialogs: Html,
 }
 
-#[function_component(TranscriptUpload)]
-pub fn transcript_upload(props: &TranscriptUploadProps) -> Html {
+/// `on_change` gets the transcript now stored, None once removed.
+#[hook]
+pub fn use_transcript_upload(
+    episode_id: i32,
+    server_name: String,
+    api_key: String,
+    on_change: Callback<Option<StoredTranscript>>,
+) -> TranscriptUpload {
     let (i18n, _) = use_translation();
-    let (app, _) = use_store::<AppState>();
-    let user_id = app.user_details.as_ref().map(|ud| ud.UserID);
+    let user_id = use_selector(|s: &AppState| s.user_details.as_ref().map(|u| u.UserID));
+    let user_id = *user_id;
     let input = use_node_ref();
     let busy = use_state(|| false);
     let confirming = use_state(|| false);
-    let episode_id = props.episode_id;
 
     let pick = {
         let input = input.clone();
@@ -59,8 +61,8 @@ pub fn transcript_upload(props: &TranscriptUploadProps) -> Html {
         })
     };
     let on_file = {
-        let (server_name, api_key) = (props.server_name.clone(), props.api_key.clone());
-        let (busy, on_change) = (busy.clone(), props.on_change.clone());
+        let (server_name, api_key) = (server_name.clone(), api_key.clone());
+        let (busy, on_change) = (busy.clone(), on_change.clone());
         let done = i18n.t("episode.transcript_uploaded");
         let failed = i18n.t("episode.transcript_upload_failed");
         Callback::from(move |e: Event| {
@@ -88,8 +90,8 @@ pub fn transcript_upload(props: &TranscriptUploadProps) -> Html {
     let ask = { let confirming = confirming.clone(); Callback::from(move |_: MouseEvent| confirming.set(true)) };
     let close = { let confirming = confirming.clone(); Callback::from(move |_| confirming.set(false)) };
     let remove = {
-        let (server_name, api_key) = (props.server_name.clone(), props.api_key.clone());
-        let (busy, confirming, on_change) = (busy.clone(), confirming.clone(), props.on_change.clone());
+        let (server_name, api_key) = (server_name.clone(), api_key.clone());
+        let (busy, confirming, on_change) = (busy.clone(), confirming.clone(), on_change.clone());
         let failed = i18n.t("episode.transcript_remove_failed");
         Callback::from(move |_| {
             let Some(user_id) = user_id else { return };
@@ -109,24 +111,9 @@ pub fn transcript_upload(props: &TranscriptUploadProps) -> Html {
         })
     };
 
-    let (icon, label) = if *busy {
-        ("ph-circle-notch", i18n.t("episode.transcript_uploading"))
-    } else if props.has_upload {
-        ("ph-upload-simple", i18n.t("episode.replace_transcript"))
-    } else {
-        ("ph-upload-simple", i18n.t("episode.upload_transcript"))
-    };
-    html! {
+    let dialogs = html! {
         <>
             <input ref={input} type="file" accept={ACCEPT} style="display:none;" onchange={on_file} aria-label={i18n.t("episode.upload_transcript")} />
-            <button class={props.button_class.clone()} onclick={pick} disabled={*busy} title={i18n.t("episode.upload_transcript_hint")}>
-                <i class={format!("ph {}", icon)}></i>{ label }
-            </button>
-            if props.has_upload {
-                <button class={props.button_class.clone()} onclick={ask} disabled={*busy}>
-                    <i class="ph ph-trash"></i>{ i18n.t("episode.remove_transcript") }
-                </button>
-            }
             if *confirming {
                 <ConfirmModal
                     title={i18n.t("episode.remove_transcript")}
@@ -139,5 +126,6 @@ pub fn transcript_upload(props: &TranscriptUploadProps) -> Html {
                 />
             }
         </>
-    }
+    };
+    TranscriptUpload { busy: *busy, pick, ask_remove: ask, dialogs }
 }

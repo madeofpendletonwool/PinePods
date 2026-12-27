@@ -8,9 +8,7 @@ use crate::components::gen_funcs::save_bytes;
 use crate::components::hls;
 use crate::components::i18n::use_translation;
 use crate::components::labels::creds;
-use crate::components::listening_notes::{
-    changed, error, new_client_id, now_playing, open_new, parse_time, span_text, tenths, time_text, NotesState,
-};
+use crate::components::listening_notes::{changed, error, new_client_id, now_playing, open_new, parse_time, span_text, tenths, time_text, NotesState, podcast_name};
 use crate::components::modal::{ConfirmModal, CopyField, Modal};
 use crate::components::player_ui::{fmt_time, set_playing};
 use crate::requests::notes_req::{self, ClipCaptions, Note, NoteTarget, TranscriptLine};
@@ -888,7 +886,7 @@ pub fn clip_row(props: &NoteOnly) -> Html {
     let keep = { let deleting = deleting.clone(); Callback::from(move |_: ()| deleting.set(false)) };
     let episode = note.episode_title.clone().unwrap_or_default();
     let title = note.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| episode.clone());
-    let under: Vec<String> = [(title != episode).then_some(episode), note.podcast_name.clone()].into_iter().flatten().filter(|t| !t.is_empty()).collect();
+    let episode = Some(episode).filter(|e| !e.is_empty() && *e != title);
     let play_label = i18n.t(if at.is_some() { "clips.stop" } else { "clips.play" });
     let shared = note.share.as_ref().is_some_and(|s| s.is_live(now()));
     let done = at.map_or(0.0, |at| ((at - start) / (end - start).max(0.1) * 100.0).clamp(0.0, 100.0));
@@ -902,7 +900,10 @@ pub fn clip_row(props: &NoteOnly) -> Html {
             </button>
             <div class="cl-row-body">
                 <span class="cl-row-title">{ title }</span>
-                <span class="cl-row-episode">{ under.join(" · ") }</span>
+                <span class="cl-row-episode">
+                    if let Some(episode) = episode { { episode }{ " · " } }
+                    { podcast_name(note, "cl-row-podcast") }
+                </span>
                 <span class="cl-row-facts">
                     <span>{ span_text(note).unwrap_or_default() }</span>
                     if shared {

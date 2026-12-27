@@ -10163,3 +10163,35 @@ def migration_158_transcription_at_once(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "159",
+    "person_bio",
+    "Persons.Bio: who a person is, from PodPeopleDB",
+    requires=["062"],
+    sqlite=True,
+)
+def migration_159_person_bio(conn, db_type: str) -> None:
+    """People from PodPeopleDB are marked stale, so theirs is fetched when their page is next opened."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("Persons")')
+            exists = any(row[1].lower() == "bio" for row in cursor.fetchall())
+        else:
+            exists = _column_exists(cursor, db_type, "Persons", "Bio")
+        if not exists:
+            # SQLite reports a column by its declared name, and its schema is all lowercase.
+            table, column = {
+                "postgresql": ('"Persons"', "Bio"),
+                "sqlite": ('"Persons"', "bio"),
+            }.get(db_type, ("Persons", "Bio"))
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NULL")
+            cursor.execute(f"UPDATE {table} SET ExternalRefreshedAt = NULL WHERE PodPeopleID IS NOT NULL")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

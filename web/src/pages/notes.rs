@@ -8,7 +8,7 @@ use crate::components::gen_components::{empty_message, FallbackImage, Search_nav
 use crate::components::gen_funcs::save_bytes;
 use crate::components::i18n::use_translation;
 use crate::components::labels::{creds, use_signed_in};
-use crate::components::listening_notes::{NoteRow, NotesState};
+use crate::components::listening_notes::{podcast_name, NoteRow, NotesState};
 use crate::components::loading::Loading;
 use crate::requests::notes_req::{self, Note, NotesPage};
 use crate::requests::notify::toast_error;
@@ -141,12 +141,7 @@ pub fn notes() -> Html {
 
     let group_html = |group: &Vec<Note>| {
         let first = &group[0];
-        let podcast = first.podcast_name.clone().unwrap_or_default();
-        let (title, subtitle) = if first.item == "podcast" {
-            (podcast, None)
-        } else {
-            (first.episode_title.clone().unwrap_or_default(), Some(podcast))
-        };
+        let title = first.episode_title.clone().unwrap_or_default();
         let title_html = match group_link(first) {
             Some(url) => {
                 let onclick = Callback::from(move |e: MouseEvent| {
@@ -157,15 +152,14 @@ pub fn notes() -> Html {
             }
             None => html! { <span class="ln-group-title">{ title }</span> },
         };
+        let title_html = if first.item == "podcast" { podcast_name(first, "ln-group-title") } else { title_html };
         html! {
             <section class="ln-group" key={first.note_id}>
                 <header class="ln-group-head">
                     <FallbackImage src={first.artwork.clone().unwrap_or_default()} fallback={DEFAULT_EPISODE_ART} alt="" class="ln-group-art" />
                     <div class="ln-group-names">
                         { title_html }
-                        if let Some(subtitle) = subtitle {
-                            <span class="ln-group-podcast">{ subtitle }</span>
-                        }
+                        if first.item != "podcast" { { podcast_name(first, "ln-group-podcast") } }
                         if !first.available {
                             <span class="ln-group-gone">{ i18n.t("notes.not_on_server") }</span>
                         }
