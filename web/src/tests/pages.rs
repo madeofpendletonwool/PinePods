@@ -137,17 +137,26 @@ fn harness(props: &HarnessProps) -> Html {
     }
 }
 
-/// Answer `fetch` from `routes` (pathname to JSON); anything else is a 404.
+#[path = "plugins.rs"]
+mod plugins;
+
+/// Answer `fetch` from `routes` (pathname to JSON); anything else is a 404. "PUT /path" answers
+/// one method only, and `__status` in an answer is its status.
 fn answer_api_with(routes: Value) {
     let script = format!(
         r#"window.__api = {routes};
            window.__apiCalls = [];
+           window.__apiSent = [];
            window.fetch = async (input, init) => {{
              const url = new URL(typeof input === 'string' ? input : input.url, location.href);
              window.__apiCalls.push(url.href);
-             const known = Object.prototype.hasOwnProperty.call(window.__api, url.pathname);
-             return new Response(JSON.stringify(known ? window.__api[url.pathname] : {{}}),
-               {{ status: known ? 200 : 404, headers: {{ 'Content-Type': 'application/json' }} }});
+             const method = (init && init.method) || input.method || 'GET';
+             const body = input.clone ? await input.clone().text() : (init && init.body);
+             window.__apiSent.push({{ method, path: url.pathname, body: body || null }});
+             const key = [method + ' ' + url.pathname, url.pathname].find(k => Object.prototype.hasOwnProperty.call(window.__api, k));
+             const answer = key ? window.__api[key] : {{}};
+             return new Response(JSON.stringify(answer),
+               {{ status: answer?.__status ?? (key ? 200 : 404), headers: {{ 'Content-Type': 'application/json' }} }});
            }};"#
     );
     js_sys::eval(&script).expect("install fetch stand-in");
@@ -532,7 +541,7 @@ async fn a_new_plugins_token_is_shown_once() {
     options.set_bubbles(true);
     input.dispatch_event(&web_sys::InputEvent::new_with_event_init_dict("input", &options).unwrap()).unwrap();
     let boxes = switches(&body.query_selector("#plugin-create").unwrap().unwrap());
-    assert_eq!(boxes.len(), 4);
+    assert_eq!(boxes.len(), 5);
     boxes[3].click();
     TimeoutFuture::new(100).await;
     assert!(!send.has_attribute("disabled"));

@@ -113,6 +113,11 @@ impl Deref for Translations {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn english_for_tests() -> I18n {
+    I18n::english()
+}
+
 #[derive(Properties, PartialEq)]
 pub struct TranslationProviderProps {
     pub children: Html,
