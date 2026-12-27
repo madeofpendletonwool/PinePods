@@ -49,6 +49,7 @@ mod people;
 mod pinepods_feeds;
 mod playback;
 mod plugins;
+mod plugin_devices;
 mod podcast_defaults;
 mod podcast_bulk;
 mod podcast_details;

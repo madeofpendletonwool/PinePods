@@ -681,6 +681,7 @@ fn create_websocket_routes() -> Router<AppState> {
         .route("/api/tasks/{user_id}", get(handlers::websocket::task_progress_websocket))
         .route("/api/data/episodes/{user_id}", get(handlers::refresh::websocket_refresh_episodes))
         .route("/api/nowplaying/{user_id}", get(handlers::nowplaying::now_playing_websocket))
+        .route("/api/plugin/devices", get(handlers::plugin_devices::plugin_devices_websocket))
 }
 
 fn create_auth_routes() -> OpenApiRouter<AppState> {
