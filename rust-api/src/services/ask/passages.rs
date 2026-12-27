@@ -135,10 +135,11 @@ pub fn terms(question: &str, suggested: &[String]) -> Vec<Term> {
 }
 
 /// A numbered line: what was said from `start` on.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Line {
     /// None in transcripts without times.
     pub start: Option<f64>,
+    pub end: Option<f64>,
     pub text: String,
 }
 
@@ -155,9 +156,9 @@ struct Segment {
 /// A transcript as lines of about [`LINE_CHARS`].
 pub fn lines(segments_json: Option<&str>, text: Option<&str>) -> Vec<Line> {
     let segments: Vec<Segment> = segments_json.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
-    let mut pieces: Vec<(Option<f64>, String)> = Vec::new();
+    let mut pieces: Vec<(Option<f64>, Option<f64>, String)> = Vec::new();
     if segments.is_empty() {
-        pieces.extend(split_long(text.unwrap_or_default()).into_iter().map(|t| (None, t)));
+        pieces.extend(split_long(text.unwrap_or_default()).into_iter().map(|t| (None, None, t)));
     } else {
         for s in segments {
             // Some feeds publish a whole minute, or everything, as one segment.
@@ -169,12 +170,13 @@ pub fn lines(segments_json: Option<&str>, text: Option<&str>) -> Vec<Line> {
                 // Rather a little early than after the words.
                 let into = (length * before as f64 / total - 3.0).max(0.0);
                 before += t.chars().count();
-                pieces.push((Some(s.start + into), t));
+                let until = (length > 0.0).then(|| s.start + length * before as f64 / total);
+                pieces.push((Some(s.start + into), until, t));
             }
         }
     }
     let mut out: Vec<Line> = Vec::new();
-    for (start, piece) in pieces {
+    for (start, end, piece) in pieces {
         let piece = piece.split_whitespace().collect::<Vec<_>>().join(" ");
         if piece.is_empty() {
             continue;
@@ -186,9 +188,14 @@ pub fn lines(segments_json: Option<&str>, text: Option<&str>) -> Vec<Line> {
             {
                 last.text.push(' ');
                 last.text.push_str(&piece);
+                last.end = end;
             }
-            _ => out.push(Line { start, text: piece }),
+            _ => out.push(Line { start, end, text: piece }),
         }
+    }
+    // Not every feed says when a line ends.
+    for i in 1..out.len() {
+        out[i - 1].end = out[i - 1].end.or(out[i].start);
     }
     out
 }
@@ -344,7 +351,7 @@ impl Finder {
         }
         let line = |s: usize, i: usize| {
             let (source, line) = (&self.sources[s], &self.sources[s].lines[i]);
-            CitedLine { episode_id: source.episode_id, start: line.start, text: line.text.clone() }
+            CitedLine { episode_id: source.episode_id, start: line.start, end: line.end, text: line.text.clone() }
         };
         by_source
             .into_iter()
@@ -421,6 +428,7 @@ pub fn overview(source: &Source, budget: usize) -> Excerpts {
 pub struct CitedLine {
     pub episode_id: i32,
     pub start: Option<f64>,
+    pub end: Option<f64>,
     pub text: String,
 }
 
@@ -470,7 +478,7 @@ impl Excerpts {
             }
             last = Some((p.source, p.to));
             for line in &source.lines[p.from..p.to] {
-                out.lines.push(CitedLine { episode_id: source.episode_id, start: line.start, text: line.text.clone() });
+                out.lines.push(CitedLine { episode_id: source.episode_id, start: line.start, end: line.end, text: line.text.clone() });
                 out.prompt.push_str(&format!("[{}] {}\n", out.lines.len(), quoted(&line.text)));
             }
         }
@@ -492,7 +500,7 @@ mod tests {
             title: title.into(),
             podcast: "Show".into(),
             date: "2026-01-02".into(),
-            lines: lines.iter().enumerate().map(|(i, t)| Line { start: Some(i as f64 * 10.0), text: t.to_string() }).collect(),
+            lines: lines.iter().enumerate().map(|(i, t)| Line { start: Some(i as f64 * 10.0), end: None, text: t.to_string() }).collect(),
         }
     }
 
@@ -566,6 +574,8 @@ mod tests {
         let last = l.last().unwrap().start.unwrap();
         assert!((170.0..195.0).contains(&last), "{last}");
         assert!(l.windows(2).all(|w| w[0].start < w[1].start));
+        assert!(l.iter().all(|l| l.start < l.end));
+        assert_eq!(l.last().unwrap().end, Some(200.0));
         // Most of this one is silence.
         let segments = serde_json::json!([{ "start": 0.0, "end": 9000.0, "text": text }]).to_string();
         assert!(lines(Some(&segments), None).last().unwrap().start.unwrap() < 400.0);
@@ -575,7 +585,7 @@ mod tests {
     fn words_after_a_long_pause_start_a_line_of_their_own() {
         let segments = r#"[{"start": 5.0, "end": 6, "text": "Welcome."}, {"start": 7.0, "end": 8, "text": "Hi."}, {"start": 1900.0, "end": 1901, "text": "Bye."}]"#;
         let l = lines(Some(segments), None);
-        assert_eq!(l, [Line { start: Some(5.0), text: "Welcome. Hi.".into() }, Line { start: Some(1900.0), text: "Bye.".into() }]);
+        assert_eq!(l, [Line { start: Some(5.0), end: Some(7.75), text: "Welcome. Hi.".into() }, Line { start: Some(1900.0), end: Some(1901.0), text: "Bye.".into() }]);
     }
 
     #[test]
@@ -594,7 +604,7 @@ mod tests {
             .replace("LONG", &"This goes on. ".repeat(40));
         let l = lines(Some(&segments), None);
         assert!(l[0].text.starts_with("Hello there. Welcome."));
-        assert_eq!(l[0].start, Some(0.0));
+        assert_eq!((l[0].start, l[0].end), (Some(0.0), Some(61.0)), "no end given: until the next line");
         assert!(l.iter().all(|l| l.text.chars().count() <= LINE_CHARS));
         assert_eq!(l.last().unwrap().start, Some(61.0));
         let untimed = lines(None, Some(&"One word after another. ".repeat(60)));

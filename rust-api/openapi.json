@@ -18894,6 +18894,14 @@
             "format": "double",
             "description": "Seconds into the episode; null for transcripts without times."
           },
+          "end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Where the words end; null when that isn't known."
+          },
           "text": {
             "type": "string",
             "description": "The words of the transcript; empty when the episode isn't one of yours anymore."

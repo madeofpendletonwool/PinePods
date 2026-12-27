@@ -53,6 +53,8 @@ pub struct AskSource {
     pub episode_id: i32,
     /// Seconds into the episode; null for transcripts without times.
     pub start: Option<f64>,
+    /// Where the words end; null when that isn't known.
+    pub end: Option<f64>,
     /// The words of the transcript; empty when the episode isn't one of yours anymore.
     pub text: String,
 }
@@ -163,7 +165,7 @@ async fn answer_view(state: &AppState, user_id: i32, stored: Option<StoredAnswer
         .into_iter()
         .map(|s| {
             let theirs = episodes.iter().any(|e| e.episode_id == s.episode_id);
-            AskSource { episode_id: s.episode_id, start: s.start, text: if theirs { s.text } else { String::new() } }
+            AskSource { episode_id: s.episode_id, start: s.start, end: s.end, text: if theirs { s.text } else { String::new() } }
         })
         .collect();
     Ok(Some(AskAnswer { claims: stored.claims, sources, episodes, nothing: stored.nothing, searched: stored.searched }))

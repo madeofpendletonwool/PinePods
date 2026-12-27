@@ -297,6 +297,9 @@ impl From<ModelFailure> for Failure {
 pub struct StoredSource {
     pub episode_id: i32,
     pub start: Option<f64>,
+    /// Missing in older answers.
+    #[serde(default)]
+    pub end: Option<f64>,
     pub text: String,
 }
 
@@ -327,7 +330,7 @@ impl StoredAnswer {
     }
 
     fn of(claims: Vec<Claim>, lines: Vec<CitedLine>, searched: usize) -> Self {
-        let sources = lines.into_iter().map(|l| StoredSource { episode_id: l.episode_id, start: l.start, text: l.text }).collect();
+        let sources = lines.into_iter().map(|l| StoredSource { episode_id: l.episode_id, start: l.start, end: l.end, text: l.text }).collect();
         Self { claims, sources, nothing: None, searched }
     }
 }
