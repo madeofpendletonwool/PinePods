@@ -111,14 +111,12 @@ pub struct PodcastFeedState {
 }
 
 /// Episode detail state kept separate from AppState so that episode page navigation
-/// and transcript modal interactions do not trigger re-renders across all ~50 AppState subscribers.
+/// does not trigger re-renders across all ~50 AppState subscribers.
 #[derive(Default, Deserialize, Clone, PartialEq, Store, Debug)]
 pub struct EpisodeDetailState {
     pub fetched_episode: Option<Episode>,
     pub shared_fetched_episode: Option<SharedEpisodeResponse>,
     pub person_episode: Option<bool>,
-    pub show_transcript_modal: Option<bool>,
-    pub current_transcripts: Option<Vec<Transcript>>,
 }
 
 /// Search-specific state kept separate from AppState so that search keystrokes

@@ -99,7 +99,7 @@ fn harness(props: &HarnessProps) -> Html {
         },
         Page::Discover => html! { <Discover /> },
         Page::Downloads => html! { <Downloads /> },
-        Page::Episode => html! { <Episode /> },
+        Page::Episode => html! { <><AskWatcher /><Episode /></> },
         Page::Feed => html! { <Feed /> },
         Page::History => html! { <PodHistory /> },
         Page::Home => html! { <Home /> },
@@ -2220,4 +2220,86 @@ async fn a_reloaded_episode_page_waits_for_the_sign_in() {
     sign_out();
     history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&before)).unwrap();
     assert_shows(&shown, "Rye at last");
+}
+
+/// The page of an episode with a description, that can have a summary and chapters made.
+async fn episode_page(phone: bool, podcasting_2: Value) -> (web_sys::Element, impl FnOnce()) {
+    let history = web_sys::window().unwrap().history().unwrap();
+    let before = web_sys::window().unwrap().location().href().unwrap();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/episode?episode_id=11")).unwrap();
+    answer_api_with(ask_ready(json!({
+        "/api/data/get_episode_metadata": { "episode": {
+            "episodeid": 11, "podcastid": 3, "podcastname": "Bread Weekly", "episodetitle": "Rye at last",
+            "episodedescription": "All about rye", "episodepubdate": "2026-12-01T08:00:00",
+            "episodeurl": "https://cdn.example.invalid/rye.mp3", "episodeduration": 1800
+        } },
+        "/api/data/check_episode_in_db/2": { "episode_in_db": true },
+        "/api/data/people/episode/11": [],
+        "/api/data/fetch_podcasting_2_data": podcasting_2,
+    })));
+    sign_in();
+    let width = if phone { 390 } else { 1280 };
+    let own_width = js_sys::eval("Object.getOwnPropertyDescriptor(window, 'innerWidth')").unwrap();
+    js_sys::eval(&format!("Object.defineProperty(window, 'innerWidth', {{ configurable: true, value: {width} }})")).unwrap();
+    let (root, app) = render(Page::Episode).await;
+    let mounted = root.clone();
+    (root, move || {
+        close(mounted, app);
+        sign_out();
+        let window = web_sys::window().unwrap();
+        js_sys::Object::define_property(&window, &"innerWidth".into(), own_width.unchecked_ref());
+        Dispatch::<UIState>::global().reduce_mut(|s| {
+            s.is_mobile = None;
+            s.episode_page_chapters = None;
+            s.episode_page_transcript = None;
+            s.episode_page_people = None;
+        });
+        history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&before)).unwrap();
+    })
+}
+
+#[wasm_bindgen_test]
+async fn on_a_phone_the_description_comes_first_and_the_rest_is_in_tabs() {
+    let chapters = json!([{ "startTime": 0, "title": "Hello" }, { "startTime": 200, "title": "Sourdough" }]);
+    let (root, close) = episode_page(true, json!({ "chapters": chapters, "transcripts": [], "people": [] })).await;
+    let first = text_once_shown(&root, &["All about rye", "Chapters", "Summary", "Transcript"]).await;
+    click(&root, ".ep-tab", "Chapters").await;
+    let listed = text_once_shown(&root, &["Sourdough"]).await;
+    click(&root, ".ep-tab", "Summary").await;
+    let summary = text_once_shown(&root, &["Summarise"]).await;
+    click(&root, ".ep-tab", "In This Episode").await;
+    click(&root, ".ep-pane button", "Add people").await;
+    let people = root.owner_document().unwrap().body().unwrap().inner_text();
+    close();
+    for tab in ["All about rye", "Chapters", "Summary", "Transcript"] {
+        assert_shows(&first, tab);
+    }
+    assert!(!first.contains("Summarise") && !first.contains("Sourdough"), "{first}");
+    assert_shows(&listed, "Sourdough");
+    assert!(!listed.contains("All about rye"), "{listed}");
+    assert_shows(&summary, "Summarise");
+    assert_shows(&people, "on this episode?");
+}
+
+#[wasm_bindgen_test]
+async fn on_a_phone_chapters_can_be_made_from_their_tab() {
+    let (root, close) = episode_page(true, json!({ "chapters": [], "transcripts": [], "people": [] })).await;
+    let first = text_once_shown(&root, &["All about rye", "Chapters"]).await;
+    click(&root, ".ep-tab", "Chapters").await;
+    let chapters = text_once_shown(&root, &["Make chapters"]).await;
+    close();
+    assert!(!first.contains("Make chapters"), "{first}");
+    assert_shows(&chapters, "Make chapters");
+}
+
+#[wasm_bindgen_test]
+async fn on_a_wide_screen_the_summary_stays_above_the_tabs() {
+    let (root, close) = episode_page(false, json!({ "chapters": [], "transcripts": [], "people": [] })).await;
+    let shown = text_once_shown(&root, &["All about rye", "Summarise", "Make chapters"]).await;
+    let tabs = text(&root.query_selector(".ep-tabs").unwrap().expect("tabs"));
+    close();
+    for part in ["All about rye", "Summarise", "Make chapters"] {
+        assert_shows(&shown, part);
+    }
+    assert!(!tabs.contains("Summary") && !tabs.contains("Chapters"), "{tabs}");
 }

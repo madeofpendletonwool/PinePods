@@ -3801,12 +3801,33 @@ button.ep-mobile-action-play { flex: none; width: 54px; max-width: none; }
     line-height: 1;
 }
 
-/* Transcript row */
-.ep-mobile-transcript {
+/* Tabs: one row that scrolls sideways, and panes without a card around them */
+.ep-mobile-page .ep-tabs {
+    flex-wrap: nowrap;
+    gap: 0;
     margin-bottom: 14px;
-    padding: 10px 16px 16px;
-    border-bottom: 1px solid rgba(128,128,128,.12);
+    padding: 0 6px;
+    overflow: auto hidden;
+    scrollbar-width: none;
 }
+.ep-mobile-page .ep-tabs::-webkit-scrollbar { display: none; }
+.ep-mobile-page .ep-tab {
+    flex-shrink: 0;
+    margin-bottom: 0;
+    padding: 12px 10px;
+    white-space: nowrap;
+}
+.ep-mobile-page .ep-pane {
+    margin: 0;
+    padding: 0 16px;
+    border: none;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+}
+.ep-mobile-page .ask-card { margin: 0 16px; }
+.ep-mobile-page .ep-chapters { margin: 0 -10px; }
+.ep-mobile-page .ep-chapter-title { white-space: normal; overflow-wrap: anywhere; }
 
 /* AI-generated transcript (#726) — matches the transcript row / section styling */
 .ep-ai-transcript--mobile {
@@ -3876,11 +3897,6 @@ button.ep-mobile-action-play { flex: none; width: 54px; max-width: none; }
     background: var(--button-color);
     color: var(--button-text-color);
     border-color: var(--button-color);
-}
-
-/* Description */
-.ep-mobile-desc {
-    padding: 12px 16px 0;
 }
 
 /* Podcast header on episode_layout — no bottom audio-player padding needed */
@@ -14789,8 +14805,6 @@ button.cl-art:disabled { cursor: default; }
 .tt-empty > i { font-size: 32px; color: var(--accent-color); }
 .tt-empty p { margin: 0; color: var(--text-secondary-color); }
 .tt-empty .tt-actions { justify-content: center; }
-.tt-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 600; color: var(--text-color); }
-.tt-views { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .tt-more { position: relative; }
 .inbox-tool.tt-more-btn { padding: 6px 9px; }

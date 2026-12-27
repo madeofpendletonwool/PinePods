@@ -253,10 +253,23 @@ pub fn progress(i18n: &I18n, stage: Option<&str>, progress: f64) -> Html {
     }
 }
 
+/// Tell the page whether a section has anything to show, and that it hasn't once it is gone.
+#[hook]
+fn use_offer(offer: bool, on_offer: &Callback<bool>) {
+    use_effect_with((offer, on_offer.clone()), |(offer, on_offer)| {
+        on_offer.emit(*offer);
+        let on_offer = on_offer.clone();
+        move || on_offer.emit(false)
+    });
+}
+
 #[derive(Properties, PartialEq)]
 pub struct EpisodeSummaryProps {
     pub episode_id: i32,
     pub on_seek: Callback<(f64, MouseEvent)>,
+    /// Told whether there is anything to show.
+    #[prop_or_default]
+    pub on_offer: Callback<bool>,
 }
 
 /// On the episode page: its summary, or a way to get one, and a way to ask about it. Only for
@@ -292,7 +305,9 @@ pub fn episode_summary(props: &EpisodeSummaryProps) -> Html {
     }
     use_poll(ready && summary.as_ref().is_some_and(|s| s.status == "running"), load, *round);
 
-    let Some(s) = (*summary).clone().filter(|s| ready && s.episode_id == id && s.status != "no_transcript") else {
+    let shown = (*summary).clone().filter(|s| ready && s.episode_id == id && s.status != "no_transcript");
+    use_offer(shown.is_some(), &props.on_offer);
+    let Some(s) = shown else {
         return html! {};
     };
     let start = {
@@ -369,6 +384,9 @@ pub struct EpisodeChaptersProps {
     /// Their times may be off.
     #[prop_or_default]
     pub approximate: bool,
+    /// Told whether there is anything to show.
+    #[prop_or_default]
+    pub on_offer: Callback<bool>,
 }
 
 /// On the episode page: a way to get chapters for an episode without, or what to know about the
@@ -426,6 +444,7 @@ pub fn episode_chapters(props: &EpisodeChaptersProps) -> Html {
         })
     };
     let now = (*chapters).clone().filter(|c| ready && c.status != "no_transcript");
+    use_offer(now.is_some(), &props.on_offer);
     let running = now.as_ref().filter(|c| c.status == "running").map(|c| progress(&i18n, c.stage.as_deref(), c.progress));
     let failed = now.as_ref().filter(|c| c.status == "failed").map(|c| failure_text(&i18n, c.error.as_deref()));
     let button = |label: String| html! {
