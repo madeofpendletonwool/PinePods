@@ -10384,6 +10384,203 @@
         ]
       }
     },
+    "/api/data/plugins": {
+      "get": {
+        "tags": [
+          "plugins"
+        ],
+        "summary": "Your plugins",
+        "description": "Never includes a token: a token is only shown when its plugin is created.",
+        "operationId": "list_plugins",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "plugins"
+        ],
+        "summary": "Create a plugin",
+        "description": "The plugin acts for you, within the scopes you give it. The answer holds its token, which can't be shown again.",
+        "operationId": "create_plugin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePlugin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedPlugin"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unusable name, or no scopes"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Plugins are turned off"
+          },
+          "409": {
+            "description": "You have as many plugins as you can"
+          },
+          "422": {
+            "description": "Unknown scope"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/plugins/admin": {
+      "get": {
+        "tags": [
+          "plugins"
+        ],
+        "summary": "Whether plugins are on, and everyone's plugins",
+        "description": "Admin only. Never includes a token.",
+        "operationId": "get_plugin_admin",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginAdmin"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not an admin"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "plugins"
+        ],
+        "summary": "Turn plugins on or off",
+        "description": "Admin only. Turning them off closes every plugin's connections and refuses their tokens until they're turned on again.",
+        "operationId": "set_plugin_admin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPluginsEnabled"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginAdmin"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not an admin"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/plugins/{plugin_id}": {
+      "delete": {
+        "tags": [
+          "plugins"
+        ],
+        "summary": "Revoke a plugin",
+        "description": "Its token stops working and its connections are closed at once. Admins can revoke anyone's.",
+        "operationId": "revoke_plugin",
+        "parameters": [
+          {
+            "name": "plugin_id",
+            "in": "path",
+            "description": "Plugin ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoked",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "You have no such plugin"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/podcast/clear_cover_preference": {
       "post": {
         "tags": [
@@ -17581,6 +17778,261 @@
         }
       }
     },
+    "/api/plugin/v1/me": {
+      "get": {
+        "tags": [
+          "plugins"
+        ],
+        "summary": "The plugin a token belongs to",
+        "description": "Works with any plugin token, whatever its scopes, so it can be used to test one.",
+        "operationId": "plugin_me",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginIdentity"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, unknown or revoked plugin token"
+          },
+          "403": {
+            "description": "Plugins are turned off"
+          }
+        },
+        "security": [
+          {
+            "plugin_token": []
+          }
+        ]
+      }
+    },
+    "/api/plugin/v1/media/{name}": {
+      "get": {
+        "tags": [
+          "plugins"
+        ],
+        "summary": "Fetch an episode from a playback link",
+        "description": "For the player itself. The key opens the one episode the link was made for, while the plugin may still use this server.",
+        "operationId": "plugin_media",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The link's name, with a file ending for players that go by it",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "description": "The link's key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The audio or video"
+          },
+          "206": {
+            "description": "The requested part of it"
+          },
+          "404": {
+            "description": "The link isn't valid (any more)"
+          }
+        }
+      }
+    },
+    "/api/plugin/v1/next": {
+      "post": {
+        "tags": [
+          "plugins"
+        ],
+        "summary": "What plays after an episode",
+        "description": "The playlist it was started from, the next episode of a podcast that plays on, or the queue: the same answer the apps go by. `null` when nothing follows. Asking changes nothing.",
+        "operationId": "plugin_next",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NextRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The episode, or null",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/NextEpisode"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Too many episodes passed over"
+          },
+          "401": {
+            "description": "Missing, unknown or revoked plugin token"
+          },
+          "403": {
+            "description": "The plugin doesn't have the queue scope, or plugins are turned off"
+          },
+          "404": {
+            "description": "The user has no such episode or playlist"
+          },
+          "429": {
+            "description": "Asked too often"
+          }
+        },
+        "security": [
+          {
+            "plugin_token": []
+          }
+        ]
+      }
+    },
+    "/api/plugin/v1/playback": {
+      "post": {
+        "tags": [
+          "plugins"
+        ],
+        "summary": "Play an episode",
+        "description": "Where a player gets the episode, where to start and what to skip. Needs the `playback` scope.",
+        "operationId": "plugin_playback",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaybackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What to play",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing plugin token"
+          },
+          "403": {
+            "description": "The token doesn't have the scope"
+          },
+          "404": {
+            "description": "`not_found`: the user has no such episode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_downloaded`: a YouTube video that isn't on the server",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`unplayable`: there's nothing a player could fetch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "plugin_token": []
+          }
+        ]
+      }
+    },
+    "/api/plugin/v1/progress": {
+      "post": {
+        "tags": [
+          "plugins"
+        ],
+        "summary": "Save how far the user got",
+        "description": "Works like `POST /api/data/progress`, for the token's user: the newest observation of an episode wins. With `started`, also what starting an episode does: a play is counted, once in 12 hours per episode, and the episode goes to the top of the queue. Needs the `progress` scope.",
+        "operationId": "plugin_progress",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginProgressRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The stored state of each episode after its update",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No updates, or more than 100"
+          },
+          "401": {
+            "description": "Invalid or missing plugin token"
+          },
+          "403": {
+            "description": "The token doesn't have the scope"
+          },
+          "404": {
+            "description": "The user has none of these episodes, or not one of the playlists"
+          }
+        },
+        "security": [
+          {
+            "plugin_token": []
+          }
+        ]
+      }
+    },
     "/api/proxy/image": {
       "get": {
         "tags": [
@@ -20809,7 +21261,8 @@
           "reverse_proxy",
           "people_url",
           "search_enabled",
-          "people_enabled"
+          "people_enabled",
+          "plugins_enabled"
         ],
         "properties": {
           "api_url": {
@@ -20840,6 +21293,10 @@
           "people_enabled": {
             "type": "boolean",
             "description": "False with `PEOPLE_ENABLED=false`: PodPeopleDB is off; people added stay on this server."
+          },
+          "plugins_enabled": {
+            "type": "boolean",
+            "description": "Whether an admin turned plugins on: hide everything about them otherwise."
           }
         }
       },
@@ -21384,6 +21841,29 @@
           }
         }
       },
+      "CreatePlugin": {
+        "type": "object",
+        "required": [
+          "name",
+          "scopes"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "What to call it: 1 to 64 characters.",
+            "example": "Music Assistant"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            },
+            "description": "What it may do; at least one.",
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "CreatedAppPassword": {
         "type": "object",
         "required": [
@@ -21402,6 +21882,23 @@
           "password": {
             "type": "string",
             "description": "Shown this once; only a hash is stored."
+          }
+        }
+      },
+      "CreatedPlugin": {
+        "type": "object",
+        "description": "A new plugin. This is the only time its token can be read.",
+        "required": [
+          "plugin",
+          "token"
+        ],
+        "properties": {
+          "plugin": {
+            "$ref": "#/components/schemas/Plugin"
+          },
+          "token": {
+            "type": "string",
+            "description": "Sent by the plugin as `Authorization: Bearer <token>`."
           }
         }
       },
@@ -23859,6 +24356,45 @@
           }
         }
       },
+      "NextEpisode": {
+        "type": "object",
+        "required": [
+          "episode_id",
+          "is_youtube",
+          "source"
+        ],
+        "properties": {
+          "episode_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "is_youtube": {
+            "type": "boolean"
+          },
+          "playlist_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Send this when asking what follows it."
+          },
+          "source": {
+            "$ref": "#/components/schemas/NextSource"
+          },
+          "anchor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EpisodeRef",
+                "description": "Where in the queue the user is. Send it when asking what follows this episode."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "NextPlaylistEpisodeRequest": {
         "type": "object",
         "required": [
@@ -23897,6 +24433,60 @@
             "format": "int32"
           }
         }
+      },
+      "NextRequest": {
+        "type": "object",
+        "required": [
+          "episode_id"
+        ],
+        "properties": {
+          "episode_id": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The episode that ended or is being skipped, or the last answer if that couldn't be played."
+          },
+          "is_youtube": {
+            "type": "boolean"
+          },
+          "playlist_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The playlist it's being played from."
+          },
+          "skip": {
+            "type": "boolean",
+            "description": "Whether the user asked for the next one, rather than this one having ended."
+          },
+          "anchor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EpisodeRef",
+                "description": "The last answer's `anchor`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "passed_over": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EpisodeRef"
+            },
+            "description": "Episodes that couldn't be played and the one that came before them. At most 20."
+          }
+        }
+      },
+      "NextSource": {
+        "type": "string",
+        "enum": [
+          "playlist",
+          "podcast",
+          "queue"
+        ]
       },
       "NextcloudLoginFlow": {
         "type": "object",
@@ -24602,12 +25192,341 @@
           }
         }
       },
+      "PlaybackError": {
+        "type": "object",
+        "required": [
+          "error",
+          "message",
+          "status_code"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "`not_found`, `not_downloaded` or `unplayable`."
+          },
+          "message": {
+            "type": "string"
+          },
+          "status_code": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "PlaybackRequest": {
+        "type": "object",
+        "required": [
+          "episode_id"
+        ],
+        "properties": {
+          "episode_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "is_youtube": {
+            "type": "boolean"
+          },
+          "video": {
+            "type": "boolean",
+            "description": "The player can show video. Otherwise it gets a video's sound where possible."
+          }
+        }
+      },
+      "PlaybackResponse": {
+        "type": "object",
+        "required": [
+          "content_type",
+          "title",
+          "podcast",
+          "duration",
+          "resume",
+          "start_skip",
+          "end_skip",
+          "speed",
+          "skips"
+        ],
+        "properties": {
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The feed's own address, for an episode anyone can fetch. Either this or `path` is set."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A link through this server: append it to the address the plugin uses for PinePods. Anyone\nwho has it can play the episode, so it's as secret as the episode."
+          },
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When `path` stops working, in unix seconds."
+          },
+          "content_type": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "podcast": {
+            "type": "string"
+          },
+          "artwork": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An address, or a path on this server when it starts with `/`. `null` for private feeds."
+          },
+          "duration": {
+            "type": "number",
+            "format": "double",
+            "description": "Seconds; 0 when it isn't known."
+          },
+          "resume": {
+            "type": "number",
+            "format": "double",
+            "description": "Where to start, in seconds: where the user left off, past the start they skip."
+          },
+          "start_skip": {
+            "type": "number",
+            "format": "double",
+            "description": "Seconds the user skips at the start of this podcast."
+          },
+          "end_skip": {
+            "type": "number",
+            "format": "double",
+            "description": "Seconds the user skips at the end: the episode is finished this long before its end."
+          },
+          "speed": {
+            "type": "number",
+            "format": "double"
+          },
+          "skips": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlaybackSkip"
+            },
+            "description": "Parts to jump over, in order."
+          },
+          "ads_from_length": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The length in seconds of the copy the `ad` skips were timed on, when the copy being played\nmay be another one. Skip ads only if the player's length is about the same."
+          }
+        }
+      },
+      "PlaybackSkip": {
+        "type": "object",
+        "description": "A part to jump over, in seconds.",
+        "required": [
+          "start",
+          "end",
+          "ad"
+        ],
+        "properties": {
+          "start": {
+            "type": "number",
+            "format": "double"
+          },
+          "end": {
+            "type": "number",
+            "format": "double"
+          },
+          "ad": {
+            "type": "boolean",
+            "description": "An ad, rather than silence or another part the user skips."
+          }
+        }
+      },
       "PlaylistPodcastOrder": {
         "type": "string",
         "description": "How a smart playlist arranges its podcasts.",
         "enum": [
           "alternate",
           "priority"
+        ]
+      },
+      "Plugin": {
+        "type": "object",
+        "description": "A plugin as its owner and admins see it. The token isn't here because it isn't known.",
+        "required": [
+          "id",
+          "name",
+          "scopes",
+          "created",
+          "user_id",
+          "username"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            }
+          },
+          "created": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_seen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it last used the API, to about a minute."
+          },
+          "user_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "PluginAdmin": {
+        "type": "object",
+        "description": "The switch, and everyone's plugins.",
+        "required": [
+          "enabled",
+          "plugins"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "plugins": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Plugin"
+            }
+          }
+        }
+      },
+      "PluginIdentity": {
+        "type": "object",
+        "required": [
+          "plugin_id",
+          "name",
+          "scopes",
+          "user_id"
+        ],
+        "properties": {
+          "plugin_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "name": {
+            "type": "string",
+            "description": "The name its user gave it."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            }
+          },
+          "user_id": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The user it acts for."
+          }
+        }
+      },
+      "PluginList": {
+        "type": "object",
+        "required": [
+          "plugins",
+          "limit"
+        ],
+        "properties": {
+          "plugins": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Plugin"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many a user can have."
+          }
+        }
+      },
+      "PluginProgressRequest": {
+        "type": "object",
+        "required": [
+          "updates"
+        ],
+        "properties": {
+          "sent_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The plugin's clock when it sent this, in unix milliseconds. Only its difference from each\nupdate's `at` is used."
+          },
+          "client": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`music_assistant` or `speaker`, for the user's statistics."
+          },
+          "updates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginProgressUpdate"
+            }
+          }
+        }
+      },
+      "PluginProgressUpdate": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProgressUpdate"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "started": {
+                "type": "boolean",
+                "description": "The episode was started: count the play and put the episode at the top of the queue."
+              },
+              "playlist_id": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "The playlist it was started from; the queue is left alone."
+              },
+              "from_next": {
+                "type": "boolean",
+                "description": "It was started because it came next, not picked by the user; the queue is left alone."
+              }
+            }
+          }
         ]
       },
       "PodcastAudioOnly": {
@@ -26776,6 +27695,16 @@
           }
         }
       },
+      "Scope": {
+        "type": "string",
+        "description": "What a plugin may do.",
+        "enum": [
+          "devices",
+          "playback",
+          "progress",
+          "queue"
+        ]
+      },
       "SearchDataRequest": {
         "type": "object",
         "required": [
@@ -27289,6 +28218,17 @@
           "playback_speed": {
             "type": "number",
             "format": "double"
+          }
+        }
+      },
+      "SetPluginsEnabled": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
           }
         }
       },
@@ -29773,6 +30713,11 @@
         "type": "apiKey",
         "in": "header",
         "name": "Api-Key"
+      },
+      "plugin_token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A plugin's token (`ppl_...`), for `/api/plugin/v1` only"
       }
     }
   },
@@ -29840,6 +30785,10 @@
     {
       "name": "local",
       "description": "Local podcasts and media"
+    },
+    {
+      "name": "plugins",
+      "description": "Plugins: outside programs that act for one user with a token of their own. Routes under `/api/plugin/v1` take that token as `Authorization: Bearer`, never an API key"
     },
     {
       "name": "youtube",
