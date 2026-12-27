@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:pinepods_mobile/services/nowplaying/nowplaying_service.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
+import 'package:pinepods_mobile/ui/podcast/device_controls.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
 
 String _fmtTime(double secs) {
@@ -264,7 +265,7 @@ class _RemoteDevicesSheet extends StatelessWidget {
                     itemCount: deviceList.length,
                     separatorBuilder: (_, _) => const Divider(height: 1),
                     itemBuilder: (context, index) =>
-                        _DeviceRow(service: service, device: deviceList[index]),
+                        _DeviceRow(key: ValueKey(deviceList[index].deviceId), service: service, device: deviceList[index]),
                   );
                 },
               ),
@@ -315,7 +316,7 @@ class _AirPlayRow extends StatelessWidget {
 }
 
 class _DeviceRow extends StatelessWidget {
-  const _DeviceRow({required this.service, required this.device});
+  const _DeviceRow({super.key, required this.service, required this.device});
 
   final NowPlayingService service;
   final NowPlayingDevice device;
@@ -388,6 +389,7 @@ class _DeviceRow extends StatelessWidget {
           ],
           if (device.volumeLevel != null && device.supports('volume_set'))
             _RemoteVolume(service: service, device: device),
+          if (device.controls.isNotEmpty) DeviceControls(service: service, device: device),
           if (hasEpisode || canSend)
             Align(
               alignment: AlignmentDirectional.centerEnd,

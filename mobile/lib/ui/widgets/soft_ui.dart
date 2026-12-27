@@ -26,6 +26,12 @@ Color readableAccent(ThemeData theme, Color background) {
   return color;
 }
 
+/// A text button in the accent, readable on the page also where a theme's own isn't.
+ButtonStyle accentTextButton(BuildContext context) {
+  final theme = Theme.of(context);
+  return TextButton.styleFrom(foregroundColor: readableAccent(theme, theme.scaffoldBackgroundColor));
+}
+
 /// Single-select filter pill; filled with [accent] when selected.
 class FilterPill extends StatelessWidget {
   final String label;
