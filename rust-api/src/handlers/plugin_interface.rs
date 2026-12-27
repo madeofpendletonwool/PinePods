@@ -13,17 +13,16 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{plugin_devices, plugins::signed_in, require_podcast_owner};
+use super::{plugin_devices, plugins::signed_in};
 use crate::{
     error::{AppError, AppResult},
     services::{
-        episode_aliases::current_ids,
         plugin_devices::{Outcome, Target},
         plugins::{
             self,
             describe::{Interface, Place, Status, Values},
             ui::{self, Changed, InvalidPluginSettings, PluginInterfaceView, PluginSettings},
-            Scope,
+            subject, Scope,
         },
         rate_limit::RateLimiter,
     },
@@ -261,33 +260,12 @@ impl From<Outcome> for PluginActionResult {
     }
 }
 
-/// The target as the plugin gets it, if the user has it.
-async fn own_target(state: &AppState, user_id: i32, target: Target) -> AppResult<Target> {
-    Ok(match target {
-        Target::Episode { mut episode_id, is_youtube } => {
-            let db = &state.db_pool;
-            if !is_youtube {
-                episode_id = current_ids(&state.merged_episodes, db, &[episode_id]).await?.get(&episode_id).copied().unwrap_or(episode_id);
-            }
-            if !db.episode_belongs_to_user(episode_id, user_id, is_youtube).await? {
-                return Err(AppError::not_found("Episode not found"));
-            }
-            Target::Episode { episode_id, is_youtube }
-        }
-        Target::Podcast { podcast_id } => {
-            require_podcast_owner(state, user_id, podcast_id).await?;
-            target
-        }
-        Target::Settings => target,
-    })
-}
-
 #[utoipa::path(
     post,
     path = "/plugins/{plugin_id}/actions/{action}",
     tag = "plugins",
     summary = "Have a plugin do something",
-    description = "Only for its owner. Waits up to 20 seconds for the plugin's answer. When it couldn't, that's a 200 as well, with `ok: false` and a `reason`.",
+    description = "Only for its owner. The plugin is also told the title and public addresses of the episode or podcast. Waits up to 20 seconds for the plugin's answer. When it couldn't, that's a 200 as well, with `ok: false` and a `reason`.",
     params(
         ("plugin_id" = i32, Path, description = "Plugin ID"),
         ("action" = String, Path, description = "The action's ID"),
@@ -317,6 +295,6 @@ pub async fn run_plugin_action(
     let offered = ui::action(&state, user_id, plugin_id, &action).await?.filter(|a| a.places.contains(&place));
     let offered = offered.ok_or_else(not_found)?;
     allow(&ACTIONS, user_id)?;
-    let target = own_target(&state, user_id, request.target).await?;
+    let target = subject::describe(&state, user_id, request.target).await?;
     Ok(Json(plugin_devices::act(&state, plugin_id, &offered.id, target).await.into()))
 }

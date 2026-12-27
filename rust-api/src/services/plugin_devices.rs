@@ -16,6 +16,7 @@ use crate::handlers::nowplaying::SpeakerCommand;
 use crate::models::{NowPlayingSnapshot, SleepTimer};
 use crate::services::plugins::controls::{self, Control};
 use crate::services::plugins::describe::{clean_to, MAX_MESSAGE};
+use crate::services::plugins::subject::Subject;
 
 /// What the apps can ask of a device.
 pub const ACTIONS: &[&str] = &[
@@ -90,8 +91,8 @@ pub struct Report {
     pub controls: Option<HashMap<String, Value>>,
 }
 
-/// What an action is done to.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+/// What an action is done to, as an app names it. The plugin gets a [`Subject`].
+#[derive(Debug, Clone, PartialEq, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[schema(as = PluginActionTarget)]
 pub enum Target {
@@ -114,7 +115,7 @@ pub enum ServerMsg {
     /// The user changed the plugin's settings.
     SettingsChanged,
     /// The user chose one of the plugin's actions.
-    Action { cmd_id: String, action: String, target: Target },
+    Action { cmd_id: String, action: String, target: Subject },
     Error {
         code: Problem,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -371,7 +372,7 @@ pub struct Actions(HashMap<String, oneshot::Sender<Outcome>>);
 impl Actions {
     /// Hand an action to the plugin, unless it already has too many. Dropping `reply` says it's
     /// offline.
-    pub fn ask(&mut self, action: String, target: Target, reply: oneshot::Sender<Outcome>) -> Option<ServerMsg> {
+    pub fn ask(&mut self, action: String, target: Subject, reply: oneshot::Sender<Outcome>) -> Option<ServerMsg> {
         self.0.retain(|_, reply| !reply.is_closed());
         if self.0.len() >= MAX_PENDING {
             let _ = reply.send(Outcome::Answered { ok: false, message: None });
@@ -666,7 +667,7 @@ mod tests {
         let mut a = Actions::default();
         let ask = |a: &mut Actions| {
             let (reply, answer) = oneshot::channel();
-            (a.ask("send".into(), Target::Settings, reply), answer)
+            (a.ask("send".into(), Subject::Settings, reply), answer)
         };
         let id = |msg| match msg {
             Some(ServerMsg::Action { cmd_id, .. }) => cmd_id,

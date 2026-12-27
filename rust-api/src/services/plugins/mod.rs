@@ -7,6 +7,7 @@
 pub mod controls;
 pub mod db;
 pub mod describe;
+pub mod subject;
 pub mod ui;
 
 use std::sync::atomic::{AtomicBool, Ordering};
