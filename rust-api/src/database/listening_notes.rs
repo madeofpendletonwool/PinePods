@@ -132,6 +132,8 @@ pub struct NoteFilter {
     pub search: Option<String>,
     /// Only clips, the newest first.
     pub clips: bool,
+    /// Only clips with a working link, the newest first.
+    pub shared: bool,
 }
 
 /// `%text%` for a LIKE with `ESCAPE '!'`.
@@ -321,6 +323,10 @@ impl DatabasePool {
         if filter.clips {
             conditions.push("n.cliptitle IS NOT NULL".to_string());
         }
+        if filter.shared {
+            let now = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S");
+            conditions.push(format!("n.cliptitle IS NOT NULL AND n.sharekey IS NOT NULL AND (n.shareexpires IS NULL OR n.shareexpires > '{now}')"));
+        }
         if search.is_some() {
             let ph = if sql.mysql { "?" } else { "$2" };
             let field = |f: &str| format!("LOWER(COALESCE(n.{f}, '')) LIKE LOWER({ph}) ESCAPE '!'");
@@ -332,7 +338,7 @@ impl DatabasePool {
                 field("cliptitle")
             ));
         }
-        let query = sqlx::AssertSqlSafe(sql.list(&conditions.join(" AND "), filter.clips, &format!("LIMIT {} OFFSET {}", limit.max(0), offset.max(0))));
+        let query = sqlx::AssertSqlSafe(sql.list(&conditions.join(" AND "), filter.clips || filter.shared, &format!("LIMIT {} OFFSET {}", limit.max(0), offset.max(0))));
         let mut total = 0;
         let mut notes = Vec::new();
         dialect_match!(self, {

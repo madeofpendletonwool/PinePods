@@ -4,6 +4,7 @@ use crate::requests::setting_reqs::{
     call_delete_shared_link, call_extend_shared_link, call_get_user_shared_links, SharedLink,
 };
 use crate::components::i18n::use_translation;
+use crate::components::setting_components::shared_clips::SharedClips;
 use yew::prelude::*;
 use crate::components::modal::{ConfirmModal, Modal, ModalSize};
 use yewdux::prelude::*;
@@ -222,6 +223,7 @@ pub fn shared_links() -> Html {
                 ModalState::Hidden => html! {},
             }
         }
+        <div class="settings-section-subhead">{ i18n.t("shared_links.episodes") }</div>
         <div class="relative overflow-x-auto">
             <table class="w-full text-sm text-left rtl:text-right">
                 <thead class="text-xs uppercase table-header">
@@ -283,6 +285,7 @@ pub fn shared_links() -> Html {
                 </tbody>
             </table>
         </div>
+        <SharedClips />
         </>
     }
 }

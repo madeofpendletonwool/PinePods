@@ -88,6 +88,13 @@ fn contains(bytes: &[u8], word: &[u8]) -> bool {
     bytes.windows(word.len()).any(|w| w == word)
 }
 
+async fn shared_ids(app: &TestApp, user: &TestUser) -> Vec<i64> {
+    let page = app.get(&format!("{NOTES}?shared=true")).key(user).send().await.ok_json();
+    let ids: Vec<i64> = page["notes"].as_array().unwrap().iter().map(id).collect();
+    assert_eq!(page["total"], ids.len(), "{page}");
+    ids
+}
+
 async fn video(s: &Setup, user: &TestUser, note: &Value, body: Value) -> TestResponse {
     s.app.post(&format!("{NOTES}/video/{}", id(note))).key(user).json(&body).send().await
 }
@@ -253,13 +260,20 @@ async fn links_end_when_told_or_when_their_time_is_up() {
             }
         }
     };
+    // The list of working links is each user's own.
+    clip(&s, json!({ "start": 30, "end": 40 })).await;
+    assert_eq!(shared_ids(&s.app, &s.user).await, vec![id(&made)]);
+    assert!(shared_ids(&s.app, &nosy).await.is_empty());
     s.app.get(path).send().await.assert_ok();
     assert!(s.app.delete(&own).key(&s.user).send().await.ok_json()["share"].is_null());
     gone(path.to_string()).await;
+    assert!(shared_ids(&s.app, &s.user).await.is_empty(), "removed");
     let second = link(&s, &made).await;
+    assert_eq!(shared_ids(&s.app, &s.user).await, vec![id(&made)]);
     assert_ne!(second, path, "an ended link never works again");
     exec(&s.app, &format!(r#"UPDATE "ListeningNotes" SET ShareExpires = '2020-01-01 00:00:00' WHERE NoteID = {}"#, id(&made))).await;
     gone(second.clone()).await;
+    assert!(shared_ids(&s.app, &s.user).await.is_empty(), "ended");
     assert_ne!(link(&s, &made).await, second);
 
     let missing = s.app.get(&format!("/clip/{}", "0".repeat(32))).send().await;
