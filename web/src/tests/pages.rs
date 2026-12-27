@@ -80,7 +80,7 @@ struct HarnessProps {
 #[function_component(Harness)]
 fn harness(props: &HarnessProps) -> Html {
     let page = match props.page {
-        Page::Ask => html! { <><AskWatcher /><Ask /></> },
+        Page::Ask => html! { <><AskWatcher /><Ask /><NoteEditorOverlay /><ClipOverlays /></> },
         Page::AskEntries => html! {
             <>
                 <AskWatcher />
@@ -1623,6 +1623,72 @@ async fn an_answer_is_plain_text_with_the_moments_it_rests_on() {
         assert_shows(&shown, e);
     }
     assert!(!injected);
+}
+
+#[wasm_bindgen_test]
+async fn what_an_answer_rests_on_can_be_clipped_noted_and_opened() {
+    let source = |start: Value, end: Value, text: &str| json!({ "episode_id": 11, "start": start, "end": end, "text": text });
+    let thread = json!({ "thread_id": 5, "questions": [{
+        "ask_id": 5, "thread_id": 5, "question": "Who bakes?", "status": "done",
+        "answer": {
+            "claims": [{ "text": "Ann does.", "sources": [1] }],
+            "sources": [
+                source(json!(754.0), json!(766.0), "I bake bread"),
+                source(json!(60.0), json!(70.0), "Already clipped"),
+                source(json!(null), json!(null), "Said without a time")
+            ],
+            "episodes": [{ "episode_id": 11, "podcast_id": 3, "title": "Loaves", "podcast": "Bread Show", "artwork": "", "audio_url": "https://a.test/1.mp3" }],
+            "nothing": null, "searched": 4
+        }
+    }] });
+    let mut routes = ask_ready(json!({ "/api/data/ask/threads/5": thread }));
+    routes["/api/data/notes"] = clip_answer(false)["/api/data/notes"].clone();
+    let history = web_sys::window().unwrap().history().unwrap();
+    let before = web_sys::window().unwrap().location().href().unwrap();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/ask?thread=5")).unwrap();
+    answer_api_with(routes);
+    sign_in();
+    let (root, app) = render(Page::Ask).await;
+    text_once_shown(&root, &["I bake bread", "Said without a time"]).await;
+    let labels = || {
+        let found = root.query_selector_all(".ask-moment-tools button").unwrap();
+        (0..found.length())
+            .map(|i| found.item(i).unwrap().dyn_into::<web_sys::Element>().unwrap().get_attribute("aria-label").unwrap())
+            .collect::<Vec<_>>()
+    };
+    for _ in 0..30 {
+        if labels().len() == 5 {
+            break;
+        }
+        TimeoutFuture::new(100).await;
+    }
+    let offered = labels();
+    let podcast = root.query_selector("button.ln-group-podcast").unwrap().map(|b| b.text_content().unwrap());
+    let body: web_sys::Element = web_sys::window().unwrap().document().unwrap().body().unwrap().into();
+    let press = |i: u32| {
+        let found = root.query_selector_all(".ask-moment-tools button").unwrap();
+        found.item(i).unwrap().dyn_into::<web_sys::HtmlElement>().unwrap().click();
+    };
+    let values = |selector: &str| {
+        let found = body.query_selector_all(selector).unwrap();
+        (0..found.length()).map(|i| found.item(i).unwrap().dyn_into::<web_sys::HtmlInputElement>().unwrap().value()).collect::<Vec<_>>()
+    };
+    // Sources are listed by time, the one without a time first.
+    press(0);
+    TimeoutFuture::new(200).await;
+    let quote = body.query_selector(".ln-editor textarea").unwrap().unwrap().dyn_into::<web_sys::HtmlTextAreaElement>().unwrap().value();
+    click(&body, ".ln-editor .pm-btn--ghost", "Close").await;
+    press(4);
+    TimeoutFuture::new(200).await;
+    let times = values(".ln-editor .ln-time input");
+    click(&body, ".ln-editor .pm-btn--ghost", "Close").await;
+    close(root, app);
+    sign_out();
+    history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&before)).unwrap();
+    assert_eq!(offered, ["Add note", "Edit clip", "Add note", "Make clip", "Add note"]);
+    assert_eq!(podcast.as_deref(), Some("Bread Show"));
+    assert!(quote.starts_with("“Said without a time”"), "{quote}");
+    assert_eq!(times, ["12:34", "12:46"]);
 }
 
 fn named_podcasts(names: &[(&str, &str)]) -> Value {

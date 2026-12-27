@@ -30,6 +30,7 @@ pub struct Claim {
 pub struct Source {
     pub episode_id: i32,
     pub start: Option<f64>,
+    pub end: Option<f64>,
     pub text: String,
 }
 

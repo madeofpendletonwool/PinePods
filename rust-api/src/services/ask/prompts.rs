@@ -385,7 +385,7 @@ mod tests {
     use super::*;
 
     fn excerpts(n: usize) -> Excerpts {
-        let lines = (1..=n).map(|i| CitedLine { episode_id: 7, start: Some(i as f64), text: format!("line {i}") }).collect();
+        let lines = (1..=n).map(|i| CitedLine { episode_id: 7, start: Some(i as f64), end: None, text: format!("line {i}") }).collect();
         Excerpts { lines, headings: [(7, "Bread (Kitchen)".to_string())].into(), ..Excerpts::default() }
     }
 

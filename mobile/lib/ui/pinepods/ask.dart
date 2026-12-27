@@ -6,12 +6,17 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
 import 'package:pinepods_mobile/l10n/app_localizations.dart';
 import 'package:pinepods_mobile/services/ask/ask_service.dart';
 import 'package:pinepods_mobile/services/global_services.dart';
+import 'package:pinepods_mobile/services/notes/listening_notes_store.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
+import 'package:pinepods_mobile/ui/pinepods/clips.dart';
 import 'package:pinepods_mobile/ui/pinepods/episode_details.dart';
+import 'package:pinepods_mobile/ui/pinepods/listening_notes.dart';
+import 'package:pinepods_mobile/ui/pinepods/podcast_nav.dart';
 import 'package:pinepods_mobile/ui/widgets/lazy_network_image.dart';
 import 'package:pinepods_mobile/ui/widgets/podcast_picker_sheet.dart';
 import 'package:pinepods_mobile/ui/widgets/soft_ui.dart';
@@ -189,8 +194,9 @@ class _Moment extends StatelessWidget {
   final String text;
   final double? start;
   final void Function(double seconds)? onPlay;
+  final List<Widget> actions;
 
-  const _Moment({required this.text, required this.start, required this.onPlay});
+  const _Moment({required this.text, required this.start, required this.onPlay, this.actions = const []});
 
   @override
   Widget build(BuildContext context) {
@@ -210,6 +216,7 @@ class _Moment extends StatelessWidget {
             ),
           const SizedBox(width: 10),
           Expanded(child: Text(text, style: theme.textTheme.bodyMedium!.copyWith(height: 1.4))),
+          ...actions,
         ],
       ),
     );
@@ -226,6 +233,7 @@ class _EpisodeHead extends StatelessWidget {
     final theme = Theme.of(context);
     final date = DateTime.tryParse(episode.published);
     final locale = Localizations.localeOf(context).toString();
+    final small = theme.textTheme.bodySmall!.copyWith(color: theme.hintColor);
     return InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: () => Navigator.push(
@@ -244,11 +252,21 @@ class _EpisodeHead extends StatelessWidget {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w600)),
-                Text(
-                  [episode.podcast, if (date != null) DateFormat.yMMMd(locale).format(date)].join(' · '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall!.copyWith(color: theme.hintColor),
+                Row(
+                  children: [
+                    Flexible(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(6),
+                        onTap: () => navigateToPodcastById(context, episode.podcastId,
+                            fallbackTitle: episode.podcast, fallbackArtwork: episode.artwork),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 5),
+                          child: Text(episode.podcast, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
+                        ),
+                      ),
+                    ),
+                    if (date != null) Text(' · ${DateFormat.yMMMd(locale).format(date)}', style: small),
+                  ],
                 ),
               ],
             ),
@@ -270,6 +288,85 @@ class _Card extends StatelessWidget {
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(color: softFill(Theme.of(context)), borderRadius: BorderRadius.circular(16)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+      );
+}
+
+/// One episode of an answer with what was said in it, to play, clip or write a note on.
+class _SourceCard extends StatefulWidget {
+  final AskEpisode episode;
+  final List<AskSource> sources;
+
+  const _SourceCard({super.key, required this.episode, required this.sources});
+
+  @override
+  State<_SourceCard> createState() => _SourceCardState();
+}
+
+class _SourceCardState extends State<_SourceCard> {
+  ListeningNotesStore get _notes => ListeningNotesStore.instance;
+  late final _target = NoteTarget.episode(widget.episode.id);
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_notes.load(_target));
+  }
+
+  ListeningNote _draft(AskSource s) => ListeningNote(
+        clientId: ListeningNotesStore.newClientId(),
+        item: _target.item,
+        episodeId: _target.id,
+        podcastId: widget.episode.podcastId,
+        start: s.stretch?.$1,
+        end: s.stretch?.$2,
+        // Without times there is no telling later which words were meant.
+        text: s.start == null ? '“${s.text}”\n\n' : '',
+        episodeTitle: widget.episode.title,
+        podcastName: widget.episode.podcast,
+        artwork: widget.episode.artwork,
+      );
+
+  Widget _action(IconData icon, String label, {required bool on, required VoidCallback onPressed}) {
+    final theme = Theme.of(context);
+    return IconButton(
+      tooltip: label,
+      visualDensity: VisualDensity.compact,
+      icon: Icon(icon, size: 19, color: on ? theme.colorScheme.primary : theme.hintColor),
+      onPressed: onPressed,
+    );
+  }
+
+  List<Widget> _actions(AskSource s, List<ListeningNote> notes) {
+    final l = L.of(context)!;
+    final clip = s.keptIn(notes, clip: true), note = s.keptIn(notes, clip: false);
+    return [
+      if (s.start != null && _notes.clips)
+        _action(PhosphorIconsRegular.scissors, clip == null ? l.clips_make : l.clips_edit,
+            on: clip != null,
+            onPressed: () => clip == null ? saveClip(context, _draft(s)) : showClipEditor(context, clip)),
+      _action(PhosphorIconsRegular.notePencil, note == null ? l.listening_notes_add : l.listening_notes_edit,
+          on: note != null,
+          onPressed: () => showNoteEditor(context, note ?? _draft(s),
+              mode: note == null ? NoteEditorMode.create : NoteEditorMode.edit)),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: _notes,
+        builder: (context, _) {
+          final notes = _notes.on(_target);
+          return _Card(children: [
+            _EpisodeHead(widget.episode),
+            for (final s in widget.sources)
+              _Moment(
+                text: s.text,
+                start: s.start,
+                onPlay: (t) => _playFrom(this.context, widget.episode, t),
+                actions: _notes.unsupported ? const [] : _actions(s, notes),
+              ),
+          ]);
+        },
       );
 }
 
@@ -321,11 +418,7 @@ class _AnswerView extends StatelessWidget {
       ),
       for (final MapEntry(key: id, value: sources) in answer.byEpisode.entries)
         if (answer.episodes[id] case final AskEpisode episode)
-          _Card(children: [
-            _EpisodeHead(episode),
-            for (final s in sources)
-              _Moment(text: s.text, start: s.start, onPlay: (t) => _playFrom(context, episode, t)),
-          ])
+          _SourceCard(key: ValueKey(id), episode: episode, sources: sources)
         else
           _Fine(L.of(context)!.ask_source_gone),
     ];

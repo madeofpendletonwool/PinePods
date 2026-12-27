@@ -4,9 +4,11 @@
 // of the time [AskService.feature] is off and nothing in the app shows a trace of it.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/entities/pinepods_episode.dart';
 
 @immutable
@@ -91,12 +93,29 @@ class AskClaim {
 
 class AskSource {
   final int episodeId;
-  final double? start;
+  final double? start, end;
   final String text;
+
+  /// From where to where it was said. Older answers don't have the end.
+  (double, double)? get stretch {
+    final from = start, to = end;
+    if (from == null) return null;
+    return (from, to != null && to >= from + 1 ? to : from + math.max(5, text.length / 15));
+  }
+
+  /// The note, or the clip, already made of this.
+  ListeningNote? keptIn(List<ListeningNote> notes, {required bool clip}) => notes.where((n) => n.isClip == clip).where((n) {
+        final at = n.start;
+        return switch (stretch) {
+          (final from, final to) => at != null && at < to - 0.5 && (n.end ?? at + 1) > from + 0.5,
+          null => at == null && text.isNotEmpty && n.text.contains(text),
+        };
+      }).firstOrNull;
 
   AskSource.fromJson(Map<String, dynamic> json)
       : episodeId = json['episode_id'] as int,
         start = _double(json['start']),
+        end = _double(json['end']),
         text = json['text'] as String? ?? '';
 }
 

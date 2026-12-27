@@ -43,7 +43,7 @@ pub fn podcast_name(note: &Note, class: &'static str) -> Html {
 #[derive(Clone, PartialEq)]
 pub enum Editing {
     /// A new note, stored only once it's saved. The id makes a repeated save harmless.
-    New { client_id: String, target: NoteTarget, start: Option<f64>, end: Option<f64> },
+    New { client_id: String, target: NoteTarget, start: Option<f64>, end: Option<f64>, text: String },
     /// A stored note; `just_added` when the player's button made it a moment ago.
     Stored { note: Note, just_added: bool },
 }
@@ -155,14 +155,19 @@ pub fn mark_now() {
             }
             Err(_) => {
                 // Keep the moment: saving from the editor tries again under the same id.
-                store().reduce_mut(|s| s.editing = Some(Editing::New { client_id, target, start: Some(start), end: None }));
+                store().reduce_mut(|s| s.editing = Some(Editing::New { client_id, target, start: Some(start), end: None, text: String::new() }));
             }
         }
     });
 }
 
 pub fn open_new(target: NoteTarget, start: Option<f64>, end: Option<f64>) {
-    store().reduce_mut(|s| s.editing = Some(Editing::New { client_id: new_client_id(), target, start, end }));
+    open_draft(target, start, end, String::new());
+}
+
+/// A new note that already says something.
+pub fn open_draft(target: NoteTarget, start: Option<f64>, end: Option<f64>, text: String) {
+    store().reduce_mut(|s| s.editing = Some(Editing::New { client_id: new_client_id(), target, start, end, text }));
 }
 
 pub fn open_stored(note: Note) {
@@ -276,7 +281,7 @@ struct NoteEditorProps {
 fn note_editor(props: &NoteEditorProps) -> Html {
     let (i18n, _) = use_translation();
     let (target, start, end, words) = match &props.editing {
-        Editing::New { target, start, end, .. } => (Some(*target), *start, *end, String::new()),
+        Editing::New { target, start, end, text, .. } => (Some(*target), *start, *end, text.clone()),
         Editing::Stored { note, .. } => (note.target(), note.start, note.end, note.text.clone()),
     };
     let timed = start.is_some();

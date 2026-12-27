@@ -4,17 +4,21 @@
 use crate::components::app_drawer::App_drawer;
 use crate::components::ask::{date_of, error_text, failure_text, playable, stage_text, AskState, RemoteNotice};
 use crate::components::audio_player_bar::AudioPlayerBar;
+use crate::components::click_events::open_podcast_by_id;
+use crate::components::clips;
 use crate::components::context::NotificationState;
 use crate::components::gen_components::{FallbackImage, Search_nav, UseScrollToTop, DEFAULT_EPISODE_ART};
 use crate::components::gen_funcs::format_time_rm_hour;
 use crate::components::i18n::{use_translation, I18n};
 use crate::components::labels::creds;
+use crate::components::listening_notes::{open_draft, open_new, open_stored, use_item_notes, NotesState};
 use crate::components::loading::Loading;
 use crate::components::modal::ConfirmModal;
 use crate::components::podcast_picker::PodcastPicker;
 use crate::components::transcript_hits::play_from;
 use crate::pages::not_found::NotFound;
-use crate::requests::ask_req::{self, Answer, AskError, NewQuestion, Question, Source, ThreadInfo};
+use crate::requests::ask_req::{self, Answer, AskEpisode, AskError, NewQuestion, Question, Source, ThreadInfo};
+use crate::requests::notes_req::{Note, NoteTarget};
 use crate::requests::notify::toast_error;
 use crate::requests::pod_req::{call_get_episode_metadata, call_get_podcasts, EpisodeRequest, Podcast};
 use gloo_timers::callback::Timeout;
@@ -64,9 +68,7 @@ pub fn by_episode(answer: &Answer) -> Vec<(i32, Vec<usize>)> {
     out
 }
 
-fn time_button(answer: &Answer, index: usize, i18n: &I18n) -> Html {
-    let Some(source) = answer.sources.get(index) else { return html! {} };
-    let Some(episode) = answer.episodes.iter().find(|e| e.episode_id == source.episode_id) else { return html! {} };
+fn time_button(episode: &AskEpisode, source: &Source, i18n: &I18n) -> Html {
     match source.start {
         Some(t) => {
             let play = playable(episode);
@@ -90,13 +92,19 @@ fn time_button(answer: &Answer, index: usize, i18n: &I18n) -> Html {
     }
 }
 
+fn citation(answer: &Answer, number: usize, i18n: &I18n) -> Html {
+    let source = number.checked_sub(1).and_then(|i| answer.sources.get(i));
+    let episode = source.and_then(|s| answer.episodes.iter().find(|e| e.episode_id == s.episode_id));
+    source.zip(episode).map(|(s, e)| time_button(e, s, i18n)).unwrap_or_default()
+}
+
 fn claims_view(a: &Answer, i18n: &I18n) -> Html {
     html! {
         <div class="ask-answer">
             { for a.claims.iter().map(|c| html! {
                 <p>
                     { &c.text }{ " " }
-                    <span class="ask-cites">{ for c.sources.iter().map(|n| time_button(a, n - 1, i18n)) }</span>
+                    <span class="ask-cites">{ for c.sources.iter().map(|n| citation(a, *n, i18n)) }</span>
                 </p>
             }) }
         </div>
@@ -107,7 +115,13 @@ fn sources_view(a: &Answer, title: &str, i18n: &I18n) -> Html {
     html! {
         <div class="ask-sources">
             <h4>{ i18n.t(title) }</h4>
-            { for by_episode(a).into_iter().map(|(id, numbers)| source_group(a, id, &numbers, i18n)) }
+            { for by_episode(a).into_iter().map(|(id, numbers)| match a.episodes.iter().find(|e| e.episode_id == id) {
+                Some(episode) => {
+                    let sources: Vec<Source> = numbers.iter().map(|i| a.sources[*i].clone()).collect();
+                    html! { <SourceGroup key={id} episode={episode.clone()} {sources} /> }
+                }
+                None => html! { <p class="ask-fine" key={id}>{ i18n.t("ask.source_gone") }</p> },
+            }) }
         </div>
     }
 }
@@ -168,29 +182,97 @@ fn answer_view(props: &AnswerProps) -> Html {
     }
 }
 
-fn source_group(answer: &Answer, episode_id: i32, numbers: &[usize], i18n: &I18n) -> Html {
-    let Some(episode) = answer.episodes.iter().find(|e| e.episode_id == episode_id) else {
-        return html! { <p class="ask-fine" key={episode_id}>{ i18n.t("ask.source_gone") }</p> };
-    };
-    let link = source_link(&answer.sources[numbers[0]]);
+/// From where to where a source was said. Older answers don't have the end.
+pub fn stretch(s: &Source) -> Option<(f64, f64)> {
+    let start = s.start?;
+    let spoken = (s.text.chars().count() as f64 / 15.0).max(5.0);
+    Some((start, s.end.filter(|end| *end >= start + 1.0).unwrap_or(start + spoken)))
+}
+
+/// The note, or the clip, already made of a source.
+pub fn kept<'a>(notes: &'a [Note], s: &Source, clip: bool) -> Option<&'a Note> {
+    notes.iter().filter(|n| n.title.is_some() == clip).find(|n| match (stretch(s), n.start) {
+        (Some((from, to)), Some(start)) => start < to - 0.5 && n.end.unwrap_or(start + 1.0) > from + 0.5,
+        (None, None) => !s.text.is_empty() && n.text.contains(&s.text),
+        _ => false,
+    })
+}
+
+#[derive(Properties, PartialEq)]
+struct SourceGroupProps {
+    episode: AskEpisode,
+    sources: Vec<Source>,
+}
+
+/// One episode of an answer with what was said in it, to play, clip or write a note on.
+#[function_component(SourceGroup)]
+fn source_group(props: &SourceGroupProps) -> Html {
+    let (i18n, _) = use_translation();
+    let episode = &props.episode;
+    let target = NoteTarget::Episode(episode.episode_id);
+    // None on servers without notes.
+    let notes = use_item_notes(Some(target));
+    let clips = use_selector(|s: &NotesState| s.clips);
     let date = date_of(episode);
+    let open_episode = {
+        let link = props.sources.first().map(source_link).unwrap_or_default();
+        Callback::from(move |_: MouseEvent| BrowserHistory::new().push(link.clone()))
+    };
+    let open_podcast = {
+        let id = episode.podcast_id;
+        Callback::from(move |e: MouseEvent| {
+            if let Some((server, key, user)) = creds() {
+                open_podcast_by_id(server, key, user, id, BrowserHistory::new(), e);
+            }
+        })
+    };
+    let action = |existing: Option<Note>, icon: &'static str, new: String, edit: String, make: Callback<()>| {
+        let label = AttrValue::from(if existing.is_some() { edit } else { new });
+        let class = classes!("ln-icon-btn", existing.is_some().then_some("is-on"));
+        let onclick = Callback::from(move |_: MouseEvent| match &existing {
+            Some(note) => open_stored(note.clone()),
+            None => make.emit(()),
+        });
+        html! { <button type="button" {class} title={label.clone()} aria-label={label} {onclick}><i class={classes!("ph", icon)}></i></button> }
+    };
+    let actions = |s: &Source| {
+        let Some(notes) = &notes else { return html! {} };
+        let span = stretch(s);
+        let make_note = {
+            let quote = s.text.clone();
+            // Without times there is no telling later which words were meant.
+            Callback::from(move |_: ()| match span {
+                Some((from, to)) => open_new(target, Some(from), Some(to)),
+                None => open_draft(target, None, None, format!("“{quote}”\n\n")),
+            })
+        };
+        html! {
+            <span class="ask-moment-tools">
+                if let (Some((from, to)), true) = (span, *clips) {
+                    { action(kept(notes, s, true).cloned(), "ph-scissors", i18n.t("clips.make"), i18n.t("clips.edit"),
+                        Callback::from(move |_: ()| clips::create(target, from, to, false))) }
+                }
+                { action(kept(notes, s, false).cloned(), "ph-note-pencil", i18n.t("notes.add_note"), i18n.t("notes.edit"), make_note) }
+            </span>
+        }
+    };
     html! {
-        <article class="ask-source" key={episode_id}>
+        <article class="ask-source">
             <header class="ask-source-head">
-                <FallbackImage size={Some(128)} src={episode.artwork.clone()} fallback={DEFAULT_EPISODE_ART} alt="" class="ask-source-art" />
+                <button type="button" class="ask-source-open" onclick={open_episode.clone()} tabindex="-1" aria-hidden="true">
+                    <FallbackImage size={Some(128)} src={episode.artwork.clone()} fallback={DEFAULT_EPISODE_ART} alt="" class="ask-source-art" />
+                </button>
                 <div>
-                    <button type="button" class="ln-group-title" onclick={Callback::from(move |_: MouseEvent| BrowserHistory::new().push(link.clone()))}>
-                        { &episode.title }
-                    </button>
+                    <button type="button" class="ln-group-title" onclick={open_episode}>{ &episode.title }</button>
                     <span class="ln-group-podcast">
-                        { &episode.podcast }
+                        <button type="button" class="ln-group-podcast" onclick={open_podcast}>{ &episode.podcast }</button>
                         if !date.is_empty() { { " · " }{ date } }
                     </span>
                 </div>
             </header>
             <ul class="ts-moments">
-                { for numbers.iter().map(|i| html! {
-                    <li class="ts-moment">{ time_button(answer, *i, i18n) }<span class="ts-moment-text">{ &answer.sources[*i].text }</span></li>
+                { for props.sources.iter().map(|s| html! {
+                    <li class="ts-moment">{ time_button(episode, s, &i18n) }<span class="ts-moment-text">{ &s.text }</span>{ actions(s) }</li>
                 }) }
             </ul>
         </article>

@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/l10n/app_localizations.dart';
 import 'package:pinepods_mobile/services/ask/ask_service.dart';
 import 'package:pinepods_mobile/ui/pinepods/ask.dart';
@@ -295,6 +296,43 @@ void main() {
     await ask(tester, 'And where?');
     final last = server.seen.lastWhere((r) => r.method == 'POST');
     expect(jsonDecode(last.body)['thread_id'], 5);
+  });
+
+  testAsk('what was said can be noted, and the podcast opened', (tester) async {
+    server.answer = _answered('', claims: [
+      {
+        'text': 'The host does.',
+        'sources': [1]
+      },
+    ]);
+    await openPage(tester);
+    await ask(tester, 'Who feeds a starter?');
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(InkWell, 'Kitchen Talk'), findsWidgets);
+    expect(find.byTooltip('Make clip'), findsNothing, reason: 'the server has not said it can');
+    await tester.tap(find.byTooltip('Add note'));
+    await tester.pumpAndSettle();
+    expect(find.text('New highlight'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '1:23'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '1:28'), findsOneWidget);
+  });
+
+  test('a moment knows its end, and the note or clip already made of it', () {
+    AskSource source(Object? start, [Object? end]) =>
+        AskSource.fromJson({'episode_id': 7, 'start': start, 'end': end, 'text': 'Feed it twice a day.'});
+    ListeningNote note({double? start, double? end, String text = '', String? title}) => ListeningNote(
+        clientId: 'a', item: NoteItem.episode, episodeId: 7, start: start, end: end, text: text, title: title);
+    expect(source(83.0, 95.5).stretch, (83.0, 95.5));
+    expect(source(83.0).stretch, (83.0, 88.0), reason: 'older answers have no end');
+    expect(source(null).stretch, isNull);
+
+    final said = source(83.0, 95.0);
+    expect(said.keptIn([note(start: 84, end: 90)], clip: false), isNotNull);
+    expect(said.keptIn([note(start: 84, end: 90)], clip: true), isNull);
+    expect(said.keptIn([note(start: 84, end: 90, title: '')], clip: true), isNotNull);
+    expect(said.keptIn([note(start: 70, end: 83), note(start: 95, end: 99), note()], clip: false), isNull);
+    expect(source(null).keptIn([note(text: '“Feed it twice a day.” Yes!')], clip: false), isNotNull);
   });
 
   testAsk('matches show while the answer is written, then a draft', (tester) async {
