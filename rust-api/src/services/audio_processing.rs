@@ -224,6 +224,27 @@ pub async fn episode_downloads(db_pool: &DatabasePool, episode_id: i32) -> Resul
     Ok(rows.into_iter().filter(|d| std::path::Path::new(&d.path).exists()).collect())
 }
 
+/// The shared server copy of a YouTube video's audio, when it is on disk.
+fn video_file(youtube_id: &str) -> Option<String> {
+    let path = format!("{}/{}.mp3", crate::paths::youtube_downloads_dir(), youtube_id);
+    let double = format!("{}.mp3", path);
+    [path, double].into_iter().find(|p| std::path::Path::new(p).exists())
+}
+
+/// Path of a video's shared audio copy, downloading it first when it isn't on disk.
+pub async fn fetch_video_audio(db_pool: &DatabasePool, video_id: i32) -> Result<String, String> {
+    let ytid = crate::services::shared_videos::youtube_id(db_pool, video_id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("video {} not found", video_id))?;
+    if let Some(path) = video_file(&ytid) {
+        return Ok(path);
+    }
+    let path = format!("{}/{}.mp3", crate::paths::youtube_downloads_dir(), ytid);
+    crate::handlers::youtube::download_youtube_audio(&ytid, &path).await.map_err(|e| e.to_string())?;
+    video_file(&ytid).ok_or_else(|| format!("downloading video {} produced no file", video_id))
+}
+
 /// Store a download's fingerprint.
 pub async fn set_download_fingerprint(
     db_pool: &DatabasePool,
@@ -324,7 +345,7 @@ pub async fn reuse_download(
     if downloads.is_empty() {
         return None;
     }
-    let analyzed = crate::services::transcription::analyzed_audio(db_pool, episode_id)
+    let analyzed = crate::services::transcription::analyzed_audio(db_pool, crate::services::media::MediaRef::Episode(episode_id))
         .await
         .and_then(|a| a.fingerprint);
     let mut source = None;

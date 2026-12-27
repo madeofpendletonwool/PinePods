@@ -27,6 +27,9 @@ pub struct TaskProgress {
     pub task_id: String,
     pub user_id: i32,
     pub item_id: Option<String>,
+    /// `item_id` is a YouTube video's.
+    #[serde(default)]
+    pub is_youtube: bool,
     pub r#type: String,
     pub progress: f64,
     pub status: String,
@@ -62,6 +65,7 @@ impl TaskProgress {
             task_id: format!("feed_refresh_{}", js_sys::Date::now()),
             user_id: 0,
             item_id: None,
+            is_youtube: false,
             r#type: "feed_refresh".to_string(),
             progress: progress_percentage,
             status: "PROGRESS".to_string(),

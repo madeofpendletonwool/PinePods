@@ -533,7 +533,9 @@ class PinepodsAudioService {
 
       Future<void> loadTranscript() async {
         try {
-          final cues = (await _pinepodsService.getEpisodeTranscripts(episodeId, userId)).cues;
+          final cues = (await _pinepodsService.getEpisodeTranscripts(episodeId, userId,
+                  isYoutube: pinepodsEpisode.isYoutube))
+              .cues;
           if (cues.isNotEmpty && stillPlaying()) transcriptCues.value = cues;
         } catch (e) {
           log.fine('Could not load transcript (continuing): $e');
@@ -631,8 +633,8 @@ class PinepodsAudioService {
   }
 
   /// Fetch the server-detected skip segments for an episode and push the active
-  /// ranges to the native player. For a YouTube video they come from SponsorBlock,
-  /// as active ads. Silence (#727) honors the per-podcast toggle
+  /// ranges to the native player. For a YouTube video they include
+  /// SponsorBlock's, as active ads. Silence (#727) honors the per-podcast toggle
   /// (Android ORs it with the user's global preference on the DSP path); ad
   /// ranges (#790) are gated on the server-resolved per-user status
   /// (active/confirmed => skip) and are independent of the silence toggle.
@@ -658,10 +660,9 @@ class PinepodsAudioService {
               .map((s) => {'start': s.startTime, 'end': s.endTime})
               .toList()
           : <Map<String, double>>[];
-      final adRanges = fetched
-          .where((s) => s.isActiveAd)
-          .map((s) => {'start': s.startTime, 'end': s.endTime})
-          .toList();
+      final adRanges = [
+        for (final r in SkipSegment.activeAdRanges(fetched)) {'start': r.start, 'end': r.end},
+      ];
       final adAudio = info.adAudio;
       final url = _audioPlayerService.nowPlaying?.contentUrl ?? '';
       final playingServerCopy = url.contains('/api/data/stream/');

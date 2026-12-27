@@ -20,7 +20,8 @@ use crate::config::{Config, DEFAULT_SPONSORBLOCK_API_URL};
 use crate::database::dialect::dialect_match;
 use crate::database::DatabasePool;
 use crate::error::{AppError, AppResult};
-use crate::services::ad_detection::{SkipSegmentView, KIND_AD};
+use crate::services::ad_detection::{self, SkipSegmentView, KIND_AD};
+use crate::services::media::MediaRef;
 
 pub const SOURCE_SPONSORBLOCK: &str = "sponsorblock";
 
@@ -126,9 +127,39 @@ pub async fn set_settings(db: &DatabasePool, user_id: i32, enabled: bool, catego
     Ok(())
 }
 
-/// The segments of a video this user skips, in the shape the players already skip ads in. Empty
-/// unless the user turned SponsorBlock on. The caller checks that the video is the user's.
-pub async fn segments_for_user(db: &DatabasePool, user_id: i32, video_id: i32) -> AppResult<Vec<SkipSegmentView>> {
+/// Everything to skip in a video, in playing order: the ads AI found, each with this user's say on
+/// it, and SponsorBlock's segments when it is `available`. The two can overlap. The caller checks
+/// that the video is the user's.
+pub async fn video_segments(db: &DatabasePool, user_id: i32, video_id: i32, available: bool) -> AppResult<Vec<SkipSegmentView>> {
+    let mut segments = ad_detection::get_episode_skip_segments_for_user(db, user_id, MediaRef::Video(video_id))
+        .await
+        .map_err(|e| AppError::internal(&e))?;
+    if available {
+        let kept: Vec<(f64, f64)> = segments
+            .iter()
+            .filter(|s| s.status.as_deref() == Some("rejected"))
+            .map(|s| (s.start_time, s.end_time))
+            .collect();
+        segments.extend(segments_for_user(db, user_id, video_id, &kept).await?);
+        segments.sort_by(|a, b| a.start_time.total_cmp(&b.start_time));
+    }
+    Ok(segments)
+}
+
+/// Whether the user chose to hear this part: at least half of it is in ads they told us to keep.
+fn is_kept(start: f64, end: f64, kept: &[(f64, f64)]) -> bool {
+    let covered: f64 = kept.iter().map(|(s, e)| (e.min(end) - s.max(start)).max(0.0)).sum();
+    covered > 0.0 && covered >= (end - start) / 2.0
+}
+
+/// SponsorBlock's segments this user skips, in the shape the players already skip ads in. Empty
+/// unless the user turned it on.
+async fn segments_for_user(
+    db: &DatabasePool,
+    user_id: i32,
+    video_id: i32,
+    kept: &[(f64, f64)],
+) -> AppResult<Vec<SkipSegmentView>> {
     let (enabled, categories) = get_settings(db, user_id).await?;
     if !enabled || categories.is_empty() {
         return Ok(Vec::new());
@@ -157,7 +188,7 @@ pub async fn segments_for_user(db: &DatabasePool, user_id: i32, video_id: i32) -
     });
     let wanted = rows
         .into_iter()
-        .filter(|(_, category, _, _)| categories.contains(category))
+        .filter(|(_, category, start, end)| categories.contains(category) && !is_kept(*start, *end, kept))
         .map(|(segment_id, category, start_time, end_time)| SkipSegmentView {
             segment_id,
             kind: KIND_AD.to_string(),

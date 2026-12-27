@@ -3,6 +3,8 @@
 
 use pinepods_api::services::sponsorblock::run_due;
 
+use pinepods_api::services::media::MediaRef;
+
 use crate::ad_detection_llm::{feed, podcast, remote_backends, save, start_llm_mock, transcript, wait_for_transcript};
 use crate::harness::files::data_dir;
 use crate::harness::*;
@@ -206,8 +208,8 @@ async fn an_episode_keep_latest_leaves_out_is_transcribed_without_a_download() {
         app.feed("ads.xml", &feed(&app, 3));
         app.refresh().await;
         let (older, newer) = (app.episode_id(&user, pod, "Episode 2").await, app.episode_id(&user, pod, "Episode 3").await);
-        wait_for_transcript(&app, &user, older).await;
-        wait_for_transcript(&app, &user, newer).await;
+        wait_for_transcript(&app, &user, MediaRef::Episode(older)).await;
+        wait_for_transcript(&app, &user, MediaRef::Episode(newer)).await;
         eventually("the newer one downloaded", || async { (count(&app, "DownloadedEpisodes").await == 1).then_some(()) }).await;
         let source = |episode: i32| {
             let sql = format!(r#"SELECT AudioSource FROM "EpisodeTranscripts" WHERE EpisodeID = {episode}"#);
@@ -248,7 +250,7 @@ async fn queueing_after_hiding_bulk_completion_or_sorting_processes_an_episode_o
     let one = app.episode_id(&user, pod, "Episode 1").await;
     let l = Library { app, user, pod, eps: vec![one] };
     l.queue(one, false).await;
-    wait_for_transcript(&l.app, &l.user, one).await;
+    wait_for_transcript(&l.app, &l.user, MediaRef::Episode(one)).await;
     let made = || async { int(&l.app, r#"SELECT TranscriptID FROM "EpisodeTranscripts""#).await };
     let first = made().await;
 
@@ -262,7 +264,7 @@ async fn queueing_after_hiding_bulk_completion_or_sorting_processes_an_episode_o
     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
     assert_eq!(made().await, first);
     assert_eq!(count(&l.app, "EpisodeTranscripts").await, 1);
-    assert_eq!(transcript(&l.app, &l.user, one).await["status"], "complete");
+    assert_eq!(transcript(&l.app, &l.user, MediaRef::Episode(one)).await["status"], "complete");
 }
 
 /// Two or three episodes each of shows A, B and C, in a playlist that takes turns.

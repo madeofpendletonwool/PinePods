@@ -1209,6 +1209,63 @@ async fn a_finished_transcription_shows_by_itself() {
     sign_out();
 }
 
+#[wasm_bindgen_test]
+async fn a_video_lists_ads_from_ai_and_sponsorblock() {
+    use crate::components::notification_center::TaskProgress;
+    use crate::pages::episode::TranscriptTab;
+
+    #[function_component(Tab)]
+    fn tab() -> Html {
+        html! {
+            <TranslationProvider>
+                <BrowserRouter>
+                    <TranscriptTab episode_id=7 is_youtube=true feed_transcripts={vec![]} server_name={SERVER} api_key="test-key"
+                        ai_available=true ads_available=true />
+                </BrowserRouter>
+            </TranslationProvider>
+        }
+    }
+    answer_api_with(json!({
+        "/api/data/episode_transcript": { "transcript": null, "uploaded": null, "is_youtube": true },
+        "/api/data/episode_skip_segments": { "is_youtube": true, "ad_audio": null, "segments": [
+            { "segment_id": 1, "kind": "ad", "start_time": 5.0, "end_time": 9.0, "source": "auto-ad", "status": "active" },
+            { "segment_id": 2, "kind": "ad", "start_time": 60.0, "end_time": 75.0, "source": "sponsorblock", "status": "active", "category": "sponsor" },
+        ] },
+        "/api/data/detect_ads": { "task_id": "v1" },
+    }));
+    sign_in();
+    // Something running for the episode with the same number.
+    let other: TaskProgress = serde_json::from_value(json!({
+        "task_id": "e1", "user_id": 2, "item_id": "7", "type": "transcribe_episode", "progress": 33.0, "status": "DOWNLOADING",
+        "started_at": "2026-12-26T10:00:00Z", "completed_at": null, "details": null,
+    }))
+    .unwrap();
+    Dispatch::<NotificationState>::global().reduce_mut(|s| s.active_tasks = Some(vec![other]));
+    let document = web_sys::window().unwrap().document().unwrap();
+    let root = document.create_element("div").unwrap();
+    document.body().unwrap().append_child(&root).unwrap();
+    let app = yew::Renderer::<Tab>::with_root(root.clone()).render();
+    let shown = text_once_shown(&root, &["Detected ads", "no transcript yet"]).await;
+    assert!(!shown.contains("33%"), "{shown}");
+    assert_eq!(root.query_selector_all(".ep-ad-review-row").unwrap().length(), 2);
+    assert_eq!(root.query_selector_all(".ep-ad-btn").unwrap().length(), 2, "only AI's is reviewed");
+    assert_eq!(root.query_selector(".ep-ad-source").unwrap().unwrap().text_content().unwrap(), "SponsorBlock");
+
+    // Every copy of a video is the same, so nothing is asked about downloading it.
+    let buttons = root.query_selector_all(".tt-actions > button").unwrap();
+    (0..buttons.length())
+        .map(|i| buttons.item(i).unwrap().dyn_into::<web_sys::HtmlElement>().unwrap())
+        .find(|b| b.inner_text().contains("Detect ads"))
+        .unwrap()
+        .click();
+    assert_shows(&text_once_shown(&root, &["Looking for ads…"]).await, "Looking for ads…");
+
+    app.destroy();
+    root.remove();
+    Dispatch::<NotificationState>::global().reduce_mut(|s| s.active_tasks = None);
+    sign_out();
+}
+
 /// A pressed row is scaled, which would move a menu inside it, so the menu isn't inside it.
 #[wasm_bindgen_test]
 async fn an_episodes_menu_opens_at_its_button_whatever_the_row_does() {

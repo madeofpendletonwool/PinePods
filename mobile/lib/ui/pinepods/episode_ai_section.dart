@@ -71,12 +71,15 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
       final results = await Future.wait<Object>([
         widget.pinepodsService.getAiStatus(),
         widget.pinepodsService.getEpisodeTranscripts(
-            widget.episode.episodeId, widget.userId),
+            widget.episode.episodeId, widget.userId, isYoutube: widget.episode.isYoutube),
         widget.pinepodsService.getEpisodeSkipInfo(
-            widget.episode.episodeId, widget.userId),
+            widget.episode.episodeId, widget.userId, isYoutube: widget.episode.isYoutube),
       ]);
-      final status = results[0] as AiStatus;
       final transcripts = results[1] as EpisodeTranscripts;
+      // Older servers only do this for episodes.
+      final status = widget.episode.isYoutube && !transcripts.isYoutube
+          ? const AiStatus()
+          : results[0] as AiStatus;
       final info = results[2] as SkipInfo;
 
       if (mounted) {
@@ -177,7 +180,7 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
   Future<void> _reloadSegments() async {
     try {
       final info = await widget.pinepodsService
-          .getEpisodeSkipInfo(widget.episode.episodeId, widget.userId);
+          .getEpisodeSkipInfo(widget.episode.episodeId, widget.userId, isYoutube: widget.episode.isYoutube);
       if (mounted) {
         setState(() {
           _adSegments = info.segments.where((s) => s.kind == 'ad').toList();
@@ -220,7 +223,8 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
   /// there first so detection and playback use the same copy.
   Future<void> _detectAds() async {
     if (_busy) return;
-    if (!widget.episode.downloaded && _aiStatus.downloadsEnabled) {
+    // A YouTube video's audio is always fetched to the server before playback.
+    if (!widget.episode.isYoutube && !widget.episode.downloaded && _aiStatus.downloadsEnabled) {
       final choice = await showDialog<String>(
         context: context,
         builder: (context) => AlertDialog(
@@ -257,7 +261,7 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
     try {
       final ok = await widget.pinepodsService.detectAds(
           widget.episode.episodeId, widget.userId,
-          force: true, downloadFirst: downloadFirst);
+          force: true, downloadFirst: downloadFirst, isYoutube: widget.episode.isYoutube);
       _snack(!ok
           ? L.current.ai_unavailable
           : downloadFirst
@@ -273,7 +277,8 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
     setState(() => _busy = true);
     try {
       final ok = await widget.pinepodsService
-          .transcribeEpisode(widget.episode.episodeId, widget.userId, force: true);
+          .transcribeEpisode(widget.episode.episodeId, widget.userId,
+              force: true, isYoutube: widget.episode.isYoutube);
       _snack(ok
           ? L.current.transcription_queued
           : L.current.ai_unavailable);
@@ -287,7 +292,8 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
     setState(() => _busy = true);
     try {
       final ok = await widget.pinepodsService
-          .adjustAdSegmentReview(ad.segmentId, widget.userId, status);
+          .adjustAdSegmentReview(ad.segmentId, widget.userId, status,
+              isYoutube: widget.episode.isYoutube);
       if (ok) {
         _snack(status == 'confirmed' ? L.current.ad_confirmed : L.current.ad_kept);
         await _reloadSegments();
@@ -521,20 +527,27 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
               ),
             ),
           ),
-          IconButton(
-            tooltip: L.of(context)!.confirm_ad_skip,
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(PhosphorIconsRegular.check, size: 20),
-            color: Colors.green,
-            onPressed: _busy ? null : () => _review(ad, 'confirmed'),
-          ),
-          IconButton(
-            tooltip: L.of(context)!.keep_ad_no_skip,
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(PhosphorIconsRegular.x, size: 20),
-            color: Colors.red,
-            onPressed: _busy ? null : () => _review(ad, 'rejected'),
-          ),
+          if (ad.isSponsorBlock)
+            Padding(
+              padding: const EdgeInsets.only(left: 8),
+              child: Text('SponsorBlock', style: theme.textTheme.bodySmall),
+            )
+          else ...[
+            IconButton(
+              tooltip: L.of(context)!.confirm_ad_skip,
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(PhosphorIconsRegular.check, size: 20),
+              color: Colors.green,
+              onPressed: _busy ? null : () => _review(ad, 'confirmed'),
+            ),
+            IconButton(
+              tooltip: L.of(context)!.keep_ad_no_skip,
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(PhosphorIconsRegular.x, size: 20),
+              color: Colors.red,
+              onPressed: _busy ? null : () => _review(ad, 'rejected'),
+            ),
+          ],
         ],
       ),
     );
@@ -546,7 +559,8 @@ class _EpisodeAiSectionState extends State<EpisodeAiSection> {
     final box = context.findRenderObject() as RenderBox?;
     try {
       final body = await widget.pinepodsService
-          .exportEpisodeTranscript(widget.episode.episodeId, widget.userId, format);
+          .exportEpisodeTranscript(widget.episode.episodeId, widget.userId, format,
+              isYoutube: widget.episode.isYoutube);
       final title = widget.episode.episodeTitle.replaceAll(RegExp(r'[/\\:*?"<>|\x00-\x1F]'), '_').trim();
       final name = '${title.isEmpty ? 'episode-${widget.episode.episodeId}' : title} - transcript.$format';
       final file = File('${(await getTemporaryDirectory()).path}/$name');

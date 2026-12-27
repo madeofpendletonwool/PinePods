@@ -1,7 +1,8 @@
 //! Transcribing and scanning episodes for ads when they are queued rather than when they arrive.
 
-use crate::ad_detection_llm::{feed, new_episode, podcast, remote_backends, save, start_llm_mock, status, transcript, wait_for_ads, wait_for_transcript};
+use crate::ad_detection_llm::{feed, new_episode, podcast, publish_with_audio, remote_backends, save, start_llm_mock, status, transcript, video, wait_for_ads, wait_for_transcript};
 use crate::harness::*;
+use pinepods_api::services::media::MediaRef;
 
 async fn auto_transcribe(app: &TestApp, user: &TestUser, pod: i32, body: Value) -> Value {
     let mut request = json!({ "podcast_id": pod, "user_id": user.id });
@@ -24,10 +25,10 @@ async fn server_wide(app: &TestApp, body: Value) -> Value {
     app.post("/api/data/ai_auto_defaults").key(&admin).json(&body).send().await.ok_json()
 }
 
-async fn queue(app: &TestApp, user: &TestUser, path: &str, episode: i32) {
+async fn queue(app: &TestApp, user: &TestUser, path: &str, media: MediaRef) {
     app.post(&format!("/api/data/{path}"))
         .key(user)
-        .json(&json!({ "episode_id": episode, "user_id": user.id, "is_youtube": false }))
+        .json(&json!({ "episode_id": media.id(), "user_id": user.id, "is_youtube": media.is_video() }))
         .send()
         .await
         .assert_ok();
@@ -91,7 +92,7 @@ async fn playing_and_bulk_adds_count_as_queueing() {
     let (app, user, pod) = setup().await;
     auto_transcribe(&app, &user, pod, json!({ "enabled": true, "queued_only": true })).await;
 
-    let one = app.episode_id(&user, pod, "Episode 1").await;
+    let one = MediaRef::Episode(app.episode_id(&user, pod, "Episode 1").await);
     queue(&app, &user, "queue_bump", one).await;
     wait_for_transcript(&app, &user, one).await;
     assert_eq!(downloads(&app, &user).await, 0, "only ad detection needs the download");
@@ -100,7 +101,7 @@ async fn playing_and_bulk_adds_count_as_queueing() {
     let body = app
         .post("/api/data/bulk_queue_episodes")
         .key(&user)
-        .json(&json!({ "episode_ids": [one, two], "user_id": user.id, "is_youtube": false }))
+        .json(&json!({ "episode_ids": [one.id(), two.id()], "user_id": user.id, "is_youtube": false }))
         .send()
         .await
         .ok_json();
@@ -124,7 +125,7 @@ async fn the_server_wide_setting_covers_every_podcast_and_a_podcast_can_take_eve
     auto_transcribe(&app, &user, pod, json!({ "enabled": true })).await;
     app.feed("ads.xml", &feed(&app, 3));
     app.refresh().await;
-    let three = app.episode_id(&user, pod, "Episode 3").await;
+    let three = MediaRef::Episode(app.episode_id(&user, pod, "Episode 3").await);
     wait_for_transcript(&app, &user, three).await;
 }
 
@@ -144,7 +145,7 @@ async fn auto_queued_episodes_are_processed_and_share_the_automatic_download() {
 #[tokio::test(flavor = "multi_thread")]
 async fn queueing_does_nothing_when_ai_is_off_the_mode_is_off_or_the_setting_is_someone_elses() {
     let (app, user, pod) = setup().await;
-    let one = app.episode_id(&user, pod, "Episode 1").await;
+    let one = MediaRef::Episode(app.episode_id(&user, pod, "Episode 1").await);
     let transcripts = || count(&app, r#"SELECT COUNT(*) FROM "EpisodeTranscripts""#.into());
 
     // "New episodes": queueing an older one changes nothing.
@@ -173,10 +174,10 @@ async fn queueing_does_nothing_when_ai_is_off_the_mode_is_off_or_the_setting_is_
 #[tokio::test(flavor = "multi_thread")]
 async fn a_queued_episode_that_already_has_a_transcript_is_only_scanned() {
     let (app, user, pod) = setup().await;
-    let one = app.episode_id(&user, pod, "Episode 1").await;
+    let one = MediaRef::Episode(app.episode_id(&user, pod, "Episode 1").await);
     app.post("/api/data/transcribe_episode")
         .key(&user)
-        .json(&json!({ "episode_id": one, "user_id": user.id }))
+        .json(&json!({ "episode_id": one.id(), "user_id": user.id }))
         .send()
         .await
         .assert_ok();
@@ -187,4 +188,25 @@ async fn a_queued_episode_that_already_has_a_transcript_is_only_scanned() {
     queue(&app, &user, "queue_pod", one).await;
     wait_for_ads(&app, &user, one).await;
     assert_eq!(count(&app, r#"SELECT TranscriptID FROM "EpisodeTranscripts""#.into()).await, made);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn queued_videos_follow_the_same_settings() {
+    let app = TestApp::new().await;
+    let (url, _) = start_llm_mock().await;
+    save(&app, remote_backends(&url)).await;
+    let user = app.user("watcher").await;
+    server_wide(&app, json!({ "auto_transcribe_all": true, "auto_detect_ads_all": true, "auto_queued_only": true })).await;
+    let channel = app.youtube_channel("queued").video(1, 2);
+    publish_with_audio(&app, &channel);
+    let pod = app.subscribe_channel(&user, &channel, 30).await;
+    let channel = channel.video(2, 0);
+    publish_with_audio(&app, &channel);
+    app.refresh().await;
+    let fresh = video(&app, pod, &channel, 2).await;
+    settle().await;
+    assert_eq!(transcript(&app, &user, fresh).await, Value::Null, "arriving isn't enough");
+    queue(&app, &user, "queue_pod", fresh).await;
+    wait_for_ads(&app, &user, fresh).await;
+    assert_eq!(count(&app, r#"SELECT COUNT(*) FROM "EpisodeTranscripts""#.into()).await, 1);
 }

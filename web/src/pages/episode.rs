@@ -921,9 +921,10 @@ enum EpisodeTab {
 
 /// Build the internal `Transcript` entry that renders a stored AI transcript through the same
 /// pipeline as feed transcripts (the backend resolves this URL to SRT).
-fn ai_transcript_entry(episode_id: i32) -> Transcript {
+fn ai_transcript_entry(episode_id: i32, is_youtube: bool) -> Transcript {
+    let kind = if is_youtube { "youtube/" } else { "" };
     Transcript {
-        url: format!("pinepods-internal://transcript/{}", episode_id),
+        url: format!("pinepods-internal://transcript/{}{}", kind, episode_id),
         mime_type: "application/srt".to_string(),
         language: Some("AI".to_string()),
         rel: Some("ai".to_string()),
@@ -955,6 +956,8 @@ pub(crate) fn one_per_language(transcripts: &[Transcript]) -> Vec<Transcript> {
 #[derive(Properties, PartialEq)]
 pub struct TranscriptTabProps {
     pub episode_id: i32,
+    #[prop_or_default]
+    pub is_youtube: bool,
     /// Feed (built-in) transcripts for the episode, if any.
     pub feed_transcripts: Vec<Transcript>,
     pub server_name: String,
@@ -997,6 +1000,7 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
     let episode_id = props.episode_id;
     let tools = use_transcript_tools(TranscriptToolsArgs {
         episode_id,
+        is_youtube: props.is_youtube,
         episode_title: props.episode_title.clone(),
         server_name: props.server_name.clone(),
         api_key: props.api_key.clone(),
@@ -1017,7 +1021,7 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
         sources.push((label, t.clone()));
     }
     let ai_idx = tools.generated.then(|| {
-        sources.push((i18n.t("episode.transcript_ai").to_string(), ai_transcript_entry(episode_id)));
+        sources.push((i18n.t("episode.transcript_ai").to_string(), ai_transcript_entry(episode_id, props.is_youtube)));
         sources.len() - 1
     });
     let upload_idx = tools.uploaded.as_ref().map(|t| {
@@ -1095,6 +1099,8 @@ pub fn transcript_tab(props: &TranscriptTabProps) -> Html {
 #[derive(Properties, PartialEq)]
 pub struct MobileTranscriptProps {
     pub episode_id: i32,
+    #[prop_or_default]
+    pub is_youtube: bool,
     pub server_name: String,
     pub api_key: String,
     pub feed_transcripts: Vec<Transcript>,
@@ -1118,6 +1124,7 @@ pub fn mobile_transcript(props: &MobileTranscriptProps) -> Html {
     let episode_id = props.episode_id;
     let tools = use_transcript_tools(TranscriptToolsArgs {
         episode_id,
+        is_youtube: props.is_youtube,
         episode_title: props.episode_title.clone(),
         server_name: props.server_name.clone(),
         api_key: props.api_key.clone(),
@@ -1133,7 +1140,7 @@ pub fn mobile_transcript(props: &MobileTranscriptProps) -> Html {
         views.push((i18n.t("episode.view_transcript"), props.feed_transcripts.clone()));
     }
     if tools.generated {
-        views.push((i18n.t("episode.view_ai_transcript"), vec![ai_transcript_entry(episode_id)]));
+        views.push((i18n.t("episode.view_ai_transcript"), vec![ai_transcript_entry(episode_id, props.is_youtube)]));
     }
     if let Some(t) = &tools.uploaded {
         views.push((i18n.t("episode.view_uploaded_transcript"), vec![uploaded_transcript_entry(episode_id, t)]));
@@ -2493,6 +2500,7 @@ fn episode_page() -> Html {
                                                 <MobileTranscript
                                                     key={episode.episodeid}
                                                     episode_id={episode.episodeid}
+                                                    is_youtube={episode.is_youtube}
                                                     feed_transcripts={feed}
                                                     server_name={server_name.clone().unwrap_or_default()}
                                                     api_key={api_key.clone().unwrap_or_default().unwrap_or_default()}
@@ -2830,6 +2838,7 @@ fn episode_page() -> Html {
                                                     <TranscriptTab
                                                         key={episode.episodeid}
                                                         episode_id={episode.episodeid}
+                                                        is_youtube={episode.is_youtube}
                                                         feed_transcripts={audio_state.episode_page_transcript.clone().unwrap_or_default()}
                                                         server_name={server_name.clone().unwrap_or_default()}
                                                         api_key={api_key.clone().unwrap_or_default().unwrap_or_default()}

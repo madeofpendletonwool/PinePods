@@ -8,6 +8,7 @@ use tokio::process::Command;
 use std::collections::{HashMap, HashSet};
 use tracing::{debug, error, info, warn};
 
+use crate::services::media::MediaRef;
 use crate::{
     error::AppError,
     handlers::{extract_api_key, require_valid_api_key},
@@ -874,6 +875,7 @@ pub async fn process_youtube_channel(
     }
 
     let mut new_episodes = Vec::new();
+    let mut arrived = Vec::new();
     let mut stored: HashSet<String> = have.iter().flatten().cloned().collect();
     for (sub, have) in subscribers.iter().zip(&have) {
         let videos: Vec<&VideoDetails> = wanted
@@ -888,6 +890,10 @@ pub async fn process_youtube_channel(
             let inserted = state.db_pool.add_youtube_videos(sub.podcast_id, &videos).await?;
             debug!("Podcast {}: {} new videos", sub.podcast_id, inserted.len());
             stored.extend(videos.iter().map(|d| d.id.clone()));
+            // The videos a channel starts out with aren't new.
+            if !have.is_empty() {
+                arrived.extend(inserted.iter().map(|v| MediaRef::Video(v.episodeid)));
+            }
             new_episodes.extend(inserted);
         }
         state.db_pool.update_episode_count(sub.podcast_id).await?;
@@ -915,6 +921,9 @@ pub async fn process_youtube_channel(
     // A public demo never writes YouTube audio to the server.
     if !state.config.demo.enabled {
         download_missing_audio(state, &keep).await;
+        for media in arrived {
+            crate::services::transcription::maybe_transcribe_new_episode(state.db_pool.clone(), media, false);
+        }
     }
 
     Ok(new_episodes)

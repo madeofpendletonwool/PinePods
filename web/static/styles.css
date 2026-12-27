@@ -10144,6 +10144,7 @@ button.queue-manage-btn-danger {
 .ep-ad-status { font-size: 12px; margin-left: auto; }
 .ep-ad-status.skipping { color: var(--success-color); }
 .ep-ad-status.kept { color: var(--text-secondary-color); }
+.ep-ad-source { font-size: 12px; color: var(--text-secondary-color); }
 .ep-ad-btn {
     display: inline-flex;
     align-items: center;
