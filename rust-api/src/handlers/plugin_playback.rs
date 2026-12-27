@@ -7,12 +7,11 @@
 //! restart without Valkey the plugin asks again.
 
 use axum::{
-    body::Body,
-    extract::{Path, Query, State},
-    http::{HeaderMap, Method, StatusCode},
+    extract::{ConnectInfo, Path, Query, State},
+    http::{header, HeaderMap, Method, StatusCode},
     response::{IntoResponse, Json, Response},
+    Extension,
 };
-use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 
 use super::cast::MediaQuery;
@@ -21,6 +20,7 @@ use super::progress::{age_secs, record_updates, ProgressRequest, ProgressRespons
 use crate::database::ListenClient;
 use crate::error::{AppError, AppResult};
 use crate::services::cast::{driver::hash_key, source};
+use crate::server::Hangup;
 use crate::services::plugins::{self, PluginCaller, Scope};
 use crate::AppState;
 
@@ -212,7 +212,14 @@ pub async fn plugin_playback(State(state): State<AppState>, headers: HeaderMap, 
         (status = 404, description = "The link isn't valid (any more)"),
     ),
 )]
-pub async fn plugin_media(State(state): State<AppState>, Path(name): Path<String>, Query(q): Query<MediaQuery>, method: Method, headers: HeaderMap) -> AppResult<Response> {
+pub async fn plugin_media(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Query(q): Query<MediaQuery>,
+    connection: Option<Extension<ConnectInfo<Hangup>>>,
+    method: Method,
+    headers: HeaderMap,
+) -> AppResult<Response> {
     let gone = || AppError::not_found("This link isn't valid any more");
     let (plugin_id, slot) = parse_name(&name).filter(|_| q.token.len() == 64).ok_or_else(gone)?;
     let stored = state.redis_client.get::<String>(&link_key(plugin_id, slot)).await?.ok_or_else(gone)?;
@@ -222,21 +229,22 @@ pub async fn plugin_media(State(state): State<AppState>, Path(name): Path<String
     }
     let item = source::resolve(&state, link.user_id, link.episode_id, link.is_youtube, !link.sound_only).await?.map_err(|_| gone())?;
     let head = method == Method::HEAD;
-    let response = serve_item(&item, link.sound_only, method, &headers).await?;
-    if head {
-        return Ok(response);
+    let mut response = serve_item(&item, link.sound_only, method, &headers).await?;
+    if let (false, Some(Extension(ConnectInfo(connection)))) = (head, connection) {
+        // A long episode stops when the plugin is revoked or the server stops, not when it ends.
+        // Nothing else comes over this connection, so it can be closed then.
+        response.headers_mut().insert(header::CONNECTION, header::HeaderValue::from_static("close"));
+        let caller = PluginCaller { plugin_id, user_id: link.user_id, name: String::new() };
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = plugins::until_revoked(&state, &caller) => {}
+                _ = state.plugins.stopped() => {}
+                _ = connection.closed() => return,
+            }
+            connection.hang_up();
+        });
     }
-    // A long episode stops when the plugin is revoked, not when it ends.
-    let caller = PluginCaller { plugin_id, user_id: link.user_id, name: String::new() };
-    // Watched for on its own: a body isn't polled while its player doesn't read.
-    let (mut watched, revoked) = tokio::sync::oneshot::channel::<()>();
-    tokio::spawn(async move {
-        tokio::select! {
-            _ = plugins::until_revoked(&state, &caller) => {}
-            _ = watched.closed() => {}
-        }
-    });
-    Ok(response.map(|body| Body::from_stream(body.into_data_stream().take_until(revoked))))
+    Ok(response)
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -258,7 +266,7 @@ pub struct PluginProgressUpdate {
     /// The episode was started: count the play and put the episode at the top of the queue.
     #[serde(default)]
     pub started: bool,
-    /// The playlist it was started from; the queue is left alone.
+    /// The playlist it was started from; the queue is left alone, also when the playlist is gone.
     #[serde(default)]
     pub playlist_id: Option<i32>,
     /// It was started because it came next, not picked by the user; the queue is left alone.
@@ -302,19 +310,13 @@ impl PluginProgressUpdate {
         (status = 400, description = "No updates, or more than 100"),
         (status = 401, description = "Invalid or missing plugin token"),
         (status = 403, description = "The token doesn't have the scope"),
-        (status = 404, description = "The user has none of these episodes, or not one of the playlists"),
+        (status = 404, description = "The user has none of these episodes"),
     ),
 )]
 pub async fn plugin_progress(State(state): State<AppState>, headers: HeaderMap, Json(request): Json<PluginProgressRequest>) -> AppResult<Json<ProgressResponse>> {
     let caller = plugins::authorize(&state, &headers, Scope::Progress).await?;
-    let missing = || AppError::not_found("The user has no such episode or playlist");
     if request.updates.is_empty() || request.updates.len() > MAX_UPDATES {
         return Err(AppError::bad_request(format!("Send 1 to {MAX_UPDATES} updates")));
-    }
-    for playlist in request.updates.iter().filter_map(|u| u.playlist_id) {
-        if !state.db_pool.playlist_belongs_to_user(playlist, caller.user_id).await? {
-            return Err(missing());
-        }
     }
     // Never one of the apps.
     let client = match request.client.as_deref() {
@@ -332,7 +334,7 @@ pub async fn plugin_progress(State(state): State<AppState>, headers: HeaderMap, 
     let progress = ProgressRequest { sent_at: request.sent_at, client: None, updates };
     let results = record_updates(&state, caller.user_id, client, &progress).await?;
     if results.iter().all(|r| !r.found) {
-        return Err(missing());
+        return Err(AppError::not_found("The user has none of these episodes"));
     }
     Ok(Json(ProgressResponse { results }))
 }

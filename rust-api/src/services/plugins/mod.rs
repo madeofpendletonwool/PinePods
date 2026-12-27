@@ -20,7 +20,8 @@ use futures::StreamExt;
 use rand::{rngs::SysRng, TryRng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::sync::{broadcast, Mutex};
+use tokio::sync::{broadcast, Mutex, OwnedRwLockReadGuard, RwLock};
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     error::{AppError, AppResult},
@@ -38,6 +39,9 @@ pub const MAX_NAME_CHARS: usize = 64;
 const SEEN_EVERY: Duration = Duration::from_secs(60);
 /// A live connection is checked this often anyway, in case a revocation never arrived.
 const RECHECK_EVERY: Duration = Duration::from_secs(60);
+
+/// How long stopping waits for the plugins' sockets.
+const STOP_WITHIN: Duration = Duration::from_secs(3);
 
 /// What a plugin may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, utoipa::ToSchema)]
@@ -249,11 +253,32 @@ pub struct PluginHub {
     revoked: broadcast::Sender<Revocation>,
     bridged: Arc<AtomicBool>,
     creating: Arc<Mutex<()>>,
+    stopping: CancellationToken,
+    /// Shared by the open sockets.
+    open: Arc<RwLock<()>>,
 }
 
 impl Default for PluginHub {
     fn default() -> Self {
-        Self { revoked: broadcast::channel(64).0, bridged: Default::default(), creating: Default::default() }
+        Self { revoked: broadcast::channel(64).0, bridged: Default::default(), creating: Default::default(), stopping: Default::default(), open: Default::default() }
+    }
+}
+
+impl PluginHub {
+    /// The server stops: end what plugins hold open, and give their sockets a moment to say so.
+    pub async fn stop(&self) {
+        self.stopping.cancel();
+        let _ = tokio::time::timeout(STOP_WITHIN, self.open.write()).await;
+    }
+
+    /// Returns once the server stops.
+    pub async fn stopped(&self) {
+        self.stopping.cancelled().await;
+    }
+
+    /// Held by an open socket. `None` when the server is stopping.
+    pub fn hold(&self) -> Option<OwnedRwLockReadGuard<()>> {
+        self.open.clone().try_read_owned().ok()
     }
 }
 

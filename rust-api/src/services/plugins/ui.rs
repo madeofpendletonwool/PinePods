@@ -124,7 +124,7 @@ fn gone() -> AppError {
 
 // ---- for the plugin ----
 
-/// Replace what the plugin shows. Values of settings that are still there are kept.
+/// Replace what the plugin shows. Values of settings that keep their type are kept.
 pub async fn describe(state: &AppState, caller: &PluginCaller, interface: Interface) -> AppResult<Interface> {
     for _ in 0..TRIES {
         let old = load(state, caller.user_id, caller.plugin_id).await?.ok_or_else(gone)?;
