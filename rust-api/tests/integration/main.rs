@@ -48,6 +48,7 @@ mod opml;
 mod people;
 mod pinepods_feeds;
 mod playback;
+mod plugin_next;
 mod plugins;
 mod plugin_devices;
 mod podcast_defaults;

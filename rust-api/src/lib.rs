@@ -212,6 +212,7 @@ mod tests {
 fn create_plugin_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(handlers::plugins::plugin_me))
+        .routes(routes!(handlers::plugin_next::plugin_next))
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
 }
 

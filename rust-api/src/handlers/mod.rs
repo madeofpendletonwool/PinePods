@@ -32,6 +32,7 @@ pub mod episode_details;
 pub mod audio_only;
 pub mod podcast_bulk;
 pub mod nowplaying;
+pub mod plugin_next;
 pub mod plugins;
 pub mod plugin_devices;
 pub mod people;
