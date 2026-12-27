@@ -29,6 +29,7 @@ pub mod openapi;
 pub mod paths;
 pub mod redis_client;
 pub mod redis_manager;
+pub mod server;
 pub mod services;
 
 use utoipa::OpenApi;

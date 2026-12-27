@@ -10,7 +10,8 @@
 //! a plugin's devices is kept in Valkey, and only the holder shows them or takes them off.
 //!
 //! Close codes: [`CLOSE_REPLACED`], [`CLOSE_REVOKED`], [`CLOSE_TOO_FAST`], [`CLOSE_TOO_SLOW`],
-//! [`CLOSE_TOO_MANY_DEVICES`] and 1009 for a message over the size limit.
+//! [`CLOSE_TOO_MANY_DEVICES`], 1001 when the server stops and 1009 for a message over the size
+//! limit.
 
 use std::collections::{BTreeSet, HashMap};
 use std::ops::ControlFlow;
@@ -69,6 +70,7 @@ enum End {
     Gone,
     Replaced,
     Revoked,
+    Stopping,
     TooFast,
     TooSlow,
     TooLarge,
@@ -81,6 +83,7 @@ impl End {
             End::Gone => return None,
             End::Replaced => (CLOSE_REPLACED, "replaced by a newer connection of this plugin"),
             End::Revoked => (CLOSE_REVOKED, "this plugin may no longer connect"),
+            End::Stopping => (close_code::AWAY, "the server is stopping"),
             End::TooFast => (CLOSE_TOO_FAST, "too many messages"),
             End::TooSlow => (CLOSE_TOO_SLOW, "messages are not being read"),
             End::TooLarge => (close_code::SIZE, "message too large"),
@@ -227,6 +230,7 @@ pub async fn plugin_websocket(
 }
 
 async fn handle_socket(socket: WebSocket, caller: PluginCaller, brings_devices: bool, state: AppState) {
+    let Some(_open) = state.plugins.hold() else { return };
     let mut place = state.now_playing_manager.plugins.enter(caller.plugin_id).await;
     let (sink, mut stream) = socket.split();
     let (out, queued) = mpsc::channel(BACKLOG);
@@ -250,6 +254,7 @@ async fn handle_socket(socket: WebSocket, caller: PluginCaller, brings_devices: 
     let end = tokio::select! {
         biased;
         _ = plugins::until_revoked(&state, &caller) => End::Revoked,
+        _ = state.plugins.stopped() => End::Stopping,
         _ = place.replaced.notified() => End::Replaced,
         end = connection.serve(&mut stream, commands_rx, &mut place.asks, &place.recheck) => end,
     };

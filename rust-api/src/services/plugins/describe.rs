@@ -308,10 +308,11 @@ impl Interface {
         self.settings.iter().find(|s| s.key == key)
     }
 
-    /// The values that still fit after `old` was replaced by this.
+    /// The values still kept after `old` was replaced by this: all of the same type, also those that
+    /// aren't offered right now.
     pub fn keep(&self, old: &Interface, mut values: Values) -> Values {
-        values.retain(|key, value| match (old.setting(key), self.setting(key)) {
-            (Some(old), Some(new)) => old.kind == new.kind && new.check(value).is_ok(),
+        values.retain(|key, _| match (old.setting(key), self.setting(key)) {
+            (Some(old), Some(new)) => old.kind == new.kind,
             _ => false,
         });
         values
@@ -337,7 +338,8 @@ impl Interface {
             }
         }
         for setting in self.settings.iter().filter(|s| s.required) {
-            let missing = match setting.effective(&values) {
+            // One that isn't offered right now was chosen, and doesn't keep the rest from being saved.
+            let missing = match values.get(&setting.key).or(setting.default.as_ref()).unwrap_or(&Value::Null) {
                 Value::Null => true,
                 Value::String(s) => s.trim().is_empty(),
                 _ => false,
@@ -416,9 +418,9 @@ impl Setting {
         ok.then(|| value.clone()).ok_or(Problem::Invalid)
     }
 
-    /// The value in use: the user's, else the default, else null.
+    /// The value in use: the user's if the setting can have it now, else the default, else null.
     pub fn effective(&self, values: &Values) -> Value {
-        values.get(&self.key).or(self.default.as_ref()).cloned().unwrap_or_default()
+        values.get(&self.key).filter(|v| self.check(v).is_ok()).or(self.default.as_ref()).cloned().unwrap_or_default()
     }
 }
 
@@ -660,8 +662,31 @@ mod tests {
         ] }))
         .unwrap();
         let kept = new.keep(&form(), values.clone());
-        assert_eq!(serde_json::to_value(kept).unwrap(), json!({ "quality": "a", "url": "u" }), "never a secret as text");
+        assert_eq!(serde_json::to_value(&kept).unwrap(), json!({ "quality": "a", "url": "u", "volume": 80 }), "never a secret as text");
+        assert_eq!(new.setting("volume").unwrap().effective(&kept), Value::Null, "out of the new range");
         assert_eq!(form().keep(&form(), values.clone()), values);
+    }
+
+    #[test]
+    fn a_value_that_is_not_offered_waits_for_its_return() {
+        let speakers = |ids: &[&str]| {
+            let options: Vec<_> = ids.iter().map(|id| json!({ "value": id, "label": id })).collect();
+            parse(json!({ "settings": [
+                { "key": "speaker", "type": "select", "label": "L", "required": true, "options": options },
+                { "key": "note", "type": "text", "label": "L" }
+            ] }))
+            .unwrap()
+        };
+        let (both, one) = (speakers(&["den", "kitchen"]), speakers(&["den"]));
+        let chosen = Values::from_iter([("speaker".to_string(), json!("kitchen"))]);
+        let kept = one.keep(&both, chosen.clone());
+        assert_eq!((&kept, one.settings[0].effective(&kept)), (&chosen, Value::Null));
+        // Saving something else neither fails nor loses it; choosing another replaces it.
+        let saved = one.apply(&kept, json!({ "note": "x" }).as_object().unwrap()).unwrap();
+        assert_eq!(both.settings[0].effective(&both.keep(&one, saved.clone())), "kitchen");
+        let other = one.apply(&saved, json!({ "speaker": "den" }).as_object().unwrap()).unwrap();
+        assert_eq!(both.settings[0].effective(&both.keep(&one, other)), "den");
+        assert!(one.apply(&kept, json!({ "speaker": "kitchen" }).as_object().unwrap()).is_err());
     }
 
     #[test]

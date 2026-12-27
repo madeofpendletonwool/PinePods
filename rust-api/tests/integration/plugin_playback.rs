@@ -503,16 +503,23 @@ async fn a_start_from_a_playlist_leaves_the_queue_alone() {
         exec(&app, &format!(r#"INSERT INTO "Playlists" (UserID, Name) VALUES ({}, 'Mine')"#, u.id)).await;
         lists.push(int(&app, &format!(r#"SELECT MAX(PlaylistID) FROM "Playlists" WHERE UserID = {}"#, u.id)).await.unwrap());
     }
-    let theirs = start(&app, &plugin, eps[1], json!({ "playlist_id": lists[1] })).await;
-    let nobodys = start(&app, &plugin, eps[1], json!({ "playlist_id": 987_654_321 })).await;
-    let no_episode = start(&app, &plugin, 987_654_321, json!({})).await;
-    theirs.assert_status(404);
-    assert_eq!((theirs.json(), theirs.json()), (nobodys.json(), no_episode.json()));
-    let saved = int(&app, &format!(r#"SELECT COUNT(*) FROM "UserEpisodeHistory" WHERE UserID = {}"#, user.id)).await;
-    assert_eq!((plays(&app, &user).await, saved), (0, Some(0)), "a refused start does nothing");
-
-    start(&app, &plugin, eps[1], json!({ "playlist_id": lists[0] })).await.assert_ok();
-    assert_eq!((queued(&app, &user).await, plays(&app, &user).await), (vec![eps[0]], 1));
+    // A deleted one, someone else's and the user's own all look the same.
+    let mut answers = Vec::new();
+    for (i, list) in [987_654_321, lists[1], lists[0]].into_iter().enumerate() {
+        let updates = json!({ "sent_at": 1000, "updates": [
+            { "episode_id": eps[1], "position": 30 + i, "started": true, "playlist_id": list },
+            { "episode_id": eps[0], "position": 60 + i }
+        ] });
+        let mut answer = report(&app, &plugin, updates).await.ok_json();
+        for (result, position) in answer["results"].as_array_mut().unwrap().iter_mut().zip([30 + i, 60 + i]) {
+            assert_eq!((&result["found"], &result["position"]), (&json!(true), &json!(position)), "{result}");
+            (result["position"], result["updated_at"]) = (json!(0), json!(0));
+        }
+        answers.push(answer);
+        assert_eq!((queued(&app, &user).await, plays(&app, &user).await), (vec![eps[0]], 1));
+    }
+    assert!(answers.windows(2).all(|a| a[0] == a[1]), "{answers:?}");
+    start(&app, &plugin, 987_654_321, json!({})).await.assert_status(404);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -567,4 +574,38 @@ async fn revoking_a_plugin_cuts_off_what_is_being_sent() {
     .await
     .expect("the stream ends");
     assert!(end.is_err() && got < size, "{got} of {size} bytes, then {end:?}");
+}
+
+/// The server's own way of stopping, with a speaker that's paused and so doesn't read, one that's
+/// at the end of its episode, and a socket.
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_the_server_does_not_wait_for_plugins() {
+    let app = TestApp::new().await;
+    let user = app.user("owner").await;
+    let plugin = app.plugin(&user, &[Scope::Playback, Scope::Devices]).await;
+    let pod = app.subscribe(&user, &app.feed("stop.xml", &Feed::with_episodes("Stop", 2)), 2).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = pinepods_api::server::serve(listener, app.router.clone(), app.state.clone(), async move { drop(stopped.await) });
+    let server = tokio::spawn(server);
+
+    let mut playing = Vec::new();
+    for (n, size) in [(1, 48 << 20), (2, 3 << 20)] {
+        let audio = app.fixtures().serve(&format!("stop-{n}.mp3"), Fixture::new("audio/mpeg", vec![7u8; size]));
+        let ep = app.episode_id(&user, pod, &format!("Episode {n}")).await;
+        exec(&app, &format!(r#"UPDATE "Episodes" SET EpisodeURL = '{audio}' WHERE EpisodeID = {ep}"#)).await;
+        let path = ask(&app, &plugin, ep, false).await.ok_json()["path"].as_str().unwrap().to_string();
+        let mut response = reqwest::get(format!("http://127.0.0.1:{port}{path}")).await.unwrap();
+        assert_eq!(response.status(), 200);
+        response.chunk().await.unwrap().expect("the first part");
+        playing.push(response);
+    }
+    let mut socket = crate::plugin_devices::Plugin::connect(port, &plugin.token).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+    stop.send(()).unwrap();
+    assert_eq!(socket.closed().await, 1001);
+    tokio::time::timeout(std::time::Duration::from_secs(8), server).await.expect("the server stops").unwrap().unwrap();
+    drop(playing);
 }

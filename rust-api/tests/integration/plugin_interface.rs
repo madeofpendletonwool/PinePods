@@ -253,12 +253,35 @@ async fn a_new_description_keeps_the_values_that_still_fit() {
     let settings = resp.ok_json();
     assert_eq!(["token", "url", "volume", "quality"].map(|k| shown(&settings, k)), [Value::Null, json!("http://ma"), json!(10), json!(false)]);
     assert!(!resp.text().contains(SECRET));
-    // Dropped for good, not only hidden.
+    // What changed its type is dropped for good; the number only waited for its range.
     describe(&s.app, &s.plugin, description()).await.assert_ok();
-    assert_eq!(values(&s.app, &s.plugin).await, json!({ "url": "http://ma", "token": null, "volume": 30, "quality": null, "announce": false }));
+    assert_eq!(values(&s.app, &s.plugin).await, json!({ "url": "http://ma", "token": null, "volume": 80, "quality": null, "announce": false }));
     describe(&s.app, &s.plugin, json!({})).await.assert_ok();
     let left = s.app.get(INTERFACES).key(&s.user).send().await.ok_json();
     assert_eq!((&left["plugins"][0]["has_settings"], &left["plugins"][0]["actions"]), (&json!(false), &json!([])), "{left}");
+}
+
+/// A plugin that offers the speakers it can reach.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_choice_survives_its_option_being_away() {
+    let s = scene().await;
+    let offer = async |speakers: &[&str]| {
+        let options: Vec<_> = speakers.iter().map(|id| json!({ "value": id, "label": id })).collect();
+        let settings = json!([
+            { "key": "speaker", "type": "select", "label": "Speaker", "required": true, "options": options },
+            { "key": "volume", "type": "number", "label": "Volume" }
+        ]);
+        describe(&s.app, &s.plugin, json!({ "settings": settings })).await.assert_ok();
+    };
+    let in_app = async || shown(&s.app.get(&settings_path(&s.plugin)).key(&s.user).send().await.ok_json(), "speaker");
+    offer(&["den", "kitchen"]).await;
+    save(&s.app, &s.user, &s.plugin, json!({ "speaker": "kitchen" })).await.assert_ok();
+
+    offer(&["den"]).await;
+    assert_eq!((&values(&s.app, &s.plugin).await["speaker"], in_app().await), (&Value::Null, Value::Null));
+    save(&s.app, &s.user, &s.plugin, json!({ "volume": 5 })).await.assert_ok();
+    offer(&["den", "kitchen"]).await;
+    assert_eq!((values(&s.app, &s.plugin).await, in_app().await), (json!({ "speaker": "kitchen", "volume": 5 }), json!("kitchen")));
 }
 
 /// Two apps saving at once, while the plugin starts.
