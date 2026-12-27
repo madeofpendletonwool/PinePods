@@ -4440,7 +4440,7 @@
           {
             "name": "is_youtube",
             "in": "query",
-            "description": "`episode_id` is a YouTube video. Its segments come from SponsorBlock, when the user has it on.",
+            "description": "`episode_id` is a YouTube video. Its segments are the ads AI found, and SponsorBlock's when the user has that on.",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -4492,6 +4492,15 @@
               "type": "integer",
               "format": "int32"
             }
+          },
+          {
+            "name": "is_youtube",
+            "in": "query",
+            "description": "The id is a YouTube video's.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -4538,6 +4547,15 @@
             "schema": {
               "type": "integer",
               "format": "int32"
+            }
+          },
+          {
+            "name": "is_youtube",
+            "in": "query",
+            "description": "The id is a YouTube video's.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -18036,6 +18054,10 @@
           },
           "status": {
             "type": "string"
+          },
+          "is_youtube": {
+            "type": "boolean",
+            "description": "The segment is on a YouTube video."
           }
         }
       },
@@ -21181,6 +21203,10 @@
           "download_first": {
             "type": "boolean",
             "description": "Download the episode to the server first (when it isn't) and detect ads on that copy, so\nad times match what the user plays."
+          },
+          "is_youtube": {
+            "type": "boolean",
+            "description": "The id is a YouTube video's."
           }
         }
       },
@@ -27503,6 +27529,10 @@
             "format": "int32",
             "description": "What the task is about, usually an episode."
           },
+          "is_youtube": {
+            "type": "boolean",
+            "description": "`item_id` is a YouTube video's."
+          },
           "status": {
             "$ref": "#/components/schemas/TaskStatus"
           },
@@ -27762,6 +27792,10 @@
           },
           "force": {
             "type": "boolean"
+          },
+          "is_youtube": {
+            "type": "boolean",
+            "description": "The id is a YouTube video's."
           }
         }
       },

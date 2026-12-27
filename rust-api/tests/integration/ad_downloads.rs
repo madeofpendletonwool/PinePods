@@ -2,6 +2,7 @@
 //! copy, tells each user whether their download is it, and links new downloads to it; finished
 //! episodes' server downloads can be deleted automatically.
 
+use pinepods_api::services::media::MediaRef;
 use pinepods_api::services::{ad_detection, audio_processing};
 use serde_json::{json, Value};
 
@@ -176,8 +177,8 @@ async fn each_user_learns_whether_their_download_is_the_copy_ads_were_found_on()
 
     // Clearing the ads drops them and the scanned flag so detection runs again.
     exec(&app, &format!(r#"UPDATE "Episodes" SET AdsDetected = TRUE WHERE EpisodeID = {ep}"#)).await;
-    assert!(ad_detection::clear_ad_segments(app.db(), ep).await.unwrap());
+    assert!(ad_detection::clear_ad_segments(app.db(), MediaRef::Episode(ep)).await.unwrap());
     assert_eq!(int(&app, &format!(r#"SELECT COUNT(*) FROM "EpisodeSkipSegments" WHERE EpisodeID = {ep}"#)).await, Some(0));
-    assert!(!ad_detection::has_ad_segments(app.db(), ep).await);
+    assert!(!ad_detection::has_ad_segments(app.db(), MediaRef::Episode(ep)).await);
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -186,19 +186,25 @@ async fn is_public_address(url: &str) -> bool {
 async fn skips(state: &AppState, user_id: i32, episode_id: i32, is_youtube: bool) -> (Vec<Skip>, Option<f64>) {
     use crate::services::sponsorblock;
     let db = &state.db_pool;
-    let segments = if !is_youtube {
-        ad_detection::get_episode_skip_segments_for_user(db, user_id, episode_id).await.unwrap_or_default()
-    } else if sponsorblock::available(&state.config) {
-        sponsorblock::segments_for_user(db, user_id, episode_id).await.unwrap_or_default()
+    let segments = if is_youtube {
+        sponsorblock::video_segments(db, user_id, episode_id, sponsorblock::available(&state.config)).await.unwrap_or_default()
     } else {
-        Vec::new()
+        let media = crate::services::media::MediaRef::Episode(episode_id);
+        ad_detection::get_episode_skip_segments_for_user(db, user_id, media).await.unwrap_or_default()
     };
     let skips: Vec<Skip> = segments
         .into_iter()
         .filter(|s| s.end_time > s.start_time)
         .filter(|s| s.kind != ad_detection::KIND_AD || matches!(s.status.as_deref(), Some("active" | "confirmed")))
         .map(|s| Skip { start: s.start_time, end: s.end_time, ad: s.kind == ad_detection::KIND_AD })
-        .collect();
+        .fold(Vec::new(), |mut skips, skip| {
+            // AI and SponsorBlock can both know an ad: one jump.
+            match skips.last_mut() {
+                Some(last) if last.ad && skip.ad && skip.start <= last.end + 0.5 => last.end = last.end.max(skip.end),
+                _ => skips.push(skip),
+            }
+            skips
+        });
     let mut from_length = None;
     if !is_youtube && skips.iter().any(|s| s.ad) {
         let audio = ad_detection::ad_audio_match(db, user_id, episode_id).await;

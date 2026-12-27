@@ -8,6 +8,7 @@ use tracing::{debug, warn};
 
 use crate::database::DatabasePool;
 use crate::error::AppResult;
+use crate::services::media::MediaRef;
 use crate::services::people::sql::{fetch_all, fetch_optional};
 use crate::services::tasks::TaskSpawner;
 use crate::services::{ad_detection, ai_client, ai_settings, transcription};
@@ -59,17 +60,20 @@ fn decide(subscriptions: &[Subscription], all: &ai_settings::AutoDefaults, when:
     wanted
 }
 
-/// What the podcast and server-wide settings ask for on this episode.
-pub async fn wanted(db: &DatabasePool, episode_id: i32, when: When) -> AppResult<Wanted> {
+/// What the podcast and server-wide settings ask for on this episode or video.
+pub async fn wanted(db: &DatabasePool, media: MediaRef, when: When) -> AppResult<Wanted> {
+    let (id, subscribed, is_youtube) = match media {
+        MediaRef::Episode(_) => ("m.episodeid", r#""Episodes" m JOIN "Podcasts" p ON p.feedid = m.feedid"#, "FALSE"),
+        MediaRef::Video(_) => ("m.videoid", r#""YouTubeVideos" m JOIN "Podcasts" p ON p.podcastid = m.podcastid"#, "TRUE"),
+    };
     let subscriptions = fetch_all!(
         db,
-        r#"SELECT p.userid AS userid, p.autotranscribe AS transcribe, p.autoaddetect AS ads,
+        format!(r#"SELECT p.userid AS userid, p.autotranscribe AS transcribe, p.autoaddetect AS ads,
                   p.autoqueuedonly AS queuedonly, p.autodownload AS download,
                   EXISTS (SELECT 1 FROM "EpisodeQueue" eq
-                          WHERE eq.episodeid = e.episodeid AND eq.userid = p.userid AND eq.is_youtube = FALSE) AS queued
-           FROM "Episodes" e JOIN "Podcasts" p ON p.feedid = e.feedid
-           WHERE e.episodeid = $1"#,
-        [episode_id],
+                          WHERE eq.episodeid = {id} AND eq.userid = p.userid AND eq.is_youtube = {is_youtube}) AS queued
+           FROM {subscribed} WHERE {id} = $1"#),
+        [media.id()],
         |r| Subscription {
             user_id: r.int("userid")? as i32,
             transcribe: r.flag("transcribe")?,
@@ -95,59 +99,61 @@ pub fn take_queued_download(episode_id: i32, user_id: i32) -> bool {
 
 /// Hook run when episodes enter a user's queue. Returns at once; what the settings ask for runs
 /// in the background. `auto_downloading`: those a server download is being started for anyway.
-pub fn episodes_queued(spawner: &TaskSpawner, episode_ids: Vec<i32>, user_id: i32, auto_downloading: Vec<i32>) {
-    if episode_ids.is_empty() || spawner.is_demo() {
+pub fn episodes_queued(spawner: &TaskSpawner, queued: Vec<MediaRef>, user_id: i32, auto_downloading: Vec<i32>) {
+    if queued.is_empty() || spawner.is_demo() {
         return;
     }
     let spawner = spawner.clone();
     tokio::spawn(async move {
-        if let Err(e) = process_queued(&spawner, &episode_ids, user_id, &auto_downloading).await {
+        if let Err(e) = process_queued(&spawner, &queued, user_id, &auto_downloading).await {
             warn!("Automatic processing of queued episodes failed: {}", e);
         }
     });
 }
 
-async fn process_queued(spawner: &TaskSpawner, episode_ids: &[i32], user_id: i32, auto_downloading: &[i32]) -> AppResult<()> {
+async fn process_queued(spawner: &TaskSpawner, queued: &[MediaRef], user_id: i32, auto_downloading: &[i32]) -> AppResult<()> {
     let db = spawner.db_pool();
     if !ai_client::transcription_active(db).await {
         return Ok(());
     }
     let ads_active = ai_client::ad_detection_active(db).await;
     let (mut transcribe, mut detect) = (Vec::new(), Vec::new());
-    for &episode_id in episode_ids {
-        let wanted = wanted(db, episode_id, When::QueuedBy(user_id)).await?;
+    for &media in queued {
+        let wanted = wanted(db, media, When::QueuedBy(user_id)).await?;
         if !wanted.transcribe {
             continue;
         }
         let ads = wanted.detect_ads && ads_active;
-        if transcription::has_complete_transcript(db, episode_id).await {
+        if transcription::has_complete_transcript(db, media).await {
             // One still being made is scanned when it finishes.
-            if ads && !ad_detection::has_ad_segments(db, episode_id).await {
-                detect.push(episode_id);
+            if ads && !ad_detection::has_ad_segments(db, media).await {
+                detect.push(media);
             }
-        } else if auto_downloading.contains(&episode_id) {
+        } else if media.episode_id().is_some_and(|id| auto_downloading.contains(&id)) {
             // Transcribed once downloaded, from that copy.
-        } else if ads && download_first(spawner, episode_id, user_id).await? {
-            debug!("Downloading queued episode {} before finding its ads", episode_id);
+        } else if ads && download_first(spawner, media, user_id).await? {
+            debug!("Downloading queued {} before finding its ads", media);
         } else {
-            transcribe.push(episode_id);
+            transcribe.push(media);
         }
     }
     if !transcribe.is_empty() {
         spawner.spawn_bulk_transcribe(transcribe, user_id, false).await?;
     }
-    for episode_id in detect {
-        let job = || ad_detection::detect_episode_ads(db, episode_id, false, None, |_| {});
+    for media in detect {
+        let job = || ad_detection::detect_episode_ads(db, media, false, None, |_| {});
         if let Err(e) = ai_client::retry_if_interrupted(job).await {
-            warn!("Ad detection failed for queued episode {}: {}", episode_id, e);
+            warn!("Ad detection failed for queued {}: {}", media, e);
         }
     }
     Ok(())
 }
 
 /// Ads move between copies of an episode, so they are looked for in a server download the user
-/// will play. False when there is nothing to download, or downloads are off.
-async fn download_first(spawner: &TaskSpawner, episode_id: i32, user_id: i32) -> AppResult<bool> {
+/// will play. False when there is nothing to download, or downloads are off. Every copy of a video
+/// is the same, so its own is as good.
+async fn download_first(spawner: &TaskSpawner, media: MediaRef, user_id: i32) -> AppResult<bool> {
+    let MediaRef::Episode(episode_id) = media else { return Ok(false) };
     let db = spawner.db_pool();
     if !db.download_status().await? || db.check_downloaded(user_id, episode_id, false).await? {
         return Ok(false);
@@ -174,8 +180,8 @@ async fn download_first(spawner: &TaskSpawner, episode_id: i32, user_id: i32) ->
 /// A download started by [`episodes_queued`] finished: transcribe that copy in its turn. Ads are
 /// looked for when the transcript is done.
 pub async fn after_queued_download(spawner: &TaskSpawner, episode_id: i32, user_id: i32) {
-    if let Some(force) = transcription::plan_after_download(spawner.db_pool(), episode_id).await {
-        if let Err(e) = spawner.spawn_bulk_transcribe(vec![episode_id], user_id, force).await {
+    if let Some(force) = transcription::plan_after_download(spawner.db_pool(), MediaRef::Episode(episode_id)).await {
+        if let Err(e) = spawner.spawn_bulk_transcribe(vec![MediaRef::Episode(episode_id)], user_id, force).await {
             warn!("Could not queue the transcription of episode {}: {}", episode_id, e);
         }
     }

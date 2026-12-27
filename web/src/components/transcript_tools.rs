@@ -40,13 +40,13 @@ impl Job {
     }
 }
 
-pub fn latest_job(state: &NotificationState, episode_id: i32, kinds: &[&str]) -> Option<Job> {
+pub fn latest_job(state: &NotificationState, episode_id: i32, is_youtube: bool, kinds: &[&str]) -> Option<Job> {
     let wanted = episode_id.to_string();
     state
         .active_tasks
         .iter()
         .flatten()
-        .filter(|t| kinds.contains(&t.r#type.as_str()))
+        .filter(|t| kinds.contains(&t.r#type.as_str()) && t.is_youtube == is_youtube)
         .filter(|t| {
             let id = t.item_id.as_ref().or_else(|| t.details.as_ref().and_then(|d| d.get("episode_id")));
             id == Some(&wanted)
@@ -79,6 +79,8 @@ enum Asked {
 #[derive(Clone, PartialEq)]
 pub struct TranscriptToolsArgs {
     pub episode_id: i32,
+    /// `episode_id` is a YouTube video's.
+    pub is_youtube: bool,
     pub episode_title: String,
     pub server_name: String,
     pub api_key: String,
@@ -114,7 +116,7 @@ pub fn use_transcript_tools(args: TranscriptToolsArgs) -> TranscriptTools {
     let (i18n, _) = use_translation();
     let user_id = use_selector(|s: &AppState| s.user_details.as_ref().map(|u| u.UserID));
     let user_id = *user_id;
-    let episode_id = args.episode_id;
+    let (episode_id, is_youtube) = (args.episode_id, args.is_youtube);
 
     let loaded = use_state(|| false);
     let generated = use_state(|| None::<StoredTranscript>);
@@ -143,7 +145,7 @@ pub fn use_transcript_tools(args: TranscriptToolsArgs) -> TranscriptTools {
                 (loaded.clone(), generated.clone(), uploaded.clone(), upload_supported.clone());
             let (changes, newest) = (changes.clone(), newest.clone());
             spawn_local(async move {
-                if let Ok(t) = call_get_episode_transcript(&server, &Some(key), user_id, episode_id).await {
+                if let Ok(t) = call_get_episode_transcript(&server, &Some(key), user_id, episode_id, is_youtube).await {
                     let complete = t.generated.as_ref().is_some_and(|g| g.status == "complete");
                     generated.set(t.generated);
                     uploaded.set(t.uploaded);
@@ -166,7 +168,7 @@ pub fn use_transcript_tools(args: TranscriptToolsArgs) -> TranscriptTools {
             let (server, key) = (server.clone(), key.clone());
             let (ads, ad_audio, outcome) = (ads.clone(), ad_audio.clone(), outcome.clone());
             spawn_local(async move {
-                if let Ok(info) = call_get_episode_skip_segments(&server, &Some(key), user_id, episode_id, false).await {
+                if let Ok(info) = call_get_episode_skip_segments(&server, &Some(key), user_id, episode_id, is_youtube).await {
                     ads.set(info.segments.into_iter().filter(|s| s.kind == "ad").collect());
                     ad_audio.set(info.ad_audio);
                     if searched {
@@ -178,7 +180,7 @@ pub fn use_transcript_tools(args: TranscriptToolsArgs) -> TranscriptTools {
     };
     {
         let (load_transcripts, load_ads) = (load_transcripts.clone(), load_ads.clone());
-        use_effect_with((episode_id, user_id), move |_| {
+        use_effect_with((episode_id, is_youtube, user_id), move |_| {
             load_transcripts.emit(false);
             load_ads.emit(false);
         });
@@ -203,11 +205,12 @@ pub fn use_transcript_tools(args: TranscriptToolsArgs) -> TranscriptTools {
         |s: &EpisodeStatusState, id| s.downloaded_episodes.is_server_download(*id),
         episode_id,
     );
-    let on_server = args.downloaded || *server_copy;
+    // Every copy of a video is the same, so its ads fit without downloading it first.
+    let on_server = is_youtube || args.downloaded || *server_copy;
 
     let jobs: Rc<[Option<Job>; 3]> = use_selector_with_deps(
-        |s: &NotificationState, id| [TRANSCRIBE, DETECT_ADS, DOWNLOAD].map(|kinds| latest_job(s, *id, kinds)),
-        episode_id,
+        |s: &NotificationState, (id, video)| [TRANSCRIBE, DETECT_ADS, DOWNLOAD].map(|kinds| latest_job(s, *id, *video, kinds)),
+        (episode_id, is_youtube),
     );
     let [transcribe_job, ads_job, download_job] = &*jobs;
 
@@ -316,7 +319,7 @@ pub fn use_transcript_tools(args: TranscriptToolsArgs) -> TranscriptTools {
                         if !stored_running {
                             return;
                         }
-                        if let Ok(t) = call_get_episode_transcript(&server, &Some(key), user_id, episode_id).await {
+                        if let Ok(t) = call_get_episode_transcript(&server, &Some(key), user_id, episode_id, is_youtube).await {
                             if t.generated.is_some_and(|g| !matches!(g.status.as_str(), "running" | "pending")) {
                                 load.emit(true);
                             }
@@ -346,7 +349,7 @@ pub fn use_transcript_tools(args: TranscriptToolsArgs) -> TranscriptTools {
             let (server, key, asked, failed) = (server.clone(), key.clone(), asked.clone(), failed.clone());
             spawn_local(async move {
                 // The server only replaces a finished transcript when forced.
-                if let Err(e) = call_transcribe_episode(&server, &Some(key), episode_id, user_id, ai_complete).await {
+                if let Err(e) = call_transcribe_episode(&server, &Some(key), episode_id, user_id, ai_complete, is_youtube).await {
                     asked.set(None);
                     failed.emit(e.to_string());
                 }
@@ -367,7 +370,7 @@ pub fn use_transcript_tools(args: TranscriptToolsArgs) -> TranscriptTools {
             asked.set(Some(if download_first { Asked::AdsAfterDownload } else { Asked::Ads }));
             let (server, key, asked, failed) = (server.clone(), key.clone(), asked.clone(), failed.clone());
             spawn_local(async move {
-                if let Err(e) = call_detect_ads(&server, &Some(key), episode_id, user_id, true, download_first).await {
+                if let Err(e) = call_detect_ads(&server, &Some(key), episode_id, user_id, true, download_first, is_youtube).await {
                     asked.set(None);
                     failed.emit(e.to_string());
                 }
@@ -441,7 +444,7 @@ pub fn use_transcript_tools(args: TranscriptToolsArgs) -> TranscriptTools {
                 let Some(user_id) = user_id else { return };
                 let (server, key, title, failed) = (server.clone(), key.clone(), title.clone(), failed.clone());
                 spawn_local(async move {
-                    match call_export_episode_transcript(&server, &key, user_id, episode_id, format).await {
+                    match call_export_episode_transcript(&server, &key, user_id, episode_id, is_youtube, format).await {
                         Ok(content) => save_bytes(
                             &transcript_file_name(&title, episode_id, format),
                             "text/plain;charset=utf-8",
@@ -543,7 +546,7 @@ pub fn use_transcript_tools(args: TranscriptToolsArgs) -> TranscriptTools {
     let result = match &*outcome {
         Some(Outcome::TranscribeFailed(reason)) if !transcribing => failure(i18n.t("episode.transcribe_failed"), reason, transcribe.clone()),
         Some(Outcome::AdsFailed(reason)) if !detecting => failure(i18n.t("episode.ad_detection_failed"), reason, ask_detect.clone()),
-        Some(Outcome::AdsSearched) if ads.is_empty() && !detecting => html! {
+        Some(Outcome::AdsSearched) if !ads.iter().any(|s| s.detected()) && !detecting => html! {
             <div class="ep-ad-notice is-ok" role="status">
                 <i class="ph ph-check-circle"></i>
                 <div class="ep-ad-notice-body"><span>{ i18n.t("episode.no_ads_found") }</span></div>
@@ -558,7 +561,7 @@ pub fn use_transcript_tools(args: TranscriptToolsArgs) -> TranscriptTools {
             let Some(user_id) = user_id else { return };
             let (server, key, load_ads) = (server.clone(), key.clone(), load_ads.clone());
             spawn_local(async move {
-                let req = AdSegmentReviewRequest { segment_id, user_id, status: status.to_string() };
+                let req = AdSegmentReviewRequest { segment_id, user_id, status: status.to_string(), is_youtube };
                 let _ = call_adjust_ad_segment_review(&server, &Some(key), &req).await;
                 load_ads.emit(false);
             });
@@ -608,22 +611,27 @@ pub fn use_transcript_tools(args: TranscriptToolsArgs) -> TranscriptTools {
                     { for ads.iter().map(|seg| {
                         let id = seg.segment_id;
                         let skipping = matches!(seg.status.as_deref(), Some("active" | "confirmed"));
+                        let detected = seg.detected();
                         let confirm = { let r = review.clone(); Callback::from(move |_: MouseEvent| r.emit((id, "confirmed"))) };
                         let deny = { let r = review.clone(); Callback::from(move |_: MouseEvent| r.emit((id, "rejected"))) };
                         html! {
-                            <div class="ep-ad-review-row" key={id}>
+                            <div class="ep-ad-review-row" key={format!("{}{id}", if detected { "" } else { "sb" })}>
                                 <span class="ep-ad-review-range">
                                     { format!("{} – {}", format_time(seg.start_time as i32), format_time(seg.end_time as i32)) }
                                 </span>
                                 <span class={ if skipping { "ep-ad-status skipping" } else { "ep-ad-status kept" } }>
                                     { if skipping { i18n.t("episode.ad_skipping") } else { i18n.t("episode.ad_kept") } }
                                 </span>
+                                if !detected {
+                                    <span class="ep-ad-source" title={i18n.t("episode.ad_from_sponsorblock")}>{ "SponsorBlock" }</span>
+                                } else {
                                 <button type="button" class="ep-ad-btn confirm" onclick={confirm} title={i18n.t("episode.ad_skip_this")} aria-label={i18n.t("episode.ad_skip_this")}>
                                     <i class="ph ph-check"></i>
                                 </button>
                                 <button type="button" class="ep-ad-btn deny" onclick={deny} title={i18n.t("episode.ad_keep_this")} aria-label={i18n.t("episode.ad_keep_this")}>
                                     <i class="ph ph-x"></i>
                                 </button>
+                                }
                             </div>
                         }
                     }) }

@@ -76,6 +76,21 @@ void main() {
     expect((await service.getEpisodeSkipInfo(9, 3)).segments, hasLength(1));
   });
 
+  test('an ad that AI and SponsorBlock both know is skipped once', () {
+    SkipSegment ad(double start, double end, String source, String status) =>
+        SkipSegment(kind: 'ad', startTime: start, endTime: end, source: source, status: status);
+    expect(
+      SkipSegment.activeAdRanges([
+        ad(60, 70, 'auto-ad', 'rejected'),
+        ad(10, 20, 'auto-ad', 'active'),
+        ad(9, 21.5, 'sponsorblock', 'active'),
+        ad(21.8, 30, 'auto-ad', 'confirmed'),
+        ad(80, 90, 'sponsorblock', 'active'),
+      ]),
+      [(start: 9.0, end: 30.0), (start: 80.0, end: 90.0)],
+    );
+  });
+
   test('the Shorts choice is only sent to a server that has it', () async {
     late Map<String, dynamic> body;
     final service = serviceWith((request) async {

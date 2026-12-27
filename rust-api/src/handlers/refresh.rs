@@ -11,6 +11,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard, RwLock};
 use sqlx::Row;
 use tracing::{debug, info, warn};
 
+use crate::services::media::MediaRef;
 use crate::{
     error::{AppError, AppResult},
     handlers::check_user_access,
@@ -320,8 +321,8 @@ async fn queue_auto_new_episodes(
         {
             Ok(added) => {
                 debug!("Auto-queued episode {} for user {}", episode.episodeid, user_id);
-                if added && !episode.is_youtube {
-                    queued.push(episode.episodeid);
+                if added {
+                    queued.push(MediaRef::new(episode.episodeid, episode.is_youtube));
                 }
             }
             Err(e) => warn!("Failed to auto-queue episode {}: {}", episode.episodeid, e),
@@ -428,7 +429,7 @@ async fn refresh_feed_group(
                     // Auto-transcribe new episodes for opted-in podcasts (ones that also
                     // auto-download wait for the download).
                     for id in ids.into_iter().filter(|_| !first_import) {
-                        crate::services::transcription::maybe_transcribe_new_episode(state.db_pool.clone(), id, downloading.contains(&id));
+                        crate::services::transcription::maybe_transcribe_new_episode(state.db_pool.clone(), MediaRef::Episode(id), downloading.contains(&id));
                     }
                     true
                 }

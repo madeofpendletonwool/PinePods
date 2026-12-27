@@ -16,7 +16,7 @@ use crate::requests::pod_req::call_get_episode_id;
 use crate::requests::pod_req::FetchPodcasting2DataRequest;
 use crate::requests::pod_req::{
     call_check_episode_in_db, call_fetch_podcasting_2_data,
-    call_get_episode_skip_segments,
+    call_get_episode_skip_segments, skip_target,
     call_get_auto_play_next_status, call_get_next_playlist_episode, call_get_next_podcast_episode,
     call_get_play_episode_details, call_get_podcast_id_from_ep,
     call_get_queued_episodes,
@@ -387,7 +387,7 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                     let api_key = api_key.clone(); // Clone to make it owned
                     let server_name = server_name.clone(); // Clone to make it owned
 
-                    // Fetch auto-skip segments (silence trim #727, ads #790, or a video's from
+                    // Fetch auto-skip segments (silence trim #727, ads #790, and a video's from
                     // SponsorBlock) for this episode,
                     // dropping the previous episode's first so its ranges never skip this one.
                     dispatch.reduce_mut(|state| {
@@ -635,27 +635,18 @@ pub fn audio_player(props: &AudioPlayerProps) -> Html {
                             .as_ref()
                             .map_or(true, |a| a.fits(duration, playing_server_copy));
                     if let Some(segments) = live_state.skip_segments.as_ref().filter(|_| !hls::playing_live()) {
-                        if let Some(seg) = segments.iter().find(|s| {
-                            let applies = match s.kind.as_str() {
-                                "silence" => true,
-                                "ad" => ads_fit && matches!(s.status.as_deref(), Some("active") | Some("confirmed")),
-                                _ => false,
-                            };
-                            applies
-                                && time_in_seconds >= s.start_time
-                                && time_in_seconds < s.end_time - 0.25
-                        }) {
+                        if let Some((end, is_ad)) = skip_target(segments, time_in_seconds, ads_fit) {
                             if let Some(media_element) = live_state.media_element.as_ref() {
-                                media_element.set_current_time(seg.end_time);
+                                media_element.set_current_time(end);
                             } else if let Some(audio_element) = live_state.audio_element.as_ref() {
-                                audio_element.set_current_time(seg.end_time);
+                                audio_element.set_current_time(end);
                             }
-                            let kind = if seg.kind == "ad" {
+                            let kind = if is_ad {
                                 crate::components::progress::Skipped::Ad
                             } else {
                                 crate::components::progress::Skipped::Silence
                             };
-                            crate::components::progress::skipped(kind, seg.end_time - time_in_seconds);
+                            crate::components::progress::skipped(kind, end - time_in_seconds);
                         }
                     }
 

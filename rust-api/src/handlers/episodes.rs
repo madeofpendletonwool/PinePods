@@ -185,9 +185,8 @@ pub async fn bulk_queue_episodes(
         .bulk_queue_episodes(request.episode_ids, request.user_id, is_youtube, placement)
         .await?;
     let processed_count = added.len() as i32;
-    if !is_youtube {
-        crate::services::auto_processing::episodes_queued(&state.task_spawner, added, request.user_id, Vec::new());
-    }
+    let added = added.into_iter().map(|id| crate::services::media::MediaRef::new(id, is_youtube)).collect();
+    crate::services::auto_processing::episodes_queued(&state.task_spawner, added, request.user_id, Vec::new());
 
     let message = if failed_count > 0 {
         format!("Queued {} episodes, {} failed or already queued", processed_count, failed_count)

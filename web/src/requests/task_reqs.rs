@@ -24,6 +24,8 @@ struct BackendTaskInfo {
     /// None from servers before 0.9.4.
     #[serde(default)]
     pub item_id: Option<i32>,
+    #[serde(default)]
+    pub is_youtube: bool,
     pub status: String,
     pub progress: f64,
     pub message: Option<String>,
@@ -63,6 +65,8 @@ struct RawTaskProgress {
     pub task_id: String,
     pub user_id: i32,
     pub item_id: Value, // Use serde_json::Value to accept any JSON type
+    #[serde(default)]
+    pub is_youtube: bool,
     pub r#type: String,
     pub progress: f64,
     pub status: String,
@@ -124,6 +128,7 @@ impl From<BackendTaskInfo> for TaskProgress {
             task_id: backend_task.id,
             user_id: backend_task.user_id,
             item_id: backend_task.item_id.map(|id| id.to_string()),
+            is_youtube: backend_task.is_youtube,
             r#type: backend_task.task_type,
             progress: backend_task.progress,
             status: backend_task.status,
@@ -438,6 +443,7 @@ pub async fn connect_to_task_websocket(
                                             task_id: raw_task.task_id,
                                             user_id: raw_task.user_id,
                                             item_id,
+                                            is_youtube: raw_task.is_youtube,
                                             r#type: raw_task.r#type,
                                             progress: raw_task.progress,
                                             status: raw_task.status.clone(),

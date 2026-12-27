@@ -622,6 +622,7 @@
     "detect_ads": "Detect ads with AI",
     "detected_ads": "Detected ads",
     "ad_skipping": "Skipping",
+    "ad_from_sponsorblock": "From SponsorBlock, following your SponsorBlock settings",
     "ad_kept": "Kept",
     "ad_detection_started": "Ad detection started — this can take a while.",
     "ad_detection_error": "Could not start ad detection",

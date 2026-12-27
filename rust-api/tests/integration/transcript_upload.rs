@@ -53,7 +53,7 @@ async fn setup() -> (TestApp, TestUser, TestUser, i32, i32) {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upload_is_shown_searched_replaced_and_removed() {
     let (app, alice, _, _, episode) = setup().await;
-    assert_eq!(stored(&app, &alice, episode).await, json!({ "transcript": null, "uploaded": null }));
+    assert_eq!(stored(&app, &alice, episode).await, json!({ "transcript": null, "uploaded": null, "is_youtube": false }));
     assert_eq!(view(&app, &alice, episode).await["success"], false);
 
     let made = upload(&app, &alice, alice.id, episode, "talk.srt", SRT).await.ok_json();

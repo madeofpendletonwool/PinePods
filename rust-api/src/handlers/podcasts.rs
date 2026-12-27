@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use tracing::{debug, info, warn};
 
+use crate::services::media::MediaRef;
 use crate::{
     error::AppError,
     handlers::{extract_api_key, validate_api_key, require_valid_api_key, check_user_access, require_episode_owner},
@@ -810,8 +811,9 @@ pub async fn queue_episode(
 
     // Queue the episode
     let added = state.db_pool.queue_episode(request.episode_id, request.user_id, request.is_youtube, placement).await?;
-    if added && !request.is_youtube {
-        crate::services::auto_processing::episodes_queued(&state.task_spawner, vec![request.episode_id], request.user_id, Vec::new());
+    if added {
+        let media = MediaRef::new(request.episode_id, request.is_youtube);
+        crate::services::auto_processing::episodes_queued(&state.task_spawner, vec![media], request.user_id, Vec::new());
     }
 
     let message = if request.is_youtube {
@@ -860,8 +862,9 @@ pub async fn queue_episode_to_top(
     let added = state.db_pool
         .move_queue_episode_to_top(request.episode_id, request.user_id, request.is_youtube)
         .await?;
-    if added && !request.is_youtube {
-        crate::services::auto_processing::episodes_queued(&state.task_spawner, vec![request.episode_id], request.user_id, Vec::new());
+    if added {
+        let media = MediaRef::new(request.episode_id, request.is_youtube);
+        crate::services::auto_processing::episodes_queued(&state.task_spawner, vec![media], request.user_id, Vec::new());
     }
 
     Ok(Json(crate::models::QueueResponse {
@@ -2961,7 +2964,8 @@ pub async fn fetch_transcript(
 
     // Internal AI transcript (#726): resolve from the DB and return as SRT so it renders through
     // the same transcript UI as feed transcripts. URL form: pinepods-internal://transcript/<id>
-    if let Some(rest) = request.url.strip_prefix("pinepods-internal://transcript/") {
+    // (`youtube/<id>` for a video's, `upload/<id>` for the user's own.)
+    if let Some(rest) = request.url.strip_prefix(crate::services::media::INTERNAL_TRANSCRIPT_PREFIX) {
         // A transcript the user uploaded: SRT, or plain text without times.
         if let Some(episode_id) = rest.strip_prefix("upload/").and_then(|id| id.parse::<i32>().ok()) {
             let user_id = _state.db_pool.get_user_id_from_api_key(&api_key).await?;
@@ -2971,10 +2975,10 @@ pub async fn fetch_transcript(
                 None => serde_json::json!({ "success": false, "error": "No transcript available" }),
             }));
         }
-        if let Ok(episode_id) = rest.parse::<i32>() {
+        if let Some(media) = MediaRef::from_transcript_url(&request.url) {
             let user_id = _state.db_pool.get_user_id_from_api_key(&api_key).await?;
-            require_episode_owner(&_state, user_id, episode_id, false).await?;
-            return match crate::services::transcription::get_episode_transcript_srt(&_state.db_pool, episode_id).await {
+            require_episode_owner(&_state, user_id, media.id(), media.is_video()).await?;
+            return match crate::services::transcription::get_episode_transcript_srt(&_state.db_pool, media).await {
                 Ok(Some(srt)) => Ok(Json(serde_json::json!({ "success": true, "content": srt }))),
                 Ok(None) => Ok(Json(serde_json::json!({ "success": false, "error": "No transcript available" }))),
                 Err(e) => Ok(Json(serde_json::json!({ "success": false, "error": e }))),
@@ -3749,11 +3753,10 @@ pub async fn stream_transcript(
 ) -> Result<axum::response::Response, AppError> {
     use crate::services::transcription::{export_episode_transcript, TranscriptFormat};
     authorize_stream_key(&state, &query, episode_id).await?;
-    if query.source_type.as_deref() == Some("youtube") {
-        return Err(AppError::not_found("This episode has no finished transcript."));
-    }
-    crate::handlers::require_episode_owner(&state, query.user_id, episode_id, false).await?;
-    let body = export_episode_transcript(&state.db_pool, episode_id, TranscriptFormat::Srt)
+    let is_youtube = query.source_type.as_deref() == Some("youtube");
+    crate::handlers::require_episode_owner(&state, query.user_id, episode_id, is_youtube).await?;
+    let media = MediaRef::new(episode_id, is_youtube);
+    let body = export_episode_transcript(&state.db_pool, media, TranscriptFormat::Srt)
         .await
         .map_err(|e| AppError::internal(&e))?
         .ok_or_else(|| AppError::not_found("This episode has no finished transcript."))?;
