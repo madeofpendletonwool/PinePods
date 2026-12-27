@@ -1,0 +1,8 @@
+services:
+  example-plugin:
+    build: .
+    environment:
+      # An address this container can reach. Next to Pinepods in one compose file: http://pinepods:8040
+      PINEPODS_URL: http://192.168.1.10:8040
+      PINEPODS_TOKEN: ${PINEPODS_TOKEN:?create a plugin in Settings > Plugins}
+    restart: unless-stopped
