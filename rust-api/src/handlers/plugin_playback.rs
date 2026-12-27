@@ -225,7 +225,14 @@ pub async fn plugin_media(State(state): State<AppState>, Path(name): Path<String
     }
     // A long episode stops when the plugin is revoked, not when it ends.
     let caller = PluginCaller { plugin_id, user_id: link.user_id, name: String::new() };
-    let revoked = Box::pin(async move { plugins::until_revoked(&state, &caller).await });
+    // Watched for on its own: a body isn't polled while its player doesn't read.
+    let (mut watched, revoked) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = plugins::until_revoked(&state, &caller) => {}
+            _ = watched.closed() => {}
+        }
+    });
     Ok(response.map(|body| Body::from_stream(body.into_data_stream().take_until(revoked))))
 }
 

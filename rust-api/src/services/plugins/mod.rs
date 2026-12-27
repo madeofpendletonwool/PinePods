@@ -274,11 +274,15 @@ pub async fn until_revoked(state: &AppState, caller: &PluginCaller) {
             loop {
                 match revoked.recv().await {
                     Ok(Revocation::Plugin(id)) if id != caller.plugin_id => {}
-                    _ => return,
+                    // Known without asking, so nothing more is sent.
+                    Ok(Revocation::Plugin(_)) => return true,
+                    _ => return false,
                 }
             }
         };
-        let _ = tokio::time::timeout(RECHECK_EVERY, recheck).await;
+        if tokio::time::timeout(RECHECK_EVERY, recheck).await.unwrap_or(false) {
+            return;
+        }
     }
 }
 

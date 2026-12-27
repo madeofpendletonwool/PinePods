@@ -386,6 +386,8 @@ async fn a_token_never_reaches_the_logs() {
         .with_env_filter(tracing_subscriber::EnvFilter::new("trace"))
         .with_writer(move || writer.clone())
         .finish();
+    // With only one subscriber alive, a log line another test reaches first is off for good.
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
     let guard = tracing::subscriber::set_default(subscriber);
     let made = create(&app, &admin, "Logged", json!(["queue"])).await.ok_json();
     let token = made["token"].as_str().unwrap().to_string();
