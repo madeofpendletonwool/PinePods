@@ -3665,19 +3665,22 @@ a.category-box:hover {
     border-bottom: 1px solid rgba(128,128,128,.12);
 }
 
-.ep-mobile-action-btn {
+/* `button`: over the reset, which takes the background off type="button". They shrink to fit. */
+button.ep-mobile-action-btn {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 46px;
-    height: 46px;
+    flex: 0 1 46px;
+    min-width: 34px;
+    max-width: 46px;
+    aspect-ratio: 1;
+    padding: 0;
     border-radius: 50%;
     border: none;
     background: var(--container-background);
     color: var(--text-color);
     cursor: pointer;
     transition: transform 0.12s ease, opacity 0.12s ease;
-    flex-shrink: 0;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
 }
@@ -3688,9 +3691,8 @@ a.category-box:hover {
 .ep-mobile-action-play {
     background: var(--button-color) !important;
     color: var(--button-text-color) !important;
-    width: 54px;
-    height: 54px;
 }
+button.ep-mobile-action-play { flex: none; width: 54px; max-width: none; }
 
 .ep-mobile-action-play i { font-size: 24px; }
 
@@ -5751,7 +5753,7 @@ input:checked + .notification-toggle-slider:before {
 .ep-context-flyout { min-width: 170px; z-index: 10000; }
 
 /* Plugins' actions at the end of a menu, each plugin's under its name */
-.plugin-menu-group { border-top: 1px solid var(--border-color); margin-top: 4px; padding-top: 4px; }
+.plugin-menu-group { border-top: 1px solid color-mix(in srgb, var(--text-color) 14%, transparent); margin-top: 4px; padding-top: 4px; }
 .plugin-menu .plugin-menu-group:first-child { border-top: none; margin-top: 0; padding-top: 0; }
 .plugin-menu-group ul { list-style: none; margin: 0; padding: 0; }
 .plugin-menu-head {
@@ -5958,7 +5960,7 @@ input:checked + .notification-toggle-slider:before {
   top: 5rem;
   right: 1rem;
   max-width: 24rem;
-  z-index: 1000;
+  z-index: 1500; /* above dialogs and drawers, which is where actions are started */
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -6429,7 +6431,7 @@ button.rd-choice {
 button.rd-choice:hover { background: color-mix(in srgb, var(--text-color) 15%, transparent); }
 button.rd-choice.is-on { border-color: var(--accent-color); background: color-mix(in srgb, var(--accent-color) 24%, transparent); }
 button.rd-choice > span, .rd-own-button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-button.rd-own-button { align-self: flex-start; max-width: 100%; margin: 2px 0; font-family: var(--font-body); font-size: 12.5px; }
+.rd-own button.rd-own-button { align-self: flex-start; max-width: 100%; margin: 2px 0; font-family: var(--font-body); font-size: 12.5px; }
 .rd-own-button i { flex-shrink: 0; }
 button.rd-more {
   align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 6px 0;
@@ -8545,6 +8547,8 @@ button.queue-manage-btn-danger {
 .plugin-none { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 24px 20px; text-align: center; }
 .plugin-none > i { font-size: 30px; color: var(--text-secondary-color); }
 .plugin-none .btn { margin-top: 10px; }
+.plugin-icon { color: var(--text-secondary-color); }
+.plugin-form .pm-error { color: color-mix(in oklab, var(--error-color) 65%, var(--text-color)); }
 .plugin-chip-off { color: var(--text-secondary-color); }
 .plugin-about { overflow-wrap: anywhere; }
 .plugin-status { display: flex; align-items: flex-start; gap: 6px; margin: 4px 0; font-size: 12px; line-height: 1.4; color: var(--text-color); overflow-wrap: anywhere; }
@@ -13742,6 +13746,7 @@ button.pm-close:hover { background: color-mix(in srgb, var(--text-color) 15%, tr
     background: color-mix(in srgb, var(--text-color) 3%, transparent);
 }
 .pm-foot-start { margin-right: auto; }
+.pm-foot button.pm-btn { max-width: 100%; height: auto; min-height: 40px; padding-block: 8px; white-space: normal; overflow-wrap: anywhere; }
 
 /* Text and blocks */
 .pm-text {

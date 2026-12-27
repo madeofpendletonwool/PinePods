@@ -76,7 +76,7 @@ fn plugin_row(i18n: &Translations, plugin: &Plugin, owner: bool, revoke: &Callba
     html! {
         <div class="settings-row" key={plugin.id}>
             <div class="tn-entry">
-                <i class="ph ph-plugs-connected tn-entry-icon"></i>
+                <i class="ph ph-plugs-connected tn-entry-icon plugin-icon"></i>
                 <div style="min-width:0">
                     <div class="settings-row-label plugin-name">
                         <span>{ &plugin.name }</span>
