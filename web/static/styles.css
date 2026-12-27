@@ -8555,7 +8555,7 @@ button.queue-manage-btn-danger {
 .plugin-status > i { font-size: 15px; flex-shrink: 0; margin-top: 1px; }
 .plugin-status.is-ok > i { color: var(--success-color); }
 .plugin-status.is-warning > i { color: var(--warning-color, var(--alert-color)); }
-.plugin-status.is-error > i { color: var(--error-color); }
+.plugin-status.is-error > i { color: color-mix(in oklab, var(--error-color) 65%, var(--text-color)); }
 .plugin-state { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
 .plugin-state .plugin-status { margin: 0; }
 .plugin-form { display: flex; flex-direction: column; gap: 18px; }
