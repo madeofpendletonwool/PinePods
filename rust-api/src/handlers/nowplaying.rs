@@ -65,7 +65,8 @@
 //! it controls itself ([`NowPlayingManager::add_speaker`]) under a user. It then sits in the
 //! same device list, takes the same commands, and reports through [`publish_speaker`].
 //! A speaker several users may use shows `in_use` to everyone but the user playing on it,
-//! without saying who or what.
+//! without saying who or what. Plugins bring speakers of their own the same way
+//! ([`crate::handlers::plugin_devices`]).
 
 use axum::{
     extract::{
@@ -87,7 +88,7 @@ use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
 
 use crate::{
     error::AppError,
-    handlers::{check_user_access, extract_api_key},
+    handlers::{check_user_access, extract_api_key, plugin_devices::PluginConnections},
     models::NowPlayingSnapshot,
     AppState,
 };
@@ -99,8 +100,8 @@ pub const CLOSE_REPLACED: u16 = 4000;
 /// How often the server pings each socket, and how long a socket may stay silent
 /// (no frames, no pongs) before it is treated as dead (half-open TCP, sleeping
 /// laptop, dropped NAT mapping) and torn down.
-const PING_INTERVAL: Duration = Duration::from_secs(30);
-const IDLE_TIMEOUT: Duration = Duration::from_secs(75);
+pub const PING_INTERVAL: Duration = Duration::from_secs(30);
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(75);
 
 // ============================ HTTP: list devices ============================
 
@@ -153,6 +154,7 @@ pub async fn now_playing_devices(
 /// short code the apps translate (`in_use`, `offline`, `unplayable`, ...).
 pub struct SpeakerCommand {
     pub user_id: i32,
+    pub device_id: String,
     pub action: String,
     pub args: Value,
     pub reply: oneshot::Sender<Result<(), &'static str>>,
@@ -204,6 +206,8 @@ pub struct NowPlayingManager {
     /// Held per user while their device list is read and sent, so an older list never
     /// arrives after a newer one.
     sending: Mutex<HashMap<i32, Arc<Mutex<()>>>>,
+    /// The plugins that bring devices.
+    pub plugins: PluginConnections,
 }
 
 impl NowPlayingManager {
@@ -237,7 +241,7 @@ impl NowPlayingManager {
         };
         let (reply, result) = oneshot::channel();
         // One that's gone drops `reply`, which is an answer too.
-        let _ = tx.send(SpeakerCommand { user_id, action, args, reply });
+        let _ = tx.send(SpeakerCommand { user_id, device_id: device_id.to_string(), action, args, reply });
         Some(SpeakerReply(result))
     }
 
@@ -684,6 +688,17 @@ pub async fn withdraw_speaker(state: &AppState, user_id: i32, device_id: &str) {
     notify_devices_changed(state, user_id, device_id).await;
 }
 
+/// Show several speakers and take others off the list, telling the user's devices once.
+pub async fn update_speakers(state: &AppState, user_id: i32, shown: Vec<NowPlayingSnapshot>, gone: &[String]) {
+    for snapshot in shown {
+        let _ = state.redis_client.upsert_now_playing(user_id, snapshot).await;
+    }
+    for device_id in gone {
+        let _ = state.redis_client.remove_now_playing(user_id, device_id).await;
+    }
+    notify_devices_changed(state, user_id, "").await;
+}
+
 /// The snapshot a connected device has before it reports any playback.
 fn idle_snapshot(
     device_id: &str,
@@ -739,6 +754,8 @@ enum NpBridgeMsg {
         args: Value,
         instance_id: String,
     },
+    /// A plugin connected to another replica; an older connection here has to go.
+    PluginConnected { plugin_id: i32, instance_id: String },
 }
 
 impl NpBridgeMsg {
@@ -746,6 +763,7 @@ impl NpBridgeMsg {
         match self {
             NpBridgeMsg::DevicesChanged { instance_id, .. } => instance_id,
             NpBridgeMsg::Command { instance_id, .. } => instance_id,
+            NpBridgeMsg::PluginConnected { instance_id, .. } => instance_id,
         }
     }
 }
@@ -799,6 +817,11 @@ async fn publish_command(
     publish_bridge(state, &msg).await > 1
 }
 
+/// Tell the other replicas that a plugin is connected here now.
+pub async fn announce_plugin(state: &AppState, plugin_id: i32) {
+    let _ = publish_bridge(state, &NpBridgeMsg::PluginConnected { plugin_id, instance_id: state.instance_id.to_string() }).await;
+}
+
 /// Start the Valkey pub/sub subscriber that relays now-playing events from other
 /// API replicas onto this instance's local sockets. Best-effort: on any failure
 /// it logs and retries; the in-process fan-out keeps working meanwhile.
@@ -844,6 +867,7 @@ async fn run_nowplaying_bridge(state: &AppState) -> crate::error::AppResult<()> 
             } => {
                 broadcast_devices(state, user_id, &origin_device).await;
             }
+            NpBridgeMsg::PluginConnected { plugin_id, .. } => state.now_playing_manager.plugins.recheck(plugin_id),
             NpBridgeMsg::Command {
                 user_id,
                 target_device_id,

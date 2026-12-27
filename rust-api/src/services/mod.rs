@@ -31,6 +31,7 @@ pub mod note_text;
 pub mod oidc;
 pub mod people;
 pub mod plugins;
+pub mod plugin_devices;
 pub mod podcasting2;
 pub mod podping;
 pub mod queue_order;
