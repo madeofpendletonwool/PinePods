@@ -2129,13 +2129,15 @@ async fn episode_page(phone: bool, podcasting_2: Value) -> (web_sys::Element, im
     })));
     sign_in();
     let width = if phone { 390 } else { 1280 };
+    let own_width = js_sys::eval("Object.getOwnPropertyDescriptor(window, 'innerWidth')").unwrap();
     js_sys::eval(&format!("Object.defineProperty(window, 'innerWidth', {{ configurable: true, value: {width} }})")).unwrap();
     let (root, app) = render(Page::Episode).await;
     let mounted = root.clone();
     (root, move || {
         close(mounted, app);
         sign_out();
-        js_sys::eval("delete window.innerWidth").unwrap();
+        let window = web_sys::window().unwrap();
+        js_sys::Object::define_property(&window, &"innerWidth".into(), own_width.unchecked_ref());
         Dispatch::<UIState>::global().reduce_mut(|s| {
             s.is_mobile = None;
             s.episode_page_chapters = None;
