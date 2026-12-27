@@ -14563,6 +14563,16 @@ button.ask-source-open { flex: none; padding: 0; border: none; background: none;
 .ask-chapters .ask-fine { margin: 0; }
 .ask-card .ask-notice { margin-left: 0; }
 .ask-card .ask-working { padding-top: 12px; }
+.related-note { margin: -4px 0 10px; font-size: 13px; color: var(--text-secondary-color); }
+.related-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.related-episodes { margin-top: 20px; }
+.related-episode-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-top: 12px; }
+.related-episode { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: var(--radius-md); color: var(--text-color); text-decoration: none; }
+.related-episode:hover { background: var(--hover-color); }
+.related-episode-art { width: 52px; height: 52px; flex-shrink: 0; border-radius: var(--radius-sm); object-fit: cover; }
+.related-episode-text { display: flex; flex-direction: column; min-width: 0; }
+.related-episode-title { font-size: 14px; font-weight: 600; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.related-episode-meta { font-size: 12.5px; color: var(--text-secondary-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ask-summary { margin: 12px 0; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
 .ask-podcast { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .ask-tool { background: none; }

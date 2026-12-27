@@ -18,6 +18,15 @@ pub fn to_bytes(vectors: &[Vec<i8>]) -> Vec<u8> {
     vectors.iter().flatten().map(|v| *v as u8).collect()
 }
 
+/// The one vector closest to all of a transcript's, stored like one of them. Empty when there are none.
+pub fn centre(vectors: &[u8], dimensions: usize) -> Vec<u8> {
+    let mut sum = vec![0.0f32; dimensions];
+    for v in vectors.chunks_exact(dimensions.max(1)) {
+        sum.iter_mut().zip(v).for_each(|(s, v)| *s += f32::from(*v as i8));
+    }
+    pack(&sum).map(|v| to_bytes(&[v])).unwrap_or_default()
+}
+
 /// About the cosine of the angle between two packed vectors.
 fn likeness(query: &[i8], stored: &[u8]) -> f32 {
     let sum: i32 = query.iter().zip(stored).map(|(a, b)| i32::from(*a) * i32::from(*b as i8)).sum();
@@ -104,6 +113,13 @@ mod tests {
         assert!((likeness(&v, &to_bytes(&[v.clone()])) - 1.0).abs() < 0.02);
         let back = packed(&[-0.3, 0.5, -0.8]);
         assert!((likeness(&v, &to_bytes(&[back])) + 1.0).abs() < 0.02);
+    }
+
+    #[test]
+    fn a_transcript_has_a_centre() {
+        let all = to_bytes(&[packed(&[1.0, 0.0]), packed(&[0.0, 1.0])]);
+        assert_eq!(centre(&all, 2), to_bytes(&[packed(&[1.0, 1.0])]));
+        assert!(centre(&[], 0).is_empty() && centre(&[], 2).is_empty());
     }
 
     #[test]

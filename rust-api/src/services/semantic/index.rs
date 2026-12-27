@@ -41,6 +41,7 @@ pub(super) fn start(state: &AppState) {
 pub async fn run(state: &AppState) -> AppResult<()> {
     let Some(embedder) = Embedder::in_use(state).await? else { return Ok(()) };
     state.db_pool.prune_semantic_index(&embedder.key).await?;
+    super::related::fill_in_centres(state, &embedder).await?;
     let mut todo = state.db_pool.transcripts_to_index(&embedder.key).await?;
     {
         let mut skipped = lock(&state.semantic.skipped);
@@ -111,6 +112,7 @@ async fn index(state: &AppState, embedder: &Embedder, transcript_id: i32) -> App
     if found.iter().any(|v| v.len() != dimensions) {
         return Ok(Err(EmbedError::Failed("vectors of different lengths".to_string())));
     }
+    let stored = vectors::to_bytes(&found);
     state
         .db_pool
         .store_transcript_vectors(TranscriptVectors {
@@ -119,7 +121,8 @@ async fn index(state: &AppState, embedder: &Embedder, transcript_id: i32) -> App
             model: &embedder.key,
             dimensions: dimensions as i32,
             passages: found.len() as i32,
-            vectors: vectors::to_bytes(&found),
+            centre: vectors::centre(&stored, dimensions),
+            vectors: stored,
         })
         .await?;
     Ok(Ok(()))

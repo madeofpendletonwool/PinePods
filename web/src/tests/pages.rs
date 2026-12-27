@@ -20,6 +20,7 @@ use crate::requests::notes_req::NoteTarget;
 use crate::components::setting_components::sponsorblock_settings::SponsorBlockSettings;
 use crate::components::triage::{set_hidden, CompleteEpisodesModal, HiddenState};
 use crate::components::podcast_semantic::PodcastSemanticSetting;
+use crate::components::related::{RelatedMoments, SimilarEpisodes};
 use crate::components::setting_components::semantic_settings::SemanticSettings;
 use crate::components::setting_components::shared_links::SharedLinks;
 use crate::components::setting_components::start_page_options::StartPageOptions;
@@ -69,6 +70,8 @@ enum Page {
     Search,
     Semantic,
     PodcastSemantic,
+    RelatedMoments,
+    SimilarEpisodes,
     Settings,
     SponsorBlock,
     SettingsCards,
@@ -113,6 +116,8 @@ fn harness(props: &HarnessProps) -> Html {
         Page::Search => html! { <SearchNew /> },
         Page::Semantic => html! { <SemanticSettings /> },
         Page::PodcastSemantic => html! { <PodcastSemanticSetting podcast_id={1} /> },
+        Page::RelatedMoments => html! { <RelatedMoments term="burning out" /> },
+        Page::SimilarEpisodes => html! { <SimilarEpisodes episode_id={5} /> },
         Page::Settings => html! { <Settings /> },
         Page::SponsorBlock => html! { <SponsorBlockSettings /> },
         Page::SettingsCards => html! {
@@ -2047,4 +2052,31 @@ async fn a_podcast_can_be_chosen_where_that_is_asked() {
     assert_eq!(text(&root), "");
     close(root, app);
     sign_out();
+}
+
+#[wasm_bindgen_test]
+async fn what_is_about_the_same_is_shown_and_nothing_else() {
+    let episode = json!({ "episode_id": 7, "title": "Taking a break", "podcast": "Work Talk", "published": "2026-05-04T08:00:00" });
+    let found = json!({
+        "/api/data/transcripts/related": { "moments": [
+            { "episode": episode, "source": "generated", "start": 754.0, "text": "I just couldn't get up anymore" },
+        ] },
+        "/api/data/transcripts/similar_episodes": { "episodes": [episode] },
+    });
+    shows_when_signed_in(Page::RelatedMoments, found.clone(), &["Related moments", "Taking a break", "12:34", "couldn't get up"]).await;
+    shows_when_signed_in(Page::SimilarEpisodes, found, &["More like this", "Taking a break", "Work Talk"]).await;
+
+    // No index, and an older server.
+    let none = json!({ "/api/data/transcripts/related": { "moments": [] }, "/api/data/transcripts/similar_episodes": { "episodes": [] } });
+    for answers in [none, json!({})] {
+        for page in [Page::RelatedMoments, Page::SimilarEpisodes] {
+            answer_api_with(answers.clone());
+            sign_in();
+            let (root, app) = render(page).await;
+            TimeoutFuture::new(200).await;
+            assert_eq!(text(&root), "");
+            close(root, app);
+            sign_out();
+        }
+    }
 }

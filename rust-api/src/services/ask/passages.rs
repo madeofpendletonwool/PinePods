@@ -208,6 +208,12 @@ pub fn texts(lines: &[Line]) -> Vec<String> {
     lines.chunks(PASSAGE_LINES).map(|some| some.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ")).collect()
 }
 
+/// One of [`texts`], with when it starts.
+pub fn passage(lines: &[Line], number: usize) -> Option<(Option<f64>, String)> {
+    let some = lines.chunks(PASSAGE_LINES).nth(number)?;
+    Some((some[0].start, texts(some).swap_remove(0)))
+}
+
 /// `text` in pieces of at most [`LINE_CHARS`], cut after a sentence or between words if possible.
 fn split_long(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();

@@ -4,6 +4,7 @@ use crate::components::audio::AudioPlayer;
 use crate::components::click_events::create_on_title_click;
 use crate::components::context::{AppState, FilterState, NotificationState, UIState};
 use crate::components::episode_list_view::EpisodeListView;
+use crate::components::related::RelatedMoments;
 use crate::components::transcript_hits::TranscriptHits;
 use crate::components::gen_components::{FallbackImage, Search_nav, UseScrollToTop};
 use crate::requests::episode::Episode;
@@ -1025,6 +1026,7 @@ pub fn search(_props: &SearchProps) -> Html {
                                 Callback::from(move |t: Option<i64>| transcript_total.set(t))
                             }}
                         />
+                        <RelatedMoments term={(*current_term).clone()} />
                     }
 
                     // Results count header

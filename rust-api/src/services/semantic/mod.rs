@@ -8,6 +8,7 @@
 //! never logged.
 
 mod index;
+pub mod related;
 pub mod remote;
 pub mod vectors;
 

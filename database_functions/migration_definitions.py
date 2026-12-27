@@ -10395,3 +10395,31 @@ def migration_165_semantic_search_choices(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "166",
+    "transcript_centres",
+    "TranscriptVectors.Centre: one vector for a whole transcript, to find similar episodes",
+    requires=["164"],
+    sqlite=True,
+)
+def migration_166_transcript_centres(conn, db_type: str) -> None:
+    """Empty until the server works it out from the vectors that are there."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("TranscriptVectors")')
+            if "centre" not in {row[1].lower() for row in cursor.fetchall()}:
+                cursor.execute('ALTER TABLE "TranscriptVectors" ADD COLUMN centre BLOB')
+        elif not _column_exists(cursor, db_type, "TranscriptVectors", "Centre"):
+            if db_type == "postgresql":
+                cursor.execute('ALTER TABLE "TranscriptVectors" ADD COLUMN Centre BYTEA')
+            else:
+                cursor.execute("ALTER TABLE TranscriptVectors ADD COLUMN Centre BLOB")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

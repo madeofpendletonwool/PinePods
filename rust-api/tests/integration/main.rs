@@ -66,6 +66,7 @@ mod refresh_schedule;
 mod rss_transcripts;
 mod scheduling;
 mod semantic_choices;
+mod semantic_related;
 mod semantic_search;
 mod server_backup;
 mod schema_baseline;
