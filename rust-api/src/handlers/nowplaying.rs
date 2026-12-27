@@ -418,6 +418,9 @@ fn parse_capabilities(raw: &str) -> Vec<String> {
         .collect()
 }
 
+/// Ids of devices that aren't clients: speakers this server runs, and plugins' own.
+const RESERVED_IDS: [&str; 2] = ["cast:", "plugin:"];
+
 /// Full-duplex now-playing socket: `/ws/api/nowplaying/{user_id}`. Carries device
 /// reports (client→server) and device-list updates + relayed commands (server→client).
 /// Authenticated by `?api_key=` (browsers can't set WS headers), owner-or-system-user.
@@ -427,6 +430,9 @@ pub async fn now_playing_websocket(
     Query(query): Query<NowPlayingWsQuery>,
     State(state): State<AppState>,
 ) -> Response {
+    if RESERVED_IDS.iter().any(|prefix| query.device_id.starts_with(prefix)) {
+        return forbidden("That device id is reserved");
+    }
     match state.db_pool.verify_api_key(&query.api_key).await {
         Ok(true) => match state.db_pool.get_user_id_from_api_key(&query.api_key).await {
             Ok(key_user_id) if key_user_id == user_id || key_user_id == 1 => {
