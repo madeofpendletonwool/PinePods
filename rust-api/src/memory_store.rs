@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 /// Stored values beyond this are evicted, soonest-expiring first (cached images are the bulk).
 const MAX_BYTES: usize = 256 << 20;
+/// Values up to this size (sessions, links) free next to nothing, so they go last.
+const SMALL_BYTES: usize = 4 << 10;
 
 enum Data {
     Bytes(Vec<u8>),
@@ -93,10 +95,10 @@ impl Inner {
         if self.bytes <= MAX_BYTES {
             return;
         }
-        let mut expiring: Vec<(Instant, String)> =
-            self.map.iter().filter_map(|(k, e)| e.expires.map(|t| (t, k.clone()))).collect();
+        let mut expiring: Vec<(bool, Instant, String)> =
+            self.map.iter().filter_map(|(k, e)| e.expires.map(|t| (e.size(k) <= SMALL_BYTES, t, k.clone()))).collect();
         expiring.sort();
-        for (_, key) in expiring {
+        for (_, _, key) in expiring {
             if self.bytes <= MAX_BYTES * 3 / 4 {
                 break;
             }
@@ -257,12 +259,14 @@ mod tests {
     async fn evicts_soonest_expiring_when_full() {
         let s = MemoryStore::new();
         s.set("keep", b"k".to_vec(), None, false);
+        s.set("link", b"l".to_vec(), Some(Duration::from_secs(50)), false);
         let chunk = vec![0u8; MAX_BYTES / 4];
         for i in 0..6 {
             s.set(&format!("img{i}"), chunk.clone(), Some(Duration::from_secs(100 + i)), false);
         }
         assert!(s.bytes() <= MAX_BYTES);
         assert!(s.exists("keep"));
+        assert!(s.exists("link"), "small values don't make room for images");
         assert!(!s.exists("img0"));
         assert!(s.exists("img5"));
     }
