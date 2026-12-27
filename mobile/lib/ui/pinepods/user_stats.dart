@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:extended_image/extended_image.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/core/environment.dart';
 import 'package:pinepods_mobile/entities/listening_report.dart';
@@ -940,6 +941,8 @@ class _PinepodsUserStatsState extends State<PinepodsUserStats> {
         'desktop' => L.of(context)!.stats_client_desktop,
         'android' => 'Android', // i18n-ignore
         'ios' => 'iOS', // i18n-ignore
+        'speaker' => L.of(context)!.stats_client_speaker,
+        'music_assistant' => 'Music Assistant', // i18n-ignore
         'sync' => L.of(context)!.stats_client_sync,
         _ => L.of(context)!.stats_client_other,
       };
@@ -1018,7 +1021,7 @@ class _PinepodsUserStatsState extends State<PinepodsUserStats> {
     final l = L.of(context)!;
     final stats = _userStats!;
     final size = _extended?.totalDownloadedFormatted;
-    final syncUrls = stats.syncUrls(_pinepodsService.server);
+    final syncUrls = stats.syncUrls(ServerConnection.instance.publicAddress ?? _pinepodsService.server);
 
     Widget row(IconData icon, String label, String value, {String? sub}) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),

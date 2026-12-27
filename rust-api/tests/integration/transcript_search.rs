@@ -90,7 +90,7 @@ async fn only_your_own_podcasts_are_searched() {
 }
 
 /// Store a generated transcript the way the transcription job leaves it.
-async fn insert_generated(app: &TestApp, episode_id: i32, text: &str, segments: &str) {
+pub(crate) async fn insert_generated(app: &TestApp, episode_id: i32, text: &str, segments: &str) {
     use pinepods_api::database::DatabasePool;
     match app.db() {
         DatabasePool::Postgres(pool) => sqlx::query(

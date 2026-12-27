@@ -17,6 +17,8 @@ async fn finished_tasks_are_dismissed_and_cleared_on_the_server() {
     let app = TestApp::new().await;
     let user = app.user("tasks_done").await;
     let other = app.user("tasks_other").await;
+    // An earlier run may have used this user id and left tasks in the shared Valkey.
+    app.state.redis_client.delete(&format!("task:index:{}", user.id)).await.unwrap();
     let tm = &app.state.task_manager;
 
     let done = tm.create_task("feed_refresh".into(), user.id).await.unwrap();
@@ -50,6 +52,9 @@ async fn only_queued_transcriptions_can_be_cancelled() {
 
     let queued = tm.create_task_with_item_id("transcribe_episode".into(), user.id, Some(1)).await.unwrap();
     let refresh = tm.create_task("feed_refresh".into(), user.id).await.unwrap();
+
+    let list = tasks(&app, &user).await;
+    assert_eq!(list.iter().find(|t| t["id"] == queued.as_str()).unwrap()["item_id"], 1, "says which episode: {list:#?}");
 
     app.post(&format!("/api/tasks/{refresh}/cancel")).key(&user).send().await.assert_status(400);
     assert!(tm.still_queued(&queued).await);

@@ -2,6 +2,7 @@ use crate::components::app_drawer::App_drawer;
 use crate::components::audio_player_bar::AudioPlayerBar;
 use crate::components::context::{AppState, EpisodeStatusState, FilterState, PodcastFeedState};
 use crate::components::episode_list_view::EpisodeListView;
+use crate::components::triage::{no_longer_listed, HiddenRule};
 use crate::components::gen_components::{empty_message, Search_nav, UseScrollToTop};
 use crate::components::loading::Loading;
 use crate::components::page_cache;
@@ -215,6 +216,7 @@ pub fn feed() -> Html {
             let Some(user_id) = user_id.clone() else { return; };
             let Some(server_name) = server_name.clone() else { return; };
             loading_more.set(true);
+            let gone = no_longer_listed(&episodes, HiddenRule::Leave);
             let episodes = episodes.clone();
             let total = total.clone();
             let offset = offset.clone();
@@ -225,7 +227,7 @@ pub fn feed() -> Html {
                     &api_key,
                     &user_id,
                     PAGE_SIZE,
-                    current_offset,
+                    current_offset - gone,
                 )
                 .await
                 {
@@ -233,7 +235,7 @@ pub fn feed() -> Html {
                     let new_offset = current_offset + page.episodes.len() as i64;
                     let mut all = (**episodes).clone();
                     all.extend(page.episodes);
-                    total.set(page.total);
+                    total.set(page.total + gone);
                     offset.set(new_offset);
                     episodes.set(Rc::new(all));
                     TimeoutFuture::new(0).await;
@@ -293,6 +295,7 @@ pub fn feed() -> Html {
                                 backend_can_load_more={backend_can_load_more}
                                 loading_more={*loading_more}
                                 on_load_more={on_load_more.clone()}
+                                hidden_rule={HiddenRule::Leave}
                             />
                         </div>
                     }

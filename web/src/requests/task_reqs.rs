@@ -15,18 +15,17 @@ use yewdux::prelude::*;
 use crate::components::context::{AppState, EpisodeStatusState, NotificationMessage, NotificationState};
 use crate::components::notification_center::TaskProgress;
 
-// Response structs
-#[derive(Deserialize, Debug)]
-struct TaskListResponse {
-    tasks: Vec<TaskProgress>,
-}
-
 // Struct for parsing the backend TaskInfo format (used in "initial" events)
 #[derive(Deserialize, Debug, Clone)]
 struct BackendTaskInfo {
     pub id: String,
     pub task_type: String,
     pub user_id: i32,
+    /// None from servers before 0.9.4.
+    #[serde(default)]
+    pub item_id: Option<i32>,
+    #[serde(default)]
+    pub is_youtube: bool,
     pub status: String,
     pub progress: f64,
     pub message: Option<String>,
@@ -66,6 +65,8 @@ struct RawTaskProgress {
     pub task_id: String,
     pub user_id: i32,
     pub item_id: Value, // Use serde_json::Value to accept any JSON type
+    #[serde(default)]
+    pub is_youtube: bool,
     pub r#type: String,
     pub progress: f64,
     pub status: String,
@@ -126,7 +127,8 @@ impl From<BackendTaskInfo> for TaskProgress {
         TaskProgress {
             task_id: backend_task.id,
             user_id: backend_task.user_id,
-            item_id: None, // BackendTaskInfo doesn't have item_id
+            item_id: backend_task.item_id.map(|id| id.to_string()),
+            is_youtube: backend_task.is_youtube,
             r#type: backend_task.task_type,
             progress: backend_task.progress,
             status: backend_task.status,
@@ -161,6 +163,30 @@ pub fn parse_rfc3339_ms(s: &str) -> Option<f64> {
     } else {
         Some(ms)
     }
+}
+
+/// Put a task's update in the list. The last one doesn't say which episode it was, so what was
+/// known is kept.
+pub fn upsert_task(tasks: &mut Vec<TaskProgress>, mut task: TaskProgress) {
+    match tasks.iter_mut().find(|t| t.task_id == task.task_id) {
+        Some(existing) => {
+            task.item_id = task.item_id.or_else(|| existing.item_id.take());
+            *existing = task;
+        }
+        None => tasks.push(task),
+    }
+}
+
+/// The whole list as the server has it, keeping which episode each task was about.
+fn replace_tasks(state: &mut NotificationState, tasks: Vec<BackendTaskInfo>) {
+    let known = state.active_tasks.take().unwrap_or_default();
+    let mut tasks: Vec<TaskProgress> = tasks.into_iter().map(Into::into).collect();
+    for task in &mut tasks {
+        if task.item_id.is_none() {
+            task.item_id = known.iter().find(|t| t.task_id == task.task_id).and_then(|t| t.item_id.clone());
+        }
+    }
+    state.active_tasks = Some(tasks);
 }
 
 // Connect to the task websocket
@@ -261,14 +287,12 @@ pub async fn connect_to_task_websocket(
                         Ok(update) => {
                             match update.event.as_str() {
                                 "initial" | "refresh" => {
-                                    let tasks: Option<Vec<TaskProgress>> = update
-                                        .tasks
-                                        .map(|bt| bt.into_iter().map(|t| t.into()).collect());
+                                    let tasks = update.tasks;
                                     let notifications = update.notifications;
 
                                     dispatch_clone.reduce_mut(|state| {
                                         if let Some(tasks) = tasks {
-                                            state.active_tasks = Some(tasks);
+                                            replace_tasks(state, tasks);
                                         }
                                         if let Some(notifs) = notifications {
                                             state.messages = notifs;
@@ -419,6 +443,7 @@ pub async fn connect_to_task_websocket(
                                             task_id: raw_task.task_id,
                                             user_id: raw_task.user_id,
                                             item_id,
+                                            is_youtube: raw_task.is_youtube,
                                             r#type: raw_task.r#type,
                                             progress: raw_task.progress,
                                             status: raw_task.status.clone(),
@@ -485,26 +510,7 @@ pub async fn connect_to_task_websocket(
                                             let mut tasks =
                                                 state.active_tasks.clone().unwrap_or_default();
 
-                                            // Find and update existing task or add new one
-                                            let mut found = false;
-                                            for existing_task in tasks.iter_mut() {
-                                                if existing_task.task_id == task.task_id {
-                                                    *existing_task = task.clone();
-                                                    found = true;
-                                                    break;
-                                                }
-                                            }
-
-                                            if !found {
-                                                console::log_1(
-                                                    &format!(
-                                                        "Adding new task: {} - status: {}",
-                                                        task.task_id, task.status
-                                                    )
-                                                    .into(),
-                                                );
-                                                tasks.push(task.clone());
-                                            }
+                                            upsert_task(&mut tasks, task);
 
                                             // Completed tasks now persist in the "Done" tab until the
                                             // user clears them (the old 30s auto-yank felt buggy).
@@ -566,7 +572,7 @@ pub async fn connect_to_task_websocket(
     Ok(())
 }
 
-// REST API fallback to fetch active tasks
+// REST API fallback to fetch the user's tasks, finished ones included
 pub async fn fetch_active_tasks(
     server_name: String,
     user_id: i32,
@@ -575,7 +581,7 @@ pub async fn fetch_active_tasks(
 ) -> Result<(), Error> {
     console::log_1(&"Fetching active tasks via REST API".into());
 
-    let url = format!("{}/api/tasks/active?user_id={}", server_name, user_id);
+    let url = format!("{}/api/tasks/user/{}", server_name, user_id);
 
     match Request::get(&url)
         .header("Content-Type", "application/json")
@@ -585,20 +591,18 @@ pub async fn fetch_active_tasks(
     {
         Ok(response) => {
             if response.ok() {
-                let task_list: TaskListResponse = response.json().await?;
+                let tasks: Vec<BackendTaskInfo> = response.json().await?;
 
-                dispatch.reduce_mut(|state| {
-                    state.active_tasks = Some(task_list.tasks);
-                });
+                dispatch.reduce_mut(|state| replace_tasks(state, tasks));
 
                 Ok(())
             } else if response.status() == 404 {
                 // Handle 404 gracefully
                 console::warn_1(&"Task API endpoint not found (404), using empty task list".into());
 
-                // Initialize empty task list to avoid UI errors
+                // Jobs already known keep showing.
                 dispatch.reduce_mut(|state| {
-                    state.active_tasks = Some(Vec::new());
+                    state.active_tasks.get_or_insert_with(Vec::new);
                 });
 
                 Ok(())

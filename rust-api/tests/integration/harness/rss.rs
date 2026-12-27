@@ -66,6 +66,10 @@ impl Episode {
         self.enclosure_type = "video/mp4".into();
         self
     }
+    pub fn enclosure_type(mut self, mime: &str) -> Self {
+        self.enclosure_type = mime.into();
+        self
+    }
     pub fn extra(mut self, xml: &str) -> Self {
         self.extra.push_str(xml);
         self

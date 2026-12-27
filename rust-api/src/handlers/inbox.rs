@@ -15,7 +15,7 @@ use crate::{
     AppState,
 };
 
-async fn caller(state: &AppState, headers: &HeaderMap) -> AppResult<i32> {
+pub(crate) async fn caller(state: &AppState, headers: &HeaderMap) -> AppResult<i32> {
     let api_key = extract_api_key(headers)?;
     require_valid_api_key(state, &api_key).await?;
     state.db_pool.get_user_id_from_api_key(&api_key).await
@@ -29,7 +29,7 @@ pub struct EpisodeRef {
     pub is_youtube: bool,
 }
 
-fn refs(episodes: &[EpisodeRef]) -> AppResult<Vec<(i32, bool)>> {
+pub(crate) fn refs(episodes: &[EpisodeRef]) -> AppResult<Vec<(i32, bool)>> {
     if episodes.len() > 5000 {
         return Err(AppError::bad_request("At most 5000 episodes at a time"));
     }
@@ -67,7 +67,7 @@ impl InboxQuery {
     path = "/inbox",
     tag = "inbox",
     summary = "List the inbox",
-    description = "Episodes of subscribed podcasts released in the last `days` days (see the inbox settings) that the user hasn't played, finished, queued, saved, downloaded or dismissed. Podcasts with their inbox turned off are left out. Newest first unless `sort=oldest`.",
+    description = "Episodes of subscribed podcasts released in the last `days` days (see the inbox settings) that the user hasn't played, finished, hidden, queued, saved, downloaded or dismissed. Podcasts with their inbox turned off are left out. Newest first unless `sort=oldest`.",
     params(InboxQuery),
     security(("api_key" = [])),
     responses(

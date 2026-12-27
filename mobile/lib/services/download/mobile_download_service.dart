@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:pinepods_mobile/core/media_type.dart';
 import 'package:pinepods_mobile/core/utils.dart';
 import 'package:pinepods_mobile/entities/downloadable.dart';
 import 'package:pinepods_mobile/entities/episode.dart';
@@ -19,6 +20,7 @@ import 'package:logging/logging.dart';
 import 'package:mp3_info/mp3_info.dart';
 import 'package:path/path.dart' show join, basenameWithoutExtension;
 import 'package:rxdart/rxdart.dart';
+import 'package:pinepods_mobile/ui/utils/thumbnail.dart';
 
 /// An implementation of a [DownloadService] that handles downloading
 /// of episodes on mobile.
@@ -85,34 +87,19 @@ class MobileDownloadService extends DownloadService {
 
         final episodePath = await resolveDirectory(episode: episode);
         final downloadPath = await resolveDirectory(episode: episode, full: true);
-        var uri = Uri.parse(episode.contentUrl!);
 
         // Ensure the download directory exists
         await createDownloadDirectory(episode);
 
-        // Filename should be last segment of URI.
-        var filename = safeFile(uri.pathSegments.lastWhereOrNull((e) => e.toLowerCase().endsWith('.mp3')));
+        final ext = downloadExtension(episode);
 
-        filename ??= safeFile(uri.pathSegments.lastWhereOrNull((e) => e.toLowerCase().endsWith('.m4a')));
-
-        if (filename == null) {
+        if (ext == null) {
           //TODO: Handle unsupported format.
+          log.warning('No known media type in the address of "${episode.title}"');
         } else {
-          // The last segment could also be a full URL. Take a second pass.
-          if (filename.contains('/')) {
-            try {
-              uri = Uri.parse(filename);
-              filename = uri.pathSegments.last;
-            } on FormatException {
-              // It wasn't a URL...
-            }
-          }
-
           // Build a human-readable filename from the episode title + pub date so
           // that OS download notifications (which use the filename as their title)
           // show something meaningful instead of the raw URL segment.
-          final ext = filename!.toLowerCase().endsWith('.m4a') ? '.m4a' : '.mp3';
-
           var safeTitle = (episode.title ?? '')
               .toLowerCase()
               .replaceAll(RegExp(r'[^a-z0-9\s-]'), '')
@@ -130,7 +117,7 @@ class MobileDownloadService extends DownloadService {
                 '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}-';
           }
 
-          filename = '$season$epno$pubDatePrefix$safeTitle$ext';
+          final filename = '$season$epno$pubDatePrefix$safeTitle$ext';
 
           log.fine('Download episode (${episode.title}) $filename to $downloadPath/$filename');
 
@@ -186,7 +173,7 @@ class MobileDownloadService extends DownloadService {
             final filename = await resolvePath(episode);
 
             // If we do not have a duration for this file - let's calculate it
-            if (episode.duration == 0) {
+            if (episode.duration == 0 && filename.toLowerCase().endsWith('.mp3')) {
               var mp3Info = MP3Processor.fromFile(File(filename));
 
               episode.duration = mp3Info.duration.inSeconds;
@@ -226,7 +213,7 @@ class MobileDownloadService extends DownloadService {
       final artworkPath = join(dir, '$base${_imageExtension(imageUrl)}');
 
       final response = await http
-          .get(Uri.parse(imageUrl))
+          .get(Uri.parse(serverImageUrl(imageUrl)))
           .timeout(const Duration(seconds: 20));
       if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
         await File(artworkPath).writeAsBytes(response.bodyBytes);

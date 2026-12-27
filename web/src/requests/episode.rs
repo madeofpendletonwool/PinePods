@@ -73,6 +73,8 @@ pub struct Episode {
     /// Set on search results from one podcast: 0/1 when the title matched, 2 when only the
     /// description did.
     pub match_rank: Option<i32>,
+    /// The user hid the episode.
+    pub hidden: bool,
 }
 
 impl Episode {

@@ -6,7 +6,12 @@
 //! the async lifecycle (`running` → `complete`/`failed`) so a queue view can surface progress.
 
 use crate::database::DatabasePool;
+use crate::services::media::MediaRef;
+use crate::services::shared_videos::{self, Work};
+use crate::services::auto_processing::{self, Wanted, When};
 use crate::services::{ai_client, ai_settings, audio_processing, transcription_openai};
+use crate::error::AppResult;
+use crate::services::people::sql::{execute, fetch_optional};
 use serde::Serialize;
 use sqlx::Row;
 use std::collections::HashSet;
@@ -16,14 +21,14 @@ use crate::database::dialect::dialect_match;
 
 pub const SOURCE_GENERATED: &str = "generated";
 
-/// Episodes this process is transcribing right now.
-fn in_flight() -> &'static Mutex<HashSet<i32>> {
-    static S: OnceLock<Mutex<HashSet<i32>>> = OnceLock::new();
+/// Episodes and videos this process is transcribing right now.
+fn in_flight() -> &'static Mutex<HashSet<MediaRef>> {
+    static S: OnceLock<Mutex<HashSet<MediaRef>>> = OnceLock::new();
     S.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
 /// Removes the episode from [`in_flight`] when the transcription ends.
-struct InFlightGuard(i32);
+struct InFlightGuard(MediaRef);
 impl Drop for InFlightGuard {
     fn drop(&mut self) {
         if let Ok(mut set) = in_flight().lock() {
@@ -71,23 +76,25 @@ pub struct StoredTranscript {
 /// Whether a generated transcript already exists OR is in progress for the episode. Used to skip
 /// redundant work (and to avoid two triggers racing to transcribe the same episode). A job still
 /// `running` after 12 hours is hung and no longer counts.
-async fn has_complete_transcript(db_pool: &DatabasePool, episode_id: i32) -> bool {
+pub async fn has_complete_transcript(db_pool: &DatabasePool, media: MediaRef) -> bool {
     dialect_match!(db_pool, {
         pg(pool) => q::query(
-            r#"SELECT 1 FROM "EpisodeTranscripts" WHERE episodeid = $1 AND source = $2
+            r#"SELECT 1 FROM "EpisodeTranscripts" WHERE (episodeid = $1 OR videoid = $2) AND source = $3
                AND (status = 'complete' OR (status IN ('running','pending') AND createdat > NOW() - INTERVAL '12 hours')) LIMIT 1"#,
         )
-        .bind(episode_id)
+        .bind(media.episode_id())
+        .bind(media.video_id())
         .bind(SOURCE_GENERATED)
         .fetch_optional(pool)
         .await
         .map(|r| r.is_some())
         .unwrap_or(false),
         mysql(pool) => sqlx::query(
-            "SELECT 1 FROM EpisodeTranscripts WHERE EpisodeID = ? AND Source = ?
+            "SELECT 1 FROM EpisodeTranscripts WHERE (EpisodeID = ? OR VideoID = ?) AND Source = ?
              AND (Status = 'complete' OR (Status IN ('running','pending') AND CreatedAt > NOW() - INTERVAL 12 HOUR)) LIMIT 1",
         )
-        .bind(episode_id)
+        .bind(media.episode_id())
+        .bind(media.video_id())
         .bind(SOURCE_GENERATED)
         .fetch_optional(pool)
         .await
@@ -97,19 +104,21 @@ async fn has_complete_transcript(db_pool: &DatabasePool, episode_id: i32) -> boo
 }
 
 /// Delete any prior generated transcript rows for an episode (so re-runs don't accumulate).
-async fn clear_generated(db_pool: &DatabasePool, episode_id: i32) -> Result<(), String> {
+async fn clear_generated(db_pool: &DatabasePool, media: MediaRef) -> Result<(), String> {
     dialect_match!(db_pool, {
         pg(pool) => {
-            q::query(r#"DELETE FROM "EpisodeTranscripts" WHERE episodeid = $1 AND source = $2"#)
-                .bind(episode_id)
+            q::query(r#"DELETE FROM "EpisodeTranscripts" WHERE (episodeid = $1 OR videoid = $2) AND source = $3"#)
+                .bind(media.episode_id())
+                .bind(media.video_id())
                 .bind(SOURCE_GENERATED)
                 .execute(pool)
                 .await
                 .map_err(|e| e.to_string())?;
         },
         mysql(pool) => {
-            sqlx::query("DELETE FROM EpisodeTranscripts WHERE EpisodeID = ? AND Source = ?")
-                .bind(episode_id)
+            sqlx::query("DELETE FROM EpisodeTranscripts WHERE (EpisodeID = ? OR VideoID = ?) AND Source = ?")
+                .bind(media.episode_id())
+                .bind(media.video_id())
                 .bind(SOURCE_GENERATED)
                 .execute(pool)
                 .await
@@ -120,14 +129,15 @@ async fn clear_generated(db_pool: &DatabasePool, episode_id: i32) -> Result<(), 
 }
 
 /// Insert a `running` placeholder row and return its id, so a queue view can show in-progress work.
-async fn insert_running(db_pool: &DatabasePool, episode_id: i32) -> Result<i64, String> {
+async fn insert_running(db_pool: &DatabasePool, media: MediaRef) -> Result<i64, String> {
     let id = dialect_match!(db_pool, {
         pg(pool) => {
             let row = q::query(r#"
-                INSERT INTO "EpisodeTranscripts" (episodeid, source, status)
-                VALUES ($1, $2, 'running') RETURNING transcriptid
+                INSERT INTO "EpisodeTranscripts" (episodeid, videoid, source, status)
+                VALUES ($1, $2, $3, 'running') RETURNING transcriptid
             "#)
-            .bind(episode_id)
+            .bind(media.episode_id())
+            .bind(media.video_id())
             .bind(SOURCE_GENERATED)
             .fetch_one(pool)
             .await
@@ -135,12 +145,15 @@ async fn insert_running(db_pool: &DatabasePool, episode_id: i32) -> Result<i64, 
             row.try_get::<i32, _>("transcriptid").map_err(|e| e.to_string())? as i64
         },
         mysql(pool) => {
-            let res = sqlx::query("INSERT INTO EpisodeTranscripts (EpisodeID, Source, Status) VALUES (?, ?, 'running')")
-                .bind(episode_id)
-                .bind(SOURCE_GENERATED)
-                .execute(pool)
-                .await
-                .map_err(|e| e.to_string())?;
+            let res = sqlx::query(
+                "INSERT INTO EpisodeTranscripts (EpisodeID, VideoID, Source, Status) VALUES (?, ?, ?, 'running')",
+            )
+            .bind(media.episode_id())
+            .bind(media.video_id())
+            .bind(SOURCE_GENERATED)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
             res.last_insert_id() as i64
         },
     });
@@ -284,6 +297,7 @@ async fn fetch_episode_audio_temp(db_pool: &DatabasePool, episode_id: i32) -> Re
     if !resp.status().is_success() {
         return Err(format!("download returned {}", resp.status()));
     }
+    crate::services::tasks::ensure_episode_file(&resp).map_err(|e| e.to_string())?;
     let mut file = std::fs::File::create(&tmp_path).map_err(|e| e.to_string())?;
     while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
         std::io::Write::write_all(&mut file, &chunk).map_err(|e| e.to_string())?;
@@ -306,14 +320,15 @@ pub const AUDIO_SOURCE_DOWNLOAD: &str = "download";
 pub const AUDIO_SOURCE_STREAM: &str = "stream";
 
 /// The audio copy behind the episode's completed generated transcript, if there is one.
-pub async fn analyzed_audio(db_pool: &DatabasePool, episode_id: i32) -> Option<AudioCopy> {
+pub async fn analyzed_audio(db_pool: &DatabasePool, media: MediaRef) -> Option<AudioCopy> {
     dialect_match!(db_pool, {
         pg(pool) => q::query(r#"
             SELECT audiofingerprint, audioduration, audiosource FROM "EpisodeTranscripts"
-            WHERE episodeid = $1 AND source = $2 AND status = 'complete'
+            WHERE (episodeid = $1 OR videoid = $2) AND source = $3 AND status = 'complete'
             ORDER BY createdat DESC LIMIT 1
         "#)
-        .bind(episode_id)
+        .bind(media.episode_id())
+        .bind(media.video_id())
         .bind(SOURCE_GENERATED)
         .fetch_optional(pool)
         .await
@@ -326,10 +341,11 @@ pub async fn analyzed_audio(db_pool: &DatabasePool, episode_id: i32) -> Option<A
         }),
         mysql(pool) => sqlx::query(r#"
             SELECT AudioFingerprint, AudioDuration, AudioSource FROM EpisodeTranscripts
-            WHERE EpisodeID = ? AND Source = ? AND Status = 'complete'
+            WHERE (EpisodeID = ? OR VideoID = ?) AND Source = ? AND Status = 'complete'
             ORDER BY CreatedAt DESC LIMIT 1
         "#)
-        .bind(episode_id)
+        .bind(media.episode_id())
+        .bind(media.video_id())
         .bind(SOURCE_GENERATED)
         .fetch_optional(pool)
         .await
@@ -343,15 +359,16 @@ pub async fn analyzed_audio(db_pool: &DatabasePool, episode_id: i32) -> Option<A
     })
 }
 
-/// Transcribe one episode via the configured backend and persist the result.
+/// Transcribe one episode or video via the configured backend and persist the result.
 ///
 /// `force` re-runs even if a complete transcript already exists. Audio comes from a server
 /// download when there is one (`prefer_user`'s first), since that is the copy users play; with no
-/// download it is fetched from the feed to a temp file and removed afterward. Ad times found on a
-/// different copy are cleared, as dynamically inserted ads move between copies.
+/// download it is fetched from the feed to a temp file and removed afterward. A video's audio is
+/// fetched into the shared YouTube download every subscriber plays. Ad times found on a different
+/// copy are cleared, as dynamically inserted ads move between copies.
 pub async fn transcribe_episode(
     db_pool: &DatabasePool,
-    episode_id: i32,
+    media: MediaRef,
     force: bool,
     prefer_user: Option<i32>,
     on_progress: impl FnMut(f64),
@@ -359,44 +376,64 @@ pub async fn transcribe_episode(
     if !ai_client::transcription_active(db_pool).await {
         return Err("AI features are off or transcription is not configured".to_string());
     }
-    if !force && has_complete_transcript(db_pool, episode_id).await {
-        debug!("Episode {} already transcribed; skipping", episode_id);
+    if !force && has_complete_transcript(db_pool, media).await {
+        debug!("{} already transcribed; skipping", media);
         return Ok(());
     }
     {
         let mut set = in_flight().lock().map_err(|_| "in-flight lock poisoned".to_string())?;
-        if !set.insert(episode_id) {
+        if !set.insert(media) {
             if force {
                 return Err("This episode is already being transcribed.".to_string());
             }
-            debug!("Episode {} transcription already in progress; skipping", episode_id);
+            debug!("{} transcription already in progress; skipping", media);
             return Ok(());
         }
     }
     // Released before a failure is recorded, so a retry started on seeing it isn't skipped.
-    let guard = InFlightGuard(episode_id);
+    let guard = InFlightGuard(media);
 
-    let downloads = audio_processing::episode_downloads(db_pool, episode_id).await?;
-    let download = prefer_user
-        .and_then(|u| downloads.iter().find(|d| d.user_id == u))
-        .or_else(|| downloads.first());
-    let (file_path, is_temp, fingerprint, source) = match download {
-        Some(d) => (
-            d.path.clone(),
-            false,
-            audio_processing::download_fingerprint(db_pool, d, episode_id).await,
-            AUDIO_SOURCE_DOWNLOAD,
-        ),
-        None => {
-            let tmp = fetch_episode_audio_temp(db_pool, episode_id).await?;
-            let fp = audio_processing::audio_fingerprint(&tmp).await.ok();
-            (tmp, true, fp, AUDIO_SOURCE_STREAM)
+    let _turn = match media {
+        MediaRef::Video(id) => shared_videos::turn(db_pool, id, Work::Transcript).await.map_err(|e| e.to_string())?,
+        MediaRef::Episode(_) => None,
+    };
+    let (file_path, is_temp, fingerprint, source) = match media {
+        MediaRef::Video(id) => {
+            if !force && shared_videos::copy_transcript(db_pool, id).await.map_err(|e| e.to_string())? {
+                debug!("{} was already transcribed for another subscriber", media);
+                crate::services::ad_detection::maybe_detect_ads_after_transcript(db_pool.clone(), media, false);
+                return Ok(());
+            }
+            (audio_processing::fetch_video_audio(db_pool, id).await?, false, None, AUDIO_SOURCE_DOWNLOAD)
+        }
+        MediaRef::Episode(id) => {
+            let downloads = audio_processing::episode_downloads(db_pool, id).await?;
+            let download = prefer_user
+                .and_then(|u| downloads.iter().find(|d| d.user_id == u))
+                .or_else(|| downloads.first());
+            match download {
+                Some(d) => (
+                    d.path.clone(),
+                    false,
+                    audio_processing::download_fingerprint(db_pool, d, id).await,
+                    AUDIO_SOURCE_DOWNLOAD,
+                ),
+                None => {
+                    let tmp = fetch_episode_audio_temp(db_pool, id).await?;
+                    let fp = audio_processing::audio_fingerprint(&tmp).await.ok();
+                    (tmp, true, fp, AUDIO_SOURCE_STREAM)
+                }
+            }
         }
     };
 
-    let previous = analyzed_audio(db_pool, episode_id).await;
-    clear_generated(db_pool, episode_id).await?;
-    let transcript_id = insert_running(db_pool, episode_id).await?;
+    if let (MediaRef::Episode(id), true) = (media, is_temp) {
+        crate::services::chapters::read_from_file(db_pool, id, &file_path).await;
+    }
+
+    let previous = analyzed_audio(db_pool, media).await;
+    clear_generated(db_pool, media).await?;
+    let transcript_id = insert_running(db_pool, media).await?;
 
     let result = match ai_settings::asr_route(db_pool).await {
         ai_settings::AiRoute::Sidecar => {
@@ -409,15 +446,11 @@ pub async fn transcribe_episode(
             Err(e) => Err(e),
         },
     };
+    if is_temp {
+        let _ = std::fs::remove_file(&file_path); // best-effort cleanup
+    }
     match result {
         Ok(result) => {
-            // Extract embedded ID3/MP4 chapters while the audio file is still on disk.
-            let found_embedded_chapters =
-                crate::services::chapters::extract_and_store_embedded(db_pool, episode_id, &file_path).await;
-            if is_temp {
-                let _ = std::fs::remove_file(&file_path); // best-effort cleanup
-            }
-
             let segments_json = serde_json::to_string(
                 &result
                     .segments
@@ -432,33 +465,20 @@ pub async fn transcribe_episode(
                 source: Some(source.to_string()),
             };
             complete_row(db_pool, transcript_id, &result.language, &result.model, &result.text, &segments_json, &audio).await?;
-            debug!("Stored transcript for episode {} ({} segments, {} copy)", episode_id, result.segments.len(), source);
+            debug!("Stored transcript for {} ({} segments, {} copy)", media, result.segments.len(), source);
 
             // Ads found on another copy don't line up with this one: drop them and detect again.
-            let same_copy = matches!((&previous, &audio.fingerprint), (Some(p), Some(fp)) if p.fingerprint.as_deref() == Some(fp.as_str()));
+            let same_copy = media.is_video() || matches!((&previous, &audio.fingerprint), (Some(p), Some(fp)) if p.fingerprint.as_deref() == Some(fp.as_str()));
             let mut redetect = false;
             if !same_copy {
-                redetect = crate::services::ad_detection::clear_ad_segments(db_pool, episode_id).await?;
+                redetect = crate::services::ad_detection::clear_ad_segments(db_pool, media).await?;
             }
             // Chain ad detection if a subscriber opted in, or ads had been found before (safe
             // against the ad path's own transcription trigger via an in-flight guard).
-            crate::services::ad_detection::maybe_detect_ads_after_transcript(db_pool.clone(), episode_id, redetect);
-            // Auto-generate show chapters when neither feed nor embedded chapters exist.
-            if !found_embedded_chapters {
-                crate::services::chapters::maybe_generate_chapters_after_transcript(
-                    db_pool.clone(),
-                    episode_id,
-                    result.segments,
-                    result.duration,
-                    false,
-                );
-            }
+            crate::services::ad_detection::maybe_detect_ads_after_transcript(db_pool.clone(), media, redetect);
             Ok(())
         }
         Err(e) => {
-            if is_temp {
-                let _ = std::fs::remove_file(&file_path); // best-effort cleanup
-            }
             drop(guard);
             fail_row(db_pool, transcript_id).await;
             Err(e)
@@ -470,7 +490,7 @@ pub async fn transcribe_episode(
 /// hours was cut off by a restart and reads as `failed`, so it can be started again.
 pub async fn get_episode_transcript(
     db_pool: &DatabasePool,
-    episode_id: i32,
+    media: MediaRef,
 ) -> Result<Option<StoredTranscript>, String> {
     let transcript = dialect_match!(db_pool, {
         pg(pool) => q::query(r#"
@@ -478,10 +498,11 @@ pub async fn get_episode_transcript(
                    CASE WHEN status IN ('running','pending') AND createdat < NOW() - INTERVAL '12 hours'
                         THEN 'failed' ELSE status END AS status
             FROM "EpisodeTranscripts"
-            WHERE episodeid = $1 AND source = $2
+            WHERE (episodeid = $1 OR videoid = $2) AND source = $3
             ORDER BY createdat DESC LIMIT 1
         "#)
-        .bind(episode_id)
+        .bind(media.episode_id())
+        .bind(media.video_id())
         .bind(SOURCE_GENERATED)
         .fetch_optional(pool)
         .await
@@ -499,10 +520,11 @@ pub async fn get_episode_transcript(
                    CASE WHEN Status IN ('running','pending') AND CreatedAt < NOW() - INTERVAL 12 HOUR
                         THEN 'failed' ELSE Status END AS Status
             FROM EpisodeTranscripts
-            WHERE EpisodeID = ? AND Source = ?
+            WHERE (EpisodeID = ? OR VideoID = ?) AND Source = ?
             ORDER BY CreatedAt DESC LIMIT 1
         "#)
-        .bind(episode_id)
+        .bind(media.episode_id())
+        .bind(media.video_id())
         .bind(SOURCE_GENERATED)
         .fetch_optional(pool)
         .await
@@ -560,13 +582,17 @@ impl TranscriptFormat {
 /// None while there is no finished transcript.
 pub async fn export_episode_transcript(
     db_pool: &DatabasePool,
-    episode_id: i32,
+    media: MediaRef,
     format: TranscriptFormat,
 ) -> Result<Option<String>, String> {
-    let stored = match get_episode_transcript(db_pool, episode_id).await? {
-        Some(t) if t.status == "complete" => t,
-        _ => return Ok(None),
-    };
+    match get_episode_transcript(db_pool, media).await? {
+        Some(t) if t.status == "complete" => render(t, format),
+        _ => Ok(None),
+    }
+}
+
+/// A stored transcript as a file in `format`; None when it doesn't have what the format needs.
+pub fn render(stored: StoredTranscript, format: TranscriptFormat) -> Result<Option<String>, String> {
     let segments: Vec<serde_json::Value> = match stored.segments.as_deref() {
         Some(json) => serde_json::from_str(json).map_err(|e| e.to_string())?,
         None => Vec::new(),
@@ -575,7 +601,8 @@ pub async fn export_episode_transcript(
         let start = seg.get("start").and_then(|v| v.as_f64()).unwrap_or(0.0);
         let end = seg.get("end").and_then(|v| v.as_f64()).unwrap_or(start);
         let text = seg.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
-        (start, end, text)
+        // An arrow in the words would read as a timing line.
+        (start, end, text.replace("-->", "->"))
     });
 
     Ok(Some(match format {
@@ -601,7 +628,7 @@ pub async fn export_episode_transcript(
         }
         TranscriptFormat::Txt => match stored.full_text.filter(|t| !t.trim().is_empty()) {
             Some(text) => format!("{}\n", text.trim()),
-            None if !segments.is_empty() => cues.map(|(_, _, text)| text).collect::<Vec<_>>().join("\n") + "\n",
+            None if !segments.is_empty() => cues.map(|(_, _, text)| text).collect::<Vec<String>>().join("\n") + "\n",
             None => return Ok(None),
         },
     }))
@@ -610,180 +637,103 @@ pub async fn export_episode_transcript(
 /// The finished generated transcript for an episode as SRT, for the in-app transcript view.
 pub async fn get_episode_transcript_srt(
     db_pool: &DatabasePool,
-    episode_id: i32,
+    media: MediaRef,
 ) -> Result<Option<String>, String> {
-    export_episode_transcript(db_pool, episode_id, TranscriptFormat::Srt).await
+    export_episode_transcript(db_pool, media, TranscriptFormat::Srt).await
 }
 
-/// Update a podcast's auto-transcribe opt-in (owner-scoped, like the silence-trim setter).
+/// Update a podcast's auto-transcribe opt-in (owner-scoped, like the silence-trim setter), and
+/// whether its automatic transcripts and ad detection are only for queued episodes; `None` keeps
+/// that.
 pub async fn set_auto_transcribe(
     db_pool: &DatabasePool,
     podcast_id: i32,
     user_id: i32,
     enabled: bool,
-) -> Result<(), String> {
-    dialect_match!(db_pool, {
-        pg(pool) => {
-            q::query(r#"UPDATE "Podcasts" SET autotranscribe = $1 WHERE podcastid = $2 AND userid = $3"#)
-                .bind(enabled)
-                .bind(podcast_id)
-                .bind(user_id)
-                .execute(pool)
-                .await
-                .map_err(|e| e.to_string())?;
-        },
-        mysql(pool) => {
-            sqlx::query("UPDATE Podcasts SET AutoTranscribe = ? WHERE PodcastID = ? AND UserID = ?")
-                .bind(enabled)
-                .bind(podcast_id)
-                .bind(user_id)
-                .execute(pool)
-                .await
-                .map_err(|e| e.to_string())?;
-        },
-    });
+    queued_only: Option<bool>,
+) -> AppResult<()> {
+    execute!(
+        db_pool,
+        r#"UPDATE "Podcasts" SET autotranscribe = $1, autoqueuedonly = COALESCE($2, autoqueuedonly)
+           WHERE podcastid = $3 AND userid = $4"#,
+        [enabled, queued_only, podcast_id, user_id]
+    );
     Ok(())
 }
 
-/// Read a podcast's auto-transcribe setting.
-pub async fn get_auto_transcribe(db_pool: &DatabasePool, podcast_id: i32) -> Result<bool, String> {
-    let enabled = dialect_match!(db_pool, {
-        pg(pool) => q::query(
-            r#"SELECT COALESCE(autotranscribe, FALSE) AS a FROM "Podcasts" WHERE podcastid = $1"#,
-        )
-        .bind(podcast_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| e.to_string())?
-        .and_then(|r| r.try_get::<bool, _>("a").ok())
-        .unwrap_or(false),
-        mysql(pool) => sqlx::query(
-            "SELECT COALESCE(AutoTranscribe, 0) AS a FROM Podcasts WHERE PodcastID = ?",
-        )
-        .bind(podcast_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| e.to_string())?
-        .and_then(|r| r.try_get::<i8, _>("a").ok())
-        .map(|a| a != 0)
-        .unwrap_or(false),
-    });
-    Ok(enabled)
+/// A podcast's auto-transcribe setting, and whether it is only for queued episodes.
+pub async fn get_auto_transcribe(db_pool: &DatabasePool, podcast_id: i32) -> AppResult<(bool, bool)> {
+    Ok(fetch_optional!(
+        db_pool,
+        r#"SELECT autotranscribe AS enabled, autoqueuedonly AS queuedonly FROM "Podcasts" WHERE podcastid = $1"#,
+        [podcast_id],
+        |r| (r.flag("enabled")?, r.flag("queuedonly")?)
+    )
+    .unwrap_or_default())
 }
 
-/// Whether any subscription to the episode's feed opted into auto-transcription (or an admin turned
-/// it on for every podcast), and whether one of those also auto-downloads to the server.
-async fn auto_transcribe_opt_in(db_pool: &DatabasePool, episode_id: i32) -> (bool, bool) {
-    let row = dialect_match!(db_pool, {
-        pg(pool) => q::query(r#"
-            SELECT COALESCE(BOOL_OR(COALESCE(p.autotranscribe, FALSE)), FALSE) AS t,
-                   COALESCE(BOOL_OR(COALESCE(p.autotranscribe, FALSE) AND COALESCE(p.autodownload, FALSE)), FALSE) AS d,
-                   COALESCE(BOOL_OR(COALESCE(p.autodownload, FALSE)), FALSE) AS a,
-                   COUNT(p.podcastid) > 0 AS s
-            FROM "Episodes" e JOIN "Podcasts" p ON e.feedid = p.feedid
-            WHERE e.episodeid = $1
-        "#)
-        .bind(episode_id)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten()
-        .map(|r| {
-            let flag = |c: &str| r.try_get::<bool, _>(c).unwrap_or(false);
-            (flag("t"), flag("d"), flag("a"), flag("s"))
-        }),
-        mysql(pool) => sqlx::query("
-            SELECT CAST(COALESCE(MAX(COALESCE(p.AutoTranscribe, 0)), 0) AS SIGNED) AS t,
-                   CAST(COALESCE(MAX(COALESCE(p.AutoTranscribe, 0) AND COALESCE(p.AutoDownload, 0)), 0) AS SIGNED) AS d,
-                   CAST(COALESCE(MAX(COALESCE(p.AutoDownload, 0)), 0) AS SIGNED) AS a,
-                   CAST(COUNT(p.PodcastID) > 0 AS SIGNED) AS s
-            FROM Episodes e JOIN Podcasts p ON e.FeedID = p.FeedID
-            WHERE e.EpisodeID = ?
-        ")
-        .bind(episode_id)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten()
-        .map(|r| {
-            let flag = |c: &str| r.try_get::<i64, _>(c).is_ok_and(|v| v != 0);
-            (flag("t"), flag("d"), flag("a"), flag("s"))
-        }),
-    });
-    let Some((opted_in, downloads, any_downloads, subscribed)) = row else { return (false, false) };
-    if subscribed && ai_settings::auto_defaults(db_pool).await.auto_transcribe_all {
-        (true, any_downloads)
-    } else {
-        (opted_in, downloads)
-    }
+/// What automatic processing the settings ask for; nothing when they can't be read.
+async fn wanted(db_pool: &DatabasePool, media: MediaRef, when: When) -> Wanted {
+    auto_processing::wanted(db_pool, media, when).await.unwrap_or_else(|e| {
+        warn!("Reading automatic processing settings for {} failed: {}", media, e);
+        Wanted::default()
+    })
 }
 
-/// Auto-transcribe hook for a newly arrived episode. When an opted-in subscription also
-/// auto-downloads, this waits for the download instead ([`after_download`]), so the transcript
-/// and ad times come from the copy that gets played.
-pub fn maybe_transcribe_new_episode(db_pool: DatabasePool, episode_id: i32) {
+/// Auto-transcribe hook for a newly arrived episode or video. When an opted-in subscription also
+/// auto-downloads and the episode is `downloading` (not when only the newest are kept and it isn't
+/// one), this waits for the download instead ([`after_download`]), so the transcript and ad times
+/// come from the copy that gets played.
+pub fn maybe_transcribe_new_episode(db_pool: DatabasePool, media: MediaRef, downloading: bool) {
     tokio::spawn(async move {
         if !ai_client::transcription_active(&db_pool).await {
             return;
         }
-        let (opted_in, downloads) = auto_transcribe_opt_in(&db_pool, episode_id).await;
-        if opted_in && !downloads {
-            let job = || transcribe_episode(&db_pool, episode_id, false, None, |_| {});
+        let wanted = wanted(&db_pool, media, When::Arrived).await;
+        if wanted.transcribe && !(wanted.auto_download && downloading) {
+            let job = || transcribe_episode(&db_pool, media, false, None, |_| {});
             if let Err(e) = ai_client::retry_if_interrupted(job).await {
-                warn!("Auto-transcription failed for episode {}: {}", episode_id, e);
+                warn!("Auto-transcription failed for {}: {}", media, e);
             }
         }
     });
 }
 
-/// Hook run when a user's server download finishes. Transcribes it if the feed opted in and has no
-/// transcript yet, and redoes the transcript (and ad times) on this download when the existing one
-/// came from a copy that no longer exists on the server, e.g. a one-off stream with other ads.
-pub fn after_download(db_pool: DatabasePool, episode_id: i32, user_id: i32) {
+/// Hook run when a user's server download finishes. Transcribes it if the settings ask for that and
+/// it has no transcript yet, and redoes the transcript (and ad times) on this download when the
+/// existing one came from a copy that no longer exists on the server, e.g. a one-off stream with
+/// other ads.
+pub fn after_download(db_pool: DatabasePool, media: MediaRef, user_id: i32) {
     tokio::spawn(async move {
-        // Extract any embedded ID3/MP4 chapters from the downloaded file right away, even when
-        // AI transcription is off or this feed doesn't auto-transcribe.
-        if let Ok(downloads) = audio_processing::episode_downloads(&db_pool, episode_id).await {
-            if let Some(dl) = downloads.iter().find(|d| d.user_id == user_id).or_else(|| downloads.first()) {
-                let _ = crate::services::chapters::extract_and_store_embedded(&db_pool, episode_id, &dl.path).await;
-            }
-        }
-        if !ai_client::transcription_active(&db_pool).await {
-            return;
-        }
-        let (opted_in, _) = auto_transcribe_opt_in(&db_pool, episode_id).await;
-        let analyzed = analyzed_audio(&db_pool, episode_id).await;
-        let had_ads = crate::services::ad_detection::has_ad_segments(&db_pool, episode_id).await;
-
-        let force = match &analyzed {
-            None => {
-                if !opted_in {
-                    return;
-                }
-                false
-            }
-            Some(copy) => {
-                if !opted_in && !had_ads {
-                    return;
-                }
-                let downloads = audio_processing::episode_downloads(&db_pool, episode_id).await.unwrap_or_default();
-                let mut analyzed_copy_on_server = false;
-                for d in &downloads {
-                    let fp = audio_processing::download_fingerprint(&db_pool, d, episode_id).await;
-                    if fp.is_some() && fp == copy.fingerprint {
-                        analyzed_copy_on_server = true;
-                        break;
-                    }
-                }
-                if analyzed_copy_on_server {
-                    return; // this download is that copy, or another user's download still is
-                }
-                true
-            }
-        };
-        let job = || transcribe_episode(&db_pool, episode_id, force, Some(user_id), |_| {});
+        let Some(force) = plan_after_download(&db_pool, media).await else { return };
+        let job = || transcribe_episode(&db_pool, media, force, Some(user_id), |_| {});
         if let Err(e) = ai_client::retry_if_interrupted(job).await {
-            warn!("Transcription after download failed for episode {}: {}", episode_id, e);
+            warn!("Transcription after download failed for {}: {}", media, e);
         }
     });
+}
+
+/// Whether a finished server download is to be transcribed: `Some(true)` replaces the transcript
+/// there is.
+pub async fn plan_after_download(db_pool: &DatabasePool, media: MediaRef) -> Option<bool> {
+    if !ai_client::transcription_active(db_pool).await {
+        return None;
+    }
+    let opted_in = wanted(db_pool, media, When::Now).await.transcribe;
+    let Some(copy) = analyzed_audio(db_pool, media).await else {
+        return opted_in.then_some(false);
+    };
+    // Every copy of a video is the same.
+    let MediaRef::Episode(episode_id) = media else { return None };
+    if !opted_in && !crate::services::ad_detection::has_ad_segments(db_pool, media).await {
+        return None;
+    }
+    let downloads = audio_processing::episode_downloads(db_pool, episode_id).await.unwrap_or_default();
+    for d in &downloads {
+        let fp = audio_processing::download_fingerprint(db_pool, d, episode_id).await;
+        if fp.is_some() && fp == copy.fingerprint {
+            return None; // this download is that copy, or another user's download still is
+        }
+    }
+    Some(true)
 }

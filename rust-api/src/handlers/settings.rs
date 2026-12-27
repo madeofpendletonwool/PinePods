@@ -8,12 +8,14 @@ use crate::{
     error::AppError,
     handlers::{extract_api_key, require_valid_api_key, check_user_access},
     models::{AvailableLanguage, LanguageUpdateRequest, UserLanguageResponse, AvailableLanguagesResponse},
+    services::auto_queue_filter::AutoQueueFilter,
     services::sync::engine::{self, RunMode},
     services::sync::targets::gpodder::GpodderTarget,
     AppState,
 };
 use tracing::{debug, error, info, warn};
 use crate::database::dialect::dialect_match;
+use crate::services::media::MediaRef;
 
 // Request struct for set_theme
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -61,6 +63,46 @@ pub async fn set_theme(
     state.db_pool.set_theme(request.user_id, &request.new_theme).await?;
 
     Ok(Json(serde_json::json!({ "message": "Theme updated successfully" })))
+}
+
+/// Choose whether the theme follows the device's light/dark mode, and the theme for each.
+/// Never touches the fixed theme set by `/user/set_theme`.
+#[utoipa::path(
+    put,
+    path = "/user/theme_settings",
+    tag = "settings",
+    summary = "Update match-system theme settings",
+    request_body = crate::models::UpdateThemeSettingsRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "The settings after the change", body = crate::models::ThemeSettings),
+        (status = 400, description = "A theme name is empty or too long"),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Another user's settings"),
+    ),
+)]
+pub async fn update_theme_settings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<crate::models::UpdateThemeSettingsRequest>,
+) -> Result<Json<crate::models::ThemeSettings>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+
+    let key_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    let is_web_key = state.db_pool.is_web_key(&api_key).await?;
+    if key_id != request.user_id && !is_web_key {
+        return Err(AppError::forbidden("You can only set your own theme!"));
+    }
+
+    for name in [&request.light_theme, &request.dark_theme].into_iter().flatten() {
+        if name.trim().is_empty() || name.chars().count() > 255 {
+            return Err(AppError::bad_request("Theme names must be 1 to 255 characters"));
+        }
+    }
+
+    state.db_pool.update_theme_settings(&request).await?;
+    Ok(Json(state.db_pool.get_theme_settings(request.user_id).await?))
 }
 
 // Set user playback speed - matches Python api_set_playback_speed_user function exactly
@@ -3573,6 +3615,133 @@ pub async fn set_podcast_auto_delete_on_complete(
     Ok(Json(serde_json::json!({ "detail": "Podcast delete-when-finished setting updated." })))
 }
 
+// "Keep only the newest automatic downloads": the user's default (no podcast_id) or a podcast's
+// effective number and whether it overrides the default. 0 keeps all.
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct GetKeepLatestDownloadsRequest {
+    pub user_id: i32,
+    pub podcast_id: Option<i32>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/get_keep_latest_downloads",
+    tag = "settings",
+    summary = "Get how many automatic downloads are kept",
+    request_body = GetKeepLatestDownloadsRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "`count` (0 = all) and, for a podcast, whether it is `customized`", body = serde_json::Value),
+        (status = 401, description = "Invalid or missing API key"),
+    ),
+)]
+pub async fn get_keep_latest_downloads(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<GetKeepLatestDownloadsRequest>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+
+    let key_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    let is_web_key = state.db_pool.is_web_key(&api_key).await?;
+    if key_id != request.user_id && !is_web_key {
+        return Err(AppError::forbidden("You can only view your own settings."));
+    }
+
+    let (count, customized) = state.db_pool.get_keep_latest_downloads(request.user_id, request.podcast_id).await?;
+    Ok(Json(serde_json::json!({ "count": count, "customized": customized })))
+}
+
+const MAX_KEEP_LATEST: i32 = 1000;
+
+fn check_keep_latest(count: i32) -> Result<(), AppError> {
+    if (0..=MAX_KEEP_LATEST).contains(&count) {
+        Ok(())
+    } else {
+        Err(AppError::bad_request(format!("The number of downloads to keep must be between 0 and {MAX_KEEP_LATEST}")))
+    }
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct SetKeepLatestDownloadsUser {
+    pub user_id: i32,
+    /// 0 keeps all.
+    pub count: i32,
+}
+
+#[utoipa::path(
+    post,
+    path = "/user/set_keep_latest_downloads",
+    tag = "settings",
+    summary = "Set how many automatic downloads are kept (user default)",
+    request_body = SetKeepLatestDownloadsUser,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = serde_json::Value),
+        (status = 401, description = "Invalid or missing API key"),
+    ),
+)]
+pub async fn set_keep_latest_downloads_user(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<SetKeepLatestDownloadsUser>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+
+    let key_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    let is_web_key = state.db_pool.is_web_key(&api_key).await?;
+    if key_id != request.user_id && !is_web_key {
+        return Err(AppError::forbidden("You can only modify your own settings."));
+    }
+    check_keep_latest(request.count)?;
+
+    state.db_pool.set_keep_latest_downloads_user(request.user_id, request.count).await?;
+    Ok(Json(serde_json::json!({ "detail": "Automatic downloads to keep updated." })))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct SetKeepLatestDownloadsPodcast {
+    pub user_id: i32,
+    pub podcast_id: i32,
+    /// 0 keeps all; `null` goes back to the user's default.
+    pub count: Option<i32>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/podcast/set_keep_latest_downloads",
+    tag = "settings",
+    summary = "Set or clear how many automatic downloads a podcast keeps",
+    request_body = SetKeepLatestDownloadsPodcast,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = serde_json::Value),
+        (status = 401, description = "Invalid or missing API key"),
+    ),
+)]
+pub async fn set_podcast_keep_latest_downloads(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<SetKeepLatestDownloadsPodcast>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+
+    let key_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    let is_web_key = state.db_pool.is_web_key(&api_key).await?;
+    if key_id != request.user_id && !is_web_key {
+        return Err(AppError::forbidden("You can only modify your own podcasts."));
+    }
+    if let Some(count) = request.count {
+        check_keep_latest(count)?;
+    }
+
+    state.db_pool.set_podcast_keep_latest_downloads(request.user_id, request.podcast_id, request.count).await?;
+    Ok(Json(serde_json::json!({ "detail": "Podcast's automatic downloads to keep updated." })))
+}
+
 // Request struct for enable_auto_download - matches Python AutoDownloadRequest model
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct AutoDownloadRequest {
@@ -3653,6 +3822,110 @@ pub async fn enable_auto_queue(
     state.db_pool.enable_auto_queue(request.podcast_id, request.auto_queue, request.user_id).await?;
 
     Ok(Json(serde_json::json!({ "detail": "Auto-queue status updated." })))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct PodcastPriorityRequest {
+    pub podcast_id: i32,
+    pub user_id: i32,
+    /// From -2 (lowest) to 2 (highest). 0 is normal.
+    #[schema(minimum = -2, maximum = 2)]
+    pub priority: i32,
+}
+
+/// Set how high new episodes of a podcast go in the queue. Read it with `get_auto_queue_status`.
+#[utoipa::path(
+    post,
+    path = "/set_podcast_priority",
+    tag = "settings",
+    summary = "Set a podcast's priority",
+    request_body = PodcastPriorityRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = serde_json::Value),
+        (status = 400, description = "Priority out of range"),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Another user's podcast"),
+        (status = 404, description = "Podcast not found"),
+    ),
+)]
+pub async fn set_podcast_priority(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<PodcastPriorityRequest>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+
+    let key_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    if key_id != request.user_id {
+        return Err(AppError::forbidden("You can only modify your own podcasts."));
+    }
+    if !(-2..=2).contains(&request.priority) {
+        return Err(AppError::bad_request("Priority must be between -2 and 2."));
+    }
+    if state.db_pool.get_podcast_priority(request.podcast_id, request.user_id).await?.is_none() {
+        return Err(AppError::not_found("Podcast not found"));
+    }
+    state.db_pool.set_podcast_priority(request.podcast_id, request.user_id, request.priority).await?;
+
+    Ok(Json(serde_json::json!({ "detail": "Podcast priority updated." })))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct AutoQueueFilterRequest {
+    pub podcast_id: i32,
+    pub user_id: i32,
+    /// Leave out episodes whose title contains any of these (any case). 50 at most, of 100
+    /// characters each.
+    #[serde(default)]
+    pub skip_phrases: Vec<String>,
+    /// Shortest episode to queue, in minutes; empty or 0 for no limit.
+    pub min_minutes: Option<i32>,
+    /// Longest episode to queue, in minutes; empty or 0 for no limit.
+    pub max_minutes: Option<i32>,
+}
+
+/// Set which new episodes of a podcast auto-queue leaves out. Read it with `get_auto_queue_status`.
+#[utoipa::path(
+    post,
+    path = "/set_auto_queue_filter",
+    tag = "settings",
+    summary = "Set a podcast's auto queue filter",
+    request_body = AutoQueueFilterRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "The filter as stored", body = AutoQueueFilter),
+        (status = 400, description = "Invalid lengths, or too many or too long phrases"),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Another user's podcast"),
+        (status = 404, description = "Podcast not found"),
+    ),
+)]
+pub async fn set_auto_queue_filter(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<AutoQueueFilterRequest>,
+) -> Result<Json<AutoQueueFilter>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+
+    let key_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    if key_id != request.user_id {
+        return Err(AppError::forbidden("You can only modify your own podcasts."));
+    }
+    let filter = AutoQueueFilter {
+        skip_phrases: request.skip_phrases,
+        min_minutes: request.min_minutes,
+        max_minutes: request.max_minutes,
+    }
+    .normalized()?;
+    if state.db_pool.auto_queue_filter(request.podcast_id, request.user_id).await?.is_none() {
+        return Err(AppError::not_found("Podcast not found"));
+    }
+    state.db_pool.set_auto_queue_filter(request.podcast_id, request.user_id, &filter).await?;
+
+    Ok(Json(filter))
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -3875,7 +4148,11 @@ pub async fn ai_status(
             || settings.as_ref().is_some_and(|s| s.llm_model.as_deref().is_some_and(|m| !m.is_empty())));
     let downloads_enabled = state.downloads_enabled().await.unwrap_or(false);
     let auto = crate::services::ai_settings::auto_defaults(&state.db_pool).await;
+    // Questions about transcripts, and summaries: clients show nothing of them unless ready.
+    let ask = crate::services::ask::available(&state).await;
     Ok(Json(serde_json::json!({
+        "ask_ready": ask.is_some(),
+        "ask_remote": ask.is_some_and(|m| m.remote),
         "available": sidecar || transcription_ready || ad_removal_ready,
         "sidecar_available": sidecar,
         "enabled": enabled,
@@ -3888,6 +4165,8 @@ pub async fn ai_status(
         "downloads_enabled": downloads_enabled,
         "auto_transcribe_all": auto.auto_transcribe_all,
         "auto_detect_ads_all": auto.auto_detect_ads_all,
+        "auto_queued_only": auto.auto_queued_only,
+        "auto_chapters": auto.auto_chapters,
     })))
 }
 
@@ -3900,6 +4179,9 @@ pub struct TranscribeEpisodeRequest {
     pub user_id: i32,
     #[serde(default)]
     pub force: bool,
+    /// The id is a YouTube video's.
+    #[serde(default)]
+    pub is_youtube: bool,
 }
 
 #[utoipa::path(
@@ -3928,14 +4210,15 @@ pub async fn transcribe_episode(
     if key_id != request.user_id && !is_web_key {
         return Err(AppError::forbidden("You can only process your own episodes."));
     }
-    crate::handlers::require_episode_owner(&state, request.user_id, request.episode_id, false).await?;
+    crate::handlers::require_episode_owner(&state, request.user_id, request.episode_id, request.is_youtube).await?;
     if !crate::services::ai_client::transcription_available(&state.ai_available, &state.db_pool).await {
         return Err(AppError::service_unavailable("Transcription is not available."));
     }
 
+    let media = MediaRef::new(request.episode_id, request.is_youtube);
     let task_id = state
         .task_spawner
-        .spawn_transcribe_episode(request.episode_id, request.user_id, request.force)
+        .spawn_transcribe_episode(media, request.user_id, request.force)
         .await?;
 
     Ok(Json(serde_json::json!({ "task_id": task_id, "detail": "Transcription started." })))
@@ -3994,7 +4277,7 @@ pub async fn bulk_transcribe_episodes(
     let count = episode_ids.len();
     let task_ids = state
         .task_spawner
-        .spawn_bulk_transcribe(episode_ids, request.user_id, request.force)
+        .spawn_bulk_transcribe(episode_ids.into_iter().map(MediaRef::Episode).collect(), request.user_id, request.force)
         .await?;
 
     Ok(Json(serde_json::json!({
@@ -4008,13 +4291,16 @@ pub async fn bulk_transcribe_episodes(
 pub struct EpisodeTranscriptQuery {
     pub episode_id: i32,
     pub user_id: i32,
+    /// The id is a YouTube video's.
+    #[serde(default)]
+    pub is_youtube: bool,
 }
 
 #[utoipa::path(
     get,
     path = "/episode_transcript",
     tag = "settings",
-    summary = "Get the stored (generated) transcript for an episode",
+    summary = "Get an episode's generated transcript, and the one the user uploaded",
     params(EpisodeTranscriptQuery),
     security(("api_key" = [])),
     responses(
@@ -4035,19 +4321,29 @@ pub async fn get_episode_transcript(
     if key_id != query.user_id && !is_web_key {
         return Err(AppError::forbidden("You can only view your own episodes."));
     }
-    crate::handlers::require_episode_owner(&state, query.user_id, query.episode_id, false).await?;
+    crate::handlers::require_episode_owner(&state, query.user_id, query.episode_id, query.is_youtube).await?;
 
-    let transcript = crate::services::transcription::get_episode_transcript(&state.db_pool, query.episode_id)
+    let media = MediaRef::new(query.episode_id, query.is_youtube);
+    let transcript = crate::services::transcription::get_episode_transcript(&state.db_pool, media)
         .await
         .map_err(|e| AppError::internal(&e))?;
+    // Only episodes can have an uploaded one.
+    let uploaded = match media {
+        MediaRef::Episode(id) => crate::services::uploaded_transcripts::get(&state.db_pool, id, query.user_id).await?,
+        MediaRef::Video(_) => None,
+    };
 
-    Ok(Json(serde_json::json!({ "transcript": transcript })))
+    // Apps look for `is_youtube`: a server without it took the video's number for an episode's.
+    Ok(Json(serde_json::json!({ "transcript": transcript, "uploaded": uploaded, "is_youtube": media.is_video() })))
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
 pub struct EpisodeTranscriptExportQuery {
     pub episode_id: i32,
     pub user_id: i32,
+    /// The id is a YouTube video's.
+    #[serde(default)]
+    pub is_youtube: bool,
     /// File format: srt, vtt or txt.
     // A String, parsed after the key check, so a bad key gets 401 rather than 400.
     #[param(value_type = crate::services::transcription::TranscriptFormat, inline)]
@@ -4081,17 +4377,19 @@ pub async fn export_episode_transcript(
     if key_id != query.user_id && !is_web_key {
         return Err(AppError::forbidden("You can only view your own episodes."));
     }
-    crate::handlers::require_episode_owner(&state, query.user_id, query.episode_id, false).await?;
+    crate::handlers::require_episode_owner(&state, query.user_id, query.episode_id, query.is_youtube).await?;
     let format: crate::services::transcription::TranscriptFormat =
         serde_json::from_value(serde_json::Value::String(query.format.to_ascii_lowercase()))
             .map_err(|_| AppError::bad_request("format must be srt, vtt or txt"))?;
 
-    let body = crate::services::transcription::export_episode_transcript(&state.db_pool, query.episode_id, format)
+    let media = MediaRef::new(query.episode_id, query.is_youtube);
+    let body = crate::services::transcription::export_episode_transcript(&state.db_pool, media, format)
         .await
         .map_err(|e| AppError::internal(&e))?
         .ok_or_else(|| AppError::not_found("This episode has no finished transcript."))?;
 
-    let filename = format!("episode-{}-transcript.{}", query.episode_id, format.extension());
+    let kind = if media.is_video() { "video" } else { "episode" };
+    let filename = format!("{}-{}-transcript.{}", kind, query.episode_id, format.extension());
     axum::response::Response::builder()
         .header(axum::http::header::CONTENT_TYPE, format.content_type())
         .header(axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", filename))
@@ -4106,6 +4404,10 @@ pub struct AutoTranscribeRequest {
     pub user_id: i32,
     #[serde(default)]
     pub enabled: bool,
+    /// Transcribe (and detect ads) only for episodes added to the queue, not for every new one.
+    /// Left as it is when absent.
+    #[serde(default)]
+    pub queued_only: Option<bool>,
 }
 
 #[utoipa::path(
@@ -4135,10 +4437,9 @@ pub async fn adjust_auto_transcribe(
     }
 
     crate::services::transcription::set_auto_transcribe(
-        &state.db_pool, request.podcast_id, request.user_id, request.enabled,
+        &state.db_pool, request.podcast_id, request.user_id, request.enabled, request.queued_only,
     )
-    .await
-    .map_err(|e| AppError::internal(&e))?;
+    .await?;
 
     Ok(Json(serde_json::json!({ "detail": "Auto-transcribe updated." })))
 }
@@ -4176,11 +4477,9 @@ pub async fn get_auto_transcribe(
     }
 
     crate::handlers::require_podcast_owner(&state, query.user_id, query.podcast_id).await?;
-    let enabled = crate::services::transcription::get_auto_transcribe(&state.db_pool, query.podcast_id)
-        .await
-        .map_err(|e| AppError::internal(&e))?;
+    let (enabled, queued_only) = crate::services::transcription::get_auto_transcribe(&state.db_pool, query.podcast_id).await?;
 
-    Ok(Json(serde_json::json!({ "enabled": enabled })))
+    Ok(Json(serde_json::json!({ "enabled": enabled, "queued_only": queued_only })))
 }
 
 // ---- Silence-trim / skip-segment endpoints (#727) ----
@@ -4280,6 +4579,9 @@ pub async fn get_silence_trim(
 pub struct SkipSegmentsQuery {
     pub episode_id: i32,
     pub user_id: i32,
+    /// `episode_id` is a YouTube video. Its segments are the ads AI found, and SponsorBlock's when the user has that on.
+    #[serde(default)]
+    pub is_youtube: bool,
 }
 
 #[utoipa::path(
@@ -4307,12 +4609,20 @@ pub async fn get_episode_skip_segments(
     if key_id != query.user_id && !is_web_key {
         return Err(AppError::forbidden("You can only view your own episodes."));
     }
-    crate::handlers::require_episode_owner(&state, query.user_id, query.episode_id, false).await?;
+    crate::handlers::require_episode_owner(&state, query.user_id, query.episode_id, query.is_youtube).await?;
+    let media = MediaRef::new(query.episode_id, query.is_youtube);
+    if let MediaRef::Video(id) = media {
+        let sponsorblock = crate::services::sponsorblock::available(&state.config);
+        let segments = crate::services::sponsorblock::video_segments(&state.db_pool, query.user_id, id, sponsorblock).await?;
+        // `is_youtube` tells apps that this server didn't take the video's number for an episode's.
+        // Every copy of a video is the same, so there's no `ad_audio` to hold ads back for.
+        return Ok(Json(serde_json::json!({ "segments": segments, "ad_audio": null, "is_youtube": true })));
+    }
 
     // Per-user view: enriches each segment with its DB id and (for ads) the requesting user's
     // effective status, so the player and transcript review UI share one shape.
     let segments = crate::services::ad_detection::get_episode_skip_segments_for_user(
-        &state.db_pool, query.user_id, query.episode_id,
+        &state.db_pool, query.user_id, media,
     )
     .await
     .map_err(|e| AppError::internal(&e))?;
@@ -4385,6 +4695,9 @@ pub struct DetectAdsRequest {
     /// ad times match what the user plays.
     #[serde(default)]
     pub download_first: bool,
+    /// The id is a YouTube video's.
+    #[serde(default)]
+    pub is_youtube: bool,
 }
 
 #[utoipa::path(
@@ -4413,20 +4726,22 @@ pub async fn detect_ads(
     if key_id != request.user_id && !is_web_key {
         return Err(AppError::forbidden("You can only process your own episodes."));
     }
-    crate::handlers::require_episode_owner(&state, request.user_id, request.episode_id, false).await?;
+    crate::handlers::require_episode_owner(&state, request.user_id, request.episode_id, request.is_youtube).await?;
     if !crate::services::ai_client::ad_detection_available(&state.ai_available, &state.db_pool).await {
         return Err(AppError::service_unavailable("Ad detection is not available."));
     }
 
-    if request.download_first && !state.db_pool.check_downloaded(request.user_id, request.episode_id, false).await? {
+    let media = MediaRef::new(request.episode_id, request.is_youtube);
+    // Every copy of a video is the same, so only an episode's download matters.
+    if request.download_first
+        && !media.is_video()
+        && !state.db_pool.check_downloaded(request.user_id, request.episode_id, false).await?
+    {
         if !state.downloads_enabled().await? {
             return Err(AppError::forbidden("Server downloads are disabled by the administrator."));
         }
         crate::services::ad_detection::request_detect_after_download(request.episode_id, request.user_id);
-        let task_id = state
-            .task_spawner
-            .spawn_download_podcast_episode(request.episode_id, request.user_id)
-            .await?;
+        let task_id = state.task_spawner.spawn_download_podcast_episode(request.episode_id, request.user_id).await?;
         return Ok(Json(serde_json::json!({
             "task_id": task_id,
             "waiting_for_download": true,
@@ -4436,7 +4751,7 @@ pub async fn detect_ads(
 
     let task_id = state
         .task_spawner
-        .spawn_detect_ads(request.episode_id, request.user_id, request.force)
+        .spawn_detect_ads(media, request.user_id, request.force)
         .await?;
 
     Ok(Json(serde_json::json!({ "task_id": task_id, "detail": "Ad detection started." })))
@@ -4448,6 +4763,9 @@ pub struct AdSegmentReviewRequest {
     pub segment_id: i32,
     pub user_id: i32,
     pub status: String, // "confirmed" | "rejected"
+    /// The segment is on a YouTube video.
+    #[serde(default)]
+    pub is_youtube: bool,
 }
 
 #[utoipa::path(
@@ -4475,6 +4793,12 @@ pub async fn adjust_ad_segment_review(
     if key_id != request.user_id && !is_web_key {
         return Err(AppError::forbidden("You can only review your own ad segments."));
     }
+    let media = crate::services::ad_detection::segment_media(&state.db_pool, request.segment_id)
+        .await
+        .map_err(|e| AppError::internal(&e))?
+        .filter(|m| m.is_video() == request.is_youtube)
+        .ok_or_else(|| AppError::not_found("Segment not found"))?;
+    crate::handlers::require_episode_owner(&state, request.user_id, media.id(), media.is_video()).await?;
 
     crate::services::ad_detection::set_ad_segment_review(
         &state.db_pool, request.user_id, request.segment_id, &request.status,
@@ -4761,6 +5085,12 @@ pub struct AiAutoDefaultsRequest {
     pub auto_transcribe_all: Option<bool>,
     #[serde(default)]
     pub auto_detect_ads_all: Option<bool>,
+    /// Transcribe and detect ads only for episodes in a user's queue, not for every new one.
+    #[serde(default)]
+    pub auto_queued_only: Option<bool>,
+    /// Make chapters for transcribed episodes that have none. Needs a language model.
+    #[serde(default)]
+    pub auto_chapters: Option<bool>,
 }
 
 #[utoipa::path(
@@ -4791,6 +5121,8 @@ pub async fn set_ai_auto_defaults(
         &state.db_pool,
         request.auto_transcribe_all,
         request.auto_detect_ads_all,
+        request.auto_queued_only,
+        request.auto_chapters,
     )
     .await
     .map_err(|e| AppError::internal(&e))?;

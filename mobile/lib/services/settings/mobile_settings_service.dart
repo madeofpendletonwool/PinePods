@@ -7,6 +7,7 @@ import 'dart:math';
 import 'package:pinepods_mobile/core/environment.dart';
 import 'package:pinepods_mobile/core/extensions.dart';
 import 'package:pinepods_mobile/entities/app_settings.dart';
+import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/services/settings/settings_service.dart';
 import 'package:rxdart/rxdart.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -27,6 +28,7 @@ class MobileSettingsService extends SettingsService {
 
       _sharedPreferences = await SharedPreferences.getInstance();
       HttpsUpgrade.setServer(_sharedPreferences.getString('pinepods_server'));
+      await ServerConnection.instance.start(_sharedPreferences);
     }
 
     return _instance;
@@ -52,6 +54,7 @@ class MobileSettingsService extends SettingsService {
       _sharedPreferences.setString('pinepods_server', value);
     }
     HttpsUpgrade.setServer(value);
+    ServerConnection.instance.setServer(value);
     settingsNotifier.sink.add('pinepods_server');
   }
 
@@ -145,6 +148,36 @@ class MobileSettingsService extends SettingsService {
   set theme(String value) {
     _sharedPreferences.setString('theme', value);
     settingsNotifier.sink.add('theme');
+  }
+
+  @override
+  bool get matchSystemTheme => _sharedPreferences.getBool('match_system_theme') ?? false;
+
+  @override
+  set matchSystemTheme(bool value) {
+    _sharedPreferences.setBool('match_system_theme', value);
+    settingsNotifier.sink.add('match_system_theme');
+  }
+
+  @override
+  String? get lightTheme => _sharedPreferences.getString('light_theme');
+
+  @override
+  set lightTheme(String? value) => _setThemeName('light_theme', value);
+
+  @override
+  String? get darkTheme => _sharedPreferences.getString('dark_theme');
+
+  @override
+  set darkTheme(String? value) => _setThemeName('dark_theme', value);
+
+  void _setThemeName(String key, String? value) {
+    if (value == null) {
+      _sharedPreferences.remove(key);
+    } else {
+      _sharedPreferences.setString(key, value);
+    }
+    settingsNotifier.sink.add(key);
   }
 
   @override
@@ -373,6 +406,14 @@ class MobileSettingsService extends SettingsService {
   set autoPlayQueue(bool value) {
     _sharedPreferences.setBool('autoPlayQueue', value);
     settingsNotifier.sink.add('autoPlayQueue');
+  }
+
+  @override
+  bool get autoPlayQueueSynced => _sharedPreferences.getBool('autoPlayQueueSynced') ?? false;
+
+  @override
+  set autoPlayQueueSynced(bool value) {
+    _sharedPreferences.setBool('autoPlayQueueSynced', value);
   }
 
   @override

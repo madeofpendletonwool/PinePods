@@ -529,6 +529,19 @@ async fn resolve_guarded(host: String) -> Result<reqwest::dns::Addrs, Box<dyn st
     Ok(Box::new(ok.into_iter()))
 }
 
+/// Open a TCP connection to the host of an http/https URL, only ever to an address the guard
+/// allows. For protocols reqwest doesn't speak.
+pub async fn guarded_connect(raw_url: &str) -> Result<tokio::net::TcpStream, String> {
+    let (parsed, host) = split_host(raw_url)?;
+    let port = parsed.port_or_known_default().unwrap_or(80);
+    let addrs: Vec<SocketAddr> = match host.parse::<IpAddr>() {
+        Ok(ip) if allowed(None, ip, &trust_list()) => vec![SocketAddr::new(ip, port)],
+        Ok(ip) => return Err(refusal(None, ip)),
+        Err(_) => resolve_guarded(host).await.map_err(|e| e.to_string())?.map(|a| SocketAddr::new(a.ip(), port)).collect(),
+    };
+    tokio::net::TcpStream::connect(addrs.as_slice()).await.map_err(|e| e.to_string())
+}
+
 /// Redirects: scheme and IP-literal hosts are checked here; host names are checked by the
 /// resolver when the hop connects. Caps at 10 hops.
 fn guarded_redirect_policy() -> reqwest::redirect::Policy {
@@ -565,6 +578,16 @@ pub fn guarded_client() -> reqwest::ClientBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn connections_only_go_to_allowed_addresses() {
+        // Something listens, so only the guard can keep the connection from opening.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        for host in ["127.0.0.1", "localhost"] {
+            assert!(guarded_connect(&format!("https://{host}:{port}")).await.is_err(), "{host}");
+        }
+    }
 
     #[test]
     fn blocks_loopback_and_metadata_and_private() {

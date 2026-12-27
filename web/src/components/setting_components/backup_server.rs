@@ -50,7 +50,7 @@ pub fn backup_server() -> Html {
             .t("backup_server.failed_to_load_backup_schedule")
             .to_string();
 
-        use_effect_with((), move |_| {
+        use_effect_with((api_key.clone(), server_name.clone()), move |_| {
             if let (Some(api_key), Some(server_name), Some(user_id)) =
                 (api_key.clone(), server_name.clone(), user_id)
             {

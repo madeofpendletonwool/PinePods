@@ -69,6 +69,12 @@ pub struct TaskInfo {
     pub id: String,
     pub task_type: String,
     pub user_id: i32,
+    /// What the task is about, usually an episode.
+    #[serde(default)]
+    pub item_id: Option<i32>,
+    /// `item_id` is a YouTube video's.
+    #[serde(default)]
+    pub is_youtube: bool,
     pub status: TaskStatus,
     pub progress: f64,
     pub message: Option<String>,
@@ -111,6 +117,8 @@ pub struct TaskUpdate {
     pub task_type: String,
     #[serde(default)]
     pub item_id: Option<i32>,
+    #[serde(default)]
+    pub is_youtube: bool,
     pub progress: f64,
     pub status: TaskStatus,
     pub details: serde_json::Value,
@@ -321,11 +329,28 @@ impl TaskManager {
         user_id: i32,
         item_id: Option<i32>,
     ) -> AppResult<String> {
+        self.create_item_task(task_type, user_id, item_id, false).await
+    }
+
+    /// A task about an episode or video.
+    pub async fn create_media_task(&self, task_type: &str, user_id: i32, media: crate::services::media::MediaRef) -> AppResult<String> {
+        self.create_item_task(task_type.to_string(), user_id, Some(media.id()), media.is_video()).await
+    }
+
+    async fn create_item_task(
+        &self,
+        task_type: String,
+        user_id: i32,
+        item_id: Option<i32>,
+        is_youtube: bool,
+    ) -> AppResult<String> {
         let task_id = Uuid::new_v4().to_string();
         let task = TaskInfo {
             id: task_id.clone(),
             task_type: task_type.clone(),
             user_id,
+            item_id,
+            is_youtube,
             status: TaskStatus::Pending,
             progress: 0.0,
             message: None,
@@ -365,6 +390,8 @@ impl TaskManager {
             id: task_id.clone(),
             task_type: task_type.clone(),
             user_id,
+            item_id,
+            is_youtube: false,
             status: TaskStatus::Pending,
             progress: 0.0,
             message: None,
@@ -403,7 +430,8 @@ impl TaskManager {
             task_id: task.id.clone(),
             user_id: task.user_id,
             task_type: task.task_type.clone(),
-            item_id,
+            item_id: item_id.or(task.item_id),
+            is_youtube: task.is_youtube,
             progress: task.progress,
             status: task.status.clone(),
             details,

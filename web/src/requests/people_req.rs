@@ -52,6 +52,7 @@ pub struct PersonInfo {
     pub name: String,
     pub img: Option<String>,
     pub href: Option<String>,
+    pub bio: Option<String>,
     pub followed: bool,
 }
 

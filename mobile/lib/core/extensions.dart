@@ -40,6 +40,14 @@ class HttpsUpgrade {
     serverHost = (host == null || host.isEmpty) ? null : host;
   }
 
+  /// Host of the server's second address, if it has one.
+  static String? alternateHost;
+
+  static void setAlternate(String? url) {
+    final host = url == null ? null : Uri.tryParse(url.trim())?.host.toLowerCase();
+    alternateHost = (host == null || host.isEmpty) ? null : host;
+  }
+
   static const _localSuffixes = ['.local', '.lan', '.home.arpa', '.internal', '.ts.net'];
 
   /// True for hosts that can't be public: loopback, private, link-local and
@@ -49,7 +57,14 @@ class HttpsUpgrade {
     var host = rawHost.toLowerCase();
     if (host.startsWith('[') && host.endsWith(']')) host = host.substring(1, host.length - 1);
     if (host.isEmpty) return false;
-    if (host == serverHost) return true;
+    if (host == serverHost || host == alternateHost) return true;
+    return isLocalAddress(host);
+  }
+
+  /// Like [isLocalHost], without counting the user's own server.
+  static bool isLocalAddress(String rawHost) {
+    var host = rawHost.toLowerCase();
+    if (host.startsWith('[') && host.endsWith(']')) host = host.substring(1, host.length - 1);
     if (host == 'localhost' || host.endsWith('.localhost')) return true;
     if (_localSuffixes.any(host.endsWith)) return true;
 

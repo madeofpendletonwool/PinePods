@@ -20,6 +20,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:web_socket_channel/status.dart' as ws_status;
 
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
+import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_audio_service.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
@@ -42,6 +43,17 @@ class NowPlayingDevice {
   /// Actions the device says it applies. Empty: it predates the `capabilities`
   /// connect parameter, so it handles [legacyActions].
   final List<String> capabilities;
+
+  /// Another user, or another app, is using this speaker or TV.
+  final bool inUse;
+
+  /// 0-100, from devices that have a volume of their own.
+  final double? volumeLevel;
+  final bool volumeMuted;
+  final RemoteSleepTimer? sleepTimer;
+
+  /// When this position was heard.
+  final DateTime? receivedAt;
 
   /// What every client applied before devices could list their actions.
   static const legacyActions = [
@@ -68,7 +80,26 @@ class NowPlayingDevice {
     required this.speed,
     required this.updatedAt,
     this.capabilities = const [],
+    this.inUse = false,
+    this.volumeLevel,
+    this.volumeMuted = false,
+    this.sleepTimer,
+    this.receivedAt,
   });
+
+  /// A speaker or TV the server plays on: it has no app of its own to control
+  /// it with.
+  bool get isSpeaker => deviceType == 'Speaker' || deviceType == 'TV';
+
+  /// Where it is now, going by the clock since it last said so.
+  double get positionNow {
+    final heard = receivedAt;
+    var position = positionSec;
+    if (playing && heard != null) {
+      position += DateTime.now().difference(heard).inMilliseconds / 1000 * (speed > 0 ? speed : 1);
+    }
+    return durationSec > 0 && position > durationSec ? durationSec : position;
+  }
 
   /// Whether this device applies [action], so the UI can hide controls it lacks.
   bool supports(String action) => capabilities.isEmpty
@@ -78,7 +109,7 @@ class NowPlayingDevice {
   static double _toDouble(dynamic v) => (v is num) ? v.toDouble() : 0.0;
   static int _toInt(dynamic v) => (v is num) ? v.toInt() : 0;
 
-  factory NowPlayingDevice.fromJson(Map<String, dynamic> json) {
+  factory NowPlayingDevice.fromJson(Map<String, dynamic> json, {DateTime? receivedAt}) {
     return NowPlayingDevice(
       deviceId: json['device_id'] as String? ?? '',
       deviceName: json['device_name'] as String? ?? '',
@@ -95,8 +126,68 @@ class NowPlayingDevice {
       capabilities:
           (json['capabilities'] as List?)?.whereType<String>().toList() ??
               const [],
+      inUse: json['in_use'] == true,
+      volumeLevel: (json['volume_level'] as num?)?.toDouble(),
+      volumeMuted: json['volume_muted'] == true,
+      sleepTimer: RemoteSleepTimer.fromJson(json['sleep_timer']),
+      receivedAt: receivedAt,
     );
   }
+}
+
+/// When a device stops by itself: at a time, or after some episodes.
+class RemoteSleepTimer {
+  final DateTime? endsAt;
+  final int? episodes;
+
+  const RemoteSleepTimer({this.endsAt, this.episodes});
+
+  static RemoteSleepTimer? fromJson(dynamic json) {
+    if (json is! Map) return null;
+    return switch (json['mode']) {
+      'minutes' => RemoteSleepTimer(
+          endsAt: DateTime.fromMillisecondsSinceEpoch(NowPlayingDevice._toInt(json['ends_at']) * 1000)),
+      'end_of_episode' => const RemoteSleepTimer(episodes: 1),
+      'episodes' => RemoteSleepTimer(episodes: NowPlayingDevice._toInt(json['left'])),
+      _ => null,
+    };
+  }
+}
+
+/// What to tell the user when [name] didn't do what was asked. [reason] is the
+/// server's code; other apps' devices and older servers give none.
+String commandErrorText(String name, String? reason) => switch (reason) {
+      null => L.current.device_offline_not_delivered(name),
+      'offline' => L.current.device_not_reachable(name),
+      'in_use' => L.current.device_error_in_use(name),
+      'unplayable' || 'not_found' => L.current.device_error_unplayable(name),
+      'cannot_reach_server' => L.current.device_error_cannot_reach_server(name),
+      'no_server_address' => L.current.device_error_no_server_address(name),
+      'not_downloaded' => L.current.device_error_not_downloaded(name),
+      'nothing_next' => L.current.device_error_nothing_next,
+      _ => L.current.device_error_failed(name),
+    };
+
+/// An episode sent to another device.
+class _Asked {
+  _Asked(this.cmdId, this.target, this.episodeId, this.isYoutube, {required this.handoff});
+
+  final String cmdId;
+  final String target;
+  final int episodeId;
+  final bool isYoutube;
+
+  /// It plays here; that stops only once the other device has it, so one that's
+  /// offline doesn't strand playback.
+  final bool handoff;
+  final DateTime at = DateTime.now();
+
+  /// The answer was lost or came too early: the device list tells instead.
+  bool unsure = false;
+
+  /// How long after sending an episode a device that starts it did so because
+  /// of that.
+  static const within = Duration(minutes: 2);
 }
 
 /// Manages the now-playing socket, exposes the user's other devices to the UI
@@ -107,9 +198,12 @@ class NowPlayingService {
     required AudioPlayerService audioPlayerService,
     required PinepodsService pinepodsService,
     required PinepodsAudioService pinepodsAudioService,
+    this.idleAfter = const Duration(minutes: 10),
   })  : _audioPlayerService = audioPlayerService,
         _pinepodsService = pinepodsService,
-        _pinepodsAudioService = pinepodsAudioService;
+        _pinepodsAudioService = pinepodsAudioService {
+    ServerConnection.instance.addListener(_onServerAddressChanged);
+  }
 
   final log = Logger('NowPlayingService');
 
@@ -140,13 +234,18 @@ class NowPlayingService {
   bool _reportedIsYoutube = false;
   double _reportedPositionSec = 0;
 
-  // cmd_id of an in-flight "Send to" handoff; we pause locally only once the
-  // server acks delivery, so an offline target doesn't strand playback.
-  String? _pendingHandoffCmdId;
+  /// The last episode sent to another device, until it's known how that went.
+  _Asked? _asked;
+
+  /// Commands whose outcome someone waits for.
+  final Map<String, Completer<String?>> _waiting = {};
 
   int _cmdSeq = 0;
 
   WebSocketChannel? _channel;
+
+  /// The server address the socket was opened to.
+  String? _connectedAddress;
   StreamSubscription? _channelSub;
   Timer? _reconnectTimer;
 
@@ -168,6 +267,18 @@ class NowPlayingService {
   String? _apiKey;
   int? _userId;
 
+  /// What this device last reported, sent again when the socket reopens.
+  Map<String, dynamic>? _lastReport;
+
+  /// With the app in the background and nothing playing there is no one to
+  /// serve, but every ping from the server still wakes the phone. After
+  /// [idleAfter] of that the socket is closed until the app is opened or plays.
+  final Duration idleAfter;
+  bool _visible = true;
+  bool _playing = false;
+  bool _idle = false;
+  Timer? _idleTimer;
+
   /// Set true by [disconnect] so an intentional close doesn't trigger a reconnect.
   bool _closing = false;
 
@@ -175,11 +286,18 @@ class NowPlayingService {
   /// setup was superseded by a newer call bails out instead of leaking a socket.
   int _connectGen = 0;
 
+  Future<String>? _deviceIdLookup;
+
   String? get selfDeviceId => _deviceId;
 
   /// Stable per-install device id, persisted in secure storage.
+  /// Shared by overlapping connects, which would otherwise each make up an id.
   Future<String> _getOrCreateDeviceId() async {
-    if (_deviceId != null) return _deviceId!;
+    final known = _deviceId;
+    return known ?? await (_deviceIdLookup ??= _loadDeviceId());
+  }
+
+  Future<String> _loadDeviceId() async {
     try {
       final existing = await _storage.read(key: _deviceIdKey);
       if (existing != null && existing.isNotEmpty) {
@@ -257,6 +375,8 @@ class NowPlayingService {
     // Switching sessions (or first connect): tear down any existing socket.
     _teardown();
     _closing = false;
+    _idle = false;
+    _updateIdle();
     final gen = ++_connectGen;
 
     _server = normalizedServer;
@@ -283,6 +403,7 @@ class NowPlayingService {
     );
 
     try {
+      _connectedAddress = ServerConnection.instance.activeAddress;
       final channel = WebSocketChannel.connect(uri);
       _channel = channel;
       _channelSub = channel.stream.listen(
@@ -301,6 +422,8 @@ class NowPlayingService {
         if (_channel != channel) return;
         _failedAttempts = 0;
         connected.value = true;
+        final report = _lastReport;
+        if (report != null) _send(report);
       }, onError: (Object e) {});
     } catch (e) {
       log.fine('Now-playing socket failed to open (continuing): $e');
@@ -311,6 +434,7 @@ class NowPlayingService {
   void _onDisconnected({int? closeCode}) {
     connected.value = false;
     devices.value = const [];
+    _asked?.unsure = true;
     _channelSub?.cancel();
     _channelSub = null;
     _channel = null;
@@ -347,6 +471,7 @@ class NowPlayingService {
     _channelSub = null;
     final channel = _channel;
     _channel = null;
+    _asked?.unsure = true;
     if (channel != null) {
       try {
         channel.sink.close(ws_status.normalClosure);
@@ -356,14 +481,59 @@ class NowPlayingService {
     devices.value = const [];
   }
 
+  /// The server is reached at another address now: dial that one straight away.
+  void _onServerAddressChanged() {
+    final server = _server;
+    final apiKey = _apiKey;
+    final userId = _userId;
+    final address = ServerConnection.instance.activeAddress;
+    if (_closing || _idle || server == null || apiKey == null || userId == null || address == null) return;
+    if (_channel != null && address == _connectedAddress) return;
+    _failedAttempts = 0;
+    _teardown();
+    connect(server: server, apiKey: apiKey, userId: userId);
+  }
+
   /// Intentionally close the socket (e.g. on logout). Cancels reconnection.
   void disconnect() {
     _closing = true;
     _failedAttempts = 0;
     _teardown();
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    _lastReport = null;
     _server = null;
     _apiKey = null;
     _userId = null;
+  }
+
+  /// The app came on screen or left it.
+  void setVisible(bool visible) {
+    _visible = visible;
+    _updateIdle();
+  }
+
+  void _updateIdle() {
+    if (!_visible && !_playing) {
+      if (!_idle) _idleTimer ??= Timer(idleAfter, _goIdle);
+      return;
+    }
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    final server = _server;
+    final apiKey = _apiKey;
+    final userId = _userId;
+    if (!_idle || server == null || apiKey == null || userId == null) return;
+    _failedAttempts = 0;
+    connect(server: server, apiKey: apiKey, userId: userId);
+  }
+
+  void _goIdle() {
+    _idleTimer = null;
+    if (_server == null) return;
+    log.info('In the background with nothing playing - closing the now-playing socket');
+    _idle = true;
+    _teardown();
   }
 
   void _send(Map<String, dynamic> msg) {
@@ -391,7 +561,8 @@ class NowPlayingService {
     _reportedEpisodeId = episodeId;
     _reportedIsYoutube = isYoutube;
     _reportedPositionSec = positionSec;
-    _send({
+    _playing = playing;
+    final report = _lastReport = {
       'type': 'report',
       'episode_id': episodeId,
       'is_youtube': isYoutube,
@@ -401,7 +572,9 @@ class NowPlayingService {
       'duration_sec': durationSec,
       'playing': playing,
       'speed': speed,
-    });
+    };
+    _updateIdle();
+    _send(report);
   }
 
   void sendHeartbeat() => _send({'type': 'heartbeat'});
@@ -425,10 +598,35 @@ class NowPlayingService {
 
   /// "Play on ▸": start an episode on another device. With no position the
   /// target resumes from the server-stored listen position.
-  void playOnDevice(String targetDeviceId, int episodeId, bool isYoutube) {
-    sendCommand(targetDeviceId, 'play_episode', {
+  /// Completes with what went wrong, or null.
+  Future<String?> playOnDevice(String targetDeviceId, int episodeId, bool isYoutube) {
+    final cmdId = sendCommand(targetDeviceId, 'play_episode', {
       'episode_id': episodeId,
       'is_youtube': isYoutube,
+    });
+    _asked = _Asked(cmdId, targetDeviceId, episodeId, isYoutube, handoff: false);
+    return _outcome(cmdId);
+  }
+
+  /// Go on from [seconds] on the speaker or TV that has this episode. False
+  /// when none does.
+  bool speakerPlaysFrom(int episodeId, bool isYoutube, double seconds) {
+    final having = devices.value
+        .where((d) => d.isSpeaker && d.episodeId != 0 && d.episodeId == episodeId && d.isYoutube == isYoutube)
+        .toList();
+    if (having.isEmpty) return false;
+    final device = having.firstWhere((d) => d.playing, orElse: () => having.first);
+    sendCommand(device.deviceId, 'seek', {'position_sec': seconds < 0 ? 0 : seconds});
+    if (!device.playing) sendCommand(device.deviceId, 'play');
+    return true;
+  }
+
+  Future<String?> _outcome(String cmdId) {
+    final completer = _waiting[cmdId] = Completer<String?>();
+    // A speaker may take a while to start; one that says nothing isn't an error.
+    return completer.future.timeout(const Duration(seconds: 60), onTimeout: () {
+      _waiting.remove(cmdId);
+      return null;
     });
   }
 
@@ -438,19 +636,23 @@ class NowPlayingService {
 
   /// "Send to ▸": hand off what this device is playing to another device at the
   /// live position — the push mirror of [playHere]. The local player pauses once
-  /// the server acks delivery. Returns false when nothing is playing here.
-  bool sendPlaybackTo(String targetDeviceId) {
+  /// the server acks delivery. Returns null when nothing is playing here, else
+  /// what went wrong, or null.
+  Future<String?>? sendPlaybackTo(String targetDeviceId) {
     final episodeId = _reportedEpisodeId;
-    if (episodeId == null || _audioPlayerService.nowPlaying == null) return false;
+    if (episodeId == null || _audioPlayerService.nowPlaying == null) return null;
     final live = _audioPlayerService.playPosition?.valueOrNull;
     final positionSec =
         live?.position.inSeconds.toDouble() ?? _reportedPositionSec;
-    _pendingHandoffCmdId = sendCommand(targetDeviceId, 'play_episode', {
+    final cmdId = sendCommand(targetDeviceId, 'play_episode', {
       'episode_id': episodeId,
       'is_youtube': _reportedIsYoutube,
       'position_sec': positionSec,
+      // So a speaker goes on with the same playlist.
+      'playlist_id': ?_pinepodsAudioService.currentPlaylistId,
     });
-    return true;
+    _asked = _Asked(cmdId, targetDeviceId, episodeId, _reportedIsYoutube, handoff: true);
+    return _outcome(cmdId);
   }
 
   void _handleInbound(dynamic raw) {
@@ -467,11 +669,22 @@ class NowPlayingService {
     switch (msg['type'] as String?) {
       case 'devices':
         final list = (msg['devices'] as List?) ?? const [];
+        final now = DateTime.now();
+        final known = {for (final d in devices.value) d.deviceId: d};
         devices.value = list
             .whereType<Map>()
-            .map((d) => NowPlayingDevice.fromJson(d.cast<String, dynamic>()))
+            .map((d) {
+              // The list comes again whenever any device reports; only a new
+              // report says where this one is now.
+              final old = known[d['device_id']];
+              final same = old != null &&
+                  old.updatedAt == NowPlayingDevice._toInt(d['updated_at']) &&
+                  old.positionSec == NowPlayingDevice._toDouble(d['position_sec']);
+              return NowPlayingDevice.fromJson(d.cast<String, dynamic>(), receivedAt: same ? old.receivedAt : now);
+            })
             .where((d) => d.deviceId != _deviceId)
             .toList();
+        _startedAfterAll();
         break;
       case 'command':
         final action = msg['action'] as String?;
@@ -484,20 +697,49 @@ class NowPlayingService {
         break;
       case 'ack':
         final cmdId = msg['cmd_id'] as String?;
-        final handoff = cmdId != null && cmdId == _pendingHandoffCmdId;
-        if (handoff) _pendingHandoffCmdId = null;
-        if (msg['ok'] == true && handoff) {
-          unawaited(_applyCommand('pause', const {}));
+        final asked = _asked?.cmdId == cmdId ? _asked : null;
+        if (msg['reason'] == 'offline') {
+          // Or a speaker that takes long to start.
+          asked?.unsure = true;
+        } else if (asked != null) {
+          _asked = null;
         }
+        if (msg['ok'] == true && asked != null && asked.handoff) {
+          final speaker = devices.value.any((d) => d.deviceId == msg['target_device_id'] && d.isSpeaker);
+          // The mini player is the speaker's now; the episode isn't in two places.
+          unawaited(speaker ? _audioPlayerService.stop() : _applyCommand('pause', const {}));
+        }
+        String? error;
         if (msg['ok'] == false) {
           final targetId = msg['target_device_id'] as String?;
           final match = devices.value.where((d) => d.deviceId == targetId);
           final name = match.isNotEmpty && match.first.deviceName.isNotEmpty
               ? match.first.deviceName
               : L.current.that_device;
-          lastCommandError.value = L.current.device_offline_not_delivered(name);
+          error = commandErrorText(name, msg['reason'] as String?);
+          lastCommandError.value = error;
         }
+        _waiting.remove(cmdId)?.complete(error);
         break;
+    }
+  }
+
+  /// Settles what was sent to a speaker when its answer said otherwise or never
+  /// came, but the speaker has the episode.
+  void _startedAfterAll() {
+    final asked = _asked;
+    if (asked == null || !asked.unsure || DateTime.now().difference(asked.at) > _Asked.within) return;
+    final started = devices.value.any((d) =>
+        d.deviceId == asked.target && d.isSpeaker && d.playing && d.episodeId == asked.episodeId && d.isYoutube == asked.isYoutube);
+    if (!started) return;
+    _asked = null;
+    lastCommandError.value = null;
+    _waiting.remove(asked.cmdId)?.complete(null);
+    if (asked.handoff &&
+        _audioPlayerService.nowPlaying != null &&
+        _reportedEpisodeId == asked.episodeId &&
+        _reportedIsYoutube == asked.isYoutube) {
+      unawaited(_audioPlayerService.stop());
     }
   }
 
@@ -564,13 +806,17 @@ class NowPlayingService {
   /// two places, and resume at its live position rather than the staler
   /// server-stored one. Mirrors web remote_devices.rs.
   Future<void> playHere(NowPlayingDevice source) async {
-    if (source.playing && source.supports('pause')) {
+    final positionSec = source.positionNow;
+    if (source.supports('stop')) {
+      // Free the speaker for others.
+      sendCommand(source.deviceId, 'stop');
+    } else if (source.playing && source.supports('pause')) {
       sendCommand(source.deviceId, 'pause');
     }
     await _playEpisodeById(
       source.episodeId,
       source.isYoutube,
-      positionSec: source.positionSec,
+      positionSec: positionSec,
     );
   }
 

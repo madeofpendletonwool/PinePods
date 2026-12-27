@@ -16,6 +16,8 @@ use crate::pages::feed::Feed;
 use crate::pages::history::PodHistory;
 use crate::pages::home::Home;
 use crate::pages::inbox::Inbox;
+use crate::pages::ask::Ask;
+use crate::pages::notes::Notes;
 use crate::components::labels::LabelPickerModal;
 use crate::pages::internal_error::InternalError;
 use crate::pages::not_found::NotFound;
@@ -61,6 +63,8 @@ fn switch(route: Route) -> Html {
         Route::EpisodeLayout => html! { <EpisodeLayout /> },
         Route::Feed => html! { <Feed /> },
         Route::Inbox => html! { <Inbox /> },
+        Route::Notes => html! { <Notes /> },
+        Route::Ask => html! { <Ask /> },
         Route::Home => html! { <Home /> },
         Route::Login => html! { <Login /> },
         Route::LogOut => html! { <LogOut /> },
@@ -172,8 +176,11 @@ fn language_manager() -> Html {
             <RestoreOverlay />
             <crate::components::demo_banner::DemoBanner />
             <DesktopBridge />
+            <crate::components::ask::AskWatcher />
             <CollectionPickerModal />
             <LabelPickerModal />
+            <crate::components::listening_notes::NoteEditorOverlay />
+            <crate::components::clips::ClipOverlays />
         </BrowserRouter>
     }
 }
@@ -193,6 +200,7 @@ fn main() {
         web_sys::console::error_1(&message.clone().into());
         desktop::log_now(&message);
     }));
+    crate::components::theme::start();
     wasm_bindgen_futures::spawn_local(async {
         futures::join!(
             crate::components::context::AppState::load_tauri_credentials(),

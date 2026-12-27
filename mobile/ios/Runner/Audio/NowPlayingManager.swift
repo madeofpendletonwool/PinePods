@@ -133,7 +133,7 @@ class NowPlayingManager {
         }
 
         // Download artwork
-        URLSession.shared.dataTask(with: url) { [weak self] data, response, error in
+        ServerConnection.shared.data(from: url) { [weak self] data, error in
             guard let data = data,
                   let image = UIImage(data: data) else {
                 NSLog("[NowPlayingManager] Failed to load artwork from \(url): \(error?.localizedDescription ?? "unknown error")")
@@ -161,6 +161,6 @@ class NowPlayingManager {
             DispatchQueue.main.async {
                 completion(artwork)
             }
-        }.resume()
+        }
     }
 }

@@ -21,8 +21,14 @@ String _playlistSortLabel(BuildContext context, String order) {
   };
 }
 
+/// How a playlist arranges its podcasts.
+enum PlaylistPodcasts { mixed, grouped, alternate, priority }
+
 class CreatePlaylistPage extends StatefulWidget {
-  const CreatePlaylistPage({Key? key}) : super(key: key);
+  /// Whether the server can take turns between podcasts or go by their priority.
+  final bool supportsPodcastOrder;
+
+  const CreatePlaylistPage({Key? key, this.supportsPodcastOrder = false}) : super(key: key);
 
   @override
   State<CreatePlaylistPage> createState() => _CreatePlaylistPageState();
@@ -42,7 +48,7 @@ class _CreatePlaylistPageState extends State<CreatePlaylistPage> {
   String _minDuration = '';
   String _maxDuration = '';
   String _sortOrder = 'date_desc';
-  bool _groupByPodcast = false;
+  PlaylistPodcasts _podcasts = PlaylistPodcasts.mixed;
   String _maxEpisodes = '';
   final Set<int> _labelIds = {};
 
@@ -124,7 +130,11 @@ class _CreatePlaylistPageState extends State<CreatePlaylistPage> {
         minDuration: _minDuration.isNotEmpty ? int.tryParse(_minDuration) : null,
         maxDuration: _maxDuration.isNotEmpty ? int.tryParse(_maxDuration) : null,
         sortOrder: _sortOrder,
-        groupByPodcast: _groupByPodcast,
+        groupByPodcast: _podcasts == PlaylistPodcasts.grouped,
+        podcastOrder: switch (_podcasts) {
+          PlaylistPodcasts.alternate || PlaylistPodcasts.priority => _podcasts.name,
+          _ => null,
+        },
         maxEpisodes: _maxEpisodes.isNotEmpty ? int.tryParse(_maxEpisodes) : null,
         iconName: _selectedIcon,
         playProgressMin: null, // Simplified for now
@@ -418,14 +428,36 @@ class _CreatePlaylistPageState extends State<CreatePlaylistPage> {
             
             const SizedBox(height: 16),
             
-            // Group by podcast
-            CheckboxListTile(
-              title: Text(L.of(context)!.group_by_podcast),
-              subtitle: Text(L.of(context)!.group_by_podcast_description),
-              value: _groupByPodcast,
+            // How the podcasts are arranged
+            DropdownButtonFormField<PlaylistPodcasts>(
+              value: _podcasts,
+              decoration: InputDecoration(
+                labelText: L.of(context)!.playlist_podcast_order,
+                helperText: switch (_podcasts) {
+                  PlaylistPodcasts.mixed => null,
+                  PlaylistPodcasts.grouped => L.of(context)!.group_by_podcast_description,
+                  PlaylistPodcasts.alternate => L.of(context)!.playlist_podcasts_alternate_description,
+                  PlaylistPodcasts.priority => L.of(context)!.playlist_podcasts_priority_description,
+                },
+                helperMaxLines: 3,
+              ),
+              items: [
+                DropdownMenuItem(value: PlaylistPodcasts.mixed, child: Text(L.of(context)!.playlist_podcasts_mixed)),
+                DropdownMenuItem(value: PlaylistPodcasts.grouped, child: Text(L.of(context)!.group_by_podcast)),
+                if (widget.supportsPodcastOrder) ...[
+                  DropdownMenuItem(
+                    value: PlaylistPodcasts.alternate,
+                    child: Text(L.of(context)!.playlist_podcasts_alternate),
+                  ),
+                  DropdownMenuItem(
+                    value: PlaylistPodcasts.priority,
+                    child: Text(L.of(context)!.playlist_podcasts_priority),
+                  ),
+                ],
+              ],
               onChanged: (value) {
                 setState(() {
-                  _groupByPodcast = value ?? false;
+                  _podcasts = value!;
                 });
               },
             ),

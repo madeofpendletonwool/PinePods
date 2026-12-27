@@ -344,6 +344,7 @@ pub fn auto_delete_settings() -> Html {
                 </label>
             </div>
         </div>
+        <crate::components::setting_components::keep_latest_settings::KeepLatestDownloads />
         if *auto_delete_days > 0 {
             <div class="settings-row">
                 <div class="settings-row-desc" style="display:flex;align-items:center;gap:6px;color:var(--error-color, #d9534f);">

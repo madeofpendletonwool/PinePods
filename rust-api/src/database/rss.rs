@@ -1,6 +1,7 @@
 //! Pinepods-generated RSS feeds and RSS keys.
 
 use super::*;
+use crate::services::media::MediaRef;
 
 #[derive(Debug)]
 pub(super) struct RssEpisode {
@@ -11,8 +12,7 @@ pub(super) struct RssEpisode {
     duration: Option<i32>,
     author: Option<String>,
     artwork_url: Option<String>,
-    /// None for YouTube videos, whose ids are not episode ids.
-    episode_id: Option<i32>,
+    media: Option<MediaRef>,
     transcript_url: Option<String>,
     chapters_url: Option<String>,
 }
@@ -675,7 +675,7 @@ impl DatabasePool {
             duration: Some(episodeduration),
             author,
             artwork_url: episodeartwork.filter(|s| !s.is_empty()).map(|a| Self::absolute_url(domain, a)),
-            episode_id: (!is_youtube && episodeid > 0).then_some(episodeid),
+            media: (episodeid > 0).then(|| MediaRef::new(episodeid, is_youtube)),
             transcript_url: None,
             chapters_url: None,
         }
@@ -689,123 +689,89 @@ impl DatabasePool {
         rss_key: &str,
         user_id: i32,
     ) -> AppResult<()> {
-        let ids: Vec<i32> = episodes.iter().filter_map(|e| e.episode_id).collect();
-        if ids.is_empty() {
+        let media: Vec<MediaRef> = episodes.iter().filter_map(|e| e.media).collect();
+        if media.is_empty() {
             return Ok(());
         }
+        let episode_ids: Vec<i32> = media.iter().filter_map(|m| m.episode_id()).collect();
+        let video_ids: Vec<i32> = media.iter().filter_map(|m| m.video_id()).collect();
         let source = crate::services::transcription::SOURCE_GENERATED;
-        let transcribed: std::collections::HashSet<i32> = dialect_match!(self, {
-            pg(pool) => q::query_scalar::<i32>(r#"
-                SELECT DISTINCT episodeid FROM "EpisodeTranscripts"
-                WHERE source = $1 AND status = 'complete' AND episodeid = ANY($2)
+        let rows: Vec<(Option<i32>, Option<i32>)> = dialect_match!(self, {
+            pg(pool) => q::query_as::<(Option<i32>, Option<i32>)>(r#"
+                SELECT DISTINCT episodeid, videoid FROM "EpisodeTranscripts"
+                WHERE source = $1 AND status = 'complete' AND (episodeid = ANY($2) OR videoid = ANY($3))
             "#)
                 .bind(source)
-                .bind(&ids)
+                .bind(&episode_ids)
+                .bind(&video_ids)
                 .fetch_all(pool)
-                .await?
-                .into_iter()
-                .collect(),
+                .await?,
             mysql(pool) => {
+                let list = |n: usize| if n == 0 { "NULL".to_string() } else { vec!["?"; n].join(",") };
                 let sql = format!(
-                    "SELECT DISTINCT EpisodeID FROM EpisodeTranscripts \
-                     WHERE Source = ? AND Status = 'complete' AND EpisodeID IN ({})",
-                    vec!["?"; ids.len()].join(","),
+                    "SELECT DISTINCT EpisodeID, VideoID FROM EpisodeTranscripts \
+                     WHERE Source = ? AND Status = 'complete' AND (EpisodeID IN ({}) OR VideoID IN ({}))",
+                    list(episode_ids.len()),
+                    list(video_ids.len()),
                 );
-                let mut query = sqlx::query_scalar::<_, i32>(sqlx::AssertSqlSafe(sql.as_str())).bind(source);
-                for &id in &ids {
+                let mut query =
+                    sqlx::query_as::<_, (Option<i32>, Option<i32>)>(sqlx::AssertSqlSafe(sql.as_str())).bind(source);
+                for &id in episode_ids.iter().chain(&video_ids) {
                     query = query.bind(id);
                 }
-                query.fetch_all(pool).await?.into_iter().collect()
+                query.fetch_all(pool).await?
             },
         });
+        let transcribed: std::collections::HashSet<MediaRef> = rows
+            .into_iter()
+            .filter_map(|(episode, video)| episode.map(MediaRef::Episode).or(video.map(MediaRef::Video)))
+            .collect();
         for episode in episodes.iter_mut() {
-            if let Some(id) = episode.episode_id.filter(|id| transcribed.contains(id)) {
+            if let Some(m) = episode.media.filter(|m| transcribed.contains(m)) {
+                let yt = if m.is_video() { "&type=youtube" } else { "" };
                 episode.transcript_url = Some(format!(
-                    "{}/api/data/stream_transcript/{}?api_key={}&user_id={}", domain, id, rss_key, user_id
+                    "{}/api/data/stream_transcript/{}?api_key={}&user_id={}{}",
+                    domain,
+                    m.id(),
+                    rss_key,
+                    user_id,
+                    yt
                 ));
             }
         }
         Ok(())
     }
 
-    /// Point each episode with chapters at either its original feed `chaptersurl` or PinePods'
-    /// stored Podcasting 2.0 JSON chapters (`EpisodeChapters`), authorised by the feed's key.
-    pub(super) async fn add_chapter_urls(
-        &self,
-        episodes: &mut [RssEpisode],
-        domain: &str,
-        rss_key: &str,
-        user_id: i32,
-    ) -> AppResult<()> {
-        let episode_ids: Vec<i32> = episodes.iter().filter_map(|e| e.episode_id).collect();
-        if episode_ids.is_empty() {
+    /// Point each episode with chapters at the feed's own file, or at the ones this server has,
+    /// authorised by the feed's key.
+    pub(super) async fn add_chapter_urls(&self, episodes: &mut [RssEpisode], domain: &str, rss_key: &str, user_id: i32) -> AppResult<()> {
+        use crate::services::people::sql::fetch_all;
+        let ids: Vec<String> = episodes.iter().filter_map(|e| e.media?.episode_id()).map(|id| id.to_string()).collect();
+        if ids.is_empty() {
             return Ok(());
         }
-
-        // 1. Original feed chaptersurl (takes precedence when present).
-        let feed_urls: std::collections::HashMap<i32, String> = {
-            let rows: Vec<(i32, String)> = dialect_match!(self, {
-                pg(pool) => q::query_as::<(i32, String)>(r#"
-                    SELECT episodeid, chaptersurl FROM "Episodes"
-                    WHERE episodeid = ANY($1) AND chaptersurl IS NOT NULL AND chaptersurl <> ''
-                "#)
-                    .bind(&episode_ids)
-                    .fetch_all(pool)
-                    .await?,
-                mysql(pool) => {
-                    let placeholders = vec!["?"; episode_ids.len()].join(",");
-                    let sql = format!(
-                        "SELECT EpisodeID, ChaptersURL FROM Episodes \
-                         WHERE EpisodeID IN ({}) AND ChaptersURL IS NOT NULL AND ChaptersURL <> ''",
-                        placeholders,
-                    );
-                    let mut query = sqlx::query_as::<_, (i32, String)>(sqlx::AssertSqlSafe(sql.as_str()));
-                    for &id in &episode_ids {
-                        query = query.bind(id);
-                    }
-                    query.fetch_all(pool).await?
-                },
-            });
-            rows.into_iter().collect()
-        };
-
-        // 2. Stored embedded/AI chapters in EpisodeChapters.
-        let stored: std::collections::HashSet<i32> = dialect_match!(self, {
-            pg(pool) => q::query_scalar::<i32>(r#"
-                SELECT DISTINCT episodeid FROM "EpisodeChapters"
-                WHERE episodeid = ANY($1)
-            "#)
-                .bind(&episode_ids)
-                .fetch_all(pool)
-                .await?
-                .into_iter()
-                .collect(),
-            mysql(pool) => {
-                let placeholders = vec!["?"; episode_ids.len()].join(",");
-                let sql = format!(
-                    "SELECT DISTINCT EpisodeID FROM EpisodeChapters WHERE EpisodeID IN ({})",
-                    placeholders,
-                );
-                let mut query = sqlx::query_scalar::<_, i32>(sqlx::AssertSqlSafe(sql.as_str()));
-                for &id in &episode_ids {
-                    query = query.bind(id);
-                }
-                query.fetch_all(pool).await?.into_iter().collect()
-            },
-        });
-
+        let urls: std::collections::HashMap<i32, Option<String>> = fetch_all!(
+            self,
+            format!(
+                r#"SELECT e.episodeid AS episodeid, e.chaptersurl AS url FROM "Episodes" e
+                   WHERE e.episodeid IN ({})
+                     AND ((e.chaptersurl IS NOT NULL AND e.chaptersurl <> '') OR e.inlinechapters IS NOT NULL
+                          OR EXISTS (SELECT 1 FROM "EpisodeChapters" c
+                                     WHERE c.episodeid = e.episodeid AND (c.userid IS NULL OR c.userid = $1)
+                                       AND (c.source = 'embedded'
+                                            OR EXISTS (SELECT 1 FROM "AISettings" a WHERE a.enabled = TRUE))))"#,
+                ids.join(", ")
+            ),
+            [user_id],
+            |r| (r.int("episodeid")? as i32, r.opt_str("url")?.filter(|u| !u.is_empty()))
+        )
+        .into_iter()
+        .collect();
         for episode in episodes.iter_mut() {
-            let Some(ep_id) = episode.episode_id else { continue };
-            if let Some(url) = feed_urls.get(&ep_id) {
-                episode.chapters_url = Some(url.clone());
-                continue;
-            }
-            if stored.contains(&ep_id) {
-                episode.chapters_url = Some(format!(
-                    "{}/api/data/stream_chapters/{}?api_key={}&user_id={}",
-                    domain, ep_id, rss_key, user_id
-                ));
-            }
+            let Some(id) = episode.media.and_then(|m| m.episode_id()) else { continue };
+            episode.chapters_url = urls.get(&id).map(|url| {
+                url.clone().unwrap_or_else(|| format!("{domain}/api/data/stream_chapters/{id}?api_key={rss_key}&user_id={user_id}"))
+            });
         }
         Ok(())
     }
@@ -924,7 +890,7 @@ impl DatabasePool {
                 ("History".to_string(), "Your recently played episodes from Pinepods".to_string(), items)
             }
             FeedSource::Playlist(playlist_id) => {
-                let value = self.get_playlist_episodes(user_id, playlist_id).await?;
+                let value = serde_json::to_value(self.get_playlist_episodes_dynamic(playlist_id, user_id, lim, 0).await?)?;
                 let name = value
                     .get("playlist_info")
                     .and_then(|p| p.get("name"))
@@ -1103,7 +1069,13 @@ impl DatabasePool {
                     JOIN "Podcasts" pp ON e.feedid = pp.feedid
                     LEFT JOIN "DownloadedEpisodes" de ON e.episodeid = de.episodeid
                     WHERE pp.userid = $3 AND pp.subscribed = TRUE
+                    AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" hs WHERE hs.episodeid = e.episodeid AND hs.userid = pp.userid AND hs.hidden = TRUE)
                 "#.to_string();
+                // The feed of every podcast follows the main feed.
+                let in_feed = !(podcast_filter && !podcast_ids.is_empty());
+                if in_feed {
+                    base_query.push_str(" AND pp.feedenabled = TRUE");
+                }
 
                 let mut param_count = 3;
                 if podcast_filter && !podcast_ids.is_empty() {
@@ -1132,8 +1104,11 @@ impl DatabasePool {
                             1 AS isyoutube
                         FROM "YouTubeVideos" y
                         JOIN "Podcasts" pv on y.podcastid = pv.podcastid
-                        WHERE pv.userid = $3
+                        WHERE pv.userid = $3 AND y.hidden = FALSE
                     "#);
+                    if in_feed {
+                        base_query.push_str(" AND pv.feedenabled = TRUE");
+                    }
 
                     if podcast_filter && !podcast_ids.is_empty() {
                         base_query.push_str(&format!(" AND pv.podcastid = ANY(${})", param_count));
@@ -1187,8 +1162,7 @@ impl DatabasePool {
                         duration,
                         author,
                         artwork_url,
-                        episode_id: (row.try_get::<i32, _>("isyoutube")? == 0)
-                            .then(|| row.try_get("episodeid")).transpose()?,
+                        media: Some(MediaRef::new(row.try_get("episodeid")?, row.try_get::<i32, _>("isyoutube")? != 0)),
                         transcript_url: None,
                         chapters_url: None,
                     });
@@ -1219,7 +1193,12 @@ impl DatabasePool {
                     JOIN Podcasts pp ON e.FeedID = pp.FeedID
                     LEFT JOIN DownloadedEpisodes de ON e.EpisodeID = de.EpisodeID
                     WHERE pp.UserID = ? AND pp.Subscribed = 1
+                    AND NOT EXISTS (SELECT 1 FROM UserEpisodeState hs WHERE hs.EpisodeID = e.EpisodeID AND hs.UserID = pp.UserID AND hs.Hidden = 1)
                 "#.to_string();
+                let in_feed = !(podcast_filter && !podcast_ids.is_empty());
+                if in_feed {
+                    base_query.push_str(" AND pp.FeedEnabled = 1");
+                }
 
                 if podcast_filter && !podcast_ids.is_empty() {
                     let placeholders = vec!["?"; podcast_ids.len()].join(",");
@@ -1247,8 +1226,11 @@ impl DatabasePool {
                             1 AS IsYouTube
                         FROM YouTubeVideos y
                         JOIN Podcasts pv on y.PodcastID = pv.PodcastID
-                        WHERE pv.UserID = ?
+                        WHERE pv.UserID = ? AND y.Hidden = 0
                     "#);
+                    if in_feed {
+                        base_query.push_str(" AND pv.FeedEnabled = 1");
+                    }
 
                     if podcast_filter && !podcast_ids.is_empty() {
                         let placeholders = vec!["?"; podcast_ids.len()].join(",");
@@ -1314,8 +1296,7 @@ impl DatabasePool {
                         duration,
                         author,
                         artwork_url,
-                        episode_id: (row.try_get::<i64, _>("IsYouTube")? == 0)
-                            .then(|| row.try_get("EpisodeID")).transpose()?,
+                        media: Some(MediaRef::new(row.try_get("EpisodeID")?, row.try_get::<i64, _>("IsYouTube")? != 0)),
                         transcript_url: None,
                         chapters_url: None,
                     });
@@ -1353,7 +1334,7 @@ mod tests {
             duration: None,
             author: Some("Lars\u{FFFF} Brownworth".to_string()),
             artwork_url: None,
-            episode_id: None,
+            media: None,
             transcript_url: None,
             chapters_url: None,
         };

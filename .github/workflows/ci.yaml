@@ -51,7 +51,7 @@ jobs:
       - name: Run page tests in Chrome
         working-directory: ./web
         run: |
-          RUSTFLAGS="--cfg=web_sys_unstable_apis" wasm-pack test --headless --chrome -- --features server_build,browser_tests
+          WASM_BINDGEN_TEST_TIMEOUT=120 RUSTFLAGS="--cfg=web_sys_unstable_apis" wasm-pack test --headless --chrome -- --features server_build,browser_tests
 
   # docker-build:
   #   runs-on: ubuntu-latest

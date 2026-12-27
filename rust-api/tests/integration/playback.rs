@@ -302,3 +302,43 @@ async fn history_lists_an_episode_once_when_others_follow_the_same_show() {
     let rows: Vec<Value> = history(&app, &user).await.into_iter().filter(|h| h["episodeid"] == ep).collect();
     assert_eq!(rows.len(), 1, "{rows:?}");
 }
+#[tokio::test(flavor = "multi_thread")]
+async fn video_episodes_are_flagged_on_home_and_episode_page() {
+    // The web player picks <video> or <audio> from is_video, defaulting to false when it's
+    // missing, so every list a user can press Play from has to carry it.
+    let app = TestApp::new().await;
+    let user = app.user("viewer").await;
+    let feed = Feed::new("Video Show").episode(Episode::new(1).video()).episode(Episode::new(2));
+    let url = app.feed("video.xml", &feed);
+    let pod = app.subscribe(&user, &url, 2).await;
+    let video = app.episode_id(&user, pod, "Episode 1").await;
+    let audio = app.episode_id(&user, pod, "Episode 2").await;
+
+    record(&app, &user, video, 120.0).await; // in progress
+    app.post("/api/data/queue_pod")
+        .key(&user)
+        .json(&json!({ "episode_id": video, "user_id": user.id, "is_youtube": false }))
+        .send()
+        .await
+        .assert_ok();
+
+    let home = app.get("/api/data/home_overview").key(&user).query("user_id", user.id).send().await.ok_json();
+    let flag = |section: &str, id: i32| {
+        home[section].as_array().unwrap().iter().find(|e| e["episodeid"] == id).map(|e| e["is_video"].clone())
+    };
+    assert_eq!(flag("recent_episodes", video), Some(json!(true)), "home: {home}");
+    assert_eq!(flag("recent_episodes", audio), Some(json!(false)), "home: {home}");
+    assert_eq!(flag("in_progress_episodes", video), Some(json!(true)), "home: {home}");
+    assert_eq!(flag("queue_preview", video), Some(json!(true)), "home: {home}");
+
+    for (ep, expected) in [(video, true), (audio, false)] {
+        let meta = app
+            .post("/api/data/get_episode_metadata")
+            .key(&user)
+            .json(&json!({ "episode_id": ep, "user_id": user.id, "person_episode": false, "is_youtube": false }))
+            .send()
+            .await
+            .ok_json();
+        assert_eq!(meta["episode"]["is_video"], json!(expected), "metadata: {meta}");
+    }
+}

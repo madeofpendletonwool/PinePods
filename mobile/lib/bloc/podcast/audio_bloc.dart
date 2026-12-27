@@ -189,6 +189,9 @@ class AudioBloc extends Bloc {
   /// Get position and percentage played of playing episode
   ValueStream<PositionState>? get playPosition => audioPlayerService.playPosition;
 
+  /// Whether the playing episode has a video to show.
+  ValueStream<VideoState>? get videoState => audioPlayerService.videoState;
+
   Stream<Sleep>? get sleepStream => audioPlayerService.sleepStream;
 
   /// Speed the current episode plays at (the user default or a per-podcast override).

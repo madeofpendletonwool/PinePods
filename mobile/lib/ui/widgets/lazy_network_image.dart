@@ -101,8 +101,9 @@ class _LazyNetworkImageState extends State<LazyNetworkImage> {
     } else if (widget.imageUrl.isEmpty) {
       image = widget.placeholder ?? _box(PhosphorIconsRegular.microphoneStage);
     } else {
-      final thumb = _thumbFailedFor == widget.imageUrl ? widget.imageUrl : thumbnailUrl(widget.imageUrl, cacheWidth.toDouble());
-      final isThumb = thumb != widget.imageUrl;
+      final original = serverImageUrl(widget.imageUrl);
+      final thumb = _thumbFailedFor == original ? original : thumbnailUrl(original, cacheWidth.toDouble());
+      final isThumb = thumb != original;
       image = ExtendedImage.network(
         thumb,
         width: widget.width,
@@ -116,9 +117,8 @@ class _LazyNetworkImageState extends State<LazyNetworkImage> {
               return widget.placeholder ?? _box(PhosphorIconsRegular.microphoneStage);
             case LoadState.failed:
               if (isThumb) {
-                final original = widget.imageUrl;
                 WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted && widget.imageUrl == original) setState(() => _thumbFailedFor = original);
+                  if (mounted && serverImageUrl(widget.imageUrl) == original) setState(() => _thumbFailedFor = original);
                 });
                 return widget.placeholder ?? _box(PhosphorIconsRegular.microphoneStage);
               }

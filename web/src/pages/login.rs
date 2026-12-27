@@ -5,7 +5,6 @@ use crate::components::login_shell::{CardHead, LoginField, LoginShell, PlayButto
 use crate::components::modal::{Modal, OtpInput};
 use crate::components::gen_funcs::{encode_password, validate_user_input, ValidationError};
 use crate::components::notification_center::ToastNotification;
-use crate::components::setting_components::theme_options::initialize_default_theme;
 use crate::requests::login_requests::{self, call_check_mfa_enabled, call_create_first_admin};
 use crate::requests::login_requests::{call_add_login_user, AddUserRequest};
 use crate::requests::demo_requests::{call_demo_status, call_start_demo_session, DemoStatus};
@@ -16,7 +15,7 @@ use crate::requests::login_requests::{
     ResetCodePayload, ResetForgotPasswordPayload, TimeZoneInfo,
 };
 use crate::requests::setting_reqs::{
-    call_get_available_languages, call_get_startpage, call_get_theme, call_update_user_language,
+    call_get_available_languages, call_get_startpage, call_update_user_language,
     AvailableLanguage,
 };
 use base64::Engine;
@@ -195,10 +194,6 @@ pub fn login() -> Html {
         })
     };
 
-    use_effect_with((), move |_| {
-        initialize_default_theme();
-        || ()
-    });
     let first_admin_create_effect = first_admin_created.clone();
     let api_unreachable_effect = api_unreachable.clone();
     use_effect_with((), move |_| {
@@ -310,12 +305,6 @@ pub fn login() -> Html {
             if let Some(window) = web_sys::window() {
                 if let Ok(local_storage) = window.local_storage() {
                     if let Some(storage) = local_storage {
-                        if let Ok(Some(stored_theme)) = storage.get_item("selected_theme") {
-                            // Set the theme using your existing theme change function
-                            crate::components::setting_components::theme_options::changeTheme(
-                                &stored_theme,
-                            );
-                        }
                         if let Ok(Some(user_state)) = storage.get_item("userState") {
                             let app_state_result = AppState::deserialize(&user_state);
 
@@ -404,22 +393,7 @@ pub fn login() -> Html {
                                                                             let theme_server =
                                                                                 server_name.clone();
                                                                             wasm_bindgen_futures::spawn_local(async move {
-                                                                            match call_get_theme(theme_server, theme_api, &wasm_user_id).await{
-                                                                                Ok(theme) => {
-                                                                                    crate::components::setting_components::theme_options::changeTheme(&theme);
-                                                                                    if let Some(window) = web_sys::window() {
-                                                                                        if let Ok(Some(local_storage)) = window.local_storage() {
-                                                                                            match local_storage.set_item("selected_theme", &theme) {
-                                                                                                Ok(_) => console::log_1(&"Updated theme in local storage".into()),
-                                                                                                Err(e) => console::log_1(&format!("Error updating theme in local storage: {:?}", e).into()),
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                                Err(_e) => {
-                                                                                    // console::log_1(&format!("Error getting theme: {:?}", e).into());
-                                                                                }
-                                                                            }
+                                                                            crate::components::theme::sync(theme_server, theme_api, wasm_user_id).await;
                                                                         });
                                                                             let time_server =
                                                                                 server_name.clone();
@@ -647,32 +621,7 @@ pub fn login() -> Html {
                                                 let theme_api = api_key.clone();
                                                 let theme_server = server_name.clone();
                                                 wasm_bindgen_futures::spawn_local(async move {
-                                                    match call_get_theme(
-                                                        theme_server,
-                                                        theme_api.unwrap(),
-                                                        &user_id,
-                                                    )
-                                                    .await
-                                                    {
-                                                        Ok(theme) => {
-                                                            crate::components::setting_components::theme_options::changeTheme(&theme);
-                                                            // Update the local storage with the new theme
-                                                            if let Some(window) = web_sys::window()
-                                                            {
-                                                                if let Ok(Some(local_storage)) =
-                                                                    window.local_storage()
-                                                                {
-                                                                    match local_storage.set_item("selected_theme", &theme) {
-                                                                        Ok(_) => console::log_1(&"Updated theme in local storage".into()),
-                                                                        Err(e) => console::log_1(&format!("Error updating theme in local storage: {:?}", e).into()),
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                        Err(_e) => {
-                                                            // console::log_1(&format!("Error getting theme: {:?}", e).into());
-                                                        }
-                                                    }
+                                                    crate::components::theme::sync(theme_server, theme_api.unwrap(), user_id).await;
                                                 });
                                                 let time_server = server_name.clone();
                                                 let time_api = api_key.clone();
@@ -1624,23 +1573,7 @@ pub fn login() -> Html {
                         let theme_api = api_key.clone();
                         let theme_server = server_name.clone();
                         wasm_bindgen_futures::spawn_local(async move {
-                            match call_get_theme(theme_server, theme_api, &user_id).await {
-                                Ok(theme) => {
-                                    crate::components::setting_components::theme_options::changeTheme(&theme);
-                                    // Update local storage with the new theme
-                                    if let Some(window) = web_sys::window() {
-                                        if let Ok(Some(local_storage)) = window.local_storage() {
-                                            match local_storage.set_item("selected_theme", &theme) {
-                                                Ok(_) => console::log_1(&"Updated theme in local storage".into()),
-                                                Err(e) => console::log_1(&format!("Error updating theme in local storage: {:?}", e).into()),
-                                            }
-                                        }
-                                    }
-                                }
-                                Err(_e) => {
-                                    // console::log_1(&format!("Error getting theme: {:?}", e).into());
-                                }
-                            }
+                            crate::components::theme::sync(theme_server, theme_api, user_id).await;
                         });
 
                         // Get time info
@@ -2117,12 +2050,7 @@ async fn finish_verified_login(
     if let Some(storage) = window.as_ref().and_then(|w| w.session_storage().ok().flatten()) {
         let _ = storage.set_item("isAuthenticated", "true");
     }
-    if let Ok(theme) = call_get_theme(server_name.clone(), api_key.clone(), &user_id).await {
-        crate::components::setting_components::theme_options::changeTheme(&theme);
-        if let Some(storage) = window.as_ref().and_then(|w| w.local_storage().ok().flatten()) {
-            let _ = storage.set_item("selected_theme", &theme);
-        }
-    }
+    crate::components::theme::sync(server_name.clone(), api_key.clone(), user_id).await;
     if let Ok(tz) = call_get_time_info(server_name.clone(), api_key.clone(), &user_id).await {
         Dispatch::<UserPreferencesState>::global().reduce_mut(move |state| {
             state.user_tz = Some(tz.timezone);
@@ -2446,31 +2374,7 @@ pub fn login() -> Html {
                                                 let theme_api = api_key.clone();
                                                 let theme_server = server_name.clone();
                                                 wasm_bindgen_futures::spawn_local(async move {
-                                                    match call_get_theme(
-                                                        theme_server,
-                                                        theme_api.unwrap(),
-                                                        &user_id,
-                                                    )
-                                                    .await
-                                                    {
-                                                        Ok(theme) => {
-                                                            crate::components::setting_components::theme_options::changeTheme(&theme);
-                                                            if let Some(window) = web_sys::window()
-                                                            {
-                                                                if let Ok(Some(local_storage)) =
-                                                                    window.local_storage()
-                                                                {
-                                                                    match local_storage.set_item("selected_theme", &theme) {
-                                                                        Ok(_) => console::log_1(&"Updated theme in local storage".into()),
-                                                                        Err(e) => console::log_1(&format!("Error updating theme in local storage: {:?}", e).into()),
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                        Err(_e) => {
-                                                            // console::log_1(&format!("Error getting theme: {:?}", e).into());
-                                                        }
-                                                    }
+                                                    crate::components::theme::sync(theme_server, theme_api.unwrap(), user_id).await;
                                                 });
                                                 let time_server = server_name.clone();
                                                 let time_api = api_key.clone();
@@ -2910,29 +2814,7 @@ pub fn login() -> Html {
                             let theme_api = api_key.clone();
                             let theme_server = server_name.clone();
                             wasm_bindgen_futures::spawn_local(async move {
-                                match call_get_theme(
-                                    theme_server.unwrap(),
-                                    theme_api.unwrap().unwrap(),
-                                    &user_id.unwrap(),
-                                )
-                                .await
-                                {
-                                    Ok(theme) => {
-                                        crate::components::setting_components::theme_options::changeTheme(&theme);
-                                        if let Some(window) = web_sys::window() {
-                                            if let Ok(Some(local_storage)) = window.local_storage()
-                                            {
-                                                match local_storage.set_item("selected_theme", &theme) {
-                                                    Ok(_) => console::log_1(&"Updated theme in local storage".into()),
-                                                    Err(e) => console::log_1(&format!("Error updating theme in local storage: {:?}", e).into()),
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Err(_e) => {
-                                        // console::log_1(&format!("Error getting theme: {:?}", e).into());
-                                    }
-                                }
+                                crate::components::theme::sync(theme_server.unwrap(), theme_api.unwrap().unwrap(), user_id.unwrap()).await;
                             });
                             let time_server = server_name.clone();
                             let time_api = api_key.clone();
@@ -3248,7 +3130,7 @@ pub fn login() -> Html {
 
 #[function_component(LogOut)]
 pub fn logout() -> Html {
-    // Clear local and session storage except for 'user_theme'
+    // Clear local and session storage except for the theme
     let window = web_sys::window().expect("no global `window` exists");
     let local_storage = window
         .local_storage()
@@ -3259,10 +3141,6 @@ pub fn logout() -> Html {
         .expect("sessionStorage not enabled")
         .expect("sessionStorage is null");
 
-    // Save 'user_theme' value
-    let selected_theme = local_storage
-        .get_item("selected_theme")
-        .expect("failed to get 'selected_theme'");
     let art_accents = local_storage
         .get_item(crate::components::art_accent::CardAppearance::STORAGE_KEY)
         .ok()
@@ -3274,17 +3152,12 @@ pub fn logout() -> Html {
     let restore_server = local_storage.get_item("pinepods_restore_server").ok().flatten();
 
     // Clear storages
-    local_storage.clear().expect("failed to clear localStorage");
+    crate::components::theme::keep_through(|| local_storage.clear())
+        .expect("failed to clear localStorage");
     session_storage
         .clear()
         .expect("failed to clear sessionStorage");
 
-    // Restore 'user_theme' value
-    if let Some(theme) = selected_theme {
-        local_storage
-            .set_item("selected_theme", &theme)
-            .expect("failed to set 'selected_theme'");
-    }
     if let Some(value) = art_accents {
         let _ = local_storage
             .set_item(crate::components::art_accent::CardAppearance::STORAGE_KEY, &value);

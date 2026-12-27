@@ -1181,6 +1181,51 @@ pub async fn call_reorder_queue(
     Ok(())
 }
 
+/// An order the server can put the queue in.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueOrder {
+    Current,
+    Shuffle,
+    SmartShuffle,
+    DateDesc,
+    DateAsc,
+    DurationAsc,
+    DurationDesc,
+    Priority,
+}
+
+#[derive(Serialize, Debug)]
+pub struct SortQueueRequest {
+    pub user_id: i32,
+    pub order: QueueOrder,
+    pub group_by_podcast: bool,
+    pub preview: bool,
+    pub playing_episode_id: Option<i32>,
+    pub playing_is_youtube: Option<bool>,
+}
+
+/// The queue in a new order. With `preview` the server only works it out.
+pub async fn call_sort_queue(
+    server_name: &str,
+    api_key: &Option<String>,
+    request: &SortQueueRequest,
+) -> Result<Vec<Episode>, Error> {
+    let api_key = api_key.as_deref().ok_or_else(|| anyhow::Error::msg("API key is missing"))?;
+    let response = Request::post(&format!("{}/api/data/sort_queue", server_name))
+        .header("Api-Key", api_key)
+        .json(request)?
+        .send()
+        .await?;
+    if !response.ok() {
+        return Err(anyhow::Error::msg(format!("Failed to sort queue: {}", response.status_text())));
+    }
+    if !request.preview {
+        cache::invalidate_prefix(&format!("{}/api/data/get_queued_episodes", server_name));
+    }
+    Ok(response.json::<DataResponse>().await?.data)
+}
+
 // Save episode calls
 
 #[derive(Debug, Deserialize, PartialEq, Clone)]
@@ -1933,6 +1978,12 @@ pub struct Podcasting2Data {
     pub transcripts: Vec<Transcript>,
     #[serde(default)]
     pub people: Vec<CreditedPerson>,
+    /// `feed`, `embedded` (in the audio file) or `generated` (made from the transcript).
+    #[serde(default)]
+    pub chapters_source: Option<String>,
+    /// Made from another copy of the audio than the user's download.
+    #[serde(default)]
+    pub chapters_approximate: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -2539,6 +2590,45 @@ pub async fn call_bulk_mark_episodes_completed(
     }
 }
 
+pub async fn call_bulk_mark_episodes_uncompleted(
+    server_name: &String,
+    api_key: &Option<String>,
+    request_data: &BulkEpisodeActionRequest,
+) -> Result<String, Error> {
+    let url = format!("{}/api/data/bulk_mark_episodes_uncompleted", server_name);
+    let api_key_ref = api_key
+        .as_deref()
+        .ok_or_else(|| anyhow::Error::msg("API key is missing"))?;
+
+    let request_body = serde_json::to_string(request_data)
+        .map_err(|e| anyhow::Error::msg(format!("Serialization Error: {}", e)))?;
+
+    let response = Request::post(&url)
+        .header("Api-Key", api_key_ref)
+        .header("Content-Type", "application/json")
+        .body(request_body)?
+        .send()
+        .await?;
+
+    if response.ok() {
+        // The podcast list's unplayed counts change with completion.
+        cache::invalidate_prefix(&format!("{}/api/data/return_pods", server_name));
+        let response_body: BulkEpisodeActionResponse =
+            response.json().await.map_err(|e| anyhow::Error::new(e))?;
+        Ok(response_body.message)
+    } else {
+        let error_text = response
+            .text()
+            .await
+            .unwrap_or_else(|_| String::from("Failed to read error message"));
+        Err(anyhow::Error::msg(format!(
+            "Failed to bulk mark episodes uncompleted: {} - {}",
+            response.status_text(),
+            error_text
+        )))
+    }
+}
+
 #[allow(dead_code)]
 pub async fn call_bulk_save_episodes(
     server_name: &String,
@@ -2929,6 +3019,60 @@ pub async fn call_enable_auto_queue(
     }
 }
 
+/// Set where a podcast's auto-queued episodes go, from -2 (lowest) to 2 (highest).
+pub async fn call_set_podcast_priority(
+    server_name: &str,
+    api_key: &str,
+    user_id: i32,
+    podcast_id: i32,
+    priority: i32,
+) -> Result<(), Error> {
+    let response = Request::post(&format!("{}/api/data/set_podcast_priority", server_name))
+        .header("Api-Key", api_key)
+        .json(&serde_json::json!({ "podcast_id": podcast_id, "user_id": user_id, "priority": priority }))?
+        .send()
+        .await?;
+    if !response.ok() {
+        return Err(anyhow::Error::msg(response.status_text()));
+    }
+    Ok(())
+}
+
+/// Which new episodes auto-queue leaves out. `None` and no phrases mean no limit.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct AutoQueueFilter {
+    #[serde(default)]
+    pub skip_phrases: Vec<String>,
+    pub min_minutes: Option<i32>,
+    pub max_minutes: Option<i32>,
+}
+
+/// Saves the filter and returns it as the server stored it.
+pub async fn call_set_auto_queue_filter(
+    server_name: &str,
+    api_key: &str,
+    user_id: i32,
+    podcast_id: i32,
+    filter: &AutoQueueFilter,
+) -> Result<AutoQueueFilter, Error> {
+    let response = Request::post(&format!("{}/api/data/set_auto_queue_filter", server_name))
+        .header("Api-Key", api_key)
+        .json(&serde_json::json!({
+            "podcast_id": podcast_id,
+            "user_id": user_id,
+            "skip_phrases": filter.skip_phrases,
+            "min_minutes": filter.min_minutes,
+            "max_minutes": filter.max_minutes,
+        }))?
+        .send()
+        .await?;
+    if !response.ok() {
+        let text = response.text().await.unwrap_or_default();
+        return Err(anyhow::Error::msg(crate::components::gen_funcs::format_error_message(&text)));
+    }
+    Ok(response.json().await?)
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct AutoQueueStatusRequest {
     pub podcast_id: i32,
@@ -2938,6 +3082,12 @@ pub struct AutoQueueStatusRequest {
 #[derive(Deserialize, Debug)]
 pub struct AutoQueueStatusResponse {
     pub auto_queue: bool,
+    /// From -2 (lowest) to 2 (highest).
+    #[serde(default)]
+    pub priority: i32,
+    /// `None` on servers without the filter.
+    #[serde(default)]
+    pub filter: Option<AutoQueueFilter>,
 }
 
 #[allow(dead_code)]
@@ -2946,7 +3096,7 @@ pub async fn call_get_auto_queue_status(
     user_id: i32,
     api_key: &Option<String>,
     podcast_id: i32,
-) -> Result<bool, anyhow::Error> {
+) -> Result<AutoQueueStatusResponse, anyhow::Error> {
     let url = format!("{}/api/data/get_auto_queue_status", server_name);
 
     let api_key_ref = api_key
@@ -2966,9 +3116,7 @@ pub async fn call_get_auto_queue_status(
         .await?;
 
     if response.ok() {
-        let response_body: AutoQueueStatusResponse =
-            response.json().await.map_err(|e| anyhow::Error::new(e))?;
-        Ok(response_body.auto_queue)
+        response.json().await.map_err(|e| anyhow::Error::new(e))
     } else {
         let error_text = response
             .text()
@@ -3603,6 +3751,33 @@ pub struct SkipSegment {
     pub status: Option<String>,
 }
 
+impl SkipSegment {
+    /// An ad AI found, which the user can keep or skip. SponsorBlock's follow their settings.
+    pub fn detected(&self) -> bool {
+        self.source != "sponsorblock"
+    }
+
+    fn skipped(&self, ads_fit: bool) -> bool {
+        match self.kind.as_str() {
+            "silence" => true,
+            "ad" => ads_fit && matches!(self.status.as_deref(), Some("active") | Some("confirmed")),
+            _ => false,
+        }
+    }
+}
+
+/// Where playback at `time` jumps to and whether that skips an ad. Segments of a kind that overlap
+/// or adjoin (AI and SponsorBlock can both know an ad) are one jump.
+pub fn skip_target(segments: &[SkipSegment], time: f64, ads_fit: bool) -> Option<(f64, bool)> {
+    let skipped = || segments.iter().filter(|s| s.skipped(ads_fit));
+    let first = skipped().find(|s| time >= s.start_time && time < s.end_time - 0.25)?;
+    let mut end = first.end_time;
+    while let Some(next) = skipped().find(|s| s.kind == first.kind && s.start_time <= end + 0.5 && s.end_time > end) {
+        end = next.end_time;
+    }
+    Some((end, first.kind == "ad"))
+}
+
 /// The copy of the audio ad times were detected on.
 #[derive(Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct AnalyzedAudio {
@@ -3647,6 +3822,16 @@ pub struct SkipSegmentsInfo {
     pub segments: Vec<SkipSegment>,
     #[serde(default)]
     pub ad_audio: Option<AdAudio>,
+    /// The segments are a YouTube video's.
+    #[serde(default)]
+    pub is_youtube: bool,
+}
+
+impl SkipSegmentsInfo {
+    /// Nothing when an older server took a video's number for an episode's.
+    pub fn asked_for(self, is_youtube: bool) -> Self {
+        if self.is_youtube == is_youtube { self } else { Self { is_youtube, ..Self::default() } }
+    }
 }
 
 pub async fn call_get_episode_skip_segments(
@@ -3654,10 +3839,11 @@ pub async fn call_get_episode_skip_segments(
     api_key: &Option<String>,
     user_id: i32,
     episode_id: i32,
+    is_youtube: bool,
 ) -> Result<SkipSegmentsInfo, Error> {
     let url = format!(
-        "{}/api/data/episode_skip_segments?episode_id={}&user_id={}",
-        server_name, episode_id, user_id
+        "{}/api/data/episode_skip_segments?episode_id={}&user_id={}{}",
+        server_name, episode_id, user_id, youtube_param(is_youtube)
     );
     let api_key_ref = api_key
         .as_deref()
@@ -3669,7 +3855,7 @@ pub async fn call_get_episode_skip_segments(
         .await?;
 
     if response.ok() {
-        Ok(response.json().await?)
+        Ok(response.json::<SkipSegmentsInfo>().await?.asked_for(is_youtube))
     } else {
         let error_text = response
             .text()
@@ -3771,6 +3957,12 @@ pub struct TranscribeEpisodeRequest {
     pub episode_id: i32,
     pub user_id: i32,
     pub force: bool,
+    pub is_youtube: bool,
+}
+
+/// The `&is_youtube=true` query suffix the AI endpoints take for YouTube videos.
+fn youtube_param(is_youtube: bool) -> &'static str {
+    if is_youtube { "&is_youtube=true" } else { "" }
 }
 
 pub async fn call_transcribe_episode(
@@ -3779,12 +3971,13 @@ pub async fn call_transcribe_episode(
     episode_id: i32,
     user_id: i32,
     force: bool,
+    is_youtube: bool,
 ) -> Result<(), Error> {
     let url = format!("{}/api/data/transcribe_episode", server_name);
     let api_key_ref = api_key
         .as_deref()
         .ok_or_else(|| anyhow::Error::msg("API key is missing"))?;
-    let body = serde_json::to_string(&TranscribeEpisodeRequest { episode_id, user_id, force })?;
+    let body = serde_json::to_string(&TranscribeEpisodeRequest { episode_id, user_id, force, is_youtube })?;
     let response = Request::post(&url)
         .header("Content-Type", "application/json")
         .header("Api-Key", api_key_ref)
@@ -3794,11 +3987,7 @@ pub async fn call_transcribe_episode(
     if response.ok() {
         Ok(())
     } else {
-        let error_text = response
-            .text()
-            .await
-            .unwrap_or_else(|_| "Failed to read error message".to_string());
-        Err(Error::msg(format!("Failed to start transcription: {}", error_text)))
+        Err(refusal(response).await)
     }
 }
 
@@ -3842,9 +4031,22 @@ pub struct StoredTranscript {
     pub segments: Option<String>,
 }
 
-#[derive(Deserialize, Debug)]
-struct EpisodeTranscriptResponse {
-    transcript: Option<StoredTranscript>,
+/// An episode's stored transcripts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EpisodeTranscripts {
+    /// Made by the server.
+    pub generated: Option<StoredTranscript>,
+    /// Uploaded by this user.
+    pub uploaded: Option<StoredTranscript>,
+    /// False on servers from before transcripts could be uploaded.
+    pub can_upload: bool,
+}
+
+impl EpisodeTranscripts {
+    pub fn from_response(data: &serde_json::Value) -> Self {
+        let read = |key: &str| data.get(key).cloned().and_then(|t| serde_json::from_value(t).ok()).flatten();
+        Self { generated: read("transcript"), uploaded: read("uploaded"), can_upload: data.get("uploaded").is_some() }
+    }
 }
 
 pub async fn call_get_episode_transcript(
@@ -3852,21 +4054,52 @@ pub async fn call_get_episode_transcript(
     api_key: &Option<String>,
     user_id: i32,
     episode_id: i32,
-) -> Result<Option<StoredTranscript>, Error> {
+    is_youtube: bool,
+) -> Result<EpisodeTranscripts, Error> {
     let url = format!(
-        "{}/api/data/episode_transcript?episode_id={}&user_id={}",
-        server_name, episode_id, user_id
+        "{}/api/data/episode_transcript?episode_id={}&user_id={}{}",
+        server_name, episode_id, user_id, youtube_param(is_youtube)
     );
     let api_key_ref = api_key
         .as_deref()
         .ok_or_else(|| anyhow::Error::msg("API key is missing"))?;
     let response = Request::get(&url).header("Api-Key", api_key_ref).send().await?;
     if response.ok() {
-        let data: EpisodeTranscriptResponse = response.json().await?;
-        Ok(data.transcript)
+        Ok(EpisodeTranscripts::from_response(&response.json().await?))
     } else {
-        Ok(None)
+        Ok(EpisodeTranscripts::default())
     }
+}
+
+/// The reason a request was refused, as the server words it.
+async fn refusal(response: gloo_net::http::Response) -> Error {
+    let body: serde_json::Value = response.json().await.unwrap_or_default();
+    let message = body["message"].as_str().unwrap_or("").trim_start_matches("Bad request: ").to_string();
+    Error::msg(if message.is_empty() { format!("{} {}", response.status(), response.status_text()) } else { message })
+}
+
+/// Upload the user's own transcript (txt, vtt or srt) for an episode, replacing the one before.
+pub async fn call_upload_transcript(
+    server_name: &str,
+    api_key: &str,
+    user_id: i32,
+    episode_id: i32,
+    file: &web_sys::File,
+) -> Result<StoredTranscript, Error> {
+    let js = |_| anyhow::Error::msg("form data");
+    let form = web_sys::FormData::new().map_err(js)?;
+    form.append_with_str("episode_id", &episode_id.to_string()).map_err(js)?;
+    form.append_with_str("user_id", &user_id.to_string()).map_err(js)?;
+    form.append_with_blob_and_filename("file", file, &file.name()).map_err(js)?;
+    let url = format!("{}/api/data/uploaded_transcript", server_name);
+    let response = Request::post(&url).header("Api-Key", api_key).body(form)?.send().await?;
+    if response.ok() { Ok(response.json().await?) } else { Err(refusal(response).await) }
+}
+
+pub async fn call_remove_uploaded_transcript(server_name: &str, api_key: &str, user_id: i32, episode_id: i32) -> Result<(), Error> {
+    let url = format!("{}/api/data/uploaded_transcript?episode_id={}&user_id={}", server_name, episode_id, user_id);
+    let response = Request::delete(&url).header("Api-Key", api_key).send().await?;
+    if response.ok() { Ok(()) } else { Err(refusal(response).await) }
 }
 
 /// The generated transcript as a file: format is "srt", "vtt" or "txt".
@@ -3875,11 +4108,12 @@ pub async fn call_export_episode_transcript(
     api_key: &str,
     user_id: i32,
     episode_id: i32,
+    is_youtube: bool,
     format: &str,
 ) -> Result<String, Error> {
     let url = format!(
-        "{}/api/data/episode_transcript_export?episode_id={}&user_id={}&format={}",
-        server_name, episode_id, user_id, format
+        "{}/api/data/episode_transcript_export?episode_id={}&user_id={}&format={}{}",
+        server_name, episode_id, user_id, format, youtube_param(is_youtube)
     );
     let response = Request::get(&url).header("Api-Key", api_key).send().await?;
     if !response.ok() {
@@ -3893,6 +4127,17 @@ pub struct AutoTranscribeRequest {
     pub podcast_id: i32,
     pub user_id: i32,
     pub enabled: bool,
+    /// Only episodes in the queue rather than every new one.
+    pub queued_only: bool,
+}
+
+/// A podcast's own auto-transcribe setting.
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+pub struct AutoTranscribe {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub queued_only: bool,
 }
 
 pub async fn call_get_auto_transcribe(
@@ -3900,7 +4145,7 @@ pub async fn call_get_auto_transcribe(
     api_key: &Option<String>,
     user_id: i32,
     podcast_id: i32,
-) -> Result<bool, Error> {
+) -> Result<AutoTranscribe, Error> {
     let url = format!(
         "{}/api/data/get_auto_transcribe?podcast_id={}&user_id={}",
         server_name, podcast_id, user_id
@@ -3910,10 +4155,9 @@ pub async fn call_get_auto_transcribe(
         .ok_or_else(|| anyhow::Error::msg("API key is missing"))?;
     let response = Request::get(&url).header("Api-Key", api_key_ref).send().await?;
     if response.ok() {
-        let data: serde_json::Value = response.json().await?;
-        Ok(data.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false))
+        Ok(response.json().await?)
     } else {
-        Ok(false)
+        Ok(AutoTranscribe::default())
     }
 }
 
@@ -3980,6 +4224,18 @@ pub struct AiStatus {
     /// Admin switch: every podcast auto-detects ads once transcribed.
     #[serde(default)]
     pub auto_detect_ads_all: bool,
+    /// Questions about transcripts, and summaries, can be asked for. Off on older servers.
+    #[serde(default)]
+    pub ask_ready: bool,
+    /// The model answering them runs on a server the admin set up.
+    #[serde(default)]
+    pub ask_remote: bool,
+    /// The two switches above only cover episodes in a queue. None on older servers.
+    #[serde(default)]
+    pub auto_queued_only: Option<bool>,
+    /// Admin switch: transcribed episodes without chapters get some. None on older servers.
+    #[serde(default)]
+    pub auto_chapters: Option<bool>,
 }
 
 fn default_true() -> bool {
@@ -4009,12 +4265,14 @@ pub async fn call_set_ai_enabled(
     }
 }
 
-/// Set either server-wide auto switch; `None` keeps it.
+/// Set the server-wide auto switches; `None` keeps one.
 pub async fn call_set_ai_auto_defaults(
     server_name: &str,
     api_key: &Option<String>,
     auto_transcribe_all: Option<bool>,
     auto_detect_ads_all: Option<bool>,
+    auto_queued_only: Option<bool>,
+    auto_chapters: Option<bool>,
 ) -> Result<(), Error> {
     let url = format!("{}/api/data/ai_auto_defaults", server_name);
     let api_key_ref = api_key
@@ -4023,6 +4281,8 @@ pub async fn call_set_ai_auto_defaults(
     let body = serde_json::json!({
         "auto_transcribe_all": auto_transcribe_all,
         "auto_detect_ads_all": auto_detect_ads_all,
+        "auto_queued_only": auto_queued_only,
+        "auto_chapters": auto_chapters,
     });
     let response = Request::post(&url)
         .header("Api-Key", api_key_ref)
@@ -4060,6 +4320,7 @@ pub struct DetectAdsRequest {
     pub user_id: i32,
     pub force: bool,
     pub download_first: bool,
+    pub is_youtube: bool,
 }
 
 /// Start ad detection. With `download_first`, an episode that isn't on the server is downloaded
@@ -4071,12 +4332,13 @@ pub async fn call_detect_ads(
     user_id: i32,
     force: bool,
     download_first: bool,
+    is_youtube: bool,
 ) -> Result<(), Error> {
     let url = format!("{}/api/data/detect_ads", server_name);
     let api_key_ref = api_key
         .as_deref()
         .ok_or_else(|| anyhow::Error::msg("API key is missing"))?;
-    let body = serde_json::to_string(&DetectAdsRequest { episode_id, user_id, force, download_first })?;
+    let body = serde_json::to_string(&DetectAdsRequest { episode_id, user_id, force, download_first, is_youtube })?;
     let response = Request::post(&url)
         .header("Content-Type", "application/json")
         .header("Api-Key", api_key_ref)
@@ -4086,11 +4348,7 @@ pub async fn call_detect_ads(
     if response.ok() {
         Ok(())
     } else {
-        let error_text = response
-            .text()
-            .await
-            .unwrap_or_else(|_| "Failed to read error message".to_string());
-        Err(Error::msg(format!("Failed to start ad detection: {}", error_text)))
+        Err(refusal(response).await)
     }
 }
 
@@ -4099,6 +4357,7 @@ pub struct AdSegmentReviewRequest {
     pub segment_id: i32,
     pub user_id: i32,
     pub status: String,
+    pub is_youtube: bool,
 }
 
 pub async fn call_adjust_ad_segment_review(
@@ -4258,6 +4517,8 @@ pub struct AiSettings {
     pub transcription_language: Option<String>,
     #[serde(default)]
     pub transcription_chunk_seconds: Option<i32>,
+    #[serde(default)]
+    pub transcription_at_once: Option<i32>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -4304,6 +4565,7 @@ pub struct AiSettingsUpdate {
     pub transcription_remote_model: Option<String>,
     pub transcription_language: Option<String>,
     pub transcription_chunk_seconds: Option<i32>,
+    pub transcription_at_once: Option<i32>,
 }
 
 pub async fn call_update_ai_settings(
@@ -4689,6 +4951,7 @@ pub async fn connect_to_episode_websocket(
                 task_id: refresh_task_id.clone(),
                 user_id: *user_id,
                 item_id: None,
+                is_youtube: false,
                 r#type: "feed_refresh".to_string(),
                 progress: 0.0,
                 status: "STARTED".to_string(),
@@ -5668,6 +5931,8 @@ pub struct Playlist {
     pub icon_name: Option<String>,
     #[serde(default)]
     pub label_ids: Vec<i32>,
+    #[serde(default)]
+    pub podcast_order: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -5737,6 +6002,7 @@ pub struct CreatePlaylistRequest {
     pub play_progress_max: Option<f32>,
     pub time_filter_hours: Option<i32>,
     pub label_ids: Option<Vec<i32>>,
+    pub podcast_order: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -5838,6 +6104,7 @@ pub struct UpdatePlaylistRequest {
     pub play_progress_max: Option<f32>,
     pub time_filter_hours: Option<i32>,
     pub label_ids: Option<Vec<i32>>,
+    pub podcast_order: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -5935,6 +6202,8 @@ pub struct PlaylistInfo {
     pub time_filter_hours: Option<i32>,
     #[serde(default)]
     pub label_ids: Vec<i32>,
+    #[serde(default)]
+    pub podcast_order: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -5978,6 +6247,7 @@ pub async fn call_get_playlist_episodes(
                     play_progress_max: None,
                     time_filter_hours: None,
                     label_ids: Vec::new(),
+                    podcast_order: None,
                 },
                 episodes: vec![],
             });
@@ -6525,6 +6795,8 @@ pub struct YouTubeVideoFilter {
     pub min_minutes: Option<i32>,
     pub max_minutes: Option<i32>,
     pub title_contains: Option<String>,
+    #[serde(default)]
+    pub exclude_shorts: bool,
 }
 
 pub async fn call_get_youtube_video_filter(
@@ -6560,6 +6832,7 @@ pub async fn call_update_youtube_video_filter(
         "min_minutes": filter.min_minutes,
         "max_minutes": filter.max_minutes,
         "title_contains": filter.title_contains,
+        "exclude_shorts": filter.exclude_shorts,
     });
     let response = Request::post(&url)
         .header("Api-Key", api_key)
@@ -6655,4 +6928,78 @@ pub async fn call_set_podcast_auto_delete_on_complete(
     let url = format!("{}/api/data/podcast/set_auto_delete_on_complete", server_name);
     let body = serde_json::json!({ "user_id": user_id, "podcast_id": podcast_id, "enabled": enabled });
     post_json_ok(&url, api_key, &body).await.map(|_| ())
+}
+
+// ---- Keep only the latest automatic downloads ----
+
+#[derive(Deserialize, Debug)]
+struct KeepLatestDownloadsResponse {
+    count: i32,
+    #[serde(default)]
+    customized: bool,
+}
+
+/// The user's default (`podcast_id` None), or a podcast's effective number; returns
+/// `(count, customized)`. 0 keeps all.
+pub async fn call_get_keep_latest_downloads(
+    server_name: &str,
+    api_key: &Option<String>,
+    user_id: i32,
+    podcast_id: Option<i32>,
+) -> Result<(i32, bool), Error> {
+    let url = format!("{}/api/data/get_keep_latest_downloads", server_name);
+    let body = serde_json::json!({ "user_id": user_id, "podcast_id": podcast_id });
+    let data: KeepLatestDownloadsResponse = post_json_ok(&url, api_key, &body).await?.json().await?;
+    Ok((data.count, data.customized))
+}
+
+pub async fn call_set_keep_latest_downloads_user(
+    server_name: &str,
+    api_key: &Option<String>,
+    user_id: i32,
+    count: i32,
+) -> Result<(), Error> {
+    let url = format!("{}/api/data/user/set_keep_latest_downloads", server_name);
+    let body = serde_json::json!({ "user_id": user_id, "count": count });
+    post_json_ok(&url, api_key, &body).await.map(|_| ())
+}
+
+/// `count` None goes back to the user's default.
+pub async fn call_set_podcast_keep_latest_downloads(
+    server_name: &str,
+    api_key: &Option<String>,
+    user_id: i32,
+    podcast_id: i32,
+    count: Option<i32>,
+) -> Result<(), Error> {
+    let url = format!("{}/api/data/podcast/set_keep_latest_downloads", server_name);
+    let body = serde_json::json!({ "user_id": user_id, "podcast_id": podcast_id, "count": count });
+    post_json_ok(&url, api_key, &body).await.map(|_| ())
+}
+
+#[cfg(test)]
+mod skip_tests {
+    use super::*;
+    use wasm_bindgen_test::*;
+
+    fn segment(kind: &str, start_time: f64, end_time: f64, source: &str, status: &str) -> SkipSegment {
+        SkipSegment { segment_id: 1, kind: kind.into(), start_time, end_time, source: source.into(), status: Some(status.into()) }
+    }
+
+    #[wasm_bindgen_test]
+    fn an_ad_two_sources_know_is_one_jump() {
+        let segments = [
+            segment("ad", 9.0, 21.5, "sponsorblock", "active"),
+            segment("ad", 10.0, 20.0, "auto-ad", "active"),
+            segment("ad", 21.8, 30.0, "auto-ad", "confirmed"),
+            segment("silence", 30.0, 33.0, "auto-silence", ""),
+            segment("ad", 60.0, 70.0, "auto-ad", "rejected"),
+        ];
+        assert_eq!(skip_target(&segments, 9.2, true), Some((30.0, true)));
+        assert_eq!(skip_target(&segments, 25.0, true), Some((30.0, true)));
+        assert_eq!(skip_target(&segments, 30.0, true), Some((33.0, false)));
+        assert_eq!(skip_target(&segments, 65.0, true), None, "kept");
+        assert_eq!(skip_target(&segments, 9.2, false), None, "another copy");
+        assert!(!segments[0].detected() && segments[1].detected());
+    }
 }

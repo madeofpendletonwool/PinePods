@@ -3,7 +3,8 @@ use crate::components::audio::AudioPlayer;
 use crate::components::click_events::create_on_title_click;
 use crate::components::context::{AppState, ExpandedDescriptions, FilterState, NotificationState, PodcastFeedState, UIState, UserPreferencesState};
 use crate::components::gen_components::{empty_message, FallbackImage, Search_nav, UseScrollToTop};
-use crate::components::gen_funcs::format_error_message;
+use crate::components::gen_funcs::{category_from_query, category_url, format_error_message};
+use crate::components::podcast_bulk_bar::PodcastBulkBar;
 use crate::components::safehtml::SafeHtml;
 use crate::requests::pod_req;
 use crate::requests::pod_req::PodcastExtra;
@@ -18,9 +19,11 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
+use crate::components::link_episode::LinkEpisodeButton;
 use crate::components::modal::{ConfirmModal, Modal};
 use yew::{function_component, html, Html};
-use yew_router::history::BrowserHistory;
+use yew_router::history::{BrowserHistory, History};
+use yew_router::hooks::use_location;
 use yewdux::prelude::*;
 
 // Add this enum to define the layout options
@@ -106,7 +109,21 @@ fn render_podcasts(
     i18n: &crate::components::i18n::I18n,
     on_toggle_favorite: Callback<(i32, bool)>,
     show_unplayed: bool,
+    selection: Option<(HashSet<i32>, Callback<i32>)>,
 ) -> Html {
+    // While selecting, a click anywhere on a podcast ticks it.
+    let select = |podcast_id: i32, normal: Callback<MouseEvent>| -> (Callback<MouseEvent>, Option<bool>) {
+        match &selection {
+            Some((selected, toggle)) => {
+                let toggle = toggle.clone();
+                (Callback::from(move |_: MouseEvent| toggle.emit(podcast_id)), Some(selected.contains(&podcast_id)))
+            }
+            None => (normal, None),
+        }
+    };
+    let tick = |ticked: bool| html! {
+        <i class={classes!("ph", "podcast-tick", if ticked { "ph-check-circle" } else { "ph-circle" }, ticked.then_some("is-ticked"))}></i>
+    };
     let count_label = if show_unplayed { i18n.t("podcasts.unplayed_count") } else { i18n.t("podcasts.episode_count") };
     let count_title = if show_unplayed { i18n.t("podcasts.unplayed_episodes") } else { i18n.t("podcasts.total_episodes") };
     // Add a debug log at the start of render function
@@ -159,6 +176,8 @@ fn render_podcasts(
                             podcast.is_youtube,
                         );
 
+                        let (on_title_click, ticked) = select(podcast.podcastid, on_title_click);
+
                         let id_string = &podcast.podcastid.clone().to_string();
                         let desc_expanded = desc_state.expanded_descriptions.contains(id_string);
                         #[wasm_bindgen]
@@ -192,7 +211,16 @@ fn render_podcasts(
                         };
 
                         html! {
-                            <div key={podcast_key} class="ep-row">
+                            <div key={podcast_key} class={classes!("ep-row", (ticked == Some(true)).then_some("is-ticked"))}>
+                                if let Some(ticked) = ticked {
+                                    <button
+                                        class="podcast-tick-btn"
+                                        role="checkbox"
+                                        aria-checked={ticked.to_string()}
+                                        aria-label={podcast.podcastname.clone()}
+                                        onclick={on_title_click.clone()}
+                                    >{ tick(ticked) }</button>
+                                }
                                 <div class="ep-art-wrap" onclick={on_title_click.clone()}>
                                     <FallbackImage size={Some(192)}
                                         src={podcast_artwork}
@@ -263,6 +291,8 @@ fn render_podcasts(
                             podcast.is_youtube,
                         );
 
+                        let (on_click, ticked) = select(podcast.podcastid, on_click);
+
                         let episode_count = podcast.shown_count(show_unplayed);
 
                         {
@@ -272,7 +302,7 @@ fn render_podcasts(
                             html! {
                             <div
                                 key={podcast_key}
-                                class="podcast-grid-item relative"
+                                class={classes!("podcast-grid-item", "relative", (ticked == Some(true)).then_some("is-ticked"))}
                                 onclick={on_click}
                             >
                                 // Episode count badge (top-right); icon switches to TV for video podcasts
@@ -281,7 +311,15 @@ fn render_podcasts(
                                     {episode_count}
                                 </div>
 
-                                // Favorite star badge (top-left)
+                                // Favorite star badge (top-left); the tick takes its place while selecting
+                                if let Some(ticked) = ticked {
+                                    <button
+                                        class="podcast-tick-btn podcast-tick-btn--cover"
+                                        role="checkbox"
+                                        aria-checked={ticked.to_string()}
+                                        aria-label={podcast.podcastname.clone()}
+                                    >{ tick(ticked) }</button>
+                                } else {
                                 <div
                                     class="absolute top-1 left-1 z-10 cursor-pointer bg-opacity-80 bg-gray-800 text-white rounded-full px-2 py-1 text-xs font-bold"
                                     onclick={Callback::from(move |e: MouseEvent| {
@@ -296,6 +334,7 @@ fn render_podcasts(
                                         if is_fav { "text-yellow-400" } else { "text-white" }
                                     )}></i>
                                 </div>
+                                }
 
                                 <div class="podcast-image-container">
                                     <FallbackImage size={Some(384)}
@@ -332,6 +371,8 @@ pub fn podcasts() -> Html {
     let pod_user = use_state(|| "".to_string());
     let pod_pass = use_state(|| "".to_string());
     let search_term = use_state(|| String::new());
+    // The ticked podcasts while selecting; None otherwise.
+    let selected = use_state(|| None::<HashSet<i32>>);
 
     #[derive(Clone, PartialEq)]
     enum SortDirection {
@@ -392,7 +433,8 @@ pub fn podcasts() -> Html {
     let i18n_feed_url_placeholder = i18n.t("podcasts.feed_url_placeholder").to_string();
 
     // filter selections
-    let selected_category = use_state(|| None as Option<String>);
+    let selected_category = use_location().and_then(|l| category_from_query(l.query_str()));
+    let discover_on = crate::components::context::use_server_features().search;
 
     let dispatch_layout = prefs_dispatch.clone();
     use_effect_with((), move |_| {
@@ -941,7 +983,7 @@ pub fn podcasts() -> Html {
                         // Apply category filter
                         let matches_category = if let Some(cat) = selected_cat.as_ref() {
                             if let Some(ref categories) = podcast.categories {
-                                categories.values().any(|c| c.trim() == cat)
+                                categories.values().any(|c| c.trim().eq_ignore_ascii_case(cat))
                             } else {
                                 false
                             }
@@ -1020,15 +1062,15 @@ pub fn podcasts() -> Html {
     );
 
     let on_filter_click = {
-        let selected_category = selected_category.clone();
-        Callback::from(move |category: String| {
-            selected_category.set(Some(category.clone()));
+        let history = history.clone();
+        Callback::from(move |category: Option<String>| {
+            history.replace(category_url("/podcasts", category.as_deref()));
         })
     };
 
     // Add this function to clear filters and force a complete re-render
     let reset_filter = {
-        let selected_category = selected_category.clone();
+        let history = history.clone();
         let search_term = search_term.clone();
         let sort_direction = sort_direction.clone();
         let force_update = use_state(|| 0); // Add this state to force re-rendering
@@ -1037,7 +1079,7 @@ pub fn podcasts() -> Html {
             web_sys::console::log_1(&"Clearing all filters and resetting podcast list...".into());
 
             // Clear all filters
-            selected_category.set(None);
+            history.replace("/podcasts");
             search_term.set(String::new());
             sort_direction.set(Some(SortDirection::AlphaAsc)); // Reset to default sort
 
@@ -1110,6 +1152,17 @@ pub fn podcasts() -> Html {
                                         <i class="ph ph-plus-circle"></i>
                                         <span class="pfb-chip-text">{&i18n_custom_feed}</span>
                                     </button>
+                                    <LinkEpisodeButton class="sp-chip" text_class="pfb-chip-text" />
+                                    <button
+                                        class={classes!("sp-chip", selected.is_some().then_some("is-active"))}
+                                        onclick={
+                                            let selected = selected.clone();
+                                            Callback::from(move |_: MouseEvent| selected.set(if selected.is_some() { None } else { Some(HashSet::new()) }))
+                                        }
+                                    >
+                                        <i class="ph ph-check-square"></i>
+                                        <span class="pfb-chip-text">{ i18n.t("podcast_bulk.select") }</span>
+                                    </button>
                                     {render_layout_toggle(prefs_dispatch.clone(), prefs_state.podcast_layout.clone(), &i18n)}
                                 </div>
                             </div>
@@ -1120,14 +1173,16 @@ pub fn podcasts() -> Html {
                                 </button>
                                 {
                                     if let Some(categories) = &filter_state.category_filter_list {
+                                        let mut categories = categories.clone();
+                                        categories.sort_by_key(|c| c.to_lowercase());
                                         categories.iter().map(|category| {
                                             let category_clone = category.clone();
-                                            let is_selected = selected_category.as_ref().map_or(false, |selected| selected == category);
+                                            let is_selected = selected_category.as_ref().map_or(false, |selected| selected.eq_ignore_ascii_case(category));
                                             let on_filter_click_clone = on_filter_click.clone();
                                             html! {
                                                 <button
                                                     onclick={Callback::from(move |_| {
-                                                        on_filter_click_clone.emit(category_clone.clone());
+                                                        on_filter_click_clone.emit((!is_selected).then(|| category_clone.clone()));
                                                     })}
                                                     class={classes!("sp-chip", if is_selected { "is-active" } else { "" })}
                                                 >
@@ -1140,6 +1195,21 @@ pub fn podcasts() -> Html {
                                     }
                                 }
                             </div>
+                            if let Some(category) = selected_category.as_ref().filter(|_| discover_on) {
+                                <div class="pfb-discover">
+                                    <button
+                                        class="sp-chip"
+                                        onclick={
+                                            let history = history.clone();
+                                            let url = category_url("/discover", Some(category));
+                                            Callback::from(move |_: MouseEvent| history.push(url.clone()))
+                                        }
+                                    >
+                                        <i class="ph ph-compass"></i>
+                                        <span>{ i18n.t("podcasts.discover_category").replace("{category}", category) }</span>
+                                    </button>
+                                </div>
+                            }
                         </div>
                     </div>
                 }
@@ -1147,6 +1217,20 @@ pub fn podcasts() -> Html {
 
 
 
+            {
+                if let Some(ticked) = &*selected {
+                    // Only what's listed: a search or filter leaves the rest out of the action.
+                    let shown: Vec<i32> = filtered_pods.iter().map(|p| p.podcastid).collect();
+                    html! {
+                        <PodcastBulkBar
+                            selected={shown.iter().copied().filter(|id| ticked.contains(id)).collect::<Vec<_>>()}
+                            shown={shown}
+                            on_select={let selected = selected.clone(); move |ids: HashSet<i32>| selected.set(Some(ids))}
+                            on_done={let selected = selected.clone(); move |_| selected.set(None)}
+                        />
+                    }
+                } else { html! {} }
+            }
             {
                 if let Some(podcasts) = podcast_state.podcast_feed_return_extra.clone() {
                     let int_podcasts = podcasts.clone();
@@ -1172,6 +1256,20 @@ pub fn podcasts() -> Html {
                                 &i18n,
                                 on_toggle_favorite.clone(),
                                 *show_unplayed,
+                                selected.as_ref().map(|ticked| {
+                                    let (selected, ticked) = (selected.clone(), ticked.clone());
+                                    let toggle = {
+                                        let ticked = ticked.clone();
+                                        Callback::from(move |id: i32| {
+                                            let mut next = ticked.clone();
+                                            if !next.remove(&id) {
+                                                next.insert(id);
+                                            }
+                                            selected.set(Some(next));
+                                        })
+                                    };
+                                    (ticked, toggle)
+                                }),
                             )
                         }
 

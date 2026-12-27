@@ -6,7 +6,7 @@ use crate::harness::*;
 
 const SEED: &str = "demo/starter.xml";
 
-async fn demo_app(tweak: impl FnOnce(&mut pinepods_api::config::DemoConfig)) -> TestApp {
+pub(crate) async fn demo_app(tweak: impl FnOnce(&mut pinepods_api::config::DemoConfig)) -> TestApp {
     let app = TestApp::with_config_and_fixtures(|config, fixtures| {
         config.demo.enabled = true;
         config.demo.seed_feeds = vec![fixtures.url(SEED)];
@@ -19,7 +19,7 @@ async fn demo_app(tweak: impl FnOnce(&mut pinepods_api::config::DemoConfig)) -> 
 }
 
 /// Start a demo the way the login page does; returns the visitor as a test user.
-async fn start(app: &TestApp, client: &str) -> TestUser {
+pub(crate) async fn start(app: &TestApp, client: &str) -> TestUser {
     let resp = app.post("/api/data/demo_session").header("x-forwarded-for", client).send().await;
     let body = resp.ok_json();
     TestUser {
@@ -89,6 +89,12 @@ async fn a_visitor_gets_a_ready_account_that_cannot_download_or_manage() {
         let resp = app.post(path).key(&visitor).json(&body).send().await;
         resp.assert_status(403);
         assert!(resp.text().contains("demo"), "{path}: {}", resp.text());
+    }
+    // Nor through the options for new and existing podcasts; the harmless ones do work.
+    for (option, status) in [("auto_download", 403), ("trim_silence", 403), ("auto_queue", 200)] {
+        let body = json!({ "user_id": visitor.id, "option": option, "enabled": true });
+        app.put("/api/data/new_podcast_defaults").key(&visitor).json(&body).send().await.assert_status(status);
+        app.post("/api/data/apply_option_to_podcasts").key(&visitor).json(&body).send().await.assert_status(status);
     }
     app.put(&format!("/api/data/set_password/{}", visitor.id))
         .key(&visitor)

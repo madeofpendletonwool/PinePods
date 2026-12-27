@@ -3,12 +3,16 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:pinepods_mobile/entities/auto_queue_filter.dart';
+import 'package:pinepods_mobile/entities/linked_episode.dart';
 import 'package:pinepods_mobile/entities/episode.dart';
 import 'package:pinepods_mobile/entities/episode_label.dart';
+import 'package:pinepods_mobile/entities/queue_order.dart';
 import 'package:pinepods_mobile/entities/pinepods_episode.dart';
 import 'package:pinepods_mobile/entities/pinepods_collection.dart';
 import 'package:pinepods_mobile/entities/pinepods_search.dart';
 import 'package:pinepods_mobile/entities/user_stats.dart';
+import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/entities/listening_report.dart';
 import 'package:pinepods_mobile/entities/home_data.dart';
 import 'package:pinepods_mobile/entities/people.dart';
@@ -23,7 +27,28 @@ void _devLog(Object? message) {
   }
 }
 
+/// The server answered a listening notes call with an error.
+class NotesException implements Exception {
+  final int statusCode;
+
+  /// The server's own words; null when it has no such call (it predates notes).
+  final String? message;
+
+  const NotesException(this.statusCode, this.message);
+
+  bool get unsupported => (statusCode == 404 || statusCode == 405) && message == null;
+
+  /// Sending the same thing again won't help.
+  bool get refused => !unsupported && const {400, 404, 413, 415, 422}.contains(statusCode);
+
+  @override
+  String toString() => message ?? 'HTTP $statusCode';
+}
+
 Object? _decodeJson(String body) => jsonDecode(body);
+
+/// The server predates the endpoint that was called.
+class ServerTooOldException implements Exception {}
 
 class PinepodsService {
   String? _server;
@@ -653,6 +678,143 @@ class PinepodsService {
     }
   }
 
+  // ---- Listening notes (the server acts for the API key's user) ----
+
+  /// Cutting a highlight can mean fetching the whole episode first.
+  static const Duration _highlightTimeout = Duration(minutes: 5);
+
+  http.Response _notesOk(http.Response response) {
+    if (response.statusCode == 200) return response;
+    String? message;
+    try {
+      final body = jsonDecode(response.body);
+      if (body is Map) message = (body['message'] ?? body['detail'] ?? body['error'])?.toString();
+    } catch (_) {}
+    throw NotesException(response.statusCode, message);
+  }
+
+  ListeningNote _noteFrom(http.Response response) =>
+      ListeningNote.fromJson(jsonDecode(utf8.decode(_notesOk(response).bodyBytes)) as Map<String, dynamic>);
+
+  /// The user's notes: those on [target], or all of them matching [search], grouped by episode.
+  Future<NotesPage> getNotes(
+      {NoteTarget? target, String search = '', bool clips = false, int limit = 100, int offset = 0}) async {
+    _requireAuth();
+    final url = Uri.parse('$_server/api/data/notes').replace(queryParameters: {
+      if (target != null && target.isPodcast) ...{'podcast_id': '${target.id}', 'podcasts_only': 'true'},
+      if (target != null && !target.isPodcast) 'episode_id': '${target.id}',
+      if (target != null && target.isYoutube) 'is_youtube': 'true',
+      if (search.trim().isNotEmpty) 'search': search.trim(),
+      if (clips) 'clips': 'true',
+      'transcript': 'true',
+      'limit': '$limit',
+      'offset': '$offset',
+    });
+    final response = _notesOk(await _get(url, headers: _jsonHeaders));
+    final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    return NotesPage(
+      notes: [
+        for (final n in data['notes'] as List? ?? const []) ListeningNote.fromJson(n as Map<String, dynamic>),
+      ],
+      total: (data['total'] as num?)?.toInt() ?? 0,
+      clips: data['clips'] as bool? ?? false,
+    );
+  }
+
+  /// Add a note. One already stored under the same `client_id` is returned instead.
+  Future<ListeningNote> addNote(Map<String, dynamic> body) async {
+    _requireAuth();
+    return _noteFrom(await _post(Uri.parse('$_server/api/data/notes'), headers: _jsonHeaders, body: jsonEncode(body)));
+  }
+
+  Future<ListeningNote> updateNote(int noteId, {double? start, double? end, required String text}) async {
+    _requireAuth();
+    return _noteFrom(await _put(Uri.parse('$_server/api/data/notes/$noteId'),
+        headers: _jsonHeaders, body: jsonEncode({'start': start, 'end': end, 'text': text})));
+  }
+
+  Future<void> deleteNote(int noteId) async {
+    _requireAuth();
+    final response = await _delete(Uri.parse('$_server/api/data/notes/$noteId'), headers: _jsonHeaders);
+    // Already gone is as good as deleted.
+    if (response.statusCode != 404) _notesOk(response);
+  }
+
+  /// All notes as a file; [format] is `markdown` or `json`.
+  Future<Uint8List> exportNotes(String format) async {
+    _requireAuth();
+    final url = Uri.parse('$_server/api/data/notes/export?format=$format');
+    return _notesOk(await _get(url, headers: _jsonHeaders)).bodyBytes;
+  }
+
+  /// A highlight's audio as an MP3.
+  Future<Uint8List> highlightAudio(int noteId) async {
+    _requireAuth();
+    final url = Uri.parse('$_server/api/data/notes/audio/$noteId');
+    return _notesOk(await _client.get(url, headers: _jsonHeaders).timeout(_highlightTimeout)).bodyBytes;
+  }
+
+  /// Change a clip, or make a highlight one. An empty [title] stands for the episode's.
+  Future<ListeningNote> updateClip(ListeningNote note,
+      {required double start, required double end, required String title}) async {
+    _requireAuth();
+    return _noteFrom(await _put(Uri.parse('$_server/api/data/notes/${note.id}'),
+        headers: _jsonHeaders,
+        body: jsonEncode({'start': start, 'end': end, 'text': note.text, 'clip': true, 'title': title})));
+  }
+
+  /// Give a clip a link that works for [days], or for good.
+  Future<ListeningNote> shareClip(int noteId, {int? days, bool allowPrivate = false}) async {
+    _requireAuth();
+    return _noteFrom(await _put(Uri.parse('$_server/api/data/notes/share/$noteId'),
+        headers: _jsonHeaders,
+        body: jsonEncode({'expires_days': days, 'never_expires': days == null, 'allow_private': allowPrivate})));
+  }
+
+  Future<ListeningNote> unshareClip(int noteId) async {
+    _requireAuth();
+    return _noteFrom(await _delete(Uri.parse('$_server/api/data/notes/share/$noteId'), headers: _jsonHeaders));
+  }
+
+  /// The transcript's lines between two times; empty without a transcript.
+  Future<List<ClipLine>> clipLines(NoteTarget target, double from, double to) async {
+    _requireAuth();
+    final url = Uri.parse('$_server/api/data/notes/lines').replace(queryParameters: {
+      'episode_id': '${target.id}',
+      if (target.isYoutube) 'is_youtube': 'true',
+      'from': '$from',
+      'to': '$to',
+    });
+    final data = jsonDecode(utf8.decode(_notesOk(await _get(url, headers: _jsonHeaders)).bodyBytes)) as Map;
+    return [
+      for (final l in data['lines'] as List? ?? const [])
+        (start: (l['start'] as num).toDouble(), end: (l['end'] as num).toDouble(), text: l['text'] as String),
+    ];
+  }
+
+  /// Which captions a clip's video can have.
+  Future<({bool transcript, bool uploaded})> clipCaptions(int noteId) async {
+    _requireAuth();
+    final response = _notesOk(await _get(Uri.parse('$_server/api/data/notes/captions/$noteId'), headers: _jsonHeaders));
+    final data = jsonDecode(response.body) as Map;
+    return (transcript: data['transcript'] == true, uploaded: data['uploaded'] == true);
+  }
+
+  /// Start making a clip's video, or see how far it is. [status] is `ready`, `rendering` or `failed`.
+  Future<({String status, int progress})> makeClipVideo(int noteId, {required String shape, required String captions}) async {
+    _requireAuth();
+    final response = _notesOk(await _post(Uri.parse('$_server/api/data/notes/video/$noteId'),
+        headers: _jsonHeaders, body: jsonEncode({'shape': shape, 'captions': captions})));
+    final data = jsonDecode(response.body) as Map;
+    return (status: data['status'] as String? ?? 'failed', progress: (data['progress'] as num?)?.toInt() ?? 0);
+  }
+
+  Future<Uint8List> clipVideo(int noteId, {required String shape, required String captions}) async {
+    _requireAuth();
+    final url = Uri.parse('$_server/api/data/notes/video/$noteId?shape=$shape&captions=$captions');
+    return _notesOk(await _client.get(url, headers: _jsonHeaders).timeout(_highlightTimeout)).bodyBytes;
+  }
+
   // ---- Inbox and episode labels (the server acts for the API key's user) ----
 
   Exception _httpError(http.Response response) {
@@ -744,6 +906,56 @@ class PinepodsService {
     if (response.statusCode != 200) throw _httpError(response);
   }
 
+  /// The response of an endpoint older servers don't have, decoded.
+  Map<String, dynamic> _triageBody(http.Response response) {
+    if (response.statusCode == 200) return jsonDecode(response.body) as Map<String, dynamic>;
+    final error = _httpError(response);
+    // A route the server doesn't know has no error message in its body.
+    if ((response.statusCode == 404 || response.statusCode == 405) && '$error' == 'Exception: HTTP ${response.statusCode}') {
+      throw ServerTooOldException();
+    }
+    throw error;
+  }
+
+  /// Hide episodes the user won't listen to, or bring them back.
+  Future<int> setEpisodesHidden(List<(int, bool)> episodes, bool hidden) async {
+    _requireAuth();
+    final response = await _post(Uri.parse('$_server/api/data/episodes/${hidden ? 'hide' : 'unhide'}'),
+        headers: _jsonHeaders, body: jsonEncode({'episodes': _refs(episodes)}));
+    return (_triageBody(response)['changed'] as num?)?.toInt() ?? 0;
+  }
+
+  /// Whether a podcast's episodes show in the main feed.
+  Future<bool> getPodcastFeedEnabled(int podcastId) async {
+    _requireAuth();
+    final response = await _get(Uri.parse('$_server/api/data/podcast/$podcastId/feed'), headers: _jsonHeaders);
+    return _triageBody(response)['feed'] as bool? ?? true;
+  }
+
+  Future<void> setPodcastFeedEnabled(int podcastId, bool feed) async {
+    _requireAuth();
+    final response = await _put(Uri.parse('$_server/api/data/podcast/$podcastId/feed'),
+        headers: _jsonHeaders, body: jsonEncode({'feed': feed}));
+    _triageBody(response);
+  }
+
+  /// Mark a podcast's episodes as completed: all of them, or those published before the day
+  /// [before]. With [preview], only count them, and the server downloads that get deleted as a
+  /// result (0 from servers that don't say).
+  Future<({int episodes, int downloadsDeleted})> completePodcast(int podcastId, {DateTime? before, bool preview = false}) async {
+    _requireAuth();
+    final day = before == null
+        ? null
+        : '${before.year.toString().padLeft(4, '0')}-${before.month.toString().padLeft(2, '0')}-${before.day.toString().padLeft(2, '0')}';
+    final response = await _post(Uri.parse('$_server/api/data/podcast/$podcastId/complete'),
+        headers: _jsonHeaders, body: jsonEncode({'before': day, 'preview': preview}));
+    final body = _triageBody(response);
+    return (
+      episodes: (body['changed'] as num?)?.toInt() ?? 0,
+      downloadsDeleted: (body['downloads_deleted'] as num?)?.toInt() ?? 0,
+    );
+  }
+
   Future<List<EpisodeLabel>> getLabels() async {
     _requireAuth();
     final response = await _get(Uri.parse('$_server/api/data/labels'), headers: _jsonHeaders);
@@ -829,7 +1041,7 @@ class PinepodsService {
     }
 
     final url = Uri.parse(
-      '$_server/api/data/get_podcast_id_from_ep/$episodeId',
+      '$_server/api/data/get_podcast_id_from_ep_id?episode_id=$episodeId&user_id=$userId&is_youtube=$isYoutube',
     );
 
     try {
@@ -918,21 +1130,27 @@ class PinepodsService {
   }
 
   // Get auto-skip segments (silence #727) for an episode, in seconds.
-  Future<List<SkipSegment>> getEpisodeSkipSegments(int episodeId, int userId) async =>
-      (await getEpisodeSkipInfo(episodeId, userId)).segments;
+  Future<List<SkipSegment>> getEpisodeSkipSegments(int episodeId, int userId,
+          {bool isYoutube = false}) async =>
+      (await getEpisodeSkipInfo(episodeId, userId, isYoutube: isYoutube)).segments;
 
   /// Skip ranges plus, when there are ads, which audio copy they were found on.
-  Future<SkipInfo> getEpisodeSkipInfo(int episodeId, int userId) async {
+  /// For a YouTube video ([isYoutube]) they include SponsorBlock's, when the user
+  /// has that on.
+  Future<SkipInfo> getEpisodeSkipInfo(int episodeId, int userId, {bool isYoutube = false}) async {
     if (_server == null || _apiKey == null) {
       throw Exception('Not authenticated');
     }
     final url = Uri.parse(
-      '$_server/api/data/episode_skip_segments?episode_id=$episodeId&user_id=$userId',
+      '$_server/api/data/episode_skip_segments?episode_id=$episodeId&user_id=$userId'
+      '${isYoutube ? '&is_youtube=true' : ''}',
     );
     try {
       final response = await _get(url, headers: {'Api-Key': _apiKey!});
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
+        // An older server takes the video's number for an episode's.
+        if (isYoutube && data['is_youtube'] != true) return const SkipInfo(segments: []);
         final segments = (data['segments'] as List?) ?? [];
         final audio = data['ad_audio'];
         final analyzed = audio is Map ? audio['analyzed'] : null;
@@ -976,7 +1194,7 @@ class PinepodsService {
     }
     final url = Uri.parse('$_server/api/data/ai_status');
     try {
-      final response = await http.get(url, headers: {'Api-Key': _apiKey!});
+      final response = await _get(url, headers: {'Api-Key': _apiKey!});
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         return AiStatus(
@@ -984,6 +1202,8 @@ class PinepodsService {
           transcriptionReady: data['transcription_ready'] == true,
           adRemovalReady: data['ad_removal_ready'] == true,
           downloadsEnabled: data['downloads_enabled'] == true,
+          autoTranscribeAll: data['auto_transcribe_all'] == true,
+          autoQueuedOnly: data['auto_queued_only'] as bool?,
         );
       }
     } catch (e) {
@@ -997,13 +1217,13 @@ class PinepodsService {
   // [downloadFirst], an episode not on the server is downloaded there first and
   // ads are detected on that copy, so they line up with what gets played.
   Future<bool> detectAds(int episodeId, int userId,
-      {bool force = false, bool downloadFirst = false}) async {
+      {bool force = false, bool downloadFirst = false, bool isYoutube = false}) async {
     if (_server == null || _apiKey == null) {
       throw Exception('Not authenticated');
     }
     final url = Uri.parse('$_server/api/data/detect_ads');
     try {
-      final response = await http.post(
+      final response = await _post(
         url,
         headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
         body: jsonEncode({
@@ -1011,6 +1231,7 @@ class PinepodsService {
           'user_id': userId,
           'force': force,
           'download_first': downloadFirst,
+          'is_youtube': isYoutube,
         }),
       );
       return response.statusCode == 200;
@@ -1023,19 +1244,20 @@ class PinepodsService {
   // POST /api/data/adjust_ad_segment_review — per-user confirm/deny of an ad.
   // `status` is "confirmed" or "rejected".
   Future<bool> adjustAdSegmentReview(
-      int segmentId, int userId, String status) async {
+      int segmentId, int userId, String status, {bool isYoutube = false}) async {
     if (_server == null || _apiKey == null) {
       throw Exception('Not authenticated');
     }
     final url = Uri.parse('$_server/api/data/adjust_ad_segment_review');
     try {
-      final response = await http.post(
+      final response = await _post(
         url,
         headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
         body: jsonEncode({
           'segment_id': segmentId,
           'user_id': userId,
           'status': status,
+          'is_youtube': isYoutube,
         }),
       );
       return response.statusCode == 200;
@@ -1045,38 +1267,78 @@ class PinepodsService {
     }
   }
 
-  // GET /api/data/episode_transcript — stored AI transcript (with cue segments).
-  Future<StoredTranscript?> getEpisodeTranscript(
-      int episodeId, int userId) async {
+  // GET /api/data/episode_transcript — the AI transcript and the user's own
+  // upload (with cue segments).
+  Future<EpisodeTranscripts> getEpisodeTranscripts(
+      int episodeId, int userId, {bool isYoutube = false}) async {
     if (_server == null || _apiKey == null) {
       throw Exception('Not authenticated');
     }
     final url = Uri.parse(
-      '$_server/api/data/episode_transcript?episode_id=$episodeId&user_id=$userId',
+      '$_server/api/data/episode_transcript?episode_id=$episodeId&user_id=$userId'
+      '${isYoutube ? '&is_youtube=true' : ''}',
     );
     try {
-      final response = await http.get(url, headers: {'Api-Key': _apiKey!});
+      final response = await _get(url, headers: {'Api-Key': _apiKey!});
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        final t = data['transcript'];
-        if (t == null) return null;
-        return StoredTranscript(
-          source: t['source'] ?? '',
-          language: t['language'] as String?,
-          model: t['model'] as String?,
-          status: t['status'] ?? '',
-          fullText: t['full_text'] as String?,
-          segments: t['segments'] as String?,
-        );
+        final transcripts = EpisodeTranscripts.fromJson(
+            jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>);
+        // An older server takes the video's number for an episode's.
+        return isYoutube && !transcripts.isYoutube ? const EpisodeTranscripts() : transcripts;
       }
     } catch (e) {
       _devLog('Error getting episode transcript: $e');
     }
-    return null;
+    return const EpisodeTranscripts();
+  }
+
+  /// Upload the user's own transcript file (txt, vtt or srt) for an episode,
+  /// replacing the one uploaded before. Throws with the server's reason when
+  /// the file is refused.
+  Future<StoredTranscript> uploadTranscript(
+      int episodeId, int userId, String fileName, List<int> bytes) async {
+    if (_server == null || _apiKey == null) {
+      throw Exception('Not authenticated');
+    }
+    final request = http.MultipartRequest('POST', Uri.parse('$_server/api/data/uploaded_transcript'))
+      ..headers['Api-Key'] = _apiKey!
+      ..fields['episode_id'] = '$episodeId'
+      ..fields['user_id'] = '$userId'
+      ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: fileName));
+    final response = await http.Response.fromStream(
+        await _client.send(request).timeout(const Duration(seconds: 90)));
+    if (response.statusCode != 200) {
+      throw TranscriptRefused(_refusal(response));
+    }
+    return StoredTranscript.fromJson(
+        jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>);
+  }
+
+  /// Remove the transcript the user uploaded for an episode.
+  Future<void> removeUploadedTranscript(int episodeId, int userId) async {
+    if (_server == null || _apiKey == null) {
+      throw Exception('Not authenticated');
+    }
+    final response = await _delete(
+      Uri.parse('$_server/api/data/uploaded_transcript?episode_id=$episodeId&user_id=$userId'),
+      headers: {'Api-Key': _apiKey!},
+    );
+    if (response.statusCode != 200) {
+      throw TranscriptRefused(_refusal(response));
+    }
+  }
+
+  static String _refusal(http.Response response) {
+    try {
+      final message = (jsonDecode(utf8.decode(response.bodyBytes)) as Map)['message'] as String?;
+      if (message != null) return message.replaceFirst('Bad request: ', '');
+    } catch (_) {}
+    return 'HTTP ${response.statusCode}';
   }
 
   /// The generated transcript as a file body: [format] is 'srt', 'vtt' or 'txt'.
-  Future<String> exportEpisodeTranscript(int episodeId, int userId, String format) async {
+  Future<String> exportEpisodeTranscript(int episodeId, int userId, String format,
+      {bool isYoutube = false}) async {
     if (_server == null || _apiKey == null) {
       throw Exception('Not authenticated');
     }
@@ -1084,6 +1346,7 @@ class PinepodsService {
       'episode_id': '$episodeId',
       'user_id': '$userId',
       'format': format,
+      if (isYoutube) 'is_youtube': 'true',
     });
     final response = await _get(url, headers: {'Api-Key': _apiKey!});
     if (response.statusCode != 200) {
@@ -1094,19 +1357,20 @@ class PinepodsService {
 
   // POST /api/data/transcribe_episode — trigger transcription (async).
   Future<bool> transcribeEpisode(int episodeId, int userId,
-      {bool force = false}) async {
+      {bool force = false, bool isYoutube = false}) async {
     if (_server == null || _apiKey == null) {
       throw Exception('Not authenticated');
     }
     final url = Uri.parse('$_server/api/data/transcribe_episode');
     try {
-      final response = await http.post(
+      final response = await _post(
         url,
         headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
         body: jsonEncode({
           'episode_id': episodeId,
           'user_id': userId,
           'force': force,
+          'is_youtube': isYoutube,
         }),
       );
       return response.statusCode == 200;
@@ -1164,6 +1428,37 @@ class PinepodsService {
 
   Future<bool> getAutoTranscribe(int userId, int podcastId) =>
       _getPodcastEnabled('get_auto_transcribe', userId, podcastId, false);
+
+  /// Whether a podcast's automatic transcripts and ad detection are only for
+  /// episodes in the queue. Null on servers that only know new episodes.
+  Future<bool?> getAutoQueuedOnly(int userId, int podcastId) async {
+    if (_server == null || _apiKey == null) {
+      throw Exception('Not authenticated');
+    }
+    try {
+      final response = await _get(
+        Uri.parse('$_server/api/data/get_auto_transcribe?podcast_id=$podcastId&user_id=$userId'),
+        headers: {'Api-Key': _apiKey!},
+      );
+      if (response.statusCode == 200) {
+        return (jsonDecode(response.body) as Map<String, dynamic>)['queued_only'] as bool?;
+      }
+    } catch (e) {
+      _devLog('Error getting auto-transcribe mode: $e');
+    }
+    return null;
+  }
+
+  Future<bool> setAutoQueuedOnly(int userId, int podcastId, bool queuedOnly) async {
+    final data = await _postJson('adjust_auto_transcribe', {
+      'podcast_id': podcastId,
+      'user_id': userId,
+      'enabled': true,
+      'queued_only': queuedOnly,
+    });
+    return data != null;
+  }
+
   Future<bool> adjustAutoTranscribe(int userId, int podcastId, bool enabled) =>
       _setPodcastEnabled('adjust_auto_transcribe', userId, podcastId, enabled);
 
@@ -1281,6 +1576,58 @@ class PinepodsService {
       await _postJson('clear_podcast_auto_download_delete_days',
           {'user_id': userId, 'podcast_id': podcastId}) !=
       null;
+
+  /// How many automatic downloads the server keeps per podcast (0 = all). Without [podcastId] this
+  /// is the user's default; with one, the podcast's number and whether it overrides the default.
+  /// Null when the server doesn't have the setting.
+  Future<({int count, bool customized})?> getKeepLatestDownloads(int userId, {int? podcastId}) async {
+    final data = await _postJson('get_keep_latest_downloads', {'user_id': userId, 'podcast_id': podcastId});
+    final count = data?['count'];
+    if (count is! num) return null;
+    return (count: count.toInt(), customized: data?['customized'] == true);
+  }
+
+  Future<bool> setKeepLatestDownloadsDefault(int userId, int count) async =>
+      await _postJson('user/set_keep_latest_downloads', {'user_id': userId, 'count': count}) != null;
+
+  /// [count] null goes back to the user's default.
+  Future<bool> setPodcastKeepLatestDownloads(int userId, int podcastId, int? count) async =>
+      await _postJson('podcast/set_keep_latest_downloads',
+          {'user_id': userId, 'podcast_id': podcastId, 'count': count}) !=
+      null;
+
+  Map<String, bool> _newPodcastDefaults(http.Response response) {
+    if (response.statusCode != 200) {
+      throw Exception('New podcast defaults failed: ${response.statusCode}');
+    }
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    return {for (final e in data.entries) e.key: e.value == true};
+  }
+
+  /// The options podcasts start with when the user subscribes (#592), by name.
+  Future<Map<String, bool>> getNewPodcastDefaults(int userId) async => _newPodcastDefaults(
+      await _get(Uri.parse('$_server/api/data/new_podcast_defaults/$userId'), headers: {'Api-Key': _apiKey!}));
+
+  /// Returns all the defaults as they are now.
+  Future<Map<String, bool>> setNewPodcastDefault(int userId, String option, bool enabled) async =>
+      _newPodcastDefaults(await _put(
+        Uri.parse('$_server/api/data/new_podcast_defaults'),
+        headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
+        body: jsonEncode({'user_id': userId, 'option': option, 'enabled': enabled}),
+      ));
+
+  /// Change an option on every podcast the user has; returns how many changed.
+  Future<int> applyOptionToPodcasts(int userId, String option, bool enabled) async {
+    final response = await _post(
+      Uri.parse('$_server/api/data/apply_option_to_podcasts'),
+      headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
+      body: jsonEncode({'user_id': userId, 'option': option, 'enabled': enabled}),
+    );
+    if (response.statusCode != 200) {
+      throw Exception('Failed to change the podcasts: ${response.statusCode}');
+    }
+    return ((jsonDecode(response.body) as Map<String, dynamic>)['updated'] as num?)?.toInt() ?? 0;
+  }
 
   /// Which app this is, recorded with the listening time for stats.
   static String get progressClient => switch (defaultTargetPlatform) {
@@ -1771,6 +2118,8 @@ class PinepodsService {
             queued: episodeData['queued'] ?? false,
             downloaded: episodeData['downloaded'] ?? false,
             isYoutube: episodeData['is_youtube'] ?? false,
+            isVideo: episodeData['is_video'] == true,
+            podcastId: episodeData['podcastid'],
             listenDate: episodeData['listendate'],
           );
         }).toList();
@@ -1830,6 +2179,8 @@ class PinepodsService {
             queued: episodeData['queued'] ?? false,
             downloaded: episodeData['downloaded'] ?? false,
             isYoutube: episodeData['is_youtube'] ?? false,
+            isVideo: episodeData['is_video'] == true,
+            podcastId: episodeData['podcastid'],
             listenDate: episodeData['listendate'],
           );
         }).toList();
@@ -1883,6 +2234,8 @@ class PinepodsService {
                 true, // Should always be true for queued episodes
             downloaded: episodeData['downloaded'] ?? false,
             isYoutube: episodeData['is_youtube'] ?? false,
+            isVideo: episodeData['is_video'] == true,
+            podcastId: episodeData['podcastid'],
           );
         }).toList();
       } else {
@@ -1932,6 +2285,8 @@ class PinepodsService {
             queued: episodeData['queued'] ?? false,
             downloaded: episodeData['downloaded'] ?? false,
             isYoutube: episodeData['is_youtube'] ?? false,
+            isVideo: episodeData['is_video'] == true,
+            podcastId: episodeData['podcastid'],
             saveDate: episodeData['savedate'],
           );
         }).toList();
@@ -1993,6 +2348,8 @@ class PinepodsService {
             queued: episodeData['queued'] ?? false,
             downloaded: episodeData['downloaded'] ?? false,
             isYoutube: episodeData['is_youtube'] ?? false,
+            isVideo: episodeData['is_video'] == true,
+            podcastId: episodeData['podcastid'],
             saveDate: episodeData['savedate'],
           );
         }).toList();
@@ -2173,8 +2530,8 @@ class PinepodsService {
 
   // --- Bulk episode actions (multi-select) -------------------------------
 
-  /// POST /api/data/bulk_<action>: `mark_episodes_completed`, `save_episodes`,
-  /// `queue_episodes` or `download_episodes`. Returns the server's summary.
+  /// POST /api/data/bulk_<action>: `mark_episodes_completed`,
+  /// `mark_episodes_uncompleted`, `save_episodes`, `queue_episodes` or `download_episodes`. Returns the server's summary.
   Future<String> bulkEpisodeAction(
       String action, List<int> episodeIds, int userId, bool isYoutube) async {
     _requireAuth();
@@ -2244,6 +2601,7 @@ class PinepodsService {
           queued: episodeData['is_queued'] ?? false,
           downloaded: episodeData['is_downloaded'] ?? false,
           isYoutube: episodeData['is_youtube'] ?? isYoutube,
+          isVideo: episodeData['is_video'] == true,
           podcastId: episodeData['podcastid'],
         );
       }
@@ -2291,6 +2649,8 @@ class PinepodsService {
                 episodeData['downloaded'] ??
                 true, // Should always be true for downloaded episodes
             isYoutube: episodeData['is_youtube'] ?? false,
+            isVideo: episodeData['is_video'] == true,
+            podcastId: episodeData['podcastid'],
           );
         }).toList();
       } else {
@@ -2376,6 +2736,8 @@ class PinepodsService {
             queued: episodeData['queued'] ?? false,
             downloaded: episodeData['downloaded'] ?? true,
             isYoutube: episodeData['is_youtube'] ?? false,
+            isVideo: episodeData['is_video'] == true,
+            podcastId: episodeData['podcastid'],
           );
         }).toList();
 
@@ -2504,6 +2866,58 @@ class PinepodsService {
       return (episodeId: episodeId, podcastId: podcastId);
     } catch (e) {
       _devLog('Error resolving feed episode: $e');
+      return null;
+    }
+  }
+
+  /// What the server finds behind [url]: an episode, a podcast's episodes, or nothing.
+  Future<LinkResult> findLinkedEpisode(String url, int userId) async {
+    if (_server == null || _apiKey == null) return const LinkResult(problem: LinkProblem.failed);
+    try {
+      // The server may have to read a page, its feed and its audio.
+      final response = await _client
+          .post(
+            Uri.parse('$_server/api/data/find_linked_episode'),
+            headers: {'Content-Type': 'application/json', 'Api-Key': _apiKey!},
+            body: jsonEncode({'user_id': userId, 'url': url}),
+          )
+          .timeout(const Duration(seconds: 60));
+      if (response.statusCode == 404 || response.statusCode == 405) {
+        return const LinkResult(problem: LinkProblem.oldServer);
+      }
+      if (response.statusCode != 200) return const LinkResult(problem: LinkProblem.failed);
+      return LinkResult.fromJson(jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>);
+    } catch (e) {
+      _devLog('Error finding linked episode: $e');
+      return const LinkResult(problem: LinkProblem.failed);
+    }
+  }
+
+  /// Give a linked episode a place on the server, so it can be played with progress kept, queued,
+  /// saved or downloaded. Null if that failed.
+  Future<PinepodsEpisode?> keepLinkedEpisode(LinkedEpisode episode, int userId) async {
+    if (_server == null || _apiKey == null) return null;
+    final feedUrl = episode.feedUrl;
+    if (feedUrl != null) {
+      final ids = await resolveFeedEpisode(
+        userId: userId,
+        feedUrl: feedUrl,
+        episodeUrl: episode.audioUrl,
+        episodeTitle: episode.title,
+      );
+      return ids == null ? null : episode.asEpisode(episodeId: ids.episodeId, podcastId: ids.podcastId);
+    }
+    try {
+      final response = await _post(
+        Uri.parse('$_server/api/data/add_single_episode'),
+        headers: {'Content-Type': 'application/json', 'Api-Key': _apiKey!},
+        body: jsonEncode({...episode.toJson(), 'user_id': userId}),
+      );
+      if (response.statusCode != 200) return null;
+      final data = jsonDecode(response.body);
+      return episode.asEpisode(episodeId: data['episode_id'] as int, podcastId: data['podcast_id'] as int);
+    } catch (e) {
+      _devLog('Error adding single episode: $e');
       return null;
     }
   }
@@ -2690,6 +3104,33 @@ class PinepodsService {
     }
   }
 
+  /// Whether the next episode in the queue starts when one ends (#754), or null when the
+  /// server is too old to keep the setting.
+  Future<bool?> getAutoPlayQueue(int userId) async {
+    final url = Uri.parse('$_server/api/data/get_auto_play_queue/$userId');
+    final response = await _get(url, headers: {'Api-Key': _apiKey!});
+    if (response.statusCode == 404) return null;
+    if (response.statusCode != 200) {
+      throw Exception('Failed to get queue auto-play: ${response.statusCode}');
+    }
+    return (jsonDecode(response.body) as Map<String, dynamic>)['enabled'] as bool?;
+  }
+
+  /// False when the server is too old to keep the setting.
+  Future<bool> setAutoPlayQueue(int userId, bool enabled) async {
+    final url = Uri.parse('$_server/api/data/update_auto_play_queue');
+    final response = await _put(
+      url,
+      headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
+      body: jsonEncode({'user_id': userId, 'enabled': enabled}),
+    );
+    if (response.statusCode == 404) return false;
+    if (response.statusCode != 200) {
+      throw Exception('Failed to save queue auto-play: ${response.statusCode}');
+    }
+    return true;
+  }
+
   Future<int?> getFeedCutoffDays(int podcastId, int userId) async {
     final url = Uri.parse('$_server/api/data/get_feed_cutoff_days').replace(
       queryParameters: {'podcast_id': podcastId.toString(), 'user_id': userId.toString()},
@@ -2706,6 +3147,27 @@ class PinepodsService {
       body: jsonEncode({'podcast_id': podcastId, 'user_id': userId, 'feed_cutoff_days': days}),
     );
     if (response.statusCode != 200) throw Exception(_errorMessage(response));
+  }
+
+  /// The user's SponsorBlock settings; throws on a server without them.
+  Future<SponsorBlockSettings> getSponsorBlockSettings(int userId) async {
+    final url = Uri.parse('$_server/api/data/sponsorblock_settings')
+        .replace(queryParameters: {'user_id': userId.toString()});
+    final response = await _get(url, headers: _authHeaders);
+    if (response.statusCode != 200) throw Exception(_errorMessage(response));
+    return SponsorBlockSettings.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  }
+
+  /// Saves the settings and returns them as the server stored them.
+  Future<SponsorBlockSettings> updateSponsorBlockSettings(
+      int userId, bool enabled, List<String> categories) async {
+    final response = await _post(
+      Uri.parse('$_server/api/data/update_sponsorblock_settings'),
+      headers: {..._authHeaders, 'Content-Type': 'application/json'},
+      body: jsonEncode({'user_id': userId, 'enabled': enabled, 'categories': categories}),
+    );
+    if (response.statusCode != 200) throw Exception(_errorMessage(response));
+    return SponsorBlockSettings.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
   }
 
   Future<YouTubeVideoFilter> getYouTubeVideoFilter(int podcastId, int userId) async {
@@ -2729,6 +3191,7 @@ class PinepodsService {
         'min_minutes': filter.minMinutes,
         'max_minutes': filter.maxMinutes,
         'title_contains': filter.titleContains,
+        if (filter.excludeShorts != null) 'exclude_shorts': filter.excludeShorts,
       }),
     );
     if (response.statusCode != 200) throw Exception(_errorMessage(response));
@@ -2853,10 +3316,12 @@ class PinepodsService {
   }
 
   // Get episodes for an added podcast
+  // The server leaves out hidden episodes; with [hidden], only they come back.
   Future<List<PinepodsEpisode>> getPodcastEpisodes(
     int userId,
-    int podcastId,
-  ) async {
+    int podcastId, {
+    bool hidden = false,
+  }) async {
     if (_server == null || _apiKey == null) {
       throw Exception('Not authenticated');
     }
@@ -2865,6 +3330,7 @@ class PinepodsService {
       queryParameters: {
         'user_id': userId.toString(),
         'podcast_id': podcastId.toString(),
+        if (hidden) 'filter': 'hidden',
       },
     );
 
@@ -2873,7 +3339,8 @@ class PinepodsService {
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        final episodes = data['episodes'] as List;
+        // Older servers ignore the filter and send every episode.
+        final episodes = (data['episodes'] as List).where((e) => !hidden || e['hidden'] == true);
         return episodes.map((episodeData) {
           // Add default values only for fields not provided by this endpoint
           final episodeWithDefaults = Map<String, dynamic>.from(episodeData);
@@ -3111,7 +3578,10 @@ class PinepodsService {
   }
 
   // Get user theme
-  Future<String?> getUserTheme(int userId) async {
+  Future<String?> getUserTheme(int userId) async => (await getThemeSettings(userId))?.theme;
+
+  /// The fixed theme and the match-system settings, or null when they can't be read.
+  Future<ServerThemeSettings?> getThemeSettings(int userId) async {
     if (_server == null || _apiKey == null) {
       throw Exception('Not authenticated');
     }
@@ -3125,17 +3595,42 @@ class PinepodsService {
         headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
       );
 
-      // Theme API response received
-
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return data['theme'] as String?;
+        return ServerThemeSettings.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
       } else {
         throw Exception('Failed to get user theme: ${response.statusCode}');
       }
     } catch (e) {
       _devLog('Error getting user theme: $e');
       return null;
+    }
+  }
+
+  /// Update the match-system settings that are given. False when the server didn't take them,
+  /// as servers that predate them don't.
+  Future<bool> updateThemeSettings(int userId, {bool? matchSystem, String? lightTheme, String? darkTheme}) async {
+    if (_server == null || _apiKey == null) {
+      throw Exception('Not authenticated');
+    }
+
+    final url = Uri.parse('$_server/api/data/user/theme_settings');
+    _devLog('Making API call to: $url');
+
+    try {
+      final response = await _put(
+        url,
+        headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'user_id': userId,
+          'match_system': ?matchSystem,
+          'light_theme': ?lightTheme,
+          'dark_theme': ?darkTheme,
+        }),
+      );
+      return response.statusCode == 200;
+    } catch (e) {
+      _devLog('Error updating theme settings: $e');
+      return false;
     }
   }
 
@@ -3328,6 +3823,32 @@ class PinepodsService {
       _devLog('Error reordering queue: $e');
       return false;
     }
+  }
+
+  /// Have the server shuffle, sort or group the queue; the [playing] episode keeps its place.
+  /// Returns false when the server is too old to do it.
+  Future<bool> sortQueue(
+    int userId,
+    QueueOrder order, {
+    ({int episodeId, bool isYoutube})? playing,
+  }) async {
+    final response = await _post(
+      Uri.parse('$_server/api/data/sort_queue'),
+      headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'user_id': userId,
+        if (order == QueueOrder.byPodcast) 'group_by_podcast': true else 'order': order.apiName,
+        if (playing != null) ...{
+          'playing_episode_id': playing.episodeId,
+          'playing_is_youtube': playing.isYoutube,
+        },
+      }),
+    );
+    if (response.statusCode == 404) return false;
+    if (response.statusCode != 200) {
+      throw Exception('Failed to sort the queue: ${response.statusCode}');
+    }
+    return true;
   }
 
   // Search episodes in user's subscriptions
@@ -3681,6 +4202,79 @@ class PinepodsService {
     }
   }
 
+  /// Where the podcast's auto-queued episodes go, from -2 (lowest) to 2 (highest). Null when the
+  /// request fails or the server is too old to have priorities.
+  Future<int?> getPodcastPriority(int podcastId, int userId) async {
+    if (_server == null || _apiKey == null) {
+      throw Exception('Not authenticated');
+    }
+    try {
+      final response = await _post(
+        Uri.parse('$_server/api/data/get_auto_queue_status'),
+        headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
+        body: jsonEncode({'podcast_id': podcastId, 'user_id': userId}),
+      );
+      if (response.statusCode != 200) return null;
+      return jsonDecode(response.body)['priority'] as int?;
+    } catch (e) {
+      _devLog('Error getting podcast priority: $e');
+      return null;
+    }
+  }
+
+  /// True when the server saved it.
+  Future<bool> setPodcastPriority(int podcastId, int userId, int priority) async {
+    if (_server == null || _apiKey == null) {
+      throw Exception('Not authenticated');
+    }
+    try {
+      final response = await _post(
+        Uri.parse('$_server/api/data/set_podcast_priority'),
+        headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
+        body: jsonEncode({'podcast_id': podcastId, 'user_id': userId, 'priority': priority}),
+      );
+      return response.statusCode == 200;
+    } catch (e) {
+      _devLog('Error setting podcast priority: $e');
+      return false;
+    }
+  }
+
+  /// Which new episodes auto-queue leaves out. Null when the request fails or the server is too
+  /// old to have the filter.
+  Future<AutoQueueFilter?> getAutoQueueFilter(int podcastId, int userId) async {
+    if (_server == null || _apiKey == null) {
+      throw Exception('Not authenticated');
+    }
+    try {
+      final response = await _post(
+        Uri.parse('$_server/api/data/get_auto_queue_status'),
+        headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
+        body: jsonEncode({'podcast_id': podcastId, 'user_id': userId}),
+      );
+      if (response.statusCode != 200) return null;
+      final filter = jsonDecode(response.body)['filter'];
+      return filter is Map<String, dynamic> ? AutoQueueFilter.fromJson(filter) : null;
+    } catch (e) {
+      _devLog('Error getting auto-queue filter: $e');
+      return null;
+    }
+  }
+
+  /// Saves the filter and returns it as the server stored it.
+  Future<AutoQueueFilter> setAutoQueueFilter(int podcastId, int userId, AutoQueueFilter filter) async {
+    if (_server == null || _apiKey == null) {
+      throw Exception('Not authenticated');
+    }
+    final response = await _post(
+      Uri.parse('$_server/api/data/set_auto_queue_filter'),
+      headers: {'Api-Key': _apiKey!, 'Content-Type': 'application/json'},
+      body: jsonEncode({'podcast_id': podcastId, 'user_id': userId, ...filter.toJson()}),
+    );
+    if (response.statusCode != 200) throw Exception(_errorMessage(response));
+    return AutoQueueFilter.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  }
+
   /// Turns adding new episodes to the queue on or off for a podcast (#648). True when the server
   /// saved it.
   Future<bool> setAutoQueue(int podcastId, int userId, bool enabled) async {
@@ -3736,6 +4330,8 @@ class PinepodsService {
           queued: data['queued'] ?? false,
           downloaded: data['downloaded'] ?? false,
           isYoutube: data['is_youtube'] ?? false,
+          isVideo: data['is_video'] == true,
+          podcastId: data['podcastid'],
         );
       } else {
         return null;
@@ -3781,6 +4377,8 @@ class PinepodsService {
           queued: data['queued'] ?? false,
           downloaded: data['downloaded'] ?? false,
           isYoutube: data['is_youtube'] ?? false,
+          isVideo: data['is_video'] == true,
+          podcastId: data['podcastid'],
         );
       } else {
         return null;
@@ -3911,6 +4509,49 @@ class SkipSegment {
   // True only for ad segments the server has resolved as skippable for this user.
   bool get isActiveAd =>
       kind == 'ad' && (status == 'active' || status == 'confirmed');
+
+  /// From SponsorBlock, which follows the user's settings: nothing to review.
+  bool get isSponsorBlock => source == 'sponsorblock';
+
+  /// The ads to skip, in order. Those that overlap or adjoin (AI and
+  /// SponsorBlock can both know an ad) become one.
+  static List<({double start, double end})> activeAdRanges(List<SkipSegment> segments) {
+    final ads = segments.where((s) => s.isActiveAd).toList()
+      ..sort((a, b) => a.startTime.compareTo(b.startTime));
+    final ranges = <({double start, double end})>[];
+    for (final ad in ads) {
+      if (ranges.isNotEmpty && ad.startTime <= ranges.last.end + 0.5) {
+        final last = ranges.removeLast();
+        ranges.add((start: last.start, end: ad.endTime > last.end ? ad.endTime : last.end));
+      } else {
+        ranges.add((start: ad.startTime, end: ad.endTime));
+      }
+    }
+    return ranges;
+  }
+}
+
+/// Whether the user skips SponsorBlock segments in YouTube videos, and which.
+class SponsorBlockSettings {
+  /// False when the server has SponsorBlock turned off.
+  final bool available;
+  final bool enabled;
+  final List<String> categories;
+
+  const SponsorBlockSettings({
+    required this.available,
+    required this.enabled,
+    required this.categories,
+  });
+
+  factory SponsorBlockSettings.fromJson(Map<String, dynamic> json) => SponsorBlockSettings(
+        available: json['available'] == true,
+        enabled: json['enabled'] == true,
+        categories: [
+          for (final c in (json['categories'] as List?) ?? const [])
+            if (c is String) c,
+        ],
+      );
 }
 
 // How the user's playback copy relates to the copy ads were detected on.
@@ -3955,12 +4596,67 @@ class AiStatus {
   final bool adRemovalReady;
   final bool downloadsEnabled;
 
+  /// The admin turned transcription on for every podcast.
+  final bool autoTranscribeAll;
+
+  /// That covers only queued episodes. Null on older servers.
+  final bool? autoQueuedOnly;
+
   const AiStatus({
     this.available = false,
     this.transcriptionReady = false,
     this.adRemovalReady = false,
     this.downloadsEnabled = false,
+    this.autoTranscribeAll = false,
+    this.autoQueuedOnly,
   });
+}
+
+/// The server refused a transcript; the message is its reason.
+class TranscriptRefused implements Exception {
+  final String message;
+
+  const TranscriptRefused(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// An episode's stored transcripts from GET /api/data/episode_transcript.
+class EpisodeTranscripts {
+  /// Made by the server.
+  final StoredTranscript? generated;
+
+  /// Uploaded by this user, and only shown to them.
+  final StoredTranscript? uploaded;
+
+  /// False on servers from before transcripts could be uploaded.
+  final bool canUpload;
+
+  /// The server knows they are a YouTube video's.
+  final bool isYoutube;
+
+  const EpisodeTranscripts({this.generated, this.uploaded, this.canUpload = false, this.isYoutube = false});
+
+  factory EpisodeTranscripts.fromJson(Map<String, dynamic> json) {
+    StoredTranscript? read(String key) {
+      final t = json[key];
+      return t is Map<String, dynamic> ? StoredTranscript.fromJson(t) : null;
+    }
+
+    return EpisodeTranscripts(
+      generated: read('transcript'),
+      uploaded: read('uploaded'),
+      canUpload: json.containsKey('uploaded'),
+      isYoutube: json['is_youtube'] == true,
+    );
+  }
+
+  /// The timed lines to follow while playing: the user's own when it has any.
+  List<TranscriptCue> get cues {
+    final own = uploaded?.cues ?? const <TranscriptCue>[];
+    return own.isNotEmpty ? own : generated?.cues ?? const [];
+  }
 }
 
 // Stored AI transcript from GET /api/data/episode_transcript.
@@ -3990,6 +4686,15 @@ class StoredTranscript {
     this.fullText,
     this.segments,
   });
+
+  factory StoredTranscript.fromJson(Map<String, dynamic> json) => StoredTranscript(
+        source: json['source'] as String? ?? '',
+        language: json['language'] as String?,
+        model: json['model'] as String?,
+        status: json['status'] as String? ?? '',
+        fullText: json['full_text'] as String?,
+        segments: json['segments'] as String?,
+      );
 
   /// The timed lines parsed from [segments]; empty when there are none.
   List<TranscriptCue> get cues {
@@ -4037,6 +4742,9 @@ class PlaylistData {
   final int? episodeCount;
   final String? iconName;
 
+  /// Whether the server can arrange a playlist's podcasts (see [CreatePlaylistRequest.podcastOrder]).
+  final bool supportsPodcastOrder;
+
   PlaylistData({
     required this.playlistId,
     required this.userId,
@@ -4056,6 +4764,7 @@ class PlaylistData {
     required this.created,
     this.episodeCount,
     this.iconName,
+    this.supportsPodcastOrder = false,
   });
 
   factory PlaylistData.fromJson(Map<String, dynamic> json) {
@@ -4080,6 +4789,7 @@ class PlaylistData {
       created: json['created'] ?? '',
       episodeCount: json['episode_count'],
       iconName: json['icon_name'],
+      supportsPodcastOrder: json.containsKey('podcast_order'),
     );
   }
 }
@@ -4104,6 +4814,9 @@ class CreatePlaylistRequest {
   /// Only episodes with any of these labels.
   final List<int>? labelIds;
 
+  /// 'alternate' takes turns between podcasts, 'priority' puts high priority podcasts first.
+  final String? podcastOrder;
+
   CreatePlaylistRequest({
     required this.userId,
     required this.name,
@@ -4122,6 +4835,7 @@ class CreatePlaylistRequest {
     this.playProgressMax,
     this.timeFilterHours,
     this.labelIds,
+    this.podcastOrder,
   });
 
   Map<String, dynamic> toJson() {
@@ -4143,6 +4857,7 @@ class CreatePlaylistRequest {
       'play_progress_max': playProgressMax,
       'time_filter_hours': timeFilterHours,
       if (labelIds != null && labelIds!.isNotEmpty) 'label_ids': labelIds,
+      if (podcastOrder != null) 'podcast_order': podcastOrder,
     };
   }
 }
@@ -4458,4 +5173,22 @@ class DownloadTask {
 class ProgressUnsupportedException implements Exception {
   @override
   String toString() => 'The server does not support progress reports'; // i18n-ignore
+}
+
+/// A user's theme choice as the server has it. [matchSystem] is null on servers that only know
+/// a single theme.
+class ServerThemeSettings {
+  final String? theme;
+  final bool? matchSystem;
+  final String? lightTheme;
+  final String? darkTheme;
+
+  const ServerThemeSettings({this.theme, this.matchSystem, this.lightTheme, this.darkTheme});
+
+  factory ServerThemeSettings.fromJson(Map<String, dynamic> json) => ServerThemeSettings(
+        theme: json['theme'] as String?,
+        matchSystem: json['match_system'] as bool?,
+        lightTheme: json['light_theme'] as String?,
+        darkTheme: json['dark_theme'] as String?,
+      );
 }

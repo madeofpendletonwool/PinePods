@@ -429,3 +429,38 @@ async fn search_turned_off_never_calls_the_search_service() {
     let feed_url = app.fixtures().serve_feed("direct.xml", show("Direct").to_xml());
     app.subscribe(&user, &feed_url, 3).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_page_has_what_podpeople_says_about_them() {
+    let app = TestApp::new().await;
+    let user = app.user("curious").await;
+    let feed_url = app.fixtures().serve_feed("known.xml", show("Known Show").to_xml());
+    let pod = app.subscribe(&user, &feed_url, 3).await;
+    let id = podcast_people(&app, &user, pod).await["people"][0]["id"].as_i64().unwrap() as i32;
+    exec(&app, &format!(r#"UPDATE "Persons" SET podpeopleid = 77, href = NULL WHERE personid = {id}"#)).await;
+    let answer = |bio: Value, website: &str| {
+        let person = json!({ "id": 77, "name": "Someone", "bio": bio, "website": website });
+        Fixture::new("application/json", json!({ "person": person, "podcasts": [], "recent_episodes": [] }).to_string())
+    };
+    let route = "people-api/api/v2/people/77";
+    let person = || async { app.get(&format!("/api/data/people/{id}")).key(&user).send().await.ok_json()["person"].clone() };
+
+    // Only web addresses are kept.
+    app.fixtures().serve(route, answer(json!(" Hosts <b>shows</b>. "), "javascript:alert(1)"));
+    external::refresh(app.db(), &endpoints(&app), id).await.unwrap();
+    let shown = person().await;
+    assert_eq!(shown["bio"], "Hosts <b>shows</b>.", "as it is: apps show it as text");
+    assert!(shown["href"].is_null(), "{shown:#}");
+
+    app.fixtures().serve(route, answer(json!("Hosts shows."), "https://someone.example/"));
+    external::refresh(app.db(), &endpoints(&app), id).await.unwrap();
+    assert_eq!(person().await["href"], "https://someone.example/");
+
+    // Out of reach: kept. Taken down there: gone here.
+    app.fixtures().serve(route, Fixture::new("text/plain", "down").status(500));
+    external::refresh(app.db(), &endpoints(&app), id).await.unwrap();
+    assert_eq!(person().await["bio"], "Hosts shows.");
+    app.fixtures().serve(route, answer(Value::Null, ""));
+    external::refresh(app.db(), &endpoints(&app), id).await.unwrap();
+    assert!(person().await["bio"].is_null());
+}

@@ -161,12 +161,6 @@ pub fn mini_player() -> Html {
         let state = state.clone();
         let received = received.clone();
         use_effect_with((), move |_| {
-            if let Some(theme) = web_sys::window()
-                .and_then(|w| w.local_storage().ok().flatten())
-                .and_then(|s| s.get_item("selected_theme").ok().flatten())
-            {
-                crate::components::setting_components::theme_options::changeTheme(&theme);
-            }
             wasm_bindgen_futures::spawn_local(async move {
                 listen(PLAYER_STATE, move |payload| {
                     let next = serde_wasm_bindgen::from_value::<Option<PlayerState>>(payload).ok().flatten();
@@ -244,7 +238,7 @@ pub fn mini_player() -> Html {
                     <button type="button" class="mini-player-btn mini-player-play"
                         title={if now.playing { i18n.t("desktop.pause") } else { i18n.t("desktop.play") }}
                         onclick={command("toggle", None)}>
-                        <i class={if now.playing { "ph-fill ph-pause" } else { "ph-fill ph-play" }}></i>
+                        <i class={if now.playing { "ph ph-pause" } else { "ph ph-play" }}></i>
                     </button>
                     <button type="button" class="mini-player-btn" title={i18n.t("desktop.forward_15")}
                         onclick={command("seek_by", Some(15.0))}>

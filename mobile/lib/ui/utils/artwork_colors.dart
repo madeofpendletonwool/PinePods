@@ -8,6 +8,7 @@ import 'package:extended_image/extended_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
+import 'package:pinepods_mobile/ui/utils/thumbnail.dart';
 
 /// Accent colours pulled from podcast artwork, cached per image and
 /// brightness. Extraction runs one image at a time, and the quantization runs
@@ -56,7 +57,7 @@ class ArtworkColors {
 
   static Future<Color?> _extract(String source, bool isFile, Brightness brightness) async {
     try {
-      final ImageProvider base = isFile ? FileImage(File(source)) : ExtendedNetworkImageProvider(source, cache: true);
+      final ImageProvider base = isFile ? FileImage(File(source)) : ExtendedNetworkImageProvider(serverImageUrl(source), cache: true);
       final pixels = await _pixels(ResizeImage(base, width: _sampleSize, height: _sampleSize));
       if (pixels == null) return null;
       final argb = await compute(_primaryFromPixels, (pixels, brightness == Brightness.dark));

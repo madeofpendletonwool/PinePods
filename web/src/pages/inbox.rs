@@ -44,6 +44,7 @@ pub fn inbox() -> Html {
             .zip(s.user_details.as_ref().map(|u| u.UserID))
     });
     let podcasts = use_selector(|s: &PodcastFeedState| s.podcast_feed_return_extra.clone());
+    let triage = use_store_value::<crate::components::triage::HiddenState>();
     let handled = use_selector(|s: &EpisodeStatusState| handled_ids(s));
 
     let query = use_state(InboxQuery::default);
@@ -175,7 +176,7 @@ pub fn inbox() -> Html {
 
     let visible: Rc<Vec<Episode>> = {
         let hide = |e: &Episode| {
-            removed.contains(&e.episodeid) || (handled.contains(&e.episodeid) && !baseline.contains(&e.episodeid))
+            triage.is_hidden(e) || removed.contains(&e.episodeid) || (handled.contains(&e.episodeid) && !baseline.contains(&e.episodeid))
         };
         if episodes.iter().any(hide) {
             Rc::new(episodes.iter().filter(|e| !hide(e)).cloned().collect())

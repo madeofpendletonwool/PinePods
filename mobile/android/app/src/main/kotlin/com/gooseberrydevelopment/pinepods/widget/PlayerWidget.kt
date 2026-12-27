@@ -24,6 +24,7 @@ import androidx.media3.session.SessionToken
 import com.gooseberrydevelopment.pinepods.R
 import com.gooseberrydevelopment.pinepods.audio.PinepodsMediaService
 import com.google.common.util.concurrent.MoreExecutors
+import com.gooseberrydevelopment.pinepods.network.ServerConnection
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -217,13 +218,21 @@ object PlayerWidget {
         }
     }
 
-    private fun loadArt(context: Context, uri: String): Bitmap? {
-        val parsed = Uri.parse(uri)
-        val bytes = when (parsed.scheme) {
-            "http", "https" -> (URL(uri).openConnection() as HttpURLConnection).run {
+    private fun openArt(uri: String): HttpURLConnection =
+        if (ServerConnection.handles(uri)) {
+            ServerConnection.open(ServerConnection.route(uri))
+        } else {
+            (URL(uri).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 10_000
                 readTimeout = 15_000
                 instanceFollowRedirects = true
+            }
+        }
+
+    private fun loadArt(context: Context, uri: String): Bitmap? {
+        val parsed = Uri.parse(uri)
+        val bytes = when (parsed.scheme) {
+            "http", "https" -> openArt(uri).run {
                 try {
                     inputStream.use { it.readBytes() }
                 } finally {

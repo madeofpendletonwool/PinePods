@@ -20,4 +20,13 @@ void main() {
     expect(thumbnailUrl(art, 2000, server: server), art);
     expect(thumbnailUrl(art, double.infinity, server: server), art);
   });
+
+  test('server-relative artwork gets the server address', () {
+    const path = '/api/local-media/_artwork/a.jpg';
+    expect(serverImageUrl(path, server: server), '$server$path');
+    expect(serverImageUrl(path, server: '$server/'), '$server$path');
+    expect(serverImageUrl(art, server: server), art);
+    expect(serverImageUrl(path), path);
+    expect(thumbnailUrl(path, 300, server: server), '$server$path');
+  });
 }

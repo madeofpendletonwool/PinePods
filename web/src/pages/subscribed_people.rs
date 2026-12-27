@@ -96,7 +96,7 @@ pub fn subscribed_people() -> Html {
                         <p class="pp-empty-text pp-pad">{ i18n.t("people_subs.no_recent_episodes_found") }</p>
                     },
                     Some(episodes) => html! {
-                        <EpisodeListView key="followed-feed" episodes={episodes.clone()} />
+                        <EpisodeListView key="followed-feed" episodes={episodes.clone()} hidden_rule={crate::components::triage::HiddenRule::Leave} />
                     },
                 } }
             </section>

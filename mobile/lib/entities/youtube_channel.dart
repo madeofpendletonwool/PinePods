@@ -71,13 +71,17 @@ class YouTubeVideoFilter {
   final int? maxMinutes;
   final String? titleContains;
 
-  const YouTubeVideoFilter({this.minMinutes, this.maxMinutes, this.titleContains});
+  /// Whether Shorts are left out; null from a server that can't.
+  final bool? excludeShorts;
+
+  const YouTubeVideoFilter({this.minMinutes, this.maxMinutes, this.titleContains, this.excludeShorts});
 
   factory YouTubeVideoFilter.fromJson(Map<String, dynamic> json) {
     return YouTubeVideoFilter(
       minMinutes: _asInt(json['min_minutes']),
       maxMinutes: _asInt(json['max_minutes']),
       titleContains: json['title_contains'] as String?,
+      excludeShorts: json['exclude_shorts'] as bool?,
     );
   }
 }

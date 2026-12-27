@@ -224,6 +224,212 @@ async fn two_users_share_one_fetch_and_keep_their_own_copy_when_the_other_delete
     played.assert_ok();
 }
 
+/// A second hard link to a file means the audio is on disk once.
+fn links(path: &std::path::Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).map(|m| m.nlink()).unwrap_or(0)
+}
+
+async fn delete(app: &TestApp, user: &TestUser, episode: i32) {
+    app.post("/api/data/delete_episode")
+        .key(user)
+        .json(&json!({ "episode_id": episode, "user_id": user.id }))
+        .send()
+        .await
+        .assert_ok();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn users_downloading_at_the_same_time_share_one_fetch_and_the_last_one_out_frees_it() {
+    let app = TestApp::new().await;
+    let audio = Fixture::new("audio/mpeg", mp3_bytes()).delay(std::time::Duration::from_millis(500));
+    let url = app.fixtures().serve("audio/ep1.mp3", audio);
+    let feed = app.feed("show.xml", &Feed::new(&format!("Busy Show {}", app.tag)).episode(Episode::new(1).enclosure(&url)));
+    let mut users = Vec::new();
+    for i in 0..5 {
+        let user = app.user(&format!("user{i}")).await;
+        app.subscribe(&user, &feed, 1).await;
+        users.push(user);
+    }
+    let pod = app.podcasts(&users[0]).await[0]["podcastid"].as_i64().unwrap() as i32;
+    let episode = app.episode_id(&users[0], pod, "Episode 1").await;
+
+    // Everyone at once, one of them twice.
+    futures::future::join_all(users.iter().chain(users.first()).map(|u| start_download(&app, u, episode))).await;
+    let mut paths = Vec::new();
+    for user in &users {
+        paths.push(wait_for_download(&app, user, episode).await);
+    }
+    assert_eq!(app.fixtures().hits("audio/ep1.mp3").len(), 1, "fetched once for everyone");
+    assert_eq!(links(&paths[0]), 5, "stored once");
+    let rows = format!(r#"SELECT COUNT(*) FROM "DownloadedEpisodes" WHERE EpisodeID = {episode}"#);
+    assert_eq!(int(&app, &rows).await, Some(5), "one row each");
+
+    // Everyone but the last deletes at once.
+    let keep = std::fs::File::open(&paths[4]).unwrap();
+    futures::future::join_all(users[..4].iter().map(|u| delete(&app, u, episode))).await;
+    for path in &paths[..4] {
+        assert_gone(path);
+    }
+    assert_eq!(links(&paths[4]), 1);
+    app.get(&stream_uri(&users[4], episode))
+        .query("api_key", &users[4].api_key)
+        .query("user_id", users[4].id)
+        .send()
+        .await
+        .assert_ok();
+
+    delete(&app, &users[4], episode).await;
+    assert_gone(&paths[4]);
+    use std::os::unix::fs::MetadataExt;
+    assert_eq!(keep.metadata().unwrap().nlink(), 0, "nothing holds the audio on disk any more");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unsubscribing_or_deleting_an_account_leaves_other_users_downloads() {
+    let s = show().await;
+    let feed_url = s.app.fixtures().url("show.xml");
+    let (leaver, stayer) = (s.app.user("leaver").await, s.app.user("stayer").await);
+    for user in [&leaver, &stayer] {
+        s.app.subscribe(user, &feed_url, 1).await;
+    }
+    let first = downloaded(&s.app, &s.user, s.episode).await;
+    let second = downloaded(&s.app, &leaver, s.episode).await;
+    let third = downloaded(&s.app, &stayer, s.episode).await;
+    assert_eq!(links(&third), 3);
+
+    s.app.db().remove_podcast_id(s.pod, s.user.id, pinepods_api::services::sync::SyncOrigin::Unlogged).await.unwrap();
+    s.app.db().delete_user(leaver.id).await.unwrap();
+    assert_gone(&first);
+    assert_gone(&second);
+    assert_eq!(links(&third), 1);
+    assert_eq!(location(&s.app, &stayer, s.episode).await.as_deref(), third.to_str());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_automatic_cleanup_leaves_other_users_and_local_files_alone() {
+    for rule in ["age", "finished", "keep latest"] {
+        let app = TestApp::new().await;
+        let mut feed = Feed::new(&format!("Shared {}", app.tag));
+        for n in 1..=2 {
+            let url = app.fixtures().serve(&format!("audio/{n}.mp3"), Fixture::new("audio/mpeg", mp3_bytes()));
+            feed = feed.episode(Episode::new(n).enclosure(&url));
+        }
+        let url = app.feed("show.xml", &feed);
+        let (cleaner, keeper) = (app.user("cleaner").await, app.user("keeper").await);
+        let pod = app.subscribe(&cleaner, &url, 2).await;
+        app.subscribe(&keeper, &url, 2).await;
+        let (old, new) = (app.episode_id(&cleaner, pod, "Episode 1").await, app.episode_id(&cleaner, pod, "Episode 2").await);
+        let mine = downloaded(&app, &cleaner, old).await;
+        let theirs = downloaded(&app, &keeper, old).await;
+        downloaded(&app, &cleaner, new).await;
+        assert_eq!(links(&theirs), 2, "{rule}");
+        let (u, setting) = (cleaner.id, match rule {
+            "age" => "AutoDownloadDeleteDays = 3",
+            "finished" => "AutoDeleteOnComplete = TRUE",
+            _ => "KeepLatestDownloads = 1",
+        });
+        exec(&app, &format!(r#"UPDATE "Users" SET {setting} WHERE UserID = {u}"#)).await;
+        exec(&app, &format!(r#"UPDATE "DownloadedEpisodes" SET AutoDownloaded = TRUE WHERE UserID = {u}"#)).await;
+        exec(&app, &format!(r#"UPDATE "DownloadedEpisodes" SET DownloadedDate = '2026-01-01 00:00:00' WHERE EpisodeID = {old}"#)).await;
+        if rule == "finished" {
+            app.db().mark_episode_completed(old, u, false, pinepods_api::services::sync::SyncOrigin::Unlogged).await.unwrap();
+            exec(&app, &format!(r#"UPDATE "UserEpisodeState" SET CompletedAt = '2026-01-02 00:00:00' WHERE EpisodeID = {old}"#)).await;
+        }
+        let run = || async {
+            app.db().auto_delete_old_downloads().await.unwrap();
+            app.db().auto_delete_finished_downloads().await.unwrap();
+            app.db().prune_auto_downloads(None).await.unwrap();
+        };
+
+        // The same podcast as a local one: its files stay.
+        exec(&app, &format!(r#"UPDATE "Podcasts" SET FeedURL = 'local://x/1' WHERE PodcastID = {pod}"#)).await;
+        run().await;
+        assert!(mine.exists(), "{rule}: local file");
+
+        exec(&app, &format!(r#"UPDATE "Podcasts" SET FeedURL = '{url}' WHERE PodcastID = {pod}"#)).await;
+        run().await;
+        assert_gone(&mine);
+        assert_eq!(links(&theirs), 1, "{rule}");
+        assert!(location(&app, &keeper, old).await.is_some(), "{rule}");
+        assert!(location(&app, &cleaner, new).await.is_some(), "{rule}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn downloading_again_never_writes_into_someone_elses_copy() {
+    let s = show().await;
+    let mine = downloaded(&s.app, &s.user, s.episode).await;
+    // Someone else's file linked to the same audio, unknown to the database.
+    let theirs = mine.with_file_name("theirs.mp3");
+    std::fs::hard_link(&mine, &theirs).unwrap();
+    let before = std::fs::read(&theirs).unwrap();
+    exec(&s.app, &format!(r#"DELETE FROM "DownloadedEpisodes" WHERE UserID = {}"#, s.user.id)).await;
+    let mut other_ad = mp3_bytes();
+    other_ad.extend(mp3_bytes());
+    s.app.fixtures().serve(s.audio_path, Fixture::new("audio/mpeg", other_ad));
+
+    assert_eq!(downloaded(&s.app, &s.user, s.episode).await, mine);
+    assert_ne!(std::fs::read(&mine).unwrap(), before);
+    assert_eq!(std::fs::read(&theirs).unwrap(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_another_download_points_at_stays() {
+    let s = show().await;
+    let other = s.app.user("other").await;
+    s.app.subscribe(&other, &s.app.fixtures().url("show.xml"), 1).await;
+    let path = downloaded(&s.app, &s.user, s.episode).await;
+    exec(&s.app, &format!(
+        r#"INSERT INTO "DownloadedEpisodes" (UserID, EpisodeID, DownloadedSize, DownloadedLocation) VALUES ({}, {}, 1, '{}')"#,
+        other.id, s.episode, path.display()
+    ))
+    .await;
+    delete(&s.app, &s.user, s.episode).await;
+    assert!(path.exists());
+    delete(&s.app, &other, s.episode).await;
+    assert_gone(&path);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_private_feeds_download_is_only_shared_with_the_same_credentials() {
+    let app = TestApp::new().await;
+    let audio = app.fixtures().serve("audio/ep1.mp3", Fixture::new("audio/mpeg", mp3_bytes()));
+    let url = app.feed("private.xml", &Feed::new(&format!("Private {}", app.tag)).episode(Episode::new(1).enclosure(&audio)));
+    let mut subscriptions = Vec::new();
+    for (name, password) in [("alice", Some("secret")), ("bob", Some("secret")), ("carol", Some("other")), ("dave", None)] {
+        let user = app.user(name).await;
+        let credentials = password.map_or("NULL, NULL".to_string(), |p| format!("'member', '{p}'"));
+        exec(&app, &format!(
+            r#"INSERT INTO "Podcasts" (PodcastName, FeedURL, UserID, Username, Password) VALUES ('Private', '{url}', {}, {credentials})"#,
+            user.id
+        ))
+        .await;
+        let pod = int(&app, r#"SELECT MAX(PodcastID) FROM "Podcasts""#).await.unwrap() as i32;
+        app.db().link_feed(pod).await.unwrap();
+        subscriptions.push((user, pod));
+    }
+    app.refresh().await;
+
+    let mut episodes = Vec::new();
+    for (user, pod) in &subscriptions {
+        episodes.push(app.episode_id(user, *pod, "Episode 1").await);
+    }
+    assert_eq!(episodes[0], episodes[1]);
+    for ((user, _), hits) in subscriptions.iter().zip([1, 1, 2, 3]) {
+        let episode = episodes[subscriptions.iter().position(|(u, _)| u.id == user.id).unwrap()];
+        downloaded(&app, user, episode).await;
+        assert_eq!(app.fixtures().hits("audio/ep1.mp3").len(), hits, "{}", user.username);
+    }
+    // Knowing the episode's number isn't enough either.
+    app.post("/api/data/download_podcast")
+        .key(&subscriptions[3].0)
+        .json(&json!({ "episode_id": episodes[0], "user_id": subscriptions[3].0.id }))
+        .send()
+        .await
+        .assert_status(404);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_web_page_is_not_saved_as_an_episode() {
     let app = TestApp::new().await;

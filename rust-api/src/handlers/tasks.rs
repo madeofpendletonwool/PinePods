@@ -284,6 +284,9 @@ pub async fn cleanup_tasks_internal(state: &AppState) -> AppResult<()> {
     if let Err(e) = state.db_pool.auto_delete_finished_downloads().await {
         tracing::error!("Deleting downloads of finished episodes failed during cleanup tasks: {}", e);
     }
+    if let Err(e) = state.db_pool.prune_auto_downloads(None).await {
+        tracing::error!("Removing automatic downloads beyond the newest to keep failed during cleanup tasks: {}", e);
+    }
 
     if let Err(e) = state.db_pool.cleanup_expired_gpodder_sessions().await {
         tracing::warn!("Expired gpodder session cleanup failed: {}", e);
@@ -300,6 +303,9 @@ pub async fn cleanup_tasks_internal(state: &AppState) -> AppResult<()> {
     if let Err(e) = state.db_pool.delete_orphan_feeds().await {
         tracing::warn!("Deleting feeds without subscribers failed: {}", e);
     }
+
+    crate::services::audio_only::remove_old().await;
+    crate::services::clips::clean_up(&state.db_pool).await;
 
     tracing::info!("Cleanup tasks completed successfully");
 

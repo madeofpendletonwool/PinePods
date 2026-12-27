@@ -148,6 +148,10 @@ class Episode {
   @Transient()
   bool streaming = true;
 
+  /// The server says the feed offers a video. False means unknown.
+  @Transient()
+  bool isVideo;
+
   Episode({
     required this.guid,
     this.pguid,
@@ -174,6 +178,7 @@ class Episode {
     this.downloadPercentage = 0,
     this.played = false,
     this.highlight = false,
+    this.isVideo = false,
     String? chaptersUrl,
     this.chapters = const <Chapter>[],
     this.transcriptUrls = const <TranscriptUrl>[],

@@ -5,7 +5,7 @@
 //! at a time. Requests carry only `file`, `model`, `response_format` and `language`: some servers
 //! reject fields they don't know. Servers that return no segments get one segment per chunk.
 
-mod audio;
+pub(crate) mod audio;
 
 use std::time::Duration;
 

@@ -245,6 +245,7 @@ class LocalDownloadUtils {
         // Episode.position is stored in milliseconds; listenDuration is seconds.
         position: (episode.listenDuration ?? 0) * 1000,
         played: episode.completed,
+        isVideo: episode.isVideo,
         chapters: [],
         transcriptUrls: [],
       );

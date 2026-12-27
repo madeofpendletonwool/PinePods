@@ -25,4 +25,4 @@ for f in "$tmp"/*; do
 done
 rm -rf "$tmp"
 
-echo "add_header Content-Security-Policy \"script-src $sources; object-src 'none'; base-uri 'self'\" always;"
+echo "add_header Content-Security-Policy \"script-src $sources; worker-src 'self' blob:; object-src 'none'; base-uri 'self'\" always;"

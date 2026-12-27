@@ -50,6 +50,53 @@ async fn display_preferences_round_trip_and_stay_per_user() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn matching_the_system_theme_is_off_until_chosen_and_keeps_the_fixed_theme() {
+    let app = TestApp::new().await;
+    let user = app.user("alice").await;
+    let other = app.user("bob").await;
+    let get = || app.get(&format!("/api/data/get_theme/{}", user.id)).key(&user);
+    let update = |key: &TestUser, body: Value| app.put("/api/data/user/theme_settings").key(key).json(&body);
+
+    let fresh = get().send().await.ok_json();
+    assert_eq!(fresh["match_system"], false, "{fresh}");
+    assert!(fresh["light_theme"].is_null() && fresh["dark_theme"].is_null(), "{fresh}");
+
+    app.put("/api/data/user/set_theme")
+        .key(&user)
+        .json(&json!({ "user_id": user.id, "new_theme": "Dracula" }))
+        .send()
+        .await
+        .assert_ok();
+    let saved = update(&user, json!({ "user_id": user.id, "match_system": true, "light_theme": "Paper Cream", "dark_theme": "Abyss" }))
+        .send()
+        .await
+        .ok_json();
+    let expected = json!({ "theme": "Dracula", "match_system": true, "light_theme": "Paper Cream", "dark_theme": "Abyss" });
+    assert_eq!(saved, expected);
+    assert_eq!(get().send().await.ok_json(), expected);
+
+    // Fields left out stay as they are.
+    update(&user, json!({ "user_id": user.id, "dark_theme": "Neon" })).send().await.assert_ok();
+    update(&user, json!({ "user_id": user.id, "match_system": false })).send().await.assert_ok();
+    let after = json!({ "theme": "Dracula", "match_system": false, "light_theme": "Paper Cream", "dark_theme": "Neon" });
+    assert_eq!(get().send().await.ok_json(), after);
+
+    // An older app changing the fixed theme leaves the rest alone.
+    app.put("/api/data/user/set_theme")
+        .key(&user)
+        .json(&json!({ "user_id": user.id, "new_theme": "Light" }))
+        .send()
+        .await
+        .assert_ok();
+    assert_eq!(get().send().await.ok_json()["dark_theme"], "Neon");
+
+    update(&user, json!({ "user_id": user.id, "light_theme": " " })).send().await.assert_status(400);
+    update(&user, json!({ "user_id": user.id, "light_theme": "x".repeat(256) })).send().await.assert_status(400);
+    update(&other, json!({ "user_id": user.id, "match_system": true })).send().await.assert_status(403);
+    assert_eq!(get().send().await.ok_json()["match_system"], false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn time_and_date_preferences_round_trip() {
     let app = TestApp::new().await;
     let user = app.user("clock").await;
