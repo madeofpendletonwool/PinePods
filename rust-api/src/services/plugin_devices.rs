@@ -1,9 +1,10 @@
-//! The devices one plugin connection brings: what the plugin may say, what it's told, and the
-//! state in between. The socket is in [`crate::handlers::plugin_devices`].
+//! One plugin connection: what the plugin may say, what it's told, the devices it brings and the
+//! actions it was asked to do. The socket is in [`crate::handlers::plugin_devices`].
 //!
 //! Nothing a plugin says is shown as it is: names are cleaned, numbers bounded, capabilities
 //! limited to the actions the apps know, and an episode's title and artwork are the server's own.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
@@ -13,12 +14,16 @@ use tokio::sync::oneshot;
 
 use crate::handlers::nowplaying::SpeakerCommand;
 use crate::models::{NowPlayingSnapshot, SleepTimer};
-use crate::services::cast::driver::clean_text;
+use crate::services::plugins::controls::{self, Control};
+use crate::services::plugins::describe::{clean_to, MAX_MESSAGE};
 
 /// What the apps can ask of a device.
 pub const ACTIONS: &[&str] = &[
     "play", "pause", "stop", "seek", "skip_forward", "skip_back", "set_speed", "play_episode", "next", "volume_set", "volume_mute", "sleep_timer",
 ];
+
+/// Changes one of a device's controls.
+const CONTROL: &str = "control";
 
 /// Why a command failed, as far as the apps have words for it.
 const REASONS: &[&str] = &["offline", "in_use", "unplayable", "not_found", "not_downloaded", "cannot_reach_server", "no_server_address", "nothing_next", "refused"];
@@ -46,6 +51,8 @@ pub enum PluginMsg {
         device_type: String,
         #[serde(default)]
         capabilities: Vec<String>,
+        #[serde(default)]
+        controls: Option<Value>,
     },
     Unregister { device_id: String },
     Report(Report),
@@ -55,6 +62,9 @@ pub enum PluginMsg {
         ok: bool,
         #[serde(default)]
         reason: Option<String>,
+        /// For the user, about an action.
+        #[serde(default)]
+        message: Option<String>,
     },
 }
 
@@ -75,6 +85,24 @@ pub struct Report {
     pub volume_level: Option<f64>,
     pub volume_muted: Option<bool>,
     pub sleep_timer: Option<SleepTimer>,
+    /// The values of its controls, by id.
+    #[serde(default)]
+    pub controls: Option<HashMap<String, Value>>,
+}
+
+/// What an action is done to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[schema(as = PluginActionTarget)]
+pub enum Target {
+    Episode {
+        episode_id: i32,
+        #[serde(default)]
+        is_youtube: bool,
+    },
+    Podcast { podcast_id: i32 },
+    /// The plugin itself, from its own page.
+    Settings,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -83,11 +111,15 @@ pub enum ServerMsg {
     Ready { protocol: u32, actions: &'static [&'static str], max_devices: usize, max_message_bytes: usize },
     Registered { device_id: String, relay_id: String, capabilities: Vec<&'static str> },
     Command { cmd_id: String, device_id: String, action: String, args: Value },
+    /// The user changed the plugin's settings.
+    SettingsChanged,
+    /// The user chose one of the plugin's actions.
+    Action { cmd_id: String, action: String, target: Target },
     Error {
         code: Problem,
         #[serde(skip_serializing_if = "Option::is_none")]
         device_id: Option<String>,
-        detail: &'static str,
+        detail: Cow<'static, str>,
     },
 }
 
@@ -102,6 +134,8 @@ impl ServerMsg {
 pub enum Problem {
     InvalidMessage,
     InvalidDevice,
+    InvalidControls,
+    MissingScope,
     UnknownDevice,
     UnknownEpisode,
     ServerError,
@@ -112,11 +146,13 @@ impl Problem {
         let detail = match self {
             Problem::InvalidMessage => "not a message this server knows",
             Problem::InvalidDevice => "device_id must be 1-100 visible ASCII characters and name must not be empty",
+            Problem::InvalidControls => "a control isn't valid",
+            Problem::MissingScope => "devices need the \"devices\" scope",
             Problem::UnknownDevice => "register the device first",
             Problem::UnknownEpisode => "the user has no such episode",
             Problem::ServerError => "try again",
         };
-        ServerMsg::Error { code: self, device_id: device_id.map(str::to_string), detail }
+        ServerMsg::Error { code: self, device_id: device_id.map(str::to_string), detail: detail.into() }
     }
 }
 
@@ -171,6 +207,7 @@ pub struct Device {
     name: String,
     device_type: &'static str,
     capabilities: Vec<&'static str>,
+    controls: Vec<Control>,
     lookup: Option<Lookup>,
     report: Report,
 }
@@ -187,6 +224,8 @@ pub enum Registration {
     Changed,
     TooMany,
     Invalid,
+    /// Which control, and what's wrong with it.
+    InvalidControls(String),
 }
 
 pub struct Devices {
@@ -213,12 +252,6 @@ fn known_reason(reason: Option<&str>) -> &'static str {
     REASONS.iter().copied().find(|r| Some(*r) == reason).unwrap_or("refused")
 }
 
-/// A name as the apps may show it, without characters that turn text around.
-fn clean_name(raw: &str) -> String {
-    let kept: String = raw.chars().filter(|c| !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect();
-    clean_text(&kept, MAX_NAME)
-}
-
 /// Seconds in anything that could be an episode.
 fn seconds(value: Option<f64>) -> f64 {
     value.filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 1e7)
@@ -241,23 +274,28 @@ impl Devices {
         self.devices.get_mut(device_id)
     }
 
-    pub fn register(&mut self, device_id: &str, name: &str, device_type: &str, capabilities: &[String]) -> Registration {
-        let name = clean_name(name);
+    pub fn register(&mut self, device_id: &str, name: &str, device_type: &str, capabilities: &[String], controls: Option<&Value>) -> Registration {
+        let name = clean_to(name, MAX_NAME);
         if !valid_id(device_id) || name.is_empty() {
             return Registration::Invalid;
         }
+        let controls = match controls::parse(controls) {
+            Ok(controls) => controls,
+            Err(bad) => return Registration::InvalidControls(bad.0),
+        };
         // The apps treat these two as devices the server controls.
         let device_type = if device_type.eq_ignore_ascii_case("tv") { "TV" } else { "Speaker" };
         let capabilities = known_actions(capabilities);
         if let Some(device) = self.devices.get_mut(device_id) {
-            (device.name, device.device_type, device.capabilities) = (name, device_type, capabilities);
+            (device.name, device.device_type, device.capabilities, device.controls) = (name, device_type, capabilities, controls);
             return Registration::Changed;
         }
         if self.devices.len() >= MAX_DEVICES {
             return Registration::TooMany;
         }
         let relay_id = format!("{}{device_id}", self.prefix);
-        self.devices.insert(device_id.to_string(), Device { relay_id, conn_id: 0, name, device_type, capabilities, lookup: None, report: Report::default() });
+        let device = Device { relay_id, conn_id: 0, name, device_type, capabilities, controls, lookup: None, report: Report::default() };
+        self.devices.insert(device_id.to_string(), device);
         Registration::New
     }
 
@@ -288,13 +326,16 @@ impl Devices {
         // The ones nobody waits for any more.
         self.pending.retain(|_, p| !p.reply.is_closed());
         let device_id = relay_id.strip_prefix(&self.prefix).unwrap_or_default();
+        let mut args = args;
         let refusal = match self.devices.get(device_id) {
             None => Some("offline"),
+            Some(d) if action == CONTROL => controls::command(&d.controls, &args).map(|checked| args = checked).err(),
             Some(d) if !d.capabilities.contains(&action.as_str()) => Some("unsupported"),
             _ if args.to_string().len() > MAX_ARGS => Some("invalid"),
-            _ if self.pending.values().filter(|p| p.device_id == device_id).count() >= MAX_PENDING => Some("refused"),
             _ => None,
         };
+        let busy = || self.pending.values().filter(|p| p.device_id == device_id).count() >= MAX_PENDING;
+        let refusal = refusal.or_else(|| busy().then_some("refused"));
         if let Some(reason) = refusal {
             let _ = reply.send(Err(reason));
             return None;
@@ -309,6 +350,43 @@ impl Devices {
     pub fn result(&mut self, cmd_id: &str, ok: bool, reason: Option<&str>) -> bool {
         let Some(pending) = self.pending.remove(cmd_id) else { return false };
         pending.reply.send(if ok { Ok(()) } else { Err(known_reason(reason)) }).is_ok()
+    }
+}
+
+// ---- the actions ----------------------------------------------------------------------------
+
+/// How an action went.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Outcome {
+    Answered { ok: bool, message: Option<String> },
+    /// The plugin isn't connected, or went away.
+    Offline,
+    Timeout,
+}
+
+/// Actions the plugin hasn't answered, by `cmd_id`.
+#[derive(Default)]
+pub struct Actions(HashMap<String, oneshot::Sender<Outcome>>);
+
+impl Actions {
+    /// Hand an action to the plugin, unless it already has too many. Dropping `reply` says it's
+    /// offline.
+    pub fn ask(&mut self, action: String, target: Target, reply: oneshot::Sender<Outcome>) -> Option<ServerMsg> {
+        self.0.retain(|_, reply| !reply.is_closed());
+        if self.0.len() >= MAX_PENDING {
+            let _ = reply.send(Outcome::Answered { ok: false, message: None });
+            return None;
+        }
+        let cmd_id = uuid::Uuid::new_v4().simple().to_string();
+        self.0.insert(cmd_id.clone(), reply);
+        Some(ServerMsg::Action { cmd_id, action, target })
+    }
+
+    /// Pass on how an action went. False if nobody waits for that.
+    pub fn result(&mut self, cmd_id: &str, ok: bool, message: Option<&str>) -> bool {
+        let Some(reply) = self.0.remove(cmd_id) else { return false };
+        let message = message.map(|m| clean_to(m, MAX_MESSAGE)).filter(|m| !m.is_empty());
+        reply.send(Outcome::Answered { ok, message }).is_ok()
     }
 }
 
@@ -347,6 +425,7 @@ impl Device {
             capabilities: self.capabilities.iter().map(|c| c.to_string()).collect(),
             volume_level: r.volume_level.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 100.0)),
             volume_muted: r.volume_muted,
+            controls: controls::with_values(&self.controls, r.controls.as_ref().unwrap_or(&HashMap::new())),
             ..Default::default()
         };
         if s.capabilities.is_empty() {
@@ -382,7 +461,7 @@ mod tests {
 
     fn with_kitchen(capabilities: &[&str]) -> Devices {
         let mut d = Devices::new(7);
-        assert_eq!(d.register("kitchen", "Kitchen", "speaker", &caps(capabilities)), Registration::New);
+        assert_eq!(d.register("kitchen", "Kitchen", "speaker", &caps(capabilities), None), Registration::New);
         d
     }
 
@@ -428,22 +507,22 @@ mod tests {
         let mut d = with_kitchen(&["play"]);
         let Some(ServerMsg::Registered { relay_id, .. }) = d.registered("kitchen") else { panic!() };
         assert_eq!(relay_id, "plugin:7:kitchen");
-        d.register("cast:1", "x", "", &[]);
+        d.register("cast:1", "x", "", &[], None);
         assert_eq!(d.get_mut("cast:1").unwrap().relay_id, "plugin:7:cast:1");
         for id in ["", "a b", "a\nb", "küche", &"x".repeat(MAX_ID + 1)] {
-            assert_eq!(d.register(id, "x", "", &[]), Registration::Invalid, "{id:?}");
+            assert_eq!(d.register(id, "x", "", &[], None), Registration::Invalid, "{id:?}");
         }
-        assert_eq!(d.register("y", " \u{202e}\n ", "", &[]), Registration::Invalid, "no name");
+        assert_eq!(d.register("y", " \u{202e}\n ", "", &[], None), Registration::Invalid, "no name");
     }
 
     #[test]
     fn names_types_and_capabilities_are_ours() {
         let mut d = Devices::new(1);
-        d.register("a", &format!("Kit\u{202e}ch\u{7}en{}", "n".repeat(300)), "<script>", &caps(&["pause", "format_disk", "play", "play"]));
+        d.register("a", &format!("Kit\u{202e}ch\u{7}en{}", "n".repeat(300)), "<script>", &caps(&["pause", "format_disk", "play", "play"]), None);
         let s = d.get_mut("a").unwrap().snapshot(0);
         assert!(s.device_name.starts_with("Kitchen") && s.device_name.len() == MAX_NAME, "{}", s.device_name);
         assert_eq!((s.device_type.as_str(), s.capabilities), ("Speaker", caps(&["play", "pause"])));
-        assert_eq!(d.register("a", "Den", "tv", &caps(&["format_disk"])), Registration::Changed);
+        assert_eq!(d.register("a", "Den", "tv", &caps(&["format_disk"]), None), Registration::Changed);
         let s = d.get_mut("a").unwrap().snapshot(0);
         assert_eq!((s.device_name.as_str(), s.device_type.as_str(), s.capabilities), ("Den", "TV", caps(&["none"])));
     }
@@ -452,12 +531,12 @@ mod tests {
     fn devices_are_limited() {
         let mut d = Devices::new(1);
         for i in 0..MAX_DEVICES {
-            assert_eq!(d.register(&i.to_string(), "x", "", &[]), Registration::New);
+            assert_eq!(d.register(&i.to_string(), "x", "", &[], None), Registration::New);
         }
-        assert_eq!(d.register("more", "x", "", &[]), Registration::TooMany);
-        assert_eq!(d.register("0", "renamed", "", &[]), Registration::Changed);
+        assert_eq!(d.register("more", "x", "", &[], None), Registration::TooMany);
+        assert_eq!(d.register("0", "renamed", "", &[], None), Registration::Changed);
         assert!(d.remove("0").is_some());
-        assert_eq!(d.register("more", "x", "", &[]), Registration::New);
+        assert_eq!(d.register("more", "x", "", &[], None), Registration::New);
     }
 
     #[test]
@@ -506,7 +585,7 @@ mod tests {
     #[test]
     fn unanswered_commands_dont_pile_up() {
         let mut d = with_kitchen(&["pause"]);
-        d.register("den", "Den", "", &caps(&["pause"]));
+        d.register("den", "Den", "", &caps(&["pause"]), None);
         let mut waiting: Vec<_> = (0..MAX_PENDING).map(|_| ask(&mut d, "plugin:7:kitchen", "pause", json!({}))).collect();
         assert!(ask(&mut d, "plugin:7:kitchen", "pause", json!({})).0.is_none());
         assert!(ask(&mut d, "plugin:7:den", "pause", json!({})).0.is_some(), "another device");
@@ -554,6 +633,61 @@ mod tests {
         let s = device.snapshot(0);
         assert_eq!((s.episode_id, s.playing, s.title.as_str(), s.volume_level), (0, false, "", Some(30.0)));
         assert!(device.reported(Report::default()), "idle is fine");
+    }
+
+    #[test]
+    fn controls_are_shown_with_their_values_and_checked_on_the_way_back() {
+        let mut d = Devices::new(7);
+        let bass = json!([{ "id": "bass", "type": "slider", "label": "Bass", "min": -10, "max": 10, "step": 1 }]);
+        assert_eq!(d.register("kitchen", "Kitchen", "", &[], Some(&bass)), Registration::New);
+        let device = d.get_mut("kitchen").unwrap();
+        assert_eq!((device.snapshot(0).controls[0].value.clone(), device.snapshot(0).capabilities), (None, caps(&["none"])));
+        device.reported(report(json!({ "type": "report", "device_id": "kitchen", "controls": { "bass": 3, "other": 1 } })));
+        assert_eq!(device.snapshot(0).controls[0].value, Some(json!(3)));
+
+        let (sent, _answer) = ask(&mut d, "plugin:7:kitchen", "control", json!({ "id": "bass", "value": 4, "more": "x".repeat(MAX_ARGS) }));
+        let Some(ServerMsg::Command { action, args, .. }) = sent else { panic!("{sent:?}") };
+        assert_eq!((action.as_str(), args), ("control", json!({ "id": "bass", "value": 4 })));
+        for (args, reason) in [(json!({ "id": "bass", "value": 11 }), "invalid"), (json!({ "id": "treble", "value": 1 }), "unsupported"), (json!({}), "unsupported")] {
+            let (sent, mut answer) = ask(&mut d, "plugin:7:kitchen", "control", args);
+            assert_eq!((sent, answer.try_recv()), (None, Ok(Err(reason))));
+        }
+
+        // A mistake changes nothing.
+        let wrong = json!([{ "id": "bass", "type": "slider", "label": "Bass", "min": 1, "max": 0 }]);
+        assert!(matches!(d.register("kitchen", "Renamed", "", &[], Some(&wrong)), Registration::InvalidControls(why) if why.starts_with("controls[0].max")));
+        assert_eq!((d.get_mut("kitchen").unwrap().snapshot(0).device_name.as_str(), d.get_mut("kitchen").unwrap().snapshot(0).controls.len()), ("Kitchen", 1));
+        d.register("kitchen", "Kitchen", "", &[], None);
+        assert!(d.get_mut("kitchen").unwrap().snapshot(0).controls.is_empty());
+    }
+
+    #[test]
+    fn an_action_is_answered_once_with_clean_text() {
+        let mut a = Actions::default();
+        let ask = |a: &mut Actions| {
+            let (reply, answer) = oneshot::channel();
+            (a.ask("send".into(), Target::Settings, reply), answer)
+        };
+        let id = |msg| match msg {
+            Some(ServerMsg::Action { cmd_id, .. }) => cmd_id,
+            other => panic!("no action: {other:?}"),
+        };
+        let (sent, mut answer) = ask(&mut a);
+        let first = id(sent);
+        assert!(a.result(&first, true, Some(&format!("Play\u{202e}ing\n{}", "x".repeat(500)))));
+        let Ok(Outcome::Answered { ok: true, message: Some(message) }) = answer.try_recv() else { panic!() };
+        assert!(message.starts_with("Playing xx") && message.chars().count() == MAX_MESSAGE, "{message}");
+        assert!(!a.result(&first, true, None), "a second answer");
+
+        let (sent, mut answer) = ask(&mut a);
+        assert!(a.result(&id(sent), false, Some(" \u{7}")));
+        assert_eq!(answer.try_recv(), Ok(Outcome::Answered { ok: false, message: None }));
+
+        let mut waiting: Vec<_> = (0..MAX_PENDING).map(|_| ask(&mut a)).collect();
+        let (sent, mut answer) = ask(&mut a);
+        assert_eq!((sent, answer.try_recv()), (None, Ok(Outcome::Answered { ok: false, message: None })));
+        waiting.pop();
+        assert!(ask(&mut a).0.is_some(), "one gave up");
     }
 
     #[test]

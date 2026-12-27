@@ -454,6 +454,9 @@ pub struct NowPlayingSnapshot {
     pub volume_muted: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sleep_timer: Option<SleepTimer>,
+    /// Extra controls of a plugin's device, for the command `control`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub controls: Vec<crate::services::plugins::controls::Control>,
 }
 
 /// When a speaker stops by itself.

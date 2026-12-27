@@ -368,7 +368,9 @@ mod tests {
             "/api/data/find_linked_episode",
             "/api/data/add_single_episode",
             "/api/data/plugins",
+            "/api/data/plugins/3/actions/send",
             "/api/plugin/v1/me",
+            "/api/plugin/v1/interface",
         ] {
             assert!(is_blocked(&Method::POST, path), "{path} should be blocked");
         }
@@ -400,7 +402,10 @@ mod tests {
         assert!(is_blocked(&Method::GET, "/api/data/generate_mfa_secret/4"));
         assert!(is_blocked(&Method::GET, "/api/gpodder/test-connection"));
         assert!(is_blocked(&Method::GET, "/api/data/plugins/admin"));
+        assert!(is_blocked(&Method::GET, "/api/data/plugins/interfaces"));
+        assert!(is_blocked(&Method::PUT, "/api/data/plugins/3/settings"));
         assert!(is_blocked(&Method::GET, "/api/plugin/v1/me"));
+        assert!(is_blocked(&Method::GET, "/ws/api/plugin/connect"));
         assert!(is_blocked(&Method::GET, "/api/2/subscriptions/demo"));
         assert!(is_blocked(&Method::POST, "/api/2/auth/demo/login.json"));
         assert!(is_blocked(&Method::GET, "/subscriptions/demo"));
