@@ -10326,12 +10326,13 @@ def migration_163_resume_recap(conn, db_type: str) -> None:
 @register_migration(
     "167",
     "plugins",
-    "Plugins: tokens for outside programs, each for one user with some scopes; AppSettings.PluginsEnabled",
+    "Plugins: tokens for outside programs, each for one user with some scopes, and what they show in the apps; AppSettings.PluginsEnabled",
     requires=["001"],
     sqlite=True,
 )
 def migration_167_plugins(conn, db_type: str) -> None:
-    """Only the SHA-256 of a token is stored. Scopes are comma-separated."""
+    """Only the SHA-256 of a token is stored. Scopes are comma-separated. SettingValues is
+    encrypted with the server's key."""
     cursor = conn.cursor()
     try:
         if db_type == "postgresql":
@@ -10343,7 +10344,12 @@ def migration_167_plugins(conn, db_type: str) -> None:
                     TokenHash VARCHAR(64) NOT NULL UNIQUE,
                     Scopes VARCHAR(255) NOT NULL,
                     CreatedAt TIMESTAMP NOT NULL,
-                    LastSeen TIMESTAMP
+                    LastSeen TIMESTAMP,
+                    Interface TEXT,
+                    SettingValues TEXT,
+                    StatusState VARCHAR(16),
+                    StatusText TEXT,
+                    UIRevision INT NOT NULL DEFAULT 0
                 )
             """)
             cursor.execute('CREATE INDEX IF NOT EXISTS idx_plugins_userid ON "Plugins"(UserID)')
@@ -10357,6 +10363,11 @@ def migration_167_plugins(conn, db_type: str) -> None:
                     scopes TEXT NOT NULL,
                     createdat TIMESTAMP NOT NULL,
                     lastseen TIMESTAMP,
+                    interface TEXT,
+                    settingvalues TEXT,
+                    statusstate TEXT,
+                    statustext TEXT,
+                    uirevision INTEGER NOT NULL DEFAULT 0,
                     UNIQUE (tokenhash),
                     FOREIGN KEY (userid) REFERENCES "Users"(userid) ON DELETE CASCADE
                 )
@@ -10372,6 +10383,11 @@ def migration_167_plugins(conn, db_type: str) -> None:
                     Scopes VARCHAR(255) NOT NULL,
                     CreatedAt DATETIME NOT NULL,
                     LastSeen DATETIME,
+                    Interface MEDIUMTEXT,
+                    SettingValues MEDIUMTEXT,
+                    StatusState VARCHAR(16),
+                    StatusText TEXT,
+                    UIRevision INT NOT NULL DEFAULT 0,
                     INDEX idx_plugins_userid (UserID),
                     FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE
                 )

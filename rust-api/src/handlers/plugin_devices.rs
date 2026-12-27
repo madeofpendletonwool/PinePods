@@ -1,6 +1,7 @@
-//! Devices a plugin brings, such as every speaker of a Music Assistant server.
+//! A plugin's connection: the devices it brings, such as every speaker of a Music Assistant
+//! server, and the actions its user has it do.
 //!
-//! One socket at `/ws/api/plugin/devices` registers many devices. Each becomes a speaker on the
+//! One socket at `/ws/api/plugin/connect` registers many devices. Each becomes a speaker on the
 //! now-playing relay ([`super::nowplaying`]), so the user's apps list and control it like one
 //! this server runs itself. The user is the token's; nothing in the request names one.
 //! [`crate::services::plugin_devices`] has the messages and what is made of them.
@@ -28,13 +29,13 @@ use futures::{sink::SinkExt, stream::{SplitSink, SplitStream, StreamExt}};
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 use tokio::time::{timeout, MissedTickBehavior};
 
-use super::nowplaying::{announce_plugin, update_speakers, SpeakerCommand, CLOSE_REPLACED, IDLE_TIMEOUT, PING_INTERVAL};
+use super::nowplaying::{announce_plugin, ask_plugin_elsewhere, tell_settings_changed, update_speakers, SpeakerCommand, CLOSE_REPLACED, IDLE_TIMEOUT, PING_INTERVAL};
 use crate::{
-    error::AppResult,
+    error::{AppError, AppResult},
     services::{
         cast::driver::clean_text,
         episode_aliases::current_ids,
-        plugin_devices::{relay_prefix, Allowance, Devices, Episode, PluginMsg, Problem, Registration, Report, ServerMsg, MAX_FRAME},
+        plugin_devices::{relay_prefix, Actions, Allowance, Devices, Episode, Outcome, PluginMsg, Problem, Registration, Report, ServerMsg, Target, MAX_FRAME},
         plugins::{self, PluginCaller, Scope},
     },
     AppState,
@@ -91,8 +92,17 @@ impl End {
 
 // ============================ One connection per plugin ============================
 
+/// What the server wants from a connected plugin.
+pub enum Ask {
+    /// Its settings changed.
+    SettingsChanged,
+    /// Do an action. Dropping `reply` means it's offline.
+    Action { action: String, target: Target, reply: oneshot::Sender<Outcome> },
+}
+
 struct Live {
     connection: String,
+    asks: mpsc::UnboundedSender<Ask>,
     replaced: Arc<Notify>,
     recheck: Arc<Notify>,
     /// Closes when the connection has let go of its devices.
@@ -106,6 +116,7 @@ pub struct PluginConnections(Mutex<HashMap<i32, Live>>);
 /// A connection's place in [`PluginConnections`].
 struct Place {
     connection: String,
+    asks: mpsc::UnboundedReceiver<Ask>,
     replaced: Arc<Notify>,
     recheck: Arc<Notify>,
     _held: watch::Sender<()>,
@@ -116,14 +127,20 @@ impl PluginConnections {
     async fn enter(&self, plugin_id: i32) -> Place {
         let (held, gone) = watch::channel(());
         let connection = uuid::Uuid::new_v4().to_string();
-        let place = Place { connection: connection.clone(), replaced: Default::default(), recheck: Default::default(), _held: held };
-        let live = Live { connection, replaced: place.replaced.clone(), recheck: place.recheck.clone(), gone };
+        let (asks, asked) = mpsc::unbounded_channel();
+        let place = Place { connection: connection.clone(), asks: asked, replaced: Default::default(), recheck: Default::default(), _held: held };
+        let live = Live { connection, asks, replaced: place.replaced.clone(), recheck: place.recheck.clone(), gone };
         let previous = self.0.lock().unwrap().insert(plugin_id, live);
         if let Some(mut previous) = previous {
             previous.replaced.notify_one();
             let _ = timeout(GOODBYE, async { while previous.gone.changed().await.is_ok() {} }).await;
         }
         place
+    }
+
+    /// Hand something to the plugin's connection here. False if it has none.
+    pub fn ask(&self, plugin_id: i32, ask: Ask) -> bool {
+        self.0.lock().unwrap().get(&plugin_id).is_some_and(|live| live.asks.send(ask).is_ok())
     }
 
     fn leave(&self, plugin_id: i32, place: Place) {
@@ -141,26 +158,76 @@ impl PluginConnections {
     }
 }
 
+// ============================ Asking a plugin ============================
+
+/// How long a plugin has for an action.
+pub const ACTION_WITHIN: Duration = Duration::from_secs(20);
+
+/// Where Valkey keeps which connection is the plugin's.
+fn claim(plugin_id: i32) -> String {
+    format!("plugin:{plugin_id}:connection")
+}
+
+/// Whether the plugin has a connection, here or on another replica.
+pub async fn is_connected(state: &AppState, plugin_id: i32) -> bool {
+    let here = state.now_playing_manager.plugins.0.lock().unwrap().contains_key(&plugin_id);
+    here || (state.redis_client.is_shared() && state.redis_client.exists(&claim(plugin_id)).await.unwrap_or(false))
+}
+
+/// Have the plugin do an action, if it's connected here. `None` if it isn't.
+pub async fn act_here(state: &AppState, plugin_id: i32, action: String, target: Target) -> Option<Outcome> {
+    let (reply, outcome) = oneshot::channel();
+    if !state.now_playing_manager.plugins.ask(plugin_id, Ask::Action { action, target, reply }) {
+        return None;
+    }
+    Some(match timeout(ACTION_WITHIN, outcome).await {
+        Ok(outcome) => outcome.unwrap_or(Outcome::Offline),
+        Err(_) => Outcome::Timeout,
+    })
+}
+
+/// Have the plugin do an action, wherever it's connected.
+pub async fn act(state: &AppState, plugin_id: i32, action: &str, target: Target) -> Outcome {
+    if let Some(outcome) = act_here(state, plugin_id, action.to_string(), target.clone()).await {
+        return outcome;
+    }
+    if !is_connected(state, plugin_id).await {
+        return Outcome::Offline;
+    }
+    ask_plugin_elsewhere(state, plugin_id, action, target).await
+}
+
+/// Tell the plugin, wherever it's connected, to fetch its settings again.
+pub async fn settings_changed(state: &AppState, plugin_id: i32) {
+    if !state.now_playing_manager.plugins.ask(plugin_id, Ask::SettingsChanged) {
+        tell_settings_changed(state, plugin_id).await;
+    }
+}
+
 // ============================ The socket ============================
 
-/// `/ws/api/plugin/devices`, with the plugin's token in the `Authorization` header.
-pub async fn plugin_devices_websocket(
+/// `/ws/api/plugin/connect`, with the plugin's token in the `Authorization` header.
+pub async fn plugin_websocket(
     State(state): State<AppState>,
     headers: HeaderMap,
     ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
-    let caller = match plugins::authorize(&state, &headers, Scope::Devices).await {
+    let (caller, scopes) = match plugins::identify(&state, &headers).await {
+        Ok((_, scopes)) if !scopes.iter().any(|s| matches!(s, Scope::Devices | Scope::Interface)) => {
+            return AppError::forbidden("This plugin has neither the \"devices\" nor the \"interface\" scope").into_response();
+        }
         Ok(caller) => caller,
         Err(e) => return e.into_response(),
     };
+    let brings_devices = scopes.contains(&Scope::Devices);
     match ws {
-        Ok(ws) => ws.max_message_size(MAX_FRAME).max_frame_size(MAX_FRAME).on_upgrade(move |socket| handle_socket(socket, caller, state)),
+        Ok(ws) => ws.max_message_size(MAX_FRAME).max_frame_size(MAX_FRAME).on_upgrade(move |socket| handle_socket(socket, caller, brings_devices, state)),
         Err(e) => e.into_response(),
     }
 }
 
-async fn handle_socket(socket: WebSocket, caller: PluginCaller, state: AppState) {
-    let place = state.now_playing_manager.plugins.enter(caller.plugin_id).await;
+async fn handle_socket(socket: WebSocket, caller: PluginCaller, brings_devices: bool, state: AppState) {
+    let mut place = state.now_playing_manager.plugins.enter(caller.plugin_id).await;
     let (sink, mut stream) = socket.split();
     let (out, queued) = mpsc::channel(BACKLOG);
     let (goodbye, last) = oneshot::channel();
@@ -171,7 +238,9 @@ async fn handle_socket(socket: WebSocket, caller: PluginCaller, state: AppState)
     let mut connection = Connection {
         devices: Devices::new(caller.plugin_id),
         state: state.clone(),
-        claim: format!("plugin:{}:connection", caller.plugin_id),
+        brings_devices,
+        actions: Actions::default(),
+        claim: claim(caller.plugin_id),
         id: place.connection.clone(),
         changed: BTreeSet::new(),
         caller: caller.clone(),
@@ -182,7 +251,7 @@ async fn handle_socket(socket: WebSocket, caller: PluginCaller, state: AppState)
         biased;
         _ = plugins::until_revoked(&state, &caller) => End::Revoked,
         _ = place.replaced.notified() => End::Replaced,
-        end = connection.serve(&mut stream, commands_rx, &place.recheck) => end,
+        end = connection.serve(&mut stream, commands_rx, &mut place.asks, &place.recheck) => end,
     };
 
     // The devices go first: closing depends on the other side.
@@ -221,7 +290,10 @@ struct Connection {
     /// Where Valkey keeps which connection holds the plugin's devices.
     claim: String,
     id: String,
+    /// It may register devices.
+    brings_devices: bool,
     devices: Devices,
+    actions: Actions,
     /// Devices the apps have to hear about.
     changed: BTreeSet<String>,
     out: mpsc::Sender<Message>,
@@ -231,7 +303,13 @@ struct Connection {
 type Flow = ControlFlow<End>;
 
 impl Connection {
-    async fn serve(&mut self, stream: &mut SplitStream<WebSocket>, mut commands: mpsc::UnboundedReceiver<SpeakerCommand>, recheck: &Notify) -> End {
+    async fn serve(
+        &mut self,
+        stream: &mut SplitStream<WebSocket>,
+        mut commands: mpsc::UnboundedReceiver<SpeakerCommand>,
+        asks: &mut mpsc::UnboundedReceiver<Ask>,
+        recheck: &Notify,
+    ) -> End {
         self.take_over().await;
         if let ControlFlow::Break(end) = self.send(ServerMsg::ready()) {
             return end;
@@ -263,6 +341,13 @@ impl Connection {
                     Some(msg) => self.send(msg),
                     None => Flow::Continue(()),
                 },
+                Some(ask) = asks.recv() => {
+                    let msg = match ask {
+                        Ask::SettingsChanged => Some(ServerMsg::SettingsChanged),
+                        Ask::Action { action, target, reply } => self.actions.ask(action, target, reply),
+                    };
+                    msg.map_or(Flow::Continue(()), |msg| self.send(msg))
+                }
                 _ = tokio::time::sleep_until(publish_at), if !self.changed.is_empty() => {
                     let flow = self.publish().await;
                     publish_at = tokio::time::Instant::now() + PUBLISH_EVERY;
@@ -303,10 +388,16 @@ impl Connection {
 
     async fn message(&mut self, text: &str) -> Flow {
         match serde_json::from_str(text) {
-            Ok(PluginMsg::Register { device_id, name, device_type, capabilities }) => {
-                match self.devices.register(&device_id, &name, &device_type, &capabilities) {
+            Ok(PluginMsg::Register { .. } | PluginMsg::Unregister { .. } | PluginMsg::Report(_)) if !self.brings_devices => {
+                self.send(Problem::MissingScope.about(None))
+            }
+            Ok(PluginMsg::Register { device_id, name, device_type, capabilities, controls }) => {
+                match self.devices.register(&device_id, &name, &device_type, &capabilities, controls.as_ref()) {
                     Registration::TooMany => return Flow::Break(End::TooManyDevices),
                     Registration::Invalid => return self.send(Problem::InvalidDevice.about(None)),
+                    Registration::InvalidControls(why) => {
+                        return self.send(ServerMsg::Error { code: Problem::InvalidControls, device_id: Some(device_id), detail: why.into() });
+                    }
                     Registration::Changed => {}
                     Registration::New => {
                         if let Some(device) = self.devices.get_mut(&device_id) {
@@ -331,8 +422,10 @@ impl Connection {
                 Some(problem) => self.send(problem),
                 None => Flow::Continue(()),
             },
-            Ok(PluginMsg::Result { cmd_id, ok, reason }) => {
-                self.devices.result(&cmd_id, ok, reason.as_deref());
+            Ok(PluginMsg::Result { cmd_id, ok, reason, message }) => {
+                if !self.devices.result(&cmd_id, ok, reason.as_deref()) {
+                    self.actions.result(&cmd_id, ok, message.as_deref());
+                }
                 Flow::Continue(())
             }
             Err(_) => self.send(Problem::InvalidMessage.about(None)),
@@ -415,6 +508,8 @@ impl Connection {
 
     /// Take the devices off the relay, unless they're a newer connection's now.
     async fn let_go(mut self, end: End) {
+        // Whoever waits for an action hears now that it's offline.
+        self.actions = Actions::default();
         let user_id = self.caller.user_id;
         let mut gone = Vec::new();
         for device in self.devices.take_all() {
@@ -422,8 +517,13 @@ impl Connection {
                 gone.push(device.relay_id);
             }
         }
-        if end != End::Replaced && !gone.is_empty() && self.still_ours().await.is_continue() {
-            update_speakers(&self.state, user_id, Vec::new(), &gone).await;
+        if end != End::Replaced && self.still_ours().await.is_continue() {
+            if self.state.redis_client.is_shared() {
+                let _ = self.state.redis_client.delete(&self.claim).await;
+            }
+            if !gone.is_empty() {
+                update_speakers(&self.state, user_id, Vec::new(), &gone).await;
+            }
         }
     }
 }

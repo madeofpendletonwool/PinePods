@@ -4,7 +4,10 @@
 //! gave it; an API key doesn't work there. Every request looks the token up again, so a revoked
 //! one stops at once. What outlives a request, such as a socket, waits on [`until_revoked`].
 
+pub mod controls;
 pub mod db;
+pub mod describe;
+pub mod ui;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -47,10 +50,12 @@ pub enum Scope {
     Progress,
     /// Read what plays next.
     Queue,
+    /// Show settings and actions in the user's apps.
+    Interface,
 }
 
 impl Scope {
-    pub const ALL: [Scope; 4] = [Scope::Devices, Scope::Playback, Scope::Progress, Scope::Queue];
+    pub const ALL: [Scope; 5] = [Scope::Devices, Scope::Playback, Scope::Progress, Scope::Queue, Scope::Interface];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -58,6 +63,7 @@ impl Scope {
             Scope::Playback => "playback",
             Scope::Progress => "progress",
             Scope::Queue => "queue",
+            Scope::Interface => "interface",
         }
     }
 

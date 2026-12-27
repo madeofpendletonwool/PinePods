@@ -677,6 +677,11 @@ CREATE TABLE "Plugins" (
     scopes TEXT NOT NULL,
     createdat TIMESTAMP NOT NULL,
     lastseen TIMESTAMP,
+    interface TEXT,
+    settingvalues TEXT,
+    statusstate TEXT,
+    statustext TEXT,
+    uirevision INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (userid) REFERENCES "Users"(userid) ON DELETE CASCADE,
     UNIQUE (tokenhash)
 );

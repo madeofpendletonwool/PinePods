@@ -18,6 +18,8 @@ pub struct Plugin {
     pub last_seen: Option<DateTime<Utc>>,
     pub user_id: i32,
     pub username: String,
+    /// It described settings or actions for its user's apps.
+    pub has_interface: bool,
 }
 
 /// The plugin a token belongs to.
@@ -96,7 +98,7 @@ pub async fn list(db: &DatabasePool, user_id: Option<i32>) -> AppResult<Vec<Plug
     Ok(fetch_all!(
         db,
         r#"SELECT p.pluginid AS pluginid, p.name AS name, p.scopes AS scopes, p.createdat AS createdat, p.lastseen AS lastseen,
-                  p.userid AS userid, u.username AS username
+                  p.userid AS userid, u.username AS username, CASE WHEN p.interface IS NULL THEN 0 ELSE 1 END AS described
            FROM "Plugins" p JOIN "Users" u ON u.userid = p.userid
            WHERE p.userid = $1 OR $2 = 0 ORDER BY p.pluginid"#,
         [user_id.unwrap_or(0), user_id.unwrap_or(0)],
@@ -108,6 +110,55 @@ pub async fn list(db: &DatabasePool, user_id: Option<i32>) -> AppResult<Vec<Plug
             last_seen: r.ts("lastseen")?.map(|t| t.and_utc()),
             user_id: r.int("userid")? as i32,
             username: r.str("username")?,
+            has_interface: r.int("described")? != 0,
         }
     ))
+}
+
+/// What a plugin shows in the apps, as stored.
+pub(super) struct Shown {
+    pub id: i32,
+    pub name: String,
+    /// JSON.
+    pub interface: Option<String>,
+    /// JSON, encrypted.
+    pub setting_values: Option<String>,
+    pub state: Option<String>,
+    pub status: Option<String>,
+    /// Goes up with every change of the interface or the values, so none gets lost.
+    pub revision: i32,
+}
+
+/// Of one user's plugins, or only of `plugin_id`.
+pub(super) async fn shown(db: &DatabasePool, user_id: i32, plugin_id: Option<i32>) -> AppResult<Vec<Shown>> {
+    Ok(fetch_all!(
+        db,
+        r#"SELECT pluginid AS pluginid, name AS name, interface AS interface, settingvalues AS settingvalues,
+                  statusstate AS statusstate, statustext AS statustext, uirevision AS uirevision
+           FROM "Plugins" WHERE userid = $1 AND userid > 1 AND (pluginid = $2 OR $3 = 0) ORDER BY pluginid"#,
+        [user_id, plugin_id.unwrap_or(0), i32::from(plugin_id.is_some())],
+        |r| Shown {
+            id: r.int("pluginid")? as i32,
+            name: r.str("name")?,
+            interface: r.opt_str("interface")?,
+            setting_values: r.opt_str("settingvalues")?,
+            state: r.opt_str("statusstate")?,
+            status: r.opt_str("statustext")?,
+            revision: r.int("uirevision")? as i32,
+        }
+    ))
+}
+
+/// Replace the interface and the values, unless they changed since `revision`.
+pub(super) async fn set_shown(db: &DatabasePool, plugin_id: i32, interface: &str, values: Option<&str>, revision: i32) -> AppResult<bool> {
+    Ok(execute!(
+        db,
+        r#"UPDATE "Plugins" SET interface = $1, settingvalues = $2, uirevision = uirevision + 1 WHERE pluginid = $3 AND uirevision = $4"#,
+        [interface, values, plugin_id, revision]
+    ) > 0)
+}
+
+pub(super) async fn set_status(db: &DatabasePool, plugin_id: i32, state: &str, text: &str) -> AppResult<()> {
+    execute!(db, r#"UPDATE "Plugins" SET statusstate = $1, statustext = $2 WHERE pluginid = $3"#, [state, text, plugin_id]);
+    Ok(())
 }
