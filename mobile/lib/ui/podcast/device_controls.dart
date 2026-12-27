@@ -185,8 +185,8 @@ class _DeviceControlsState extends State<DeviceControls> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: Text(l.cancel_button_label)),
-            TextButton(onPressed: () => Navigator.pop(context, true), child: Text(l.done)),
+            TextButton(style: accentTextButton(context), onPressed: () => Navigator.pop(context, false), child: Text(l.cancel_button_label)),
+            TextButton(style: accentTextButton(context), onPressed: () => Navigator.pop(context, true), child: Text(l.done)),
           ],
         ),
       ),

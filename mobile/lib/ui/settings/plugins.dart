@@ -310,7 +310,7 @@ class _PluginPageState extends State<PluginPage> {
         title: Text(l.plugin_revoke_title(_plugin.name)),
         content: Text(l.plugin_revoke_confirm),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(l.cancel_button_label)),
+          TextButton(style: accentTextButton(context), onPressed: () => Navigator.pop(context, false), child: Text(l.cancel_button_label)),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
             style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),

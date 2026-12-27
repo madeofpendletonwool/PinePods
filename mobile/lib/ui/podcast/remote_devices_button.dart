@@ -9,6 +9,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:pinepods_mobile/ui/widgets/soft_ui.dart';
 
 import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:pinepods_mobile/services/nowplaying/nowplaying_service.dart';
@@ -397,6 +398,7 @@ class _DeviceRow extends StatelessWidget {
                 children: [
                   if (hasEpisode && device.supports('stop'))
                     TextButton.icon(
+                      style: accentTextButton(context),
                       icon: const Icon(PhosphorIconsRegular.stop, size: 18),
                       label: Text(l.device_stop),
                       onPressed: () => send('stop'),
@@ -404,6 +406,7 @@ class _DeviceRow extends StatelessWidget {
                   if (canSend) _sendHereButton(context, label),
                   if (hasEpisode)
                     TextButton.icon(
+                      style: accentTextButton(context),
                       icon: const Icon(PhosphorIconsRegular.playCircle, size: 18),
                       label: Text(l.play_here),
                       onPressed: () {
@@ -470,6 +473,7 @@ class _DeviceRow extends StatelessWidget {
   /// player pauses once the server confirms delivery.
   Widget _sendHereButton(BuildContext context, String label) {
     return TextButton.icon(
+      style: accentTextButton(context),
       icon: const Icon(PhosphorIconsRegular.screencast, size: 18),
       label: Text(L.of(context)!.send_to_device(label)),
       onPressed: () {
