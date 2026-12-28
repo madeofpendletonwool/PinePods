@@ -558,6 +558,8 @@
   "auto_queued_only": "Only queued episodes",
   "auto_queued_only_description": "Transcribe and look for ads when an episode is added to the queue or played, not as soon as it arrives. For ads, it is downloaded to the server first.",
   "auto_queued_server_wide": "Your server does this for every episode added to the queue. Turn it on here to do it for every new episode of this podcast.",
+  "search_by_meaning": "Search transcripts by meaning",
+  "search_by_meaning_description": "Questions about this podcast also find what was said in other words.",
   "auto_detect_ads": "Auto-detect ads",
   "auto_detect_ads_description": "Scan transcripts for ad segments to skip.",
   "enable_auto_transcribe_first": "Enable auto-transcribe first.",

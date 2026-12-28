@@ -39,10 +39,7 @@ pub(super) fn start(state: &AppState) {
 
 /// Index what isn't yet, until all is, search by meaning is turned off or the model is gone.
 pub async fn run(state: &AppState) -> AppResult<()> {
-    if !state.db_pool.semantic_search_enabled().await? {
-        return Ok(());
-    }
-    let Some(embedder) = Embedder::current(state) else { return Ok(()) };
+    let Some(embedder) = Embedder::in_use(state).await? else { return Ok(()) };
     state.db_pool.prune_semantic_index(&embedder.key).await?;
     let mut todo = state.db_pool.transcripts_to_index(&embedder.key).await?;
     {
@@ -57,7 +54,7 @@ pub async fn run(state: &AppState) -> AppResult<()> {
     let (began, mut done, mut failed) = (Instant::now(), 0, Vec::new());
     let skip = |failed: &mut Vec<i32>| lock(&state.semantic.skipped).extend(failed.drain(..).map(|id| (id, Instant::now())));
     for transcript_id in todo {
-        if !state.db_pool.semantic_search_enabled().await? || Embedder::current(state).as_ref() != Some(&embedder) {
+        if Embedder::in_use(state).await?.as_ref() != Some(&embedder) {
             break;
         }
         let started = Instant::now();
@@ -70,6 +67,11 @@ pub async fn run(state: &AppState) -> AppResult<()> {
             Err(EmbedError::Unreachable(e)) => {
                 warn!("Indexing transcripts stopped, the embedding model can't be reached: {}", e);
                 *lock(&state.semantic.problem) = Some(Problem::Unreachable);
+                break;
+            }
+            Err(EmbedError::Refused(status)) => {
+                warn!("Indexing transcripts stopped, the embedding server refuses with status {}", status);
+                *lock(&state.semantic.problem) = Some(Problem::Refused);
                 break;
             }
             Err(EmbedError::Failed(e)) => {

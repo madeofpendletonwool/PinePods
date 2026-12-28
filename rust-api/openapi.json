@@ -11989,6 +11989,88 @@
         ]
       }
     },
+    "/api/data/podcast_semantic_search": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Whether a podcast is chosen to be searched by meaning",
+        "operationId": "podcast_semantic",
+        "parameters": [
+          {
+            "name": "podcast_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PodcastChoice"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "Not one of your podcasts"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Choose a podcast to be searched by meaning, or not",
+        "description": "Only matters while an admin limited searching by meaning to chosen podcasts. A podcast is indexed once anyone who follows it chose it.",
+        "operationId": "choose_podcast_semantic",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PodcastChoiceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "Not one of your podcasts"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/podcasts/bulk_remove": {
       "post": {
         "tags": [
@@ -14066,7 +14148,7 @@
           "settings"
         ],
         "summary": "Turn searching transcripts by meaning on or off (admin)",
-        "description": "Turned on, transcripts are indexed in the background by the embedding model of the AI container.",
+        "description": "Turned on, transcripts are indexed in the background.",
         "operationId": "update_semantic",
         "requestBody": {
           "content": {
@@ -14090,7 +14172,7 @@
             }
           },
           "400": {
-            "description": "The AI container isn't connected or too old"
+            "description": "There's no embedding model: the AI container isn't connected or too old, and no remote one is set up"
           },
           "401": {
             "description": "Invalid or missing API key"
@@ -14128,6 +14210,55 @@
           },
           "403": {
             "description": "Admin access required"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/semantic_search/model": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Choose the embedding model for searching transcripts by meaning (admin)",
+        "description": "The AI container's own, or one of an OpenAI-compatible server. All indexed transcripts, uploaded ones included, and all questions are then sent to that server. It's tried before anything is saved.",
+        "operationId": "update_semantic_model",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Something is missing, or the server doesn't work"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Admin access required"
+          },
+          "409": {
+            "description": "It would replace the index; send `rebuild` to confirm"
           }
         },
         "security": [
@@ -24834,6 +24965,99 @@
           }
         }
       },
+      "ModelChange": {
+        "type": "object",
+        "description": "A change of where the vectors come from.",
+        "required": [
+          "remote"
+        ],
+        "properties": {
+          "remote": {
+            "type": "boolean",
+            "description": "Use an OpenAI-compatible server rather than the AI container."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its address with the API version, like `https://api.openai.com/v1`."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "api_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absent keeps the one that's stored."
+          },
+          "clear_api_key": {
+            "type": "boolean"
+          },
+          "dimensions": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Ask for vectors of this length, for models that can shorten them. Shorter ones take less space."
+          },
+          "rebuild": {
+            "type": "boolean",
+            "description": "Another model needs an index of its own. Without this, the change is refused with 409 when\nthat would replace an existing one."
+          }
+        }
+      },
+      "ModelStatus": {
+        "type": "object",
+        "description": "Where the vectors come from.",
+        "required": [
+          "remote",
+          "has_api_key"
+        ],
+        "properties": {
+          "remote": {
+            "type": "boolean",
+            "description": "All indexed transcripts and all questions are sent to `url`. Otherwise they stay in the AI\ncontainer."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "has_api_key": {
+            "type": "boolean"
+          },
+          "asked_dimensions": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The length its vectors are asked to have."
+          },
+          "dimensions": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The length they have."
+          }
+        }
+      },
       "Moment": {
         "type": "object",
         "description": "A place in a transcript where the search terms were said.",
@@ -26538,6 +26762,38 @@
           }
         }
       },
+      "PodcastChoice": {
+        "type": "object",
+        "required": [
+          "available",
+          "enabled"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "There's a choice: transcripts are searched by meaning, but only those of chosen podcasts."
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PodcastChoiceRequest": {
+        "type": "object",
+        "required": [
+          "podcast_id",
+          "enabled"
+        ],
+        "properties": {
+          "podcast_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
       "PodcastCompleted": {
         "type": "object",
         "required": [
@@ -27227,7 +27483,8 @@
         "type": "string",
         "enum": [
           "unreachable",
-          "failed"
+          "failed",
+          "refused"
         ]
       },
       "ProgressRequest": {
@@ -28825,6 +29082,13 @@
           "delete_index": {
             "type": "boolean",
             "description": "When turning it off, delete the index too. Otherwise it's kept for when it's turned on again."
+          },
+          "chosen_only": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Index only podcasts that were chosen with `/podcast_semantic_search`, and remove what's\nindexed of others. Left as it is when absent."
           }
         }
       },
@@ -28834,6 +29098,9 @@
         "required": [
           "enabled",
           "supported",
+          "chosen_only",
+          "chosen_podcasts",
+          "model",
           "state",
           "indexed",
           "transcripts",
@@ -28846,7 +29113,19 @@
           },
           "supported": {
             "type": "boolean",
-            "description": "The AI container is connected and can do it."
+            "description": "There's an embedding model to do it with: the AI container is connected and can, or a\nremote one is set up."
+          },
+          "chosen_only": {
+            "type": "boolean",
+            "description": "Only podcasts somebody chose are indexed."
+          },
+          "chosen_podcasts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many podcasts are chosen."
+          },
+          "model": {
+            "$ref": "#/components/schemas/ModelStatus"
           },
           "state": {
             "$ref": "#/components/schemas/IndexState"

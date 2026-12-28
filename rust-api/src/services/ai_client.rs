@@ -525,6 +525,9 @@ pub enum EmbedError {
     /// It isn't there, or went away.
     #[error("{0}")]
     Unreachable(String),
+    /// A remote server refuses to work for us: key, model name, balance.
+    #[error("refused with status {0}")]
+    Refused(u16),
     /// It couldn't do it. Never has any of the texts.
     #[error("{0}")]
     Failed(String),

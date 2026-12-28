@@ -21,6 +21,7 @@ use crate::requests::notes_req::NoteTarget;
 use crate::components::recap::{self, RecapCard, RecapSettings, RecapState};
 use crate::components::setting_components::sponsorblock_settings::SponsorBlockSettings;
 use crate::components::triage::{set_hidden, CompleteEpisodesModal, HiddenState};
+use crate::components::podcast_semantic::PodcastSemanticSetting;
 use crate::components::setting_components::semantic_settings::SemanticSettings;
 use crate::components::setting_components::shared_links::SharedLinks;
 use crate::components::setting_components::start_page_options::StartPageOptions;
@@ -73,6 +74,7 @@ enum Page {
     Saved,
     Search,
     Semantic,
+    PodcastSemantic,
     Settings,
     SponsorBlock,
     SettingsCards,
@@ -118,6 +120,7 @@ fn harness(props: &HarnessProps) -> Html {
         Page::Saved => html! { <Saved /> },
         Page::Search => html! { <SearchNew /> },
         Page::Semantic => html! { <SemanticSettings /> },
+        Page::PodcastSemantic => html! { <PodcastSemanticSetting podcast_id={1} /> },
         Page::Settings => html! { <Settings /> },
         Page::SponsorBlock => html! { <SponsorBlockSettings /> },
         Page::Recap => html! { <><AskWatcher /><RecapCard /><RecapSettings /></> },
@@ -2263,6 +2266,77 @@ async fn an_older_server_shows_no_search_by_meaning() {
     answer_api_with(json!({}));
     sign_in();
     let (root, app) = render(Page::Semantic).await;
+    TimeoutFuture::new(200).await;
+    assert_eq!(text(&root), "");
+    close(root, app);
+    sign_out();
+}
+
+/// [`semantic`] on a server that has choices.
+fn semantic_choices(remote: bool, chosen_only: bool) -> Value {
+    let mut all = semantic(true, "ready", 40);
+    let status = all["/api/data/semantic_search"].as_object_mut().unwrap();
+    status.insert("chosen_only".into(), json!(chosen_only));
+    status.insert("chosen_podcasts".into(), json!(3));
+    let url = remote.then_some("https://ai.example.com/v1");
+    status.insert("model".into(), json!({ "remote": remote, "url": url, "model": remote.then_some("some-embedder"), "has_api_key": remote }));
+    all
+}
+
+fn choose(root: &web_sys::Element, select: &str, value: &str) {
+    let select: web_sys::HtmlSelectElement = root.query_selector(select).unwrap().unwrap().unchecked_into();
+    select.set_value(value);
+    let init = web_sys::EventInit::new();
+    init.set_bubbles(true);
+    select.dispatch_event(&web_sys::Event::new_with_event_init_dict("change", &init).unwrap()).unwrap();
+}
+
+#[wasm_bindgen_test]
+async fn the_settings_show_where_the_embedding_model_runs() {
+    let own = shows_when_signed_in(Page::Semantic, semantic_choices(false, true), &["Nothing leaves your server", "3 chosen"]).await;
+    assert!(!own.contains("is sent to this server"), "{own}");
+    shows_when_signed_in(Page::Semantic, semantic_choices(true, false), &["is sent to this server", "All podcasts"]).await;
+}
+
+#[wasm_bindgen_test]
+async fn sending_transcripts_away_and_limiting_the_index_are_confirmed() {
+    answer_api_with(semantic_choices(true, false));
+    sign_in();
+    let (root, app) = render(Page::Semantic).await;
+    text_once_shown(&root, &["Where the model runs"]).await;
+    let shown = || gloo_utils::document().body().unwrap().inner_text();
+    let click = |what: &str| root.query_selector(what).unwrap().unwrap().unchecked_into::<web_sys::HtmlElement>().click();
+
+    assert!(root.query_selector(".embedding-save").unwrap().is_none(), "nothing to save yet");
+    let model: web_sys::HtmlInputElement = root.query_selector("input[aria-label='Embedding model']").unwrap().unwrap().unchecked_into();
+    model.set_value("another");
+    let init = web_sys::EventInit::new();
+    init.set_bubbles(true);
+    model.dispatch_event(&web_sys::Event::new_with_event_init_dict("input", &init).unwrap()).unwrap();
+    TimeoutFuture::new(50).await;
+    click(".embedding-save");
+    TimeoutFuture::new(100).await;
+    let page = shown();
+    assert!(page.contains("will be sent to https://ai.example.com/v1") && page.contains("indexed again"), "{page}");
+    close(root, app);
+
+    let (root, app) = render(Page::Semantic).await;
+    text_once_shown(&root, &["Podcasts to index"]).await;
+    choose(&root, ".semantic-which", "chosen");
+    TimeoutFuture::new(100).await;
+    let page = shown();
+    assert!(page.contains("Only index chosen podcasts?"), "{page}");
+    close(root, app);
+    sign_out();
+}
+
+#[wasm_bindgen_test]
+async fn a_podcast_can_be_chosen_where_that_is_asked() {
+    let choice = |available: bool| json!({ "/api/data/podcast_semantic_search": { "available": available, "enabled": true } });
+    shows_when_signed_in(Page::PodcastSemantic, choice(true), &["Search transcripts by meaning"]).await;
+    answer_api_with(choice(false));
+    sign_in();
+    let (root, app) = render(Page::PodcastSemantic).await;
     TimeoutFuture::new(200).await;
     assert_eq!(text(&root), "");
     close(root, app);

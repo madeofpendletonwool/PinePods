@@ -17,6 +17,7 @@ use crate::components::gen_funcs::{
 };
 use crate::components::loading::Loading;
 use crate::components::youtube_video_filter::YouTubeVideoFilterSettings;
+use crate::components::podcast_semantic::PodcastSemanticSetting;
 use crate::components::episode_list_view::EpisodeListView;
 use crate::components::people::{AddPeopleSheet, PeopleLayout, PeopleStrip};
 use crate::requests::people_req::{CreditedPerson, PodcastCredits};
@@ -3537,6 +3538,8 @@ pub fn episode_layout() -> Html {
                     </div>
                 </section>
             }
+
+            <PodcastSemanticSetting podcast_id={*podcast_id} />
 
             <section class="pm-settings">
                 <div class="pm-setting pm-setting--stack">

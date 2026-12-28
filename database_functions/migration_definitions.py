@@ -10385,6 +10385,47 @@ def migration_164_transcript_vectors(conn, db_type: str) -> None:
 
 
 @register_migration(
+    "165",
+    "semantic_search_choices",
+    "Search by meaning: only chosen podcasts, and embeddings from an OpenAI-compatible server",
+    requires=["001", "164"],
+    sqlite=True,
+)
+def migration_165_semantic_search_choices(conn, db_type: str) -> None:
+    """EmbeddingDimensions is how long the vectors of the remote model turned out to be,
+    EmbeddingAskedDimensions what the admin wants it asked for."""
+    flag = "BOOLEAN NOT NULL DEFAULT " + ("0" if db_type == "sqlite" else "FALSE")
+    text = "TEXT" if db_type == "sqlite" else "VARCHAR(255)"
+    integer = "INTEGER" if db_type == "sqlite" else "INT"
+    wanted = [
+        ("AISettings", "SemanticChosenOnly", flag),
+        ("AISettings", "EmbeddingBackend", text),
+        ("AISettings", "EmbeddingUrl", "TEXT"),
+        ("AISettings", "EmbeddingModel", text),
+        ("AISettings", "EmbeddingApiKey", "TEXT"),
+        ("AISettings", "EmbeddingAskedDimensions", integer),
+        ("AISettings", "EmbeddingDimensions", integer),
+        ("Podcasts", "SemanticSearch", flag),
+    ]
+    cursor = conn.cursor()
+    try:
+        for table, column, kind in wanted:
+            quoted = f'"{table}"' if db_type in ("postgresql", "sqlite") else table
+            if db_type == "sqlite":
+                cursor.execute(f"PRAGMA table_info({quoted})")
+                if column.lower() not in {row[1].lower() for row in cursor.fetchall()}:
+                    cursor.execute(f"ALTER TABLE {quoted} ADD COLUMN {column.lower()} {kind}")
+            elif not _column_exists(cursor, db_type, table, column):
+                cursor.execute(f"ALTER TABLE {quoted} ADD COLUMN {column} {kind}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
     "167",
     "plugins",
     "Plugins: tokens for outside programs, each for one user with some scopes, and what they show in the apps; AppSettings.PluginsEnabled",
