@@ -553,3 +553,24 @@ async fn detecting_ads_in_a_transcribed_episode_is_a_single_step() {
     assert!(texts.iter().any(|t| t == "Detecting ads…"), "{texts:?}");
     assert!(!texts.iter().any(|t| t.starts_with("Step")), "{texts:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ai_jobs_name_their_episode_and_podcast_like_downloads() {
+    let s = show().await;
+    use_llm(&s.app, &format!("llm-{}", s.app.tag)).await;
+    let podcast = format!("AI Show {}", s.app.tag);
+    let (_, done) = watch_detection(&s).await;
+    assert_eq!(done["episode_title"], "Episode 1");
+    assert_eq!(done["podcast_name"], podcast.as_str());
+
+    // What a reloaded page reads.
+    let tasks = s.app.get(&format!("/api/tasks/user/{}", s.user.id)).key(&s.user).send().await.ok_json();
+    let task = tasks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["task_type"] == "detect_ads" && t["item_id"] == s.episode)
+        .expect("the task is listed");
+    assert_eq!(task["episode_title"], "Episode 1");
+    assert_eq!(task["podcast_name"], podcast.as_str());
+}
