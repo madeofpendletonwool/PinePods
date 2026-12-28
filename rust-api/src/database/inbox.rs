@@ -4,6 +4,10 @@
 //! podcast with its inbox on, released in the last `UserSettings.InboxDays` days, that the user
 //! hasn't played, finished, hidden, queued, saved, downloaded or dismissed. Doing any of those anywhere
 //! takes it out.
+//!
+//! Episodes the user adds by hand are kept in `InboxAdded`. They can be from any podcast they have a
+//! row for, whatever its age and settings, and leave the same way. What was already true when one was
+//! added (it was saved, say) doesn't count against it. They sort by when they were added.
 
 use super::*;
 
@@ -24,6 +28,13 @@ pub struct InboxFilter {
     pub podcast_id: Option<i32>,
     /// Oldest first instead of newest first.
     pub oldest_first: bool,
+    /// Only these episodes and videos, `(id, is_youtube)`.
+    pub only: Option<Vec<(i32, bool)>>,
+}
+
+fn id_list<'a>(ids: impl IntoIterator<Item = &'a i32>) -> String {
+    let ids = ids.into_iter().map(i32::to_string).collect::<Vec<_>>();
+    if ids.is_empty() { "NULL".to_string() } else { ids.join(",") }
 }
 
 #[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
@@ -42,10 +53,14 @@ pub struct LabelAssignment {
     pub is_youtube: bool,
 }
 
-/// Inbox conditions on episodes (`e`) and videos (`v`) of podcast `p`, for one dialect.
+/// The inbox query for one dialect: episodes (`e`) and videos (`v`) of podcast `p`, those that
+/// arrived by themselves and those added by hand (`a`).
 struct InboxSql {
     mysql: bool,
 }
+
+/// `(youtube, added by hand)` of each part of the union.
+const PARTS: [(bool, bool); 4] = [(false, false), (true, false), (false, true), (true, true)];
 
 impl InboxSql {
     fn t(&self, name: &str) -> String {
@@ -61,40 +76,72 @@ impl InboxSql {
         }
     }
 
-    /// The conditions for one side of the union; `id` is the episode or video id column.
-    fn conditions(&self, user_id: i32, youtube: bool, filter: &InboxFilter) -> String {
+    fn from(&self, youtube: bool, added: bool) -> String {
+        let (podcasts, items) = (self.t("Podcasts"), self.t(if youtube { "YouTubeVideos" } else { "Episodes" }));
+        let own = if youtube { "p.podcastid = v.podcastid" } else { "p.feedid = e.feedid" };
+        match (youtube, added) {
+            (false, false) => format!("{items} e JOIN {podcasts} p ON {own}"),
+            (true, false) => format!("{items} v JOIN {podcasts} p ON {own}"),
+            (false, true) => format!(
+                "{} a JOIN {items} e ON e.episodeid = a.episodeid JOIN {podcasts} p ON {own} AND p.userid = a.userid", self.t("InboxAdded")),
+            (true, true) => format!(
+                "{} a JOIN {items} v ON v.videoid = a.episodeid JOIN {podcasts} p ON {own} AND p.userid = a.userid", self.t("InboxAdded")),
+        }
+    }
+
+    /// Whether user `user` saved, queued, downloaded and played item `id`, in that order: what takes
+    /// an episode out unless it was already so when it was added by hand.
+    fn handled(&self, user: &str, youtube: bool) -> [(&'static str, String); 4] {
+        let exists = |table: &str, column: &str, id: &str, more: &str| {
+            format!("EXISTS (SELECT 1 FROM {} x WHERE x.userid = {user} AND x.{column} = {id}{more})", self.t(table))
+        };
+        let queued = |id: &str| exists("EpisodeQueue", "episodeid", id, &format!(" AND x.is_youtube = {}", self.bool(youtube)));
+        if youtube {
+            [
+                ("wassaved", exists("SavedVideos", "videoid", "v.videoid", "")),
+                ("wasqueued", queued("v.videoid")),
+                ("wasdownloaded", exists("DownloadedVideos", "videoid", "v.videoid", "")),
+                ("wasplayed", "COALESCE(v.listenposition, 0) > 0".to_string()),
+            ]
+        } else {
+            [
+                ("wassaved", exists("SavedEpisodes", "episodeid", "e.episodeid", "")),
+                ("wasqueued", queued("e.episodeid")),
+                ("wasdownloaded", exists("DownloadedEpisodes", "episodeid", "e.episodeid", "")),
+                ("wasplayed", exists("UserEpisodeHistory", "episodeid", "e.episodeid", " AND x.listenduration > 0")),
+            ]
+        }
+    }
+
+    /// The conditions for one part of the union.
+    fn conditions(&self, user_id: i32, youtube: bool, added: bool, filter: &InboxFilter) -> String {
         let yt = self.bool(youtube);
         let id = if youtube { "v.videoid" } else { "e.episodeid" };
-        let mut parts = vec![
-            format!("p.userid = {user_id}"),
-            format!("p.subscribed = {}", self.bool(true)),
-            format!("p.inboxenabled = {}", self.bool(true)),
-        ];
-        if youtube {
-            parts.push("v.publishedat >= $1".into());
-            parts.push(format!("COALESCE(v.completed, {}) = {}", self.bool(false), self.bool(false)));
-            parts.push(format!("v.hidden = {}", self.bool(false)));
-            parts.push("COALESCE(v.listenposition, 0) = 0".into());
-            parts.push(format!("NOT EXISTS (SELECT 1 FROM {} x WHERE x.userid = p.userid AND x.videoid = v.videoid)", self.t("SavedVideos")));
-            parts.push(format!("NOT EXISTS (SELECT 1 FROM {} x WHERE x.userid = p.userid AND x.videoid = v.videoid)", self.t("DownloadedVideos")));
+        let mut parts = vec![format!("p.userid = {user_id}")];
+        if added {
+            parts.push(format!("a.isyoutube = {yt}"));
         } else {
-            parts.push("e.episodepubdate >= $1".into());
+            parts.push(format!("p.subscribed = {}", self.bool(true)));
+            parts.push(format!("p.inboxenabled = {}", self.bool(true)));
+            parts.push(if youtube { "v.publishedat >= $1" } else { "e.episodepubdate >= $1" }.into());
+            parts.push(format!(
+                "NOT EXISTS (SELECT 1 FROM {} x WHERE x.userid = p.userid AND x.episodeid = {id} AND x.isyoutube = {yt})",
+                self.t("InboxAdded")
+            ));
+        }
+        if youtube {
+            parts.push(format!("COALESCE(v.completed, {no}) = {no}", no = self.bool(false)));
+            parts.push(format!("v.hidden = {}", self.bool(false)));
+        } else {
             parts.push(format!(
                 "NOT EXISTS (SELECT 1 FROM {} x WHERE x.userid = p.userid AND x.episodeid = e.episodeid AND (x.completed = {yes} OR x.hidden = {yes}))",
                 self.t("UserEpisodeState"),
                 yes = self.bool(true)
             ));
-            parts.push(format!(
-                "NOT EXISTS (SELECT 1 FROM {} x WHERE x.userid = p.userid AND x.episodeid = e.episodeid AND x.listenduration > 0)",
-                self.t("UserEpisodeHistory")
-            ));
-            parts.push(format!("NOT EXISTS (SELECT 1 FROM {} x WHERE x.userid = p.userid AND x.episodeid = e.episodeid)", self.t("SavedEpisodes")));
-            parts.push(format!("NOT EXISTS (SELECT 1 FROM {} x WHERE x.userid = p.userid AND x.episodeid = e.episodeid)", self.t("DownloadedEpisodes")));
         }
-        parts.push(format!(
-            "NOT EXISTS (SELECT 1 FROM {} x WHERE x.userid = p.userid AND x.episodeid = {id} AND x.is_youtube = {yt})",
-            self.t("EpisodeQueue")
-        ));
+        for (before, now) in self.handled("p.userid", youtube) {
+            parts.push(if added { format!("(a.{before} = {} OR NOT ({now}))", self.bool(true)) } else { format!("NOT ({now})") });
+        }
         parts.push(format!(
             "NOT EXISTS (SELECT 1 FROM {} x WHERE x.userid = p.userid AND x.episodeid = {id} AND x.isyoutube = {yt})",
             self.t("InboxDismissed")
@@ -113,6 +160,9 @@ impl InboxSql {
         if let Some(podcast_id) = filter.podcast_id {
             parts.push(format!("p.podcastid = {podcast_id}"));
         }
+        if let Some(only) = &filter.only {
+            parts.push(format!("{id} IN ({})", id_list(only.iter().filter(|e| e.1 == youtube).map(|e| &e.0))));
+        }
         let sql = parts.join(" AND ");
         // MySQL takes `?` placeholders; the cutoff is the only bound value.
         if self.mysql { sql.replace("$1", "?") } else { sql }
@@ -120,18 +170,17 @@ impl InboxSql {
 
     /// Ids of every inbox item: `episodeid`, `is_youtube`.
     fn ids(&self, user_id: i32, filter: &InboxFilter) -> String {
-        format!(
-            "SELECT e.episodeid AS episodeid, {f} AS is_youtube FROM {episodes} e JOIN {podcasts} p ON p.feedid = e.feedid WHERE {ep}
-             UNION ALL
-             SELECT v.videoid AS episodeid, {t} AS is_youtube FROM {videos} v JOIN {podcasts} p ON p.podcastid = v.podcastid WHERE {yt}",
-            f = self.bool(false),
-            t = self.bool(true),
-            episodes = self.t("Episodes"),
-            videos = self.t("YouTubeVideos"),
-            podcasts = self.t("Podcasts"),
-            ep = self.conditions(user_id, false, filter),
-            yt = self.conditions(user_id, true, filter),
-        )
+        PARTS
+            .map(|(youtube, added)| {
+                format!(
+                    "SELECT {} AS episodeid, {} AS is_youtube FROM {} WHERE {}",
+                    if youtube { "v.videoid" } else { "e.episodeid" },
+                    self.bool(youtube),
+                    self.from(youtube, added),
+                    self.conditions(user_id, youtube, added, filter),
+                )
+            })
+            .join(" UNION ALL ")
     }
 
     /// A page of inbox items in the shape of the feed's episodes.
@@ -147,37 +196,88 @@ impl InboxSql {
         let is_video = if self.mysql { "e.IsVideo" } else { "e.is_video" };
         let flag = |v: bool| if self.mysql { format!("CAST({} AS SIGNED)", self.bool(v)) } else { self.bool(v).to_string() };
         let video_flag = if self.mysql { format!("CAST(COALESCE({is_video}, 0) AS SIGNED)") } else { format!("COALESCE({is_video}, FALSE)") };
+        let parts = PARTS.map(|(youtube, added)| {
+            let columns = if youtube {
+                format!(
+                    "v.videotitle AS episodetitle, v.publishedat AS episodepubdate, COALESCE(v.videodescription, '') AS episodedescription,
+                     {} AS episodeartwork, v.videourl AS episodeurl, COALESCE(v.duration, 0) AS episodeduration,
+                     v.videoid AS episodeid, {yes} AS is_youtube, {yes} AS is_video",
+                    covers("v.thumbnailurl"),
+                    yes = flag(true),
+                )
+            } else {
+                format!(
+                    "e.episodetitle AS episodetitle, e.episodepubdate AS episodepubdate, COALESCE(e.episodedescription, '') AS episodedescription,
+                     {} AS episodeartwork, e.episodeurl AS episodeurl, COALESCE(e.episodeduration, 0) AS episodeduration,
+                     e.episodeid AS episodeid, {} AS is_youtube, {video_flag} AS is_video",
+                    covers("e.episodeartwork"),
+                    flag(false),
+                )
+            };
+            // Nothing has been done with an episode that is here by itself; one added by hand can be
+            // saved, say.
+            let as_flag = |sql: &str| if self.mysql { format!("CAST(({sql}) AS SIGNED)") } else { format!("({sql})") };
+            let [saved, queued, downloaded] = {
+                let [(_, saved), (_, queued), (_, downloaded), _] = self.handled("p.userid", youtube);
+                [saved, queued, downloaded].map(|now| if added { as_flag(&now) } else { flag(false) })
+            };
+            let listened = match (added, youtube) {
+                (false, _) => "0".to_string(),
+                (true, true) => "COALESCE(v.listenposition, 0)".to_string(),
+                (true, false) => format!(
+                    "COALESCE((SELECT MAX(x.listenduration) FROM {} x WHERE x.userid = p.userid AND x.episodeid = e.episodeid), 0)",
+                    self.t("UserEpisodeHistory")
+                ),
+            };
+            let listened = if self.mysql { as_flag(&listened) } else { listened };
+            format!(
+                "SELECT p.podcastid AS podcastid, p.podcastname AS podcastname, {columns}, {saved} AS saved, {queued} AS queued,
+                        {downloaded} AS downloaded, {listened} AS listened, {} AS arrived
+                 FROM {} LEFT JOIN {} u ON u.userid = p.userid
+                 WHERE {}",
+                match (added, youtube) {
+                    (true, _) => "a.addedat",
+                    (false, true) => "v.publishedat",
+                    (false, false) => "e.episodepubdate",
+                },
+                self.from(youtube, added),
+                self.t("Users"),
+                self.conditions(user_id, youtube, added, filter),
+            )
+        });
         let order = if filter.oldest_first { "ASC" } else { "DESC" };
+        // A date alone doesn't settle the order: episodes added together share one, and a page must
+        // not repeat or skip any.
         format!(
-            "SELECT * FROM (
-                SELECT p.podcastid AS podcastid, p.podcastname AS podcastname, e.episodetitle AS episodetitle,
-                       e.episodepubdate AS episodepubdate, COALESCE(e.episodedescription, '') AS episodedescription,
-                       {ep_art} AS episodeartwork, e.episodeurl AS episodeurl, COALESCE(e.episodeduration, 0) AS episodeduration,
-                       e.episodeid AS episodeid, {no} AS is_youtube, {video_flag} AS is_video
-                FROM {episodes} e JOIN {podcasts} p ON p.feedid = e.feedid LEFT JOIN {users} u ON u.userid = p.userid
-                WHERE {ep}
-                UNION ALL
-                SELECT p.podcastid AS podcastid, p.podcastname AS podcastname, v.videotitle AS episodetitle,
-                       v.publishedat AS episodepubdate, COALESCE(v.videodescription, '') AS episodedescription,
-                       {yt_art} AS episodeartwork, v.videourl AS episodeurl, COALESCE(v.duration, 0) AS episodeduration,
-                       v.videoid AS episodeid, {yes} AS is_youtube, {yes} AS is_video
-                FROM {videos} v JOIN {podcasts} p ON p.podcastid = v.podcastid LEFT JOIN {users} u ON u.userid = p.userid
-                WHERE {yt}
-             ) inbox
-             ORDER BY episodepubdate {order}, episodeid {order}
-             LIMIT {limit_marker} OFFSET {offset_marker}",
-            ep_art = covers("e.episodeartwork"),
-            yt_art = covers("v.thumbnailurl"),
-            no = flag(false),
-            yes = flag(true),
-            episodes = self.t("Episodes"),
-            videos = self.t("YouTubeVideos"),
-            podcasts = self.t("Podcasts"),
-            users = self.t("Users"),
-            ep = self.conditions(user_id, false, filter),
-            yt = self.conditions(user_id, true, filter),
-            limit_marker = if self.mysql { "?" } else { "$2" },
-            offset_marker = if self.mysql { "?" } else { "$3" },
+            "SELECT * FROM ({}) inbox
+             ORDER BY arrived {order}, episodepubdate {order}, episodeid {order}, is_youtube {order}
+             LIMIT {} OFFSET {}",
+            parts.join(" UNION ALL "),
+            if self.mysql { "?" } else { "$2" },
+            if self.mysql { "?" } else { "$3" },
+        )
+    }
+
+    /// Adds these items by hand at a bound time. Adding one again starts it over.
+    fn add(&self, user_id: i32, youtube: bool, ids: &[i32]) -> String {
+        let (table, alias, id) = if youtube { ("YouTubeVideos", "v", "v.videoid") } else { ("Episodes", "e", "e.episodeid") };
+        let handled = self.handled(&user_id.to_string(), youtube);
+        let columns = handled.iter().map(|(c, _)| *c).collect::<Vec<_>>().join(", ");
+        let values = handled.iter().map(|(_, now)| format!("({now})")).collect::<Vec<_>>().join(", ");
+        let set = ["addedat"].into_iter().chain(handled.iter().map(|(c, _)| *c));
+        let on_conflict = if self.mysql {
+            format!("ON DUPLICATE KEY UPDATE {}", set.map(|c| format!("{c} = VALUES({c})")).collect::<Vec<_>>().join(", "))
+        } else {
+            format!("ON CONFLICT (userid, episodeid, isyoutube) DO UPDATE SET {}", set.map(|c| format!("{c} = EXCLUDED.{c}")).collect::<Vec<_>>().join(", "))
+        };
+        format!(
+            "INSERT INTO {} (userid, episodeid, isyoutube, addedat, {columns})
+             SELECT {user_id}, {id}, {}, {}, {values} FROM {} {alias} WHERE {id} IN ({}) {on_conflict}",
+            self.t("InboxAdded"),
+            self.bool(youtube),
+            if self.mysql { "?" } else { "$1" },
+            self.t(table),
+            id_list(ids),
         )
     }
 }
@@ -306,7 +406,7 @@ impl DatabasePool {
         offset: i64,
     ) -> AppResult<(Vec<crate::handlers::podcasts::Episode>, i64)> {
         let cutoff = inbox_cutoff(self.get_inbox_days(user_id).await?);
-        let episode = |podcastid, podcastname, episodetitle, pubdate: chrono::NaiveDateTime, episodedescription, episodeartwork, episodeurl, episodeduration, episodeid, is_youtube, is_video| {
+        let episode = |podcastid, podcastname, episodetitle, pubdate: chrono::NaiveDateTime, episodedescription, episodeartwork, episodeurl, episodeduration, episodeid, is_youtube, is_video, saved, queued, downloaded, listened: i32| {
             crate::handlers::podcasts::Episode {
                 podcastid,
                 podcastname,
@@ -316,12 +416,12 @@ impl DatabasePool {
                 episodeartwork,
                 episodeurl,
                 episodeduration,
-                listenduration: None,
+                listenduration: (listened > 0).then_some(listened),
                 episodeid,
                 completed: false,
-                saved: false,
-                queued: false,
-                downloaded: false,
+                saved,
+                queued,
+                downloaded,
                 is_youtube,
                 is_video,
             }
@@ -351,6 +451,10 @@ impl DatabasePool {
                         row.try_get("episodeid")?,
                         row.try_get("is_youtube")?,
                         row.try_get("is_video")?,
+                        row.try_get("saved")?,
+                        row.try_get("queued")?,
+                        row.try_get("downloaded")?,
+                        row.try_get("listened")?,
                     ));
                 }
                 Ok((out, total))
@@ -380,6 +484,10 @@ impl DatabasePool {
                         row.try_get("episodeid")?,
                         row.try_get::<i64, _>("is_youtube")? != 0,
                         row.try_get::<i64, _>("is_video")? != 0,
+                        row.try_get::<i64, _>("saved")? != 0,
+                        row.try_get::<i64, _>("queued")? != 0,
+                        row.try_get::<i64, _>("downloaded")? != 0,
+                        row.try_get::<i64, _>("listened")? as i32,
                     ));
                 }
                 Ok((out, total))
@@ -398,6 +506,113 @@ impl DatabasePool {
             mysql(pool) => {
                 let sql = format!("SELECT COUNT(*) FROM ({}) ids", InboxSql { mysql: true }.ids(user_id, &filter));
                 sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql)).bind(cutoff).bind(cutoff).fetch_one(pool).await?
+            },
+        }))
+    }
+
+    /// Which of these episodes are in the inbox.
+    pub async fn inbox_contains(&self, user_id: i32, episodes: &[(i32, bool)]) -> AppResult<Vec<(i32, bool)>> {
+        if episodes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let cutoff = inbox_cutoff(self.get_inbox_days(user_id).await?);
+        let filter = InboxFilter { only: Some(episodes.to_vec()), ..Default::default() };
+        Ok(dialect_match!(self, {
+            pg(pool) => {
+                let sql = InboxSql { mysql: false }.ids(user_id, &filter);
+                let rows = q::query(sqlx::AssertSqlSafe(sql)).bind(cutoff).fetch_all(pool).await?;
+                rows.iter()
+                    .map(|r| Ok((r.try_get("episodeid")?, r.try_get("is_youtube")?)))
+                    .collect::<Result<Vec<(i32, bool)>, sqlx::Error>>()?
+            },
+            mysql(pool) => {
+                let sql = InboxSql { mysql: true }.ids(user_id, &filter);
+                let rows = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(cutoff).bind(cutoff).fetch_all(pool).await?;
+                rows.iter()
+                    .map(|r| Ok((r.try_get("episodeid")?, r.try_get::<i64, _>("is_youtube")? != 0)))
+                    .collect::<Result<Vec<(i32, bool)>, sqlx::Error>>()?
+            },
+        }))
+    }
+
+    /// Put episodes in the inbox by hand, whatever their age and whether or not their podcast is
+    /// followed. The inbox is for what is still to be heard, so a dismissed, hidden or finished one
+    /// stops being that. One the user already added and that is still there keeps its place. Ids that
+    /// aren't the user's are skipped; `None` when none of them are. Returns how many were added.
+    pub async fn add_to_inbox(&self, user_id: i32, episodes: &[(i32, bool)]) -> AppResult<Option<u64>> {
+        let mut owned = Vec::new();
+        for youtube in [false, true] {
+            let ids: std::collections::BTreeSet<i32> = episodes.iter().filter(|e| e.1 == youtube).map(|e| e.0).collect();
+            let ids: Vec<i32> = ids.into_iter().collect();
+            owned.extend(self.owned_episodes(user_id, &ids, youtube).await?.into_iter().map(|id| (id, youtube)));
+        }
+        if owned.is_empty() {
+            return Ok(if episodes.is_empty() { Some(0) } else { None });
+        }
+        let kept: std::collections::HashSet<(i32, bool)> = {
+            let there = self.inbox_contains(user_id, &owned).await?;
+            self.added_by_hand(user_id, &there).await?.into_iter().collect()
+        };
+        let new: Vec<(i32, bool)> = owned.into_iter().filter(|e| !kept.contains(e)).collect();
+        let now = chrono::Utc::now().naive_utc();
+        for youtube in [false, true] {
+            let ids: Vec<i32> = new.iter().filter(|e| e.1 == youtube).map(|e| e.0).collect();
+            for chunk in ids.chunks(500) {
+                for id in self.completed_among(user_id, chunk, youtube).await? {
+                    self.uncomplete_episode(id, user_id, youtube, crate::services::sync::SyncOrigin::Pinepods, true).await?;
+                }
+                let items: Vec<_> = chunk.iter().map(|id| (*id, youtube)).collect();
+                self.unhide_episodes(user_id, &items).await?;
+                dialect_match!(self, {
+                    pg(pool) => {
+                        let sql = InboxSql { mysql: false }.add(user_id, youtube, chunk);
+                        q::query(sqlx::AssertSqlSafe(sql)).bind(now).execute(pool).await?;
+                    },
+                    mysql(pool) => {
+                        let sql = InboxSql { mysql: true }.add(user_id, youtube, chunk);
+                        sqlx::query(sqlx::AssertSqlSafe(sql)).bind(now).execute(pool).await?;
+                    },
+                });
+                self.restore_inbox_episodes(user_id, &items).await?;
+            }
+        }
+        Ok(Some(new.len() as u64))
+    }
+
+    /// Which of these the user added by hand.
+    async fn added_by_hand(&self, user_id: i32, episodes: &[(i32, bool)]) -> AppResult<Vec<(i32, bool)>> {
+        let ids = id_list(episodes.iter().map(|e| &e.0));
+        let rows: Vec<(i32, bool)> = dialect_match!(self, {
+            pg(pool) => {
+                let sql = format!(r#"SELECT episodeid, isyoutube FROM "InboxAdded" WHERE userid = $1 AND episodeid IN ({ids})"#);
+                q::query_as(sqlx::AssertSqlSafe(sql)).bind(user_id).fetch_all(pool).await?
+            },
+            mysql(pool) => {
+                let sql = format!("SELECT EpisodeID, IsYoutube FROM InboxAdded WHERE UserID = ? AND EpisodeID IN ({ids})");
+                sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(user_id).fetch_all(pool).await?
+            },
+        });
+        Ok(rows.into_iter().filter(|e| episodes.contains(e)).collect())
+    }
+
+    async fn completed_among(&self, user_id: i32, ids: &[i32], youtube: bool) -> AppResult<Vec<i32>> {
+        let ids = id_list(ids);
+        Ok(dialect_match!(self, {
+            pg(pool) => {
+                let sql = if youtube {
+                    format!(r#"SELECT v.videoid FROM "YouTubeVideos" v JOIN "Podcasts" p ON p.podcastid = v.podcastid WHERE p.userid = $1 AND v.completed = TRUE AND v.videoid IN ({ids})"#)
+                } else {
+                    format!(r#"SELECT episodeid FROM "UserEpisodeState" WHERE userid = $1 AND completed = TRUE AND episodeid IN ({ids})"#)
+                };
+                q::query_scalar::<i32>(sqlx::AssertSqlSafe(sql)).bind(user_id).fetch_all(pool).await?
+            },
+            mysql(pool) => {
+                let sql = if youtube {
+                    format!("SELECT v.VideoID FROM YouTubeVideos v JOIN Podcasts p ON p.PodcastID = v.PodcastID WHERE p.UserID = ? AND v.Completed = 1 AND v.VideoID IN ({ids})")
+                } else {
+                    format!("SELECT EpisodeID FROM UserEpisodeState WHERE UserID = ? AND Completed = 1 AND EpisodeID IN ({ids})")
+                };
+                sqlx::query_scalar::<_, i32>(sqlx::AssertSqlSafe(sql)).bind(user_id).fetch_all(pool).await?
             },
         }))
     }
@@ -480,12 +695,26 @@ impl DatabasePool {
         }))
     }
 
-    /// Drop dismissals too old for any inbox to reach, and label assignments on episodes the
-    /// user no longer has.
+    /// Drop dismissals too old for any inbox to reach, episodes added by hand that left the inbox
+    /// for good, and label assignments on episodes the user no longer has.
     pub async fn prune_inbox_and_labels(&self) -> AppResult<u64> {
-        let cutoff = inbox_cutoff(INBOX_MAX_DAYS + 1);
+        let cutoff = (chrono::Utc::now() - chrono::Duration::days(INBOX_MAX_DAYS as i64 + 1)).naive_utc();
+        // Undoing a dismissal has to find the episode for a while.
+        let undoable = (chrono::Utc::now() - chrono::Duration::days(1)).naive_utc();
         Ok(dialect_match!(self, {
             pg(pool) => {
+                let added = q::query(
+                    r#"DELETE FROM "InboxAdded" WHERE
+                         EXISTS (SELECT 1 FROM "InboxDismissed" d WHERE d.userid = "InboxAdded".userid AND d.episodeid = "InboxAdded".episodeid
+                             AND d.isyoutube = "InboxAdded".isyoutube AND d.dismissedat < $1)
+                      OR (isyoutube = FALSE AND EXISTS (SELECT 1 FROM "UserEpisodeState" s WHERE s.userid = "InboxAdded".userid
+                             AND s.episodeid = "InboxAdded".episodeid AND (s.completed = TRUE OR s.hidden = TRUE)))
+                      OR (isyoutube = FALSE AND NOT EXISTS (SELECT 1 FROM "Episodes" e JOIN "Podcasts" p ON p.feedid = e.feedid
+                             WHERE e.episodeid = "InboxAdded".episodeid AND p.userid = "InboxAdded".userid))
+                      OR (isyoutube = TRUE AND NOT EXISTS (SELECT 1 FROM "YouTubeVideos" v JOIN "Podcasts" p ON p.podcastid = v.podcastid
+                             WHERE v.videoid = "InboxAdded".episodeid AND p.userid = "InboxAdded".userid
+                               AND COALESCE(v.completed, FALSE) = FALSE AND v.hidden = FALSE))"#,
+                ).bind(undoable).execute(pool).await?.rows_affected();
                 let dismissed = q::query(r#"DELETE FROM "InboxDismissed" WHERE dismissedat < $1"#)
                     .bind(cutoff).execute(pool).await?.rows_affected();
                 let labels = q::query(
@@ -495,9 +724,21 @@ impl DatabasePool {
                       OR (isyoutube = TRUE AND NOT EXISTS (SELECT 1 FROM "YouTubeVideos" v JOIN "Podcasts" p ON p.podcastid = v.podcastid
                              WHERE v.videoid = "EpisodeLabelAssignments".episodeid AND p.userid = "EpisodeLabelAssignments".userid))"#,
                 ).execute(pool).await?.rows_affected();
-                dismissed + labels
+                added + dismissed + labels
             },
             mysql(pool) => {
+                let added = sqlx::query(
+                    "DELETE a FROM InboxAdded a WHERE
+                         EXISTS (SELECT 1 FROM InboxDismissed d WHERE d.UserID = a.UserID AND d.EpisodeID = a.EpisodeID
+                             AND d.IsYoutube = a.IsYoutube AND d.DismissedAt < ?)
+                      OR (a.IsYoutube = 0 AND EXISTS (SELECT 1 FROM UserEpisodeState s WHERE s.UserID = a.UserID
+                             AND s.EpisodeID = a.EpisodeID AND (s.Completed = 1 OR s.Hidden = 1)))
+                      OR (a.IsYoutube = 0 AND NOT EXISTS (SELECT 1 FROM Episodes e JOIN Podcasts p ON p.FeedID = e.FeedID
+                             WHERE e.EpisodeID = a.EpisodeID AND p.UserID = a.UserID))
+                      OR (a.IsYoutube = 1 AND NOT EXISTS (SELECT 1 FROM YouTubeVideos v JOIN Podcasts p ON p.PodcastID = v.PodcastID
+                             WHERE v.VideoID = a.EpisodeID AND p.UserID = a.UserID
+                               AND COALESCE(v.Completed, 0) = 0 AND v.Hidden = 0))",
+                ).bind(undoable).execute(pool).await?.rows_affected();
                 let dismissed = sqlx::query("DELETE FROM InboxDismissed WHERE DismissedAt < ?")
                     .bind(cutoff).execute(pool).await?.rows_affected();
                 let labels = sqlx::query(
@@ -507,7 +748,7 @@ impl DatabasePool {
                       OR (la.IsYoutube = 1 AND NOT EXISTS (SELECT 1 FROM YouTubeVideos v JOIN Podcasts p ON p.PodcastID = v.PodcastID
                              WHERE v.VideoID = la.EpisodeID AND p.UserID = la.UserID))",
                 ).execute(pool).await?.rows_affected();
-                dismissed + labels
+                added + dismissed + labels
             },
         }))
     }
@@ -714,5 +955,8 @@ mod tests {
         let sql = InboxSql { mysql: true }.page(7, &InboxFilter { label_id: Some(2), ..Default::default() });
         assert!(!sql.contains("$1") && !sql.contains('"'));
         assert_eq!(sql.matches('?').count(), 4);
+        let sql = InboxSql { mysql: true }.add(7, false, &[1, 2]);
+        assert!(!sql.contains("$1") && !sql.contains('"'));
+        assert_eq!(sql.matches('?').count(), 1);
     }
 }

@@ -10463,3 +10463,69 @@ def migration_170_startup_scan_indexes(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "176",
+    "inbox_added",
+    "InboxAdded: episodes a user put in their inbox by hand",
+    requires=["001", "099"],
+    sqlite=True,
+)
+def migration_176_inbox_added(conn, db_type: str) -> None:
+    """EpisodeID is a YouTubeVideos.VideoID when IsYoutube. The Was columns hold what had already
+    been done with the episode when it was added; only doing it later takes the episode out."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "InboxAdded" (
+                    UserID INT NOT NULL REFERENCES "Users"(UserID) ON DELETE CASCADE,
+                    EpisodeID INT NOT NULL,
+                    IsYoutube BOOLEAN NOT NULL DEFAULT FALSE,
+                    AddedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    WasSaved BOOLEAN NOT NULL DEFAULT FALSE,
+                    WasQueued BOOLEAN NOT NULL DEFAULT FALSE,
+                    WasDownloaded BOOLEAN NOT NULL DEFAULT FALSE,
+                    WasPlayed BOOLEAN NOT NULL DEFAULT FALSE,
+                    PRIMARY KEY (UserID, EpisodeID, IsYoutube)
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_inboxadded_episode ON "InboxAdded"(EpisodeID, IsYoutube)')
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "InboxAdded" (
+                    userid INTEGER NOT NULL REFERENCES "Users"(userid) ON DELETE CASCADE,
+                    episodeid INTEGER NOT NULL,
+                    isyoutube BOOLEAN NOT NULL DEFAULT 0,
+                    addedat TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    wassaved BOOLEAN NOT NULL DEFAULT 0,
+                    wasqueued BOOLEAN NOT NULL DEFAULT 0,
+                    wasdownloaded BOOLEAN NOT NULL DEFAULT 0,
+                    wasplayed BOOLEAN NOT NULL DEFAULT 0,
+                    PRIMARY KEY (userid, episodeid, isyoutube)
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_inboxadded_episode ON "InboxAdded"(episodeid, isyoutube)')
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS InboxAdded (
+                    UserID INT NOT NULL,
+                    EpisodeID INT NOT NULL,
+                    IsYoutube TINYINT(1) NOT NULL DEFAULT 0,
+                    AddedAt DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+                    WasSaved TINYINT(1) NOT NULL DEFAULT 0,
+                    WasQueued TINYINT(1) NOT NULL DEFAULT 0,
+                    WasDownloaded TINYINT(1) NOT NULL DEFAULT 0,
+                    WasPlayed TINYINT(1) NOT NULL DEFAULT 0,
+                    PRIMARY KEY (UserID, EpisodeID, IsYoutube),
+                    KEY idx_inboxadded_episode (EpisodeID, IsYoutube),
+                    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE
+                )
+            """)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

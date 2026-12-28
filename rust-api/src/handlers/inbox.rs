@@ -58,6 +58,7 @@ impl InboxQuery {
             unlabeled: self.unlabeled,
             podcast_id: self.podcast_id,
             oldest_first: self.sort.as_deref() == Some("oldest"),
+            only: None,
         }
     }
 }
@@ -67,7 +68,7 @@ impl InboxQuery {
     path = "/inbox",
     tag = "inbox",
     summary = "List the inbox",
-    description = "Episodes of subscribed podcasts released in the last `days` days (see the inbox settings) that the user hasn't played, finished, hidden, queued, saved, downloaded or dismissed. Podcasts with their inbox turned off are left out. Newest first unless `sort=oldest`.",
+    description = "Episodes of subscribed podcasts released in the last `days` days (see the inbox settings) that the user hasn't played, finished, hidden, queued, saved, downloaded or dismissed. Podcasts with their inbox turned off are left out. Episodes added with `/inbox/add` are here whatever their age and podcast, and sort by when they were added. Newest first unless `sort=oldest`.",
     params(InboxQuery),
     security(("api_key" = [])),
     responses(
@@ -117,6 +118,62 @@ pub struct InboxEpisodesRequest {
 pub struct InboxChanged {
     /// How many episodes changed.
     pub changed: u64,
+}
+
+#[utoipa::path(
+    post,
+    path = "/inbox/add",
+    tag = "inbox",
+    summary = "Put episodes in the inbox",
+    description = "Any episode the user has, also an old one or one of a podcast they don't follow (see `/resolve_feed_episode`). It stays until it is dismissed, played, finished, hidden, queued, saved or downloaded; what was already so when it was added doesn't count. A finished one is marked as not finished, a hidden or dismissed one is brought back. Adding an episode again while it is there changes nothing. Episodes that aren't the user's are skipped.",
+    request_body = InboxEpisodesRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = InboxChanged),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 404, description = "None of the episodes are the user's"),
+    ),
+)]
+pub async fn add_inbox(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<InboxEpisodesRequest>,
+) -> Result<Json<InboxChanged>, AppError> {
+    let user_id = caller(&state, &headers).await?;
+    let changed = state
+        .db_pool
+        .add_to_inbox(user_id, &refs(&request.episodes)?)
+        .await?
+        .ok_or_else(|| AppError::not_found("Episode not found"))?;
+    Ok(Json(InboxChanged { changed }))
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct InboxContains {
+    pub episodes: Vec<EpisodeRef>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/inbox/contains",
+    tag = "inbox",
+    summary = "Which of these episodes are in the inbox",
+    request_body = InboxEpisodesRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = InboxContains),
+        (status = 401, description = "Invalid or missing API key"),
+    ),
+)]
+pub async fn inbox_contains(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<InboxEpisodesRequest>,
+) -> Result<Json<InboxContains>, AppError> {
+    let user_id = caller(&state, &headers).await?;
+    let found = state.db_pool.inbox_contains(user_id, &refs(&request.episodes)?).await?;
+    let episodes = found.into_iter().map(|(episode_id, is_youtube)| EpisodeRef { episode_id, is_youtube }).collect();
+    Ok(Json(InboxContains { episodes }))
 }
 
 #[utoipa::path(
@@ -198,7 +255,7 @@ pub async fn clear_inbox(
         label_id: request.label_id,
         unlabeled: request.unlabeled,
         podcast_id: request.podcast_id,
-        oldest_first: false,
+        ..Default::default()
     };
     let changed = state.db_pool.clear_inbox(user_id, &filter).await?;
     Ok(Json(InboxChanged { changed }))

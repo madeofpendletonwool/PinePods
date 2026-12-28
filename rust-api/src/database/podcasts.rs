@@ -28,6 +28,7 @@ pub(super) fn user_episode_rows_pg(episodes: &str) -> Vec<String> {
         format!(r#"DELETE FROM "EpisodeChapters" WHERE userid = $1 AND episodeid IN ({episodes})"#),
         format!(r#"DELETE FROM "SavedEpisodes" WHERE userid = $1 AND episodeid IN ({episodes})"#),
         format!(r#"DELETE FROM "EpisodeQueue" WHERE userid = $1 AND is_youtube = FALSE AND episodeid IN ({episodes})"#),
+        format!(r#"DELETE FROM "InboxAdded" WHERE userid = $1 AND isyoutube = FALSE AND episodeid IN ({episodes})"#),
     ]
 }
 
@@ -45,6 +46,7 @@ pub(super) fn user_episode_rows_mysql(episodes: &str) -> Vec<String> {
         format!("DELETE FROM EpisodeChapters WHERE UserID = ? AND EpisodeID IN ({episodes})"),
         format!("DELETE FROM SavedEpisodes WHERE UserID = ? AND EpisodeID IN ({episodes})"),
         format!("DELETE FROM EpisodeQueue WHERE UserID = ? AND is_youtube = 0 AND EpisodeID IN ({episodes})"),
+        format!("DELETE FROM InboxAdded WHERE UserID = ? AND IsYoutube = 0 AND EpisodeID IN ({episodes})"),
     ]
 }
 
