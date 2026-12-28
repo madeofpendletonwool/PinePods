@@ -30,7 +30,7 @@ import 'package:pinepods_mobile/ui/utils/action_guard.dart';
 import 'package:pinepods_mobile/ui/utils/artwork_colors.dart';
 import 'package:pinepods_mobile/ui/widgets/lazy_network_image.dart';
 import 'package:pinepods_mobile/ui/widgets/soft_ui.dart';
-import 'package:pinepods_mobile/ui/widgets/pinepods_episode_card.dart' show humanDuration;
+import 'package:pinepods_mobile/ui/widgets/pinepods_episode_card.dart' show humanDuration, adSummaryText;
 import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:provider/provider.dart';
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
@@ -941,6 +941,7 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
     final meta = [
       _episode!.formattedPubDate,
       if (_episode!.episodeDuration > 0) humanDuration(_episode!.episodeDuration),
+      if (adSummaryText(context, _episode!) case final ad?) ad,
     ].join('  ·  ');
 
     return DecoratedBox(

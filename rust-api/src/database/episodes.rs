@@ -1811,6 +1811,11 @@ impl DatabasePool {
                         is_video: row.try_get("is_video")?,
                         hidden: only_hidden,
                         match_rank: None,
+                        ads_detected: false,
+                        ads_found: 0,
+                        ad_count: 0,
+                        ad_seconds: 0.0,
+                        audio_duration: None,
                     });
                 }
 
@@ -2064,6 +2069,11 @@ impl DatabasePool {
                         is_video: row.try_get::<i8, _>("is_video")? != 0,
                         hidden: only_hidden,
                         match_rank: None,
+                        ads_detected: false,
+                        ads_found: 0,
+                        ad_count: 0,
+                        ad_seconds: 0.0,
+                        audio_duration: None,
                     });
                 }
 

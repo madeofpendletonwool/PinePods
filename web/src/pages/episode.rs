@@ -8,6 +8,7 @@ use crate::components::click_events::create_on_title_click;
 use crate::components::context::{AppState, EpisodeDetailState, EpisodeNavigationState, EpisodeStatusState, NotificationState, PageLoadState, UIState, UserPreferencesState};
 use crate::components::gen_components::{empty_message, FallbackImage, Search_nav, UseScrollToTop};
 use crate::components::gen_funcs::format_error_message;
+use crate::components::ad_summary::AdSummaryBadge;
 use crate::components::gen_funcs::{
     format_datetime, format_time, match_date_format, parse_date, sanitize_html_with_blank_target,
 };
@@ -2321,6 +2322,7 @@ fn episode_page() -> Html {
                                             <p class="ep-mobile-subinfo">
                                                 { format!("{} · {}", format_duration, format_release) }
                                             </p>
+                                            <AdSummaryBadge episode={episode.clone()} />
                                         </div>
                                     </div>
 
@@ -2453,6 +2455,7 @@ fn episode_page() -> Html {
                                                 <span><i class="ph ph-calendar-blank"></i>{ &format_release }</span>
                                                 <span class="ep-meta-dot">{"•"}</span>
                                                 <span><i class="ph ph-clock"></i>{ &format_duration }</span>
+                                                <AdSummaryBadge episode={episode.clone()} />
                                                 { if *completion_status {
                                                     html! {
                                                         <>

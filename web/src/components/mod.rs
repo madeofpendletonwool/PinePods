@@ -10,6 +10,7 @@ pub(crate) mod ask;
 pub(crate) mod recap;
 pub(crate) mod listening_notes;
 pub(crate) mod labels;
+pub(crate) mod ad_summary;
 pub(crate) mod triage;
 pub(crate) mod link_episode;
 pub(crate) mod episode_edit_modal;

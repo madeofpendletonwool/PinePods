@@ -2432,6 +2432,18 @@
       }
     }
   },
+  "ad_summary": "{count, plural, =1{1 ad} other{{count} ads}} · {time} cut",
+  "@ad_summary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "ad_summary_none": "No ads found",
   "minutes_count": "{count, plural, =1{1 minute} other{{count} minutes}}",
   "@minutes_count": {
     "placeholders": {

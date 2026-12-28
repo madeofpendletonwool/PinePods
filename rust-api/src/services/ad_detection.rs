@@ -15,7 +15,7 @@ use crate::services::shared_videos::{self, Work};
 use crate::services::{ad_detection_llm, ai_client, ai_settings, audio_processing, transcription};
 use serde::Serialize;
 use sqlx::Row;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use tracing::{debug, warn};
 use crate::database::dialect::dialect_match;
@@ -78,6 +78,13 @@ pub struct SkipSegmentView {
     /// SponsorBlock's category, for segments from there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
+}
+
+impl SkipSegmentView {
+    /// Whether the player skips this range: an ad only while active or confirmed, others always.
+    pub fn skips(&self) -> bool {
+        self.kind != KIND_AD || matches!(self.status.as_deref(), Some("active" | "confirmed"))
+    }
 }
 
 /// Whether ad detection has already run for this episode or video (its own guard column).
@@ -592,4 +599,86 @@ pub async fn ad_audio_match(db_pool: &DatabasePool, user_id: i32, episode_id: i3
         }
     };
     AdAudioMatch { analyzed, download: download.to_string() }
+}
+
+/// What ad detection found for an episode, as one user's player skips it.
+#[derive(Debug, Clone, Default, Serialize, utoipa::ToSchema)]
+pub struct AdSummary {
+    /// Whether ad detection has run for the episode.
+    pub detected: bool,
+    /// Ad ranges detection found, skipped or not.
+    pub found: i32,
+    /// Ad ranges the user's player skips (active or confirmed for them).
+    pub count: i32,
+    /// Seconds those skipped ranges cover.
+    pub seconds: f64,
+    /// Length of the audio copy the ads were found on, when the transcript recorded it.
+    pub audio_duration: Option<f64>,
+}
+
+/// Ad-detection summaries for `user_id`, keyed by episode id. Ids with no episode row are absent.
+pub async fn episode_ad_summaries(
+    db_pool: &DatabasePool,
+    user_id: i32,
+    episode_ids: &[i32],
+) -> Result<HashMap<i32, AdSummary>, String> {
+    if episode_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(i32, bool, Option<f64>)> = dialect_match!(db_pool, {
+        pg(pool) => q::query(r#"
+            SELECT e.episodeid AS episodeid,
+                   COALESCE(e.adsdetected, FALSE) AS detected,
+                   (SELECT t.audioduration FROM "EpisodeTranscripts" t
+                     WHERE t.episodeid = e.episodeid AND t.status = 'complete'
+                       AND t.audioduration IS NOT NULL
+                     ORDER BY t.transcriptid DESC LIMIT 1) AS audioduration
+            FROM "Episodes" e
+            WHERE e.episodeid = ANY($1)
+        "#)
+        .bind(episode_ids)
+        .fetch_all(pool).await.map_err(|e| e.to_string())?
+        .into_iter().map(|r| (
+            r.try_get::<i32, _>("episodeid").unwrap_or(0),
+            r.try_get::<bool, _>("detected").unwrap_or(false),
+            r.try_get::<Option<f64>, _>("audioduration").ok().flatten(),
+        )).collect(),
+        mysql(pool) => {
+            let marks = vec!["?"; episode_ids.len()].join(",");
+            let sql = format!(
+                "SELECT e.EpisodeID AS episodeid, COALESCE(e.AdsDetected, 0) AS detected, \
+                 (SELECT t.AudioDuration FROM EpisodeTranscripts t WHERE t.EpisodeID = e.EpisodeID AND t.Status = 'complete' AND t.AudioDuration IS NOT NULL ORDER BY t.TranscriptID DESC LIMIT 1) AS audioduration \
+                 FROM Episodes e WHERE e.EpisodeID IN ({marks})"
+            );
+            let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
+            for id in episode_ids {
+                query = query.bind(*id);
+            }
+            query.fetch_all(pool).await.map_err(|e| e.to_string())?
+                .into_iter().map(|r| (
+                    r.try_get::<i32, _>("episodeid").unwrap_or(0),
+                    r.try_get::<i64, _>("detected").map(|d| d != 0).unwrap_or(false),
+                    r.try_get::<Option<f64>, _>("audioduration").ok().flatten(),
+                )).collect()
+        },
+    });
+    let mut summaries = HashMap::new();
+    for (episode_id, detected, audio_duration) in rows {
+        let mut summary = AdSummary { detected, audio_duration, ..AdSummary::default() };
+        if detected {
+            // Only scanned episodes have ad ranges; count them as this user's player skips them.
+            for s in get_episode_skip_segments_for_user(db_pool, user_id, MediaRef::Episode(episode_id)).await? {
+                if s.kind != KIND_AD {
+                    continue;
+                }
+                summary.found += 1;
+                if s.skips() {
+                    summary.count += 1;
+                    summary.seconds += s.end_time - s.start_time;
+                }
+            }
+        }
+        summaries.insert(episode_id, summary);
+    }
+    Ok(summaries)
 }

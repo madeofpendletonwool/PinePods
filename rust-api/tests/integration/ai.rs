@@ -323,6 +323,59 @@ async fn detecting_ads_transcribes_first_and_stores_the_ad_times() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_episode_list_and_page_show_the_ad_summary() {
+    async fn listed(s: &Show) -> Value {
+        s.app.get("/api/data/podcast_episodes")
+            .key(&s.user)
+            .query("user_id", s.user.id)
+            .query("podcast_id", s.pod)
+            .send().await.ok_json()
+    }
+    let s = show().await;
+
+    // Not detected yet: no summary.
+    let before = listed(&s).await;
+    let e = &before["episodes"][0];
+    assert_eq!(e["ads_detected"], false, "{e}");
+    assert_eq!(e["ad_count"], 0, "{e}");
+
+    use_llm(&s.app, &format!("llm-{}", s.app.tag)).await;
+    start_detection(&s.app, &s.user, s.episode).await;
+    let ads = wait_for_ads(&s.app, &s.user, s.episode).await;
+
+    let after = listed(&s).await;
+    let e = &after["episodes"][0];
+    assert_eq!(e["ads_detected"], true, "{e}");
+    assert_eq!(e["ads_found"], 1, "{e}");
+    assert_eq!(e["ad_count"], 1, "{e}");
+    assert_eq!(e["ad_seconds"], 10.0, "{e}");
+    assert_eq!(e["audio_duration"], 30.0, "{e}");
+
+    let meta = s.app.post("/api/data/get_episode_metadata")
+        .key(&s.user)
+        .json(&json!({ "episode_id": s.episode, "user_id": s.user.id }))
+        .send().await.ok_json();
+    let ep = &meta["episode"];
+    assert_eq!(ep["ads_detected"], true, "{ep}");
+    assert_eq!(ep["ad_count"], 1, "{ep}");
+    assert_eq!(ep["ad_seconds"], 10.0, "{ep}");
+    assert_eq!(ep["audio_duration"], 30.0, "{ep}");
+
+    // A rejected ad isn't skipped, so nothing is cut, but it was still found.
+    s.app.post("/api/data/adjust_ad_segment_review")
+        .key(&s.user)
+        .json(&json!({ "segment_id": ads[0]["segment_id"], "user_id": s.user.id, "status": "rejected" }))
+        .send()
+        .await
+        .assert_ok();
+    let rejected = listed(&s).await;
+    let e = &rejected["episodes"][0];
+    assert_eq!(e["ads_found"], 1, "{e}");
+    assert_eq!(e["ad_count"], 0, "{e}");
+    assert_eq!(e["ad_seconds"], 0.0, "{e}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_span_covering_most_of_the_episode_is_ignored() {
     let s = show().await;
     use_llm(&s.app, MODEL_WHOLE_EPISODE).await;

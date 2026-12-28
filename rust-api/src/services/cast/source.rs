@@ -197,7 +197,7 @@ async fn skips(state: &AppState, user_id: i32, episode_id: i32, is_youtube: bool
     let skips: Vec<Skip> = segments
         .into_iter()
         .filter(|s| s.end_time > s.start_time)
-        .filter(|s| s.kind != ad_detection::KIND_AD || matches!(s.status.as_deref(), Some("active" | "confirmed")))
+        .filter(|s| s.skips())
         .map(|s| Skip { start: s.start_time, end: s.end_time, ad: s.kind == ad_detection::KIND_AD })
         .fold(Vec::new(), |mut skips, skip| {
             // AI and SponsorBlock can both know an ad: one jump.

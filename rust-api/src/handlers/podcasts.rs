@@ -124,6 +124,21 @@ pub struct PodcastEpisode {
     /// the description alone. Results come in this order. Absent without a search.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub match_rank: Option<i32>,
+    /// Whether ad detection has run for the episode (false for videos).
+    #[serde(default)]
+    pub ads_detected: bool,
+    /// Ad ranges detection found, skipped or not.
+    #[serde(default)]
+    pub ads_found: i32,
+    /// Ad ranges the user's player skips (active or confirmed for them).
+    #[serde(default)]
+    pub ad_count: i32,
+    /// Seconds those skipped ranges cover.
+    #[serde(default)]
+    pub ad_seconds: f64,
+    /// Length of the analyzed audio copy, when a transcript recorded it.
+    #[serde(default)]
+    pub audio_duration: Option<f64>,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -1736,6 +1751,25 @@ pub async fn podcast_episodes(
             .collect()
     };
 
+    // Ad-detection summary per episode: what the episode page and list row show.
+    let episode_ids: Vec<i32> = episodes.iter().filter(|e| !e.is_youtube).map(|e| e.episodeid).collect();
+    let mut summaries = crate::services::ad_detection::episode_ad_summaries(&state.db_pool, query.user_id, &episode_ids)
+        .await
+        .map_err(AppError::internal)?;
+    let episodes: Vec<PodcastEpisode> = episodes
+        .into_iter()
+        .map(|mut e| {
+            if let Some(s) = summaries.remove(&e.episodeid) {
+                e.ads_detected = s.detected;
+                e.ads_found = s.found;
+                e.ad_count = s.count;
+                e.ad_seconds = s.seconds;
+                e.audio_duration = s.audio_duration;
+            }
+            e
+        })
+        .collect();
+
     Ok(Json(PodcastEpisodesResponse { episodes, total }))
 }
 
@@ -1874,12 +1908,28 @@ pub async fn get_episode_metadata(
         if !request.person_episode.unwrap_or(false) {
             require_episode_owner(&state, request.user_id, request.episode_id, request.is_youtube.unwrap_or(false)).await?;
         }
-        let episode = state.db_pool.get_episode_metadata(
+        let mut episode = state.db_pool.get_episode_metadata(
             request.episode_id,
             request.user_id,
             request.person_episode.unwrap_or(false),
             request.is_youtube.unwrap_or(false)
         ).await?;
+        // Ad-detection summary for the episode page (episodes only; videos use other kinds of
+        // segments).
+        if !request.is_youtube.unwrap_or(false) {
+            if let Some(episode_id) = episode.get("episodeid").and_then(|v| v.as_i64()) {
+                let mut summaries = crate::services::ad_detection::episode_ad_summaries(
+                    &state.db_pool, request.user_id, &[episode_id as i32]
+                ).await.map_err(AppError::internal)?;
+                if let Some(s) = summaries.remove(&(episode_id as i32)) {
+                    episode["ads_detected"] = serde_json::json!(s.detected);
+                    episode["ads_found"] = serde_json::json!(s.found);
+                    episode["ad_count"] = serde_json::json!(s.count);
+                    episode["ad_seconds"] = serde_json::json!(s.seconds);
+                    episode["audio_duration"] = serde_json::json!(s.audio_duration);
+                }
+            }
+        }
         
         Ok(Json(serde_json::json!({"episode": episode})))
     } else {

@@ -9914,6 +9914,23 @@ button.st-choice.is-on { border-color: transparent; background: color-mix(in srg
 .ep-meta-dot { opacity: .4; }
 .ep-meta-played { color: var(--success-color); font-weight: 600; }
 .ep-meta-played i { color: var(--success-color); opacity: 1; }
+.ep-ad-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 8px;
+    border-radius: var(--radius-full);
+    background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+    color: var(--accent-color);
+    font-weight: 600;
+    white-space: nowrap;
+}
+.ep-ad-summary i { font-size: 12px; opacity: 1; }
+.ep-ad-summary-none {
+    background: transparent;
+    color: var(--text-secondary-color);
+    font-weight: 500;
+}
 
 .ep-hero-actions {
     display: flex;
