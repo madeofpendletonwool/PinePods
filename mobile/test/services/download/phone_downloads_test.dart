@@ -68,7 +68,7 @@ void main() {
     expect(phone.service.most, 2);
     expect(phone.service.started.skip(2).take(18), [for (var i = 3; i <= 20; i++) i]);
     expect([q.doneCount, q.totalCount, q.pendingCount], [20, 700, 680]);
-    expect(phone.arrived, hasLength(20));
+    await until(() => phone.arrived.length == 20, 'all twenty reported');
   }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('nothing is queued twice', () async {

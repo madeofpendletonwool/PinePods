@@ -47,7 +47,8 @@ class MobileDownloadService extends DownloadService {
   final Set<String> _underWay = {};
 
   /// Artwork being fetched, as many episodes share one image.
-  final Map<String, Future<String?>> _artwork = {};
+  final Map<String, Future<bool>> _artwork = {};
+  final Map<String, DateTime> _artworkFailed = {};
 
   MobileDownloadService({required this.repository, required this.downloadManager, required this.podcastService}) {
     downloadManager.downloadProgress.pipe(downloadProgress);
@@ -245,13 +246,10 @@ class MobileDownloadService extends DownloadService {
               log.info('No length in "${episode.title}": ${e.runtimeType}');
             }
           }
-
-          // Cache the episode artwork alongside the audio so covers render when
-          // the server is unreachable (#935). Best-effort; sets localImagePath.
-          await _cacheArtwork(episode);
         }
 
         await repository.saveEpisode(episode);
+        if (progress.status == DownloadState.downloaded) unawaited(_cacheArtwork(episode));
       }
       if (!moving) _underWay.remove(progress.id);
     }
@@ -259,36 +257,55 @@ class MobileDownloadService extends DownloadService {
     if (!_updates.isClosed) _updates.add(progress);
   }
 
-  /// Best-effort download of the episode artwork so covers render offline (#935).
-  /// Episodes with the same image share one file in the podcast's folder, and
-  /// [Episode.localImagePath] is set to its absolute path. Failures are swallowed —
-  /// artwork is cosmetic and the UI falls back to the remote URL / a placeholder.
+  /// Keeps the episode's artwork next to the audio, so covers show when the server can't be
+  /// reached (#935). Episodes with the same image share one file. The download doesn't wait
+  /// for it, and without it the app falls back to the address or a placeholder.
   Future<void> _cacheArtwork(Episode episode) async {
-    final existing = episode.localImagePath;
-    if (existing != null && existing.isNotEmpty && File(existing).existsSync()) return;
+    try {
+      final existing = episode.localImagePath;
+      if (existing != null && existing.isNotEmpty && File(existing).existsSync()) return;
 
-    final imageUrl = episode.imageUrl;
-    if (imageUrl == null || imageUrl.isEmpty || episode.podcast == null) return;
+      final imageUrl = episode.imageUrl;
+      if (imageUrl == null || imageUrl.isEmpty || episode.podcast == null) return;
 
-    final dir = await resolveDirectory(episode: episode, full: true);
-    final key = sha1.convert(utf8.encode(imageUrl)).toString().substring(0, 12);
-    final path = join(dir, 'cover-$key${_imageExtension(imageUrl)}');
-    final saved = await (_artwork[path] ??= _fetchArtwork(imageUrl, path).whenComplete(() => _artwork.remove(path)));
-    if (saved != null) episode.localImagePath = saved;
+      final dir = await resolveDirectory(episode: episode, full: true);
+      final key = sha1.convert(utf8.encode(imageUrl)).toString().substring(0, 12);
+      final path = join(dir, 'cover-$key${_imageExtension(imageUrl)}');
+      final failedAt = _artworkFailed[path];
+      if (failedAt != null && DateTime.now().difference(failedAt) < const Duration(minutes: 10)) return;
+
+      final saved = await (_artwork[path] ??= _fetchArtwork(imageUrl, path));
+      _artwork.remove(path);
+      if (!saved) {
+        _artworkFailed[path] = DateTime.now();
+        return;
+      }
+      _handled = _handled
+          .then((_) async {
+            final row = await repository.findEpisodeByGuid(episode.guid);
+            if (row == null || row.downloadState != DownloadState.downloaded) return;
+            row.localImagePath = path;
+            // An unchanged row isn't written, and the artwork doesn't count as a change.
+            await repository.saveEpisode(row, true);
+          })
+          .catchError((Object e) => log.info('Could not store artwork: ${e.runtimeType}'));
+    } catch (e) {
+      log.info('Could not keep artwork: ${e.runtimeType}');
+    }
   }
 
-  Future<String?> _fetchArtwork(String imageUrl, String path) async {
+  Future<bool> _fetchArtwork(String imageUrl, String path) async {
     try {
-      if (await File(path).exists()) return path;
+      if (await File(path).exists()) return true;
       final response = await http.get(Uri.parse(serverImageUrl(imageUrl))).timeout(const Duration(seconds: 20));
       if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
         await File(path).writeAsBytes(response.bodyBytes);
-        return path;
+        return true;
       }
     } catch (e) {
-      log.fine('Could not cache episode artwork (continuing): ${e.runtimeType}');
+      log.fine('Could not fetch episode artwork: ${e.runtimeType}');
     }
-    return null;
+    return false;
   }
 
   /// Pick a file extension for a cached cover based on the source URL, defaulting
