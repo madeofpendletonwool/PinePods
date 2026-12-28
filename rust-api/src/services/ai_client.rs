@@ -344,8 +344,8 @@ pub struct JobProgress {
 
 /// POST `body` to `{base}{path}` and consume the sidecar's NDJSON stream, invoking
 /// `on_progress` with each 0.0–1.0 fraction and returning the final `result` line's JSON.
-/// Shared by `/transcribe`, `/detect_ads`, and `/models/pull`. No overall timeout — long
-/// jobs can take many minutes.
+/// Used by `/models/pull`; transcription and ad detection go through [`post_job`]. No overall
+/// timeout — long jobs can take many minutes.
 async fn post_ndjson(
     path: &str,
     body: serde_json::Value,

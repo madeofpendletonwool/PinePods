@@ -10,6 +10,7 @@ use sqlx::Row;
 use tracing::{debug, warn};
 use crate::database::dialect::dialect_match;
 use crate::services::media::MediaRef;
+use crate::services::ai_client::JobProgress;
 
 // New function that actually downloads an episode and waits for completion
 async fn download_episode_and_wait(
@@ -250,8 +251,71 @@ async fn record_youtube_download(
     Ok(())
 }
 
+/// Card texts of running AI jobs.
+const TRANSCRIBING: &str = "Transcribing…";
+const DETECTING_ADS: &str = "Detecting ads…";
 /// What an AI job's card says while another job holds the sidecar's model.
 const WAITING_FOR_AI: &str = "Waiting for another AI job…";
+
+/// An AI job's card text: `running` once the job runs, [`WAITING_FOR_AI`] until then.
+fn job_text(progress: JobProgress, running: &'static str) -> &'static str {
+    if progress.waiting { WAITING_FOR_AI } else { running }
+}
+
+/// Publishes a running task's text and progress to its card: a new text at once, the progress
+/// (0.0–1.0, shown as at least 1%) every 2 s. [`ProgressTicker::finish`] stops it once everything
+/// shown has been published.
+struct ProgressTicker {
+    progress: Arc<std::sync::atomic::AtomicU32>,
+    text: String,
+    texts: tokio::sync::mpsc::UnboundedSender<String>,
+    ticker: tokio::task::JoinHandle<()>,
+}
+
+impl ProgressTicker {
+    /// Starts publishing `task_id`'s card, showing `text` until [`ProgressTicker::show`] changes it.
+    fn start(task_manager: Arc<TaskManager>, task_id: String, item_id: Option<i32>, task_type: &'static str, text: &str) -> Self {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let progress = Arc::new(AtomicU32::new(0));
+        let (texts, mut new_texts) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let ticker = {
+            let progress = progress.clone();
+            let mut shown = text.to_string();
+            tokio::spawn(async move {
+                loop {
+                    let p = progress.load(Ordering::Relaxed).max(1) as f64;
+                    let _ = task_manager
+                        .update_task_progress_with_item_id(&task_id, p, Some(shown.clone()), item_id, Some(task_type.to_string()))
+                        .await;
+                    tokio::select! {
+                        biased;
+                        next = new_texts.recv() => match next {
+                            Some(text) => shown = text,
+                            None => break,
+                        },
+                        _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
+                    }
+                }
+            })
+        };
+        Self { progress, text: text.to_string(), texts, ticker }
+    }
+
+    /// Shows `text` and how far the job is (0.0–1.0).
+    fn show(&mut self, text: &str, done: f64) {
+        self.progress.store((done * 100.0).round() as u32, std::sync::atomic::Ordering::Relaxed);
+        if text != self.text {
+            self.text = text.to_string();
+            let _ = self.texts.send(self.text.clone());
+        }
+    }
+
+    /// Waits until everything shown has been published, then stops.
+    async fn finish(self) {
+        drop(self.texts);
+        let _ = self.ticker.await;
+    }
+}
 
 /// Run one transcription under an existing task, publishing live progress from the AI sidecar.
 async fn run_transcribe_task(
@@ -262,50 +326,13 @@ async fn run_transcribe_task(
     user_id: i32,
     force: bool,
 ) {
-    use crate::services::ai_client::JobProgress;
-    use std::sync::atomic::{AtomicU32, Ordering};
     let episode_id = media.id();
-    use std::time::Duration;
-
-    // A ticker publishes the latest progress (0–100) at once and every 2 s, and each new text at
-    // once; it stops when the transcription is done.
-    let progress = Arc::new(AtomicU32::new(1));
-    let (text_tx, mut text_rx) = tokio::sync::mpsc::unbounded_channel::<&'static str>();
-    let ticker = {
-        let tm = task_manager.clone();
-        let tid = task_id.clone();
-        let prog = progress.clone();
-        tokio::spawn(async move {
-            let mut text = "Transcribing…";
-            loop {
-                let p = prog.load(Ordering::Relaxed).max(1) as f64;
-                let _ = tm
-                    .update_task_progress_with_item_id(&tid, p, Some(text.to_string()), Some(episode_id), Some("transcribe_episode".to_string()))
-                    .await;
-                tokio::select! {
-                    biased;
-                    next = text_rx.recv() => match next {
-                        Some(t) => text = t,
-                        None => break,
-                    },
-                    _ = tokio::time::sleep(Duration::from_secs(2)) => {}
-                }
-            }
-        })
-    };
-
-    let cb_progress = progress.clone();
-    let mut waiting = None;
-    let on_progress = move |p: JobProgress| {
-        cb_progress.store((p.fraction * 100.0).round() as u32, Ordering::Relaxed);
-        if waiting.replace(p.waiting) != Some(p.waiting) {
-            let _ = text_tx.send(if p.waiting { WAITING_FOR_AI } else { "Transcribing…" });
-        }
-    };
-
-    let result =
-        crate::services::transcription::transcribe_episode(db_pool, media, force, Some(user_id), on_progress).await;
-    let _ = ticker.await;
+    let mut ticker = ProgressTicker::start(task_manager.clone(), task_id.clone(), Some(episode_id), "transcribe_episode", TRANSCRIBING);
+    let result = crate::services::transcription::transcribe_episode(db_pool, media, force, Some(user_id), |p| {
+        ticker.show(job_text(p, TRANSCRIBING), p.fraction)
+    })
+    .await;
+    ticker.finish().await;
 
     match result {
         Ok(_) => {
@@ -974,9 +1001,6 @@ impl TaskSpawner {
     pub async fn spawn_detect_ads(&self, media: MediaRef, user_id: i32, force: bool) -> AppResult<String> {
         self.refuse_on_demo()?;
         use crate::services::ad_detection::AdStage;
-        use crate::services::ai_client::JobProgress;
-        use std::sync::atomic::{AtomicU32, Ordering};
-        use std::time::Duration;
         let episode_id = media.id();
 
         let db_pool = self.db_pool.clone();
@@ -987,55 +1011,21 @@ impl TaskSpawner {
         let task_id_clone = task_id.clone();
 
         tokio::spawn(async move {
-            // A ticker publishes the latest progress (0–100) at once and every 2 s, and each new
-            // step or waiting state at once; it stops when the detection is done and every step
-            // has been shown.
-            let progress = Arc::new(AtomicU32::new(1));
-            let (step_tx, mut step_rx) = tokio::sync::mpsc::unbounded_channel::<(AdStage, bool)>();
-            let ticker = {
-                let tm = task_manager.clone();
-                let tid = task_id_clone.clone();
-                let prog = progress.clone();
-                tokio::spawn(async move {
-                    let (mut text, mut transcribed) = ("Detecting ads…".to_string(), false);
-                    loop {
-                        let p = prog.load(Ordering::Relaxed).max(1) as f64;
-                        let _ = tm
-                            .update_task_progress_with_item_id(&tid, p, Some(text.clone()), Some(episode_id), Some("detect_ads".to_string()))
-                            .await;
-                        tokio::select! {
-                            biased;
-                            step = step_rx.recv() => match step {
-                                Some((AdStage::Transcribing, waiting)) => {
-                                    transcribed = true;
-                                    text = format!("Step 1 of 2: {}", if waiting { WAITING_FOR_AI } else { "Transcribing…" });
-                                }
-                                Some((AdStage::Detecting, waiting)) => {
-                                    let step = if transcribed { "Step 2 of 2: " } else { "" };
-                                    text = format!("{step}{}", if waiting { WAITING_FOR_AI } else { "Detecting ads…" });
-                                }
-                                None => break,
-                            },
-                            _ = tokio::time::sleep(Duration::from_secs(2)) => {}
-                        }
+            let mut ticker = ProgressTicker::start(task_manager.clone(), task_id_clone.clone(), Some(episode_id), "detect_ads", DETECTING_ADS);
+            let mut transcribed = false;
+            let result = crate::services::ad_detection::detect_episode_ads(&db_pool, media, force, Some(user_id), |step, p| {
+                let text = match step {
+                    AdStage::Transcribing => {
+                        transcribed = true;
+                        format!("Step 1 of 2: {}", job_text(p, TRANSCRIBING))
                     }
-                })
-            };
-
-            let cb_progress = progress.clone();
-            let mut last = None;
-            let on_progress = move |step: AdStage, p: JobProgress| {
-                cb_progress.store((p.fraction * 100.0).round() as u32, Ordering::Relaxed);
-                if last.replace((step, p.waiting)) != Some((step, p.waiting)) {
-                    let _ = step_tx.send((step, p.waiting));
-                }
-            };
-
-            let result = crate::services::ad_detection::detect_episode_ads(
-                &db_pool, media, force, Some(user_id), on_progress,
-            )
+                    AdStage::Detecting if transcribed => format!("Step 2 of 2: {}", job_text(p, DETECTING_ADS)),
+                    AdStage::Detecting => job_text(p, DETECTING_ADS).to_string(),
+                };
+                ticker.show(&text, p.fraction);
+            })
             .await;
-            let _ = ticker.await;
+            ticker.finish().await;
 
             match result {
                 Ok(count) => {
@@ -1065,9 +1055,6 @@ impl TaskSpawner {
     /// Pull a model into the AI sidecar as a tracked background task, reporting download progress.
     pub async fn spawn_pull_model(&self, spec: crate::services::ai_client::PullSpec, user_id: i32) -> AppResult<String> {
         self.refuse_on_demo()?;
-        use std::sync::atomic::{AtomicU32, Ordering};
-        use std::time::Duration;
-
         let task_manager = self.task_manager.clone();
         let task_id = task_manager
             .create_task_with_item_id("pull_model".to_string(), user_id, None)
@@ -1077,34 +1064,9 @@ impl TaskSpawner {
 
         tokio::spawn(async move {
             let msg = format!("Pulling {}…", label);
-            let _ = task_manager
-                .update_task_progress_with_item_id(&task_id_clone, 1.0, Some(msg.clone()), None, Some("pull_model".to_string()))
-                .await;
-
-            let progress = Arc::new(AtomicU32::new(1));
-            let ticker = {
-                let tm = task_manager.clone();
-                let tid = task_id_clone.clone();
-                let prog = progress.clone();
-                let msg = msg.clone();
-                tokio::spawn(async move {
-                    loop {
-                        tokio::time::sleep(Duration::from_secs(2)).await;
-                        let p = prog.load(Ordering::Relaxed).max(1) as f64;
-                        let _ = tm
-                            .update_task_progress_with_item_id(&tid, p, Some(msg.clone()), None, Some("pull_model".to_string()))
-                            .await;
-                    }
-                })
-            };
-
-            let cb_progress = progress.clone();
-            let on_progress = move |p: f64| {
-                cb_progress.store((p * 100.0).round() as u32, Ordering::Relaxed);
-            };
-
-            let result = crate::services::ai_client::pull_model(&spec, on_progress).await;
-            ticker.abort();
+            let mut ticker = ProgressTicker::start(task_manager.clone(), task_id_clone.clone(), None, "pull_model", &msg);
+            let result = crate::services::ai_client::pull_model(&spec, |p| ticker.show(&msg, p)).await;
+            ticker.finish().await;
 
             match result {
                 Ok(_) => {
