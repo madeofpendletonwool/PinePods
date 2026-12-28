@@ -506,3 +506,50 @@ async fn silence_in_a_download_is_found_and_offered_as_skips() {
     assert!((2.5..=3.5).contains(&start), "gap starts at 3s: {gaps:?}");
     assert!((6.5..=7.5).contains(&end), "gap ends at 7s: {gaps:?}");
 }
+
+/// Starts an ad detection on the show's episode and follows its task until it finishes: the texts
+/// it showed, in order and without repeats, and the details of its last update.
+async fn watch_detection(s: &Show) -> (Vec<String>, Value) {
+    let mut updates = s.app.state.task_manager.subscribe_to_progress();
+    start_detection(&s.app, &s.user, s.episode).await;
+    let mut texts: Vec<String> = Vec::new();
+    loop {
+        let update = tokio::time::timeout(std::time::Duration::from_secs(60), updates.recv())
+            .await
+            .expect("the detection finishes")
+            .expect("task updates");
+        if update.task_type != "detect_ads" || update.item_id != Some(s.episode) {
+            continue;
+        }
+        if let Some(text) = update.details["status_text"].as_str() {
+            if texts.last().map(String::as_str) != Some(text) {
+                texts.push(text.to_string());
+            }
+        }
+        if update.completed_at.is_some() {
+            return (texts, update.details);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn detecting_ads_without_a_transcript_shows_the_transcription_as_its_first_step() {
+    let s = show().await;
+    use_llm(&s.app, &format!("llm-{}", s.app.tag)).await;
+    let (texts, _) = watch_detection(&s).await;
+
+    let at = |text: &str| texts.iter().position(|t| t == text).unwrap_or_else(|| panic!("no {text:?} in {texts:?}"));
+    assert!(at("Step 1 of 2: Transcribing…") < at("Step 2 of 2: Detecting ads…"), "{texts:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn detecting_ads_in_a_transcribed_episode_is_a_single_step() {
+    let s = show().await;
+    use_llm(&s.app, &format!("llm-{}", s.app.tag)).await;
+    start_transcript(&s.app, &s.user, s.episode, false).await;
+    wait_for_transcript(&s.app, &s.user, s.episode, "complete").await;
+
+    let (texts, _) = watch_detection(&s).await;
+    assert!(texts.iter().any(|t| t == "Detecting ads…"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.starts_with("Step")), "{texts:?}");
+}

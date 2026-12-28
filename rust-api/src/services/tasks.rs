@@ -958,9 +958,10 @@ impl TaskSpawner {
     }
 
     /// Detect ads for a single episode or video as a tracked background task, reporting live progress
-    /// (one step per detection window). Transcribes first if needed (#790).
+    /// (one step per detection window). Transcribes first if needed (#790), shown as its own step.
     pub async fn spawn_detect_ads(&self, media: MediaRef, user_id: i32, force: bool) -> AppResult<String> {
         self.refuse_on_demo()?;
+        use crate::services::ad_detection::AdStage;
         use std::sync::atomic::{AtomicU32, Ordering};
         use std::time::Duration;
         let episode_id = media.id();
@@ -973,36 +974,52 @@ impl TaskSpawner {
         let task_id_clone = task_id.clone();
 
         tokio::spawn(async move {
-            let _ = task_manager
-                .update_task_progress_with_item_id(&task_id_clone, 1.0, Some("Detecting ads…".to_string()), Some(episode_id), Some("detect_ads".to_string()))
-                .await;
-
+            // A ticker publishes the latest progress (0–100) at once and every 2 s, and each new
+            // step at once; it stops when the detection is done and every step has been shown.
             let progress = Arc::new(AtomicU32::new(1));
+            let (step_tx, mut step_rx) = tokio::sync::mpsc::unbounded_channel::<AdStage>();
             let ticker = {
                 let tm = task_manager.clone();
                 let tid = task_id_clone.clone();
                 let prog = progress.clone();
                 tokio::spawn(async move {
+                    let (mut text, mut transcribed) = ("Detecting ads…", false);
                     loop {
-                        tokio::time::sleep(Duration::from_secs(2)).await;
                         let p = prog.load(Ordering::Relaxed).max(1) as f64;
                         let _ = tm
-                            .update_task_progress_with_item_id(&tid, p, Some("Detecting ads…".to_string()), Some(episode_id), Some("detect_ads".to_string()))
+                            .update_task_progress_with_item_id(&tid, p, Some(text.to_string()), Some(episode_id), Some("detect_ads".to_string()))
                             .await;
+                        tokio::select! {
+                            biased;
+                            step = step_rx.recv() => match step {
+                                Some(AdStage::Transcribing) => (text, transcribed) = ("Step 1 of 2: Transcribing…", true),
+                                Some(AdStage::Detecting) => {
+                                    if transcribed {
+                                        text = "Step 2 of 2: Detecting ads…";
+                                    }
+                                }
+                                None => break,
+                            },
+                            _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                        }
                     }
                 })
             };
 
             let cb_progress = progress.clone();
-            let on_progress = move |p: f64| {
+            let mut last = None;
+            let on_progress = move |step: AdStage, p: f64| {
                 cb_progress.store((p * 100.0).round() as u32, Ordering::Relaxed);
+                if last.replace(step) != Some(step) {
+                    let _ = step_tx.send(step);
+                }
             };
 
             let result = crate::services::ad_detection::detect_episode_ads(
                 &db_pool, media, force, Some(user_id), on_progress,
             )
             .await;
-            ticker.abort();
+            let _ = ticker.await;
 
             match result {
                 Ok(count) => {

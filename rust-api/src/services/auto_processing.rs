@@ -141,7 +141,7 @@ async fn process_queued(spawner: &TaskSpawner, queued: &[MediaRef], user_id: i32
         spawner.spawn_bulk_transcribe(transcribe, user_id, false).await?;
     }
     for media in detect {
-        let job = || ad_detection::detect_episode_ads(db, media, false, None, |_| {});
+        let job = || ad_detection::detect_episode_ads(db, media, false, None, |_, _| {});
         if let Err(e) = ai_client::retry_if_interrupted(job).await {
             warn!("Ad detection failed for queued {}: {}", media, e);
         }

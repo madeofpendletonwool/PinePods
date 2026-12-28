@@ -200,10 +200,12 @@ pub async fn clear_ad_segments(db_pool: &DatabasePool, media: MediaRef) -> Resul
 /// Fetch the media's stored generated transcript segments, transcribing first if none exist.
 /// When `user_id` has a server download that isn't the copy the transcript came from, the
 /// transcript is redone on that download, since that is what the user will play.
+/// `on_transcribe` follows that transcription (0.0–1.0); it isn't called when one exists.
 async fn ensure_transcript_segments(
     db_pool: &DatabasePool,
     media: MediaRef,
     user_id: Option<i32>,
+    on_transcribe: impl FnMut(f64),
 ) -> Result<Vec<AiSegment>, String> {
     let mut retranscribe = false;
     if let (Some(uid), MediaRef::Episode(id), Some(copy)) =
@@ -236,7 +238,7 @@ async fn ensure_transcript_segments(
         }
         debug!("Ad detection: {} has no transcript; transcribing first", media);
     }
-    transcription::transcribe_episode(db_pool, media, retranscribe, user_id, |_| {}).await?;
+    transcription::transcribe_episode(db_pool, media, retranscribe, user_id, on_transcribe).await?;
     let t = transcription::get_episode_transcript(db_pool, media)
         .await?
         .ok_or_else(|| "transcript unavailable after transcription".to_string())?;
@@ -250,15 +252,25 @@ async fn ensure_transcript_segments(
 /// Ad spans covering more than this share of an episode are a misread, not an ad break.
 const MAX_AD_SHARE: f64 = 0.5;
 
+/// The step a detection is in, for its progress.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdStage {
+    /// The media has no transcript yet, so one is made first.
+    Transcribing,
+    /// Looking for ads in the transcript.
+    Detecting,
+}
+
 /// Detect ads for an episode or video: ensure a transcript exists, run the LLM, store the ad
 /// ranges. `user_id` is who asked (see [`ensure_transcript_segments`]); `None` for automatic runs.
-/// `on_progress` is called with 0.0–1.0 fractions as detection windows complete.
+/// `on_progress` is called with the step and its 0.0–1.0 progress: [`AdStage::Transcribing`]
+/// while a missing transcript is made, then [`AdStage::Detecting`] as detection windows complete.
 pub async fn detect_episode_ads(
     db_pool: &DatabasePool,
     media: MediaRef,
     force: bool,
     user_id: Option<i32>,
-    on_progress: impl FnMut(f64),
+    mut on_progress: impl FnMut(AdStage, f64),
 ) -> Result<usize, String> {
     if !ai_client::ad_detection_active(db_pool).await {
         return Err("AI features are off or ad detection is not configured".to_string());
@@ -278,7 +290,8 @@ pub async fn detect_episode_ads(
     }
     let _guard = InFlightGuard(media);
 
-    let segments = ensure_transcript_segments(db_pool, media, user_id).await?;
+    let segments =
+        ensure_transcript_segments(db_pool, media, user_id, |p| on_progress(AdStage::Transcribing, p)).await?;
     let _turn = match media {
         MediaRef::Video(id) => shared_videos::turn(db_pool, id, Work::Ads).await.map_err(|e| e.to_string())?,
         MediaRef::Episode(_) => None,
@@ -290,10 +303,12 @@ pub async fn detect_episode_ads(
     }
     let length = segments.last().map(|s| s.end).unwrap_or(0.0);
     let llm = ai_settings::resolve_llm_spec(db_pool).await?;
+    on_progress(AdStage::Detecting, 0.0);
+    let detecting = |p| on_progress(AdStage::Detecting, p);
     let result = if ai_settings::is_remote_llm(&llm.backend) {
-        ad_detection_llm::detect_ads(&segments, &llm, on_progress).await?
+        ad_detection_llm::detect_ads(&segments, &llm, detecting).await?
     } else {
-        ai_client::detect_ads(&segments, None, &llm, on_progress).await?
+        ai_client::detect_ads(&segments, None, &llm, detecting).await?
     };
     let spans: Vec<(f64, f64)> = result
         .segments
@@ -323,7 +338,7 @@ pub fn maybe_detect_ads_after_transcript(db_pool: DatabasePool, media: MediaRef,
         let wanted = redetect
             || auto_processing::wanted(&db_pool, media, When::Now).await.map(|w| w.detect_ads).unwrap_or(false);
         if wanted {
-            let job = || detect_episode_ads(&db_pool, media, false, None, |_| {});
+            let job = || detect_episode_ads(&db_pool, media, false, None, |_, _| {});
             if let Err(e) = ai_client::retry_if_interrupted(job).await {
                 warn!("Auto ad-detection failed for {}: {}", media, e);
             }
