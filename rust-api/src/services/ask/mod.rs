@@ -25,6 +25,7 @@ use tracing::{info, warn};
 use crate::database::ask::{AskScope, NewQuestion, ReadableTranscript};
 use crate::error::{AppError, AppResult};
 use crate::services::language_model::{self, estimate_tokens, LanguageModel, ModelError};
+use crate::services::semantic;
 use crate::AppState;
 use passages::{CitedLine, Excerpts, Finder, Source, Term};
 use prompts::{Claim, Turn};
@@ -39,6 +40,9 @@ const TURNS: usize = 3;
 const MAX_TRANSCRIPTS: usize = 200;
 /// Transcripts looked through for a first impression, before the model has suggested other words.
 const FIRST_TRANSCRIPTS: usize = 30;
+/// Passages looked for by meaning, on top of those with the words of the question; and at most this
+/// many of one episode, unless the question is about one.
+const ALIKE: (usize, usize) = (40, 4);
 /// Matches shown while the answer is being written: episodes, and moments of each.
 const SHOWN_MATCHES: (usize, usize) = (5, 2);
 /// For one chat, from its turn on. Waiting for others doesn't count.
@@ -408,6 +412,34 @@ pub async fn start(state: &AppState, user_id: i32, thread_id: Option<i32>, scope
     Ok((ask_id, thread_id))
 }
 
+/// Add the passages closest in meaning to the question, if that can be looked up.
+async fn add_alike(
+    state: &AppState,
+    user_id: i32,
+    transcripts: &[ReadableTranscript],
+    finder: &mut Finder,
+    question: &str,
+    one_episode: bool,
+) -> AppResult<()> {
+    let ids: Vec<i32> = transcripts.iter().map(|t| t.transcript_id).collect();
+    let (keep, each) = ALIKE;
+    let hits = semantic::alike(state, &ids, question, keep, if one_episode { keep } else { each }).await;
+    if hits.is_empty() {
+        return Ok(());
+    }
+    let by_id: HashMap<i32, &ReadableTranscript> = transcripts.iter().map(|t| (t.transcript_id, t)).collect();
+    let (mut sources, mut alike, mut loaded) = (Vec::new(), Vec::new(), HashSet::new());
+    for hit in hits {
+        let Some(t) = by_id.get(&hit.transcript_id) else { continue };
+        if !finder.has(t.episode_id) && loaded.insert(t.episode_id) {
+            sources.extend(load(state, user_id, t).await?);
+        }
+        alike.push((t.episode_id, hit.passage));
+    }
+    finder.merge_alike(sources, &alike);
+    Ok(())
+}
+
 async fn load(state: &AppState, user_id: i32, t: &ReadableTranscript) -> AppResult<Option<Source>> {
     let Some((text, segments)) = state.db_pool.readable_transcript_text(user_id, t.transcript_id).await? else { return Ok(None) };
     let lines = tokio::task::spawn_blocking(move || passages::lines(segments.as_deref(), text.as_deref()))
@@ -492,7 +524,7 @@ async fn answer(
     }
     on_stage(Stage::Searching);
     let terms = passages::terms(&standalone, &suggested);
-    let found = match one_episode {
+    let mut found = match one_episode {
         Some(source) if fits => Found::Episode(source),
         Some(source) => {
             let mut finder = Finder::new(terms.clone(), passages::rarities_within(&source, &terms));
@@ -502,8 +534,10 @@ async fn answer(
         }
         None => Found::Passages { finder: search(state, user_id, scope, &transcripts, terms, MAX_TRANSCRIPTS).await?, one_episode: false },
     };
-    if let Found::Passages { finder, .. } = &found {
+    if let Found::Passages { finder, one_episode } = &mut found {
+        // Those found by meaning aren't shown yet: there are always some, about the question or not.
         show_matches(state, ask_id, finder, searched);
+        add_alike(state, user_id, &transcripts, finder, &standalone, *one_episode).await?;
     }
 
     let mut excerpts = found.excerpts(budget);

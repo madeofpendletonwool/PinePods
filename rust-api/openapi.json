@@ -14030,6 +14030,113 @@
         }
       }
     },
+    "/api/data/semantic_search": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Whether transcripts are searched by meaning, and how far their index is (admin)",
+        "operationId": "semantic_status",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Admin access required"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Turn searching transcripts by meaning on or off (admin)",
+        "description": "Turned on, transcripts are indexed in the background by the embedding model of the AI container.",
+        "operationId": "update_semantic",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SemanticSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The AI container isn't connected or too old"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Admin access required"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Delete the index for searching transcripts by meaning (admin)",
+        "description": "While searching by meaning is on, the index is made again.",
+        "operationId": "delete_semantic_index",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Admin access required"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/send_email": {
       "post": {
         "tags": [
@@ -24035,6 +24142,15 @@
           }
         }
       },
+      "IndexState": {
+        "type": "string",
+        "enum": [
+          "off",
+          "indexing",
+          "ready",
+          "waiting"
+        ]
+      },
       "InitRequest": {
         "type": "object",
         "required": [
@@ -27107,6 +27223,13 @@
           }
         }
       },
+      "Problem": {
+        "type": "string",
+        "enum": [
+          "unreachable",
+          "failed"
+        ]
+      },
       "ProgressRequest": {
         "type": "object",
         "required": [
@@ -28687,6 +28810,75 @@
           },
           "first_admin_created": {
             "type": "boolean"
+          }
+        }
+      },
+      "SemanticSearchRequest": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "delete_index": {
+            "type": "boolean",
+            "description": "When turning it off, delete the index too. Otherwise it's kept for when it's turned on again."
+          }
+        }
+      },
+      "SemanticStatus": {
+        "type": "object",
+        "description": "Search by meaning, as the settings show it.",
+        "required": [
+          "enabled",
+          "supported",
+          "state",
+          "indexed",
+          "transcripts",
+          "passages",
+          "bytes"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "supported": {
+            "type": "boolean",
+            "description": "The AI container is connected and can do it."
+          },
+          "state": {
+            "$ref": "#/components/schemas/IndexState"
+          },
+          "problem": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Problem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "indexed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Transcripts in the index."
+          },
+          "transcripts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Transcripts there are to index."
+          },
+          "passages": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Size of the index in the database."
           }
         }
       },

@@ -12,9 +12,13 @@ dependencies = [
     "huggingface-hub==2.8.0",
     # Local LLM (GGUF) backend for ad detection (#790). Built from source at image time.
     "llama-cpp-python==0.3.38",
+    # Runs the embedding model for search by meaning; faster-whisper needs these three too.
+    "numpy==2.5.5",
+    "onnxruntime==1.32.0",
     "pydantic==2.14.4",
     # faster-whisper imports `requests` (in utils.py) but doesn't always declare it — pin it explicitly.
     "requests==2.34.2",
+    "tokenizers==0.23.3",
     "uvicorn[standard]==0.58.0",
 ]
 

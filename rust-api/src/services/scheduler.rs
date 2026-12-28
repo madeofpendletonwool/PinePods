@@ -30,6 +30,7 @@ pub enum JobKind {
     FeedTranscripts,
     SponsorBlock,
     Chapters,
+    SemanticIndex,
 }
 
 impl JobKind {
@@ -42,6 +43,7 @@ impl JobKind {
             JobKind::FeedTranscripts => "feed transcripts",
             JobKind::SponsorBlock => "SponsorBlock check",
             JobKind::Chapters => "chapters",
+            JobKind::SemanticIndex => "indexing of transcripts",
         }
     }
 }
@@ -49,7 +51,7 @@ impl JobKind {
 /// At most one run per job kind at a time; a run that would overlap the previous one is skipped.
 #[derive(Default)]
 pub struct SingleFlight {
-    running: [AtomicBool; 7],
+    running: [AtomicBool; 8],
 }
 
 impl SingleFlight {
@@ -74,7 +76,7 @@ impl SingleFlight {
 static JOBS: LazyLock<SingleFlight> = LazyLock::new(SingleFlight::default);
 
 /// Run a scheduled job unless the previous run of its kind is still going.
-async fn guarded<Fut: Future<Output = AppResult<()>>>(job: JobKind, fut: Fut) {
+pub(crate) async fn guarded<Fut: Future<Output = AppResult<()>>>(job: JobKind, fut: Fut) {
     match JOBS.run(job, fut).await {
         None => {}
         Some(Ok(())) => debug!("Scheduled {} completed", job.name()),
@@ -212,6 +214,16 @@ impl BackgroundScheduler {
             })
         })?;
 
+        // Index new transcripts for search by meaning, when an admin turned that on. A run goes on
+        // until everything is indexed.
+        let semantic_state = app_state.clone();
+        let semantic_job = Job::new_async("40 * * * * *", move |_uuid, _l| {
+            let state = semantic_state.clone();
+            Box::pin(async move {
+                guarded(JobKind::SemanticIndex, crate::services::semantic::update_index(&state)).await;
+            })
+        })?;
+
         // Make chapters for newly transcribed episodes, when an admin turned that on.
         let chapters_state = app_state.clone();
         let chapters_job = Job::new_async("20 * * * * *", move |_uuid, _l| {
@@ -233,6 +245,7 @@ impl BackgroundScheduler {
         self.scheduler.add(transcripts_job).await?;
         self.scheduler.add(sponsorblock_job).await?;
         self.scheduler.add(chapters_job).await?;
+        self.scheduler.add(semantic_job).await?;
 
         // A public demo deletes its visitors' accounts once their session is over.
         if app_state.config.demo.enabled {

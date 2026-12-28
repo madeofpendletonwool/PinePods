@@ -470,7 +470,7 @@ pub mod lite {
             }
         )*};
     }
-    direct!(bool, i8, i16, i32, i64, u8, u16, u32, f32, f64, String, &str, chrono::NaiveDate, chrono::NaiveTime, sqlx::types::Uuid);
+    direct!(bool, i8, i16, i32, i64, u8, u16, u32, f32, f64, String, Vec<u8>, &str, chrono::NaiveDate, chrono::NaiveTime, sqlx::types::Uuid);
 
     impl Bind for u64 {
         fn add_to(self, args: &mut SqliteArguments) -> Result<(), BoxDynError> {

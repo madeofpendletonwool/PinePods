@@ -136,6 +136,7 @@ pub trait RowExt {
     fn opt_int(&self, col: &str) -> Result<Option<i64>, sqlx::Error>;
     fn flag(&self, col: &str) -> Result<bool, sqlx::Error>;
     fn ts(&self, col: &str) -> Result<Option<chrono::NaiveDateTime>, sqlx::Error>;
+    fn bytes(&self, col: &str) -> Result<Vec<u8>, sqlx::Error>;
 }
 
 macro_rules! row_ext {
@@ -173,6 +174,11 @@ macro_rules! row_ext {
                         Err(_) => self.opt_int(col).map(|v| v.unwrap_or(0) != 0),
                     },
                 }
+            }
+            fn bytes(&self, col: &str) -> Result<Vec<u8>, sqlx::Error> {
+                #[allow(unused_imports)]
+                use sqlx::Row;
+                self.try_get::<Vec<u8>, _>(col)
             }
             fn ts(&self, col: &str) -> Result<Option<chrono::NaiveDateTime>, sqlx::Error> {
                 #[allow(unused_imports)]

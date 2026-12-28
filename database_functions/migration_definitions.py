@@ -10324,6 +10324,67 @@ def migration_163_resume_recap(conn, db_type: str) -> None:
 
 
 @register_migration(
+    "164",
+    "transcript_vectors",
+    "TranscriptVectors: the index for searching transcripts by meaning; AISettings.SemanticSearch",
+    requires=["005", "056"],
+    sqlite=True,
+)
+def migration_164_transcript_vectors(conn, db_type: str) -> None:
+    """One row per transcript: the vectors of its passages one after another, a byte per dimension.
+    Only vectors of the same Model compare."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "TranscriptVectors" (
+                    TranscriptID INT PRIMARY KEY REFERENCES "EpisodeTranscripts"(TranscriptID) ON DELETE CASCADE,
+                    Model VARCHAR(255) NOT NULL,
+                    Dimensions INT NOT NULL,
+                    Passages INT NOT NULL,
+                    Vectors BYTEA NOT NULL
+                )
+            """)
+            # They don't compress, so don't try on every write.
+            cursor.execute('ALTER TABLE "TranscriptVectors" ALTER COLUMN Vectors SET STORAGE EXTERNAL')
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "TranscriptVectors" (
+                    transcriptid INTEGER PRIMARY KEY,
+                    model TEXT NOT NULL,
+                    dimensions INTEGER NOT NULL,
+                    passages INTEGER NOT NULL,
+                    vectors BLOB NOT NULL,
+                    FOREIGN KEY (transcriptid) REFERENCES "EpisodeTranscripts"(transcriptid) ON DELETE CASCADE
+                )
+            """)
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS TranscriptVectors (
+                    TranscriptID INT PRIMARY KEY,
+                    Model VARCHAR(255) NOT NULL,
+                    Dimensions INT NOT NULL,
+                    Passages INT NOT NULL,
+                    Vectors LONGBLOB NOT NULL,
+                    FOREIGN KEY (TranscriptID) REFERENCES EpisodeTranscripts(TranscriptID) ON DELETE CASCADE
+                )
+            """)
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("AISettings")')
+            if "semanticsearch" not in {row[1].lower() for row in cursor.fetchall()}:
+                cursor.execute('ALTER TABLE "AISettings" ADD COLUMN semanticsearch BOOLEAN NOT NULL DEFAULT 0')
+        elif not _column_exists(cursor, db_type, "AISettings", "SemanticSearch"):
+            table = '"AISettings"' if db_type == "postgresql" else "AISettings"
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN SemanticSearch BOOLEAN NOT NULL DEFAULT FALSE")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
     "167",
     "plugins",
     "Plugins: tokens for outside programs, each for one user with some scopes, and what they show in the apps; AppSettings.PluginsEnabled",

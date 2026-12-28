@@ -121,6 +121,7 @@ async fn run() -> AppResult<()> {
         restore_in_progress: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         ai_available: services::ai_client::AiAvailability::new(),
         ask: Default::default(),
+        semantic: Default::default(),
         merged_episodes: Default::default(),
         cast: services::cast::CastHub::new(config.cast.clone()),
         plugins: Default::default(),

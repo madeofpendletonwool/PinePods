@@ -23,7 +23,8 @@ from decimal import Decimal
 from database_functions.sqlite_baseline import BASELINE_PATH, split_statements
 
 HEADER = "-- Pinepods SQLite backup"
-SKIP_DATA = {"sessions", "gpoddersessions"}
+# The search index is large, and made again from the transcripts.
+SKIP_DATA = {"sessions", "gpoddersessions", "transcriptvectors"}
 MIGRATIONS_TABLE = (
     'CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, '
     "checksum TEXT NOT NULL, applied_at TIMESTAMP, execution_time_ms INTEGER)"

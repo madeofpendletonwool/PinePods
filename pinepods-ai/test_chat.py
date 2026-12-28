@@ -150,6 +150,6 @@ class SetupTests(IsolatedAsyncioTestCase):
         with patch.object(main, "AUTH_TOKEN", "secret"):
             self.assertEqual((await main.health("wrong"))["features"], [])
             self.assertEqual((await main.health(None))["features"], [])
-            self.assertEqual((await main.health("secret"))["features"], ["chat"])
+            self.assertEqual((await main.health("secret"))["features"], ["chat", "embed"])
         with patch.object(main, "AUTH_TOKEN", ""):
-            self.assertEqual((await main.health(None))["features"], ["chat"])
+            self.assertEqual((await main.health(None))["features"], ["chat", "embed"])

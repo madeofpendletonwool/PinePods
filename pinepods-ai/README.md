@@ -67,6 +67,8 @@ skipping, turn on server auto-download for podcasts with auto ad detection; the
   "json_schema": {...}, "max_tokens": 800 }`; one reply from the local model, as NDJSON `progress` lines and a
   final `result`. PinePods uses it to answer questions about transcripts and to summarise episodes. Remote
   models are called by the API itself.
+- `POST /embed` — body `{ "texts": [...], "kind": "passage" | "query" }` (at most 64 texts) → `{ model, dimensions, vectors }`,
+  each vector base64 of little-endian 32-bit floats of length 1. The model (118 MB) is downloaded on the first `passage` request.
 
 ## Configuration (env)
 

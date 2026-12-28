@@ -764,6 +764,8 @@ impl DatabasePool {
                    // cross-version schema drift on restore.
                    .arg("--exclude-table-data=public.\"Sessions\"")
                    .arg("--exclude-table-data=public.\"GpodderSessions\"")
+                   // Large, and made again from the transcripts.
+                   .arg("--exclude-table-data=public.\"TranscriptVectors\"")
                    .arg("-f").arg(&backup_path)
                    .env("PGPASSWORD", &db_password);
 
@@ -793,7 +795,9 @@ impl DatabasePool {
                    // Transient login-token tables: excluded for security and to avoid
                    // cross-version schema drift on restore.
                    .arg(format!("--ignore-table={}.Sessions", db_name))
-                   .arg(format!("--ignore-table={}.GpodderSessions", db_name));
+                   .arg(format!("--ignore-table={}.GpodderSessions", db_name))
+                   // Large, and made again from the transcripts.
+                   .arg(format!("--ignore-table={}.TranscriptVectors", db_name));
 
                 let output = cmd.output().await
                     .map_err(|e| AppError::internal(&format!("Failed to execute backup: {}", e)))?;

@@ -101,6 +101,7 @@ pub async fn store(db: &DatabasePool, episode_id: i32, user_id: i32, parsed: &Pa
         // Made from the transcript this one replaces.
         db.delete_summary(episode_id, Some(user_id)).await?;
         db.delete_chapters(episode_id, Some(user_id), chapters::GENERATED).await?;
+        db.delete_uploaded_vectors(episode_id, user_id).await?;
         execute!(db, sql, [episode_id, user_id, parsed.text.as_str(), segments]);
         Ok(())
     }

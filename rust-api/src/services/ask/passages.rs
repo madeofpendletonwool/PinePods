@@ -23,6 +23,9 @@ const MIN_SHARE: f64 = 0.25;
 pub const MAX_TERMS: usize = 18;
 /// Passages kept while looking through transcripts; many more than fit in a prompt.
 const KEEP_PASSAGES: usize = 200;
+/// How slowly a passage loses weight down the list when those found by words and by meaning are
+/// merged. The two kinds of score don't compare, their order does.
+const MERGE_RANKS: f64 = 10.0;
 
 /// A word or phrase to look for.
 #[derive(Debug, Clone, PartialEq)]
@@ -217,6 +220,11 @@ fn to_lines(segments: Vec<Segment>, text: Option<&str>) -> Vec<Line> {
     out
 }
 
+/// The passages of a transcript as they are searched by meaning.
+pub fn texts(lines: &[Line]) -> Vec<String> {
+    lines.chunks(PASSAGE_LINES).map(|some| some.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ")).collect()
+}
+
 /// `text` in pieces of at most [`LINE_CHARS`], cut after a sentence or between words if possible.
 fn split_long(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
@@ -345,6 +353,36 @@ impl Finder {
             let used: HashSet<usize> = self.passages.iter().map(|p| p.source).collect();
             for (_, source) in self.sources.iter_mut().enumerate().filter(|(i, _)| !used.contains(i)) {
                 source.lines = Vec::new();
+            }
+        }
+    }
+
+    pub fn has(&self, episode_id: i32) -> bool {
+        self.sources.iter().any(|s| s.episode_id == episode_id)
+    }
+
+    /// Take in passages found by meaning, best first: episode and number of the passage (as in
+    /// [`texts`]). `sources` has the transcripts no word was found in. What both ways found comes
+    /// first, then the best of either.
+    pub fn merge_alike(&mut self, sources: Vec<Source>, alike: &[(i32, usize)]) {
+        self.sources.extend(sources);
+        self.passages.sort_by(|a, b| b.score.total_cmp(&a.score));
+        let best = self.passages.first().map_or(0.0, |p| p.score);
+        self.passages.retain(|p| p.score >= best * MIN_SHARE);
+        let worth = |rank: usize| 1.0 / (MERGE_RANKS + rank as f64);
+        for (rank, p) in self.passages.iter_mut().enumerate() {
+            p.score = worth(rank);
+        }
+        for (rank, (episode_id, passage)) in alike.iter().enumerate() {
+            let Some(source) = self.sources.iter().position(|s| s.episode_id == *episode_id) else { continue };
+            let from = passage * PASSAGE_LINES;
+            let to = (from + PASSAGE_LINES).min(self.sources[source].lines.len());
+            if from >= to {
+                continue;
+            }
+            match self.passages.iter_mut().find(|p| p.source == source && p.from < to && from < p.to) {
+                Some(p) => p.score += worth(rank),
+                None => self.passages.push(Passage { source, from, to, score: worth(rank) }),
             }
         }
     }
@@ -510,6 +548,31 @@ impl Excerpts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn passages_found_by_meaning_join_those_found_by_words() {
+        let terms = terms("sourdough", &[]);
+        let mut finder = Finder::new(terms.clone(), vec![1.0]);
+        finder.add(source(1, "Bread", &["sourdough sourdough", "b", "c", "sourdough here", "e", "f", "g"]));
+        let words_only = finder.best(10_000, false).prompt;
+        finder.merge_alike(vec![source(2, "Cars", &["a", "b", "c", "engines", "wheels"])], &[(2, 1), (1, 1), (1, 9), (7, 0)]);
+        // Found both ways, so first; then the best of each. What isn't there is left out.
+        let order: Vec<(i32, usize)> = {
+            let mut p = finder.passages.clone();
+            p.sort_by(|a, b| b.score.total_cmp(&a.score));
+            p.iter().map(|p| (finder.sources[p.source].episode_id, p.from)).collect()
+        };
+        assert_eq!(order, [(1, 3), (1, 0), (2, 3)]);
+        assert!(finder.best(10_000, false).prompt.contains("engines"));
+        assert!(!words_only.contains("engines"));
+
+        // The same lines are never sent twice, also when a title match took more of them.
+        let mut finder = Finder::new(terms, vec![1.0]);
+        finder.add(source(3, "Sourdough", &["a", "b", "c", "d", "e", "f", "g"]));
+        finder.merge_alike(Vec::new(), &[(3, 0), (3, 1)]);
+        let lines: Vec<String> = finder.best(10_000, true).lines.into_iter().map(|l| l.text).collect();
+        assert_eq!(lines, ["a", "b", "c", "d", "e", "f", "g"]);
+    }
 
     fn source(id: i32, title: &str, lines: &[&str]) -> Source {
         Source {

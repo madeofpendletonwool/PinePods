@@ -26,6 +26,7 @@ pub mod sponsorblock_settings;
 pub mod start_page_options;
 pub mod theme_options;
 pub mod ai_settings;
+pub mod semantic_settings;
 pub mod ytdlp_settings;
 pub mod user_self_service;
 pub mod user_self_settings;

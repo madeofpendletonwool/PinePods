@@ -1,0 +1,178 @@
+//! The index for searching transcripts by meaning: for every transcript the vectors of its
+//! passages, as one run of bytes (see `services::semantic::vectors`). No database extension is
+//! involved: the bytes are read back and compared by the server. Who may see a transcript is
+//! decided when searching, by `database::ask`.
+
+use super::DatabasePool;
+use crate::error::AppResult;
+use crate::services::people::sql::{execute, fetch_all, fetch_optional};
+
+/// The transcripts worth indexing: those somebody can ask about. Not the feed's or a user's where a
+/// generated one is used instead.
+const INDEXABLE: &str = r#"FROM "EpisodeTranscripts" t
+    JOIN "Episodes" e ON e.episodeid = t.episodeid
+    WHERE t.status = 'complete' AND t.transcripttext IS NOT NULL
+      AND EXISTS (SELECT 1 FROM "Podcasts" p WHERE p.feedid = e.feedid AND p.subscribed = TRUE
+                  AND (t.userid IS NULL OR p.userid = t.userid))
+      AND (t.source = 'generated' OR NOT EXISTS (
+          SELECT 1 FROM "EpisodeTranscripts" g
+          WHERE g.episodeid = t.episodeid AND g.source = 'generated' AND g.status = 'complete' AND g.transcripttext IS NOT NULL))"#;
+
+/// How far the index is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IndexSize {
+    pub indexed: i64,
+    pub transcripts: i64,
+    pub passages: i64,
+    pub bytes: i64,
+}
+
+pub struct IndexableTranscript {
+    /// When it was stored: changes when the transcript is replaced.
+    pub version: String,
+    pub text: Option<String>,
+    pub segments: Option<String>,
+}
+
+/// The vectors of a transcript, ready to be stored.
+pub struct TranscriptVectors<'a> {
+    pub transcript_id: i32,
+    pub version: &'a str,
+    pub model: &'a str,
+    pub dimensions: i32,
+    pub passages: i32,
+    pub vectors: Vec<u8>,
+}
+
+impl DatabasePool {
+    /// What a cast to text and to a 64-bit integer is called.
+    fn cast_types(&self) -> (&'static str, &'static str) {
+        match self {
+            DatabasePool::MySQL(_) => ("CHAR", "SIGNED"),
+            _ => ("TEXT", "BIGINT"),
+        }
+    }
+
+    /// Whether an admin turned search by meaning on.
+    pub async fn semantic_search_enabled(&self) -> AppResult<bool> {
+        let on = fetch_optional!(self, r#"SELECT semanticsearch AS semanticsearch FROM "AISettings" WHERE aisettingsid = 1"#, [], |r| r
+            .flag("semanticsearch")?);
+        Ok(on.unwrap_or(false))
+    }
+
+    pub async fn set_semantic_search_enabled(&self, on: bool) -> AppResult<()> {
+        execute!(self, r#"UPDATE "AISettings" SET semanticsearch = $1, updatedat = CURRENT_TIMESTAMP WHERE aisettingsid = 1"#, [on]);
+        Ok(())
+    }
+
+    /// Everything in the index, of whichever model; `transcripts` counts what it should hold.
+    pub async fn semantic_index_size(&self) -> AppResult<IndexSize> {
+        let (_, int) = self.cast_types();
+        let stored = fetch_all!(
+            self,
+            format!(
+                r#"SELECT COUNT(*) AS indexed, CAST(COALESCE(SUM(passages), 0) AS {int}) AS passages,
+                          CAST(COALESCE(SUM(passages * dimensions), 0) AS {int}) AS bytes FROM "TranscriptVectors""#
+            ),
+            [],
+            |r| (r.int("indexed")?, r.int("passages")?, r.int("bytes")?)
+        );
+        let transcripts = fetch_all!(self, format!("SELECT COUNT(*) AS n {INDEXABLE}"), [], |r| r.int("n")?);
+        let (indexed, passages, bytes) = stored.first().copied().unwrap_or_default();
+        Ok(IndexSize { indexed, transcripts: transcripts.first().copied().unwrap_or_default(), passages, bytes })
+    }
+
+    /// Transcripts `model` hasn't gone through yet, newest episodes first.
+    pub async fn transcripts_to_index(&self, model: &str) -> AppResult<Vec<i32>> {
+        Ok(fetch_all!(
+            self,
+            format!(
+                r#"SELECT t.transcriptid AS transcriptid {INDEXABLE}
+                   AND NOT EXISTS (SELECT 1 FROM "TranscriptVectors" v WHERE v.transcriptid = t.transcriptid AND v.model = $1)
+                   ORDER BY e.episodepubdate DESC, t.transcriptid DESC"#
+            ),
+            [model],
+            |r| r.int("transcriptid")? as i32
+        ))
+    }
+
+    /// None when it's gone.
+    pub async fn transcript_to_index(&self, transcript_id: i32) -> AppResult<Option<IndexableTranscript>> {
+        let (text, _) = self.cast_types();
+        Ok(fetch_optional!(
+            self,
+            format!(
+                r#"SELECT CAST(createdat AS {text}) AS version, transcripttext AS transcripttext, CAST(segments AS {text}) AS segments
+                   FROM "EpisodeTranscripts" WHERE transcriptid = $1 AND status = 'complete'"#
+            ),
+            [transcript_id],
+            |r| IndexableTranscript { version: r.str("version")?, text: r.opt_str("transcripttext")?, segments: r.opt_str("segments")? }
+        ))
+    }
+
+    /// Store the vectors, unless the transcript was replaced or removed since it was read, or search
+    /// by meaning turned off.
+    pub async fn store_transcript_vectors(&self, v: TranscriptVectors<'_>) -> AppResult<bool> {
+        let (text, _) = self.cast_types();
+        execute!(self, r#"DELETE FROM "TranscriptVectors" WHERE transcriptid = $1 AND model <> $2"#, [v.transcript_id, v.model]);
+        // The database can't tell what kind of value a bare placeholder in a SELECT is.
+        let (int, bytes, name) = match self {
+            DatabasePool::Postgres(_) => ("::int", "::bytea", "::varchar"),
+            _ => ("", "", ""),
+        };
+        // Another process of the server may be at it too.
+        let (insert, conflict) = match self {
+            DatabasePool::MySQL(_) => ("INSERT IGNORE INTO", ""),
+            _ => ("INSERT INTO", " ON CONFLICT (transcriptid) DO NOTHING"),
+        };
+        Ok(execute!(
+            self,
+            format!(
+                r#"{insert} "TranscriptVectors" (transcriptid, model, dimensions, passages, vectors)
+                   SELECT t.transcriptid, $1{name}, $2{int}, $3{int}, $4{bytes} FROM "EpisodeTranscripts" t
+                   WHERE t.transcriptid = $5 AND CAST(t.createdat AS {text}) = $6
+                     AND EXISTS (SELECT 1 FROM "AISettings" s WHERE s.aisettingsid = 1 AND s.semanticsearch = TRUE){conflict}"#
+            ),
+            [v.model, v.dimensions, v.passages, v.vectors, v.transcript_id, v.version]
+        ) > 0)
+    }
+
+    /// Forget the vectors of the transcript this user uploaded, which is about to be replaced.
+    pub async fn delete_uploaded_vectors(&self, episode_id: i32, user_id: i32) -> AppResult<()> {
+        execute!(
+            self,
+            r#"DELETE FROM "TranscriptVectors" WHERE transcriptid IN
+               (SELECT t.transcriptid FROM "EpisodeTranscripts" t WHERE t.episodeid = $1 AND t.userid = $2)"#,
+            [episode_id, user_id]
+        );
+        Ok(())
+    }
+
+    /// Remove what isn't searched: made with another model, or of transcripts nobody can ask about
+    /// anymore. Those of deleted transcripts go with them.
+    pub async fn prune_semantic_index(&self, model: &str) -> AppResult<u64> {
+        let other = execute!(self, r#"DELETE FROM "TranscriptVectors" WHERE model <> $1"#, [model]);
+        let unused =
+            execute!(self, format!(r#"DELETE FROM "TranscriptVectors" WHERE transcriptid NOT IN (SELECT t.transcriptid {INDEXABLE})"#), []);
+        Ok(other + unused)
+    }
+
+    pub async fn delete_semantic_index(&self) -> AppResult<()> {
+        execute!(self, r#"DELETE FROM "TranscriptVectors""#, []);
+        Ok(())
+    }
+
+    /// The vectors `model` made of these transcripts. The caller checked who may see them.
+    pub async fn transcript_vectors(&self, model: &str, transcript_ids: &[i32]) -> AppResult<Vec<(i32, Vec<u8>)>> {
+        if transcript_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids = transcript_ids.iter().map(i32::to_string).collect::<Vec<_>>().join(", ");
+        Ok(fetch_all!(
+            self,
+            format!(r#"SELECT transcriptid AS transcriptid, vectors AS vectors FROM "TranscriptVectors" WHERE model = $1 AND transcriptid IN ({ids})"#),
+            [model],
+            |r| (r.int("transcriptid")? as i32, r.bytes("vectors")?)
+        ))
+    }
+}

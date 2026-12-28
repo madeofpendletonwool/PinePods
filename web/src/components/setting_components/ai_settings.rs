@@ -16,6 +16,7 @@ use crate::components::i18n::use_translation;
 use web_sys::{HtmlInputElement, HtmlSelectElement};
 use yew::prelude::*;
 use crate::components::modal::Modal;
+use crate::components::setting_components::semantic_settings::SemanticSettings;
 use yewdux::prelude::*;
 
 /// What an automatic switch is about.
@@ -387,6 +388,7 @@ pub fn ai_settings() -> Html {
             if let Some(on) = ai_status.auto_chapters {
                 { auto_row(i18n.t("ai_settings.auto_chapters"), i18n.t("ai_settings.auto_chapters_desc"), on, Auto::Chapters) }
             }
+            <SemanticSettings />
         </>
     };
 

@@ -1869,6 +1869,7 @@ async fn backup_server_streaming(
                // frequent source of cross-version schema drift on restore.
                .arg("--exclude-table-data=public.\"Sessions\"")
                .arg("--exclude-table-data=public.\"GpodderSessions\"")
+               .arg("--exclude-table-data=public.\"TranscriptVectors\"")
                .arg("--format=plain")
                .arg(&database);
             
@@ -1897,6 +1898,7 @@ async fn backup_server_streaming(
                // frequent source of cross-version schema drift on restore.
                .arg(format!("--ignore-table={}.Sessions", database))
                .arg(format!("--ignore-table={}.GpodderSessions", database))
+               .arg(format!("--ignore-table={}.TranscriptVectors", database))
                .arg(&database);
             
             cmd
@@ -5924,6 +5926,7 @@ pub async fn manual_backup_to_directory(
                                 // cross-version schema drift on restore.
                                 &format!("--ignore-table={}.Sessions", db_name),
                                 &format!("--ignore-table={}.GpodderSessions", db_name),
+                                &format!("--ignore-table={}.TranscriptVectors", db_name),
                                 "--result-file", &backup_path,
                                 &db_name
                             ])
@@ -5950,6 +5953,7 @@ pub async fn manual_backup_to_directory(
                                 // cross-version schema drift on restore.
                                 "--exclude-table-data=public.\"Sessions\"",
                                 "--exclude-table-data=public.\"GpodderSessions\"",
+                                "--exclude-table-data=public.\"TranscriptVectors\"",
                                 "-f", &backup_path
                             ])
                             .output()
