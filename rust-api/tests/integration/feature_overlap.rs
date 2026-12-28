@@ -359,11 +359,12 @@ async fn the_december_columns_are_added_to_an_older_database() {
         ("Episodes", "EpisodeLink"),
         ("UserSettings", "RecapMode"),
         ("UserSettings", "RecapAfterDays"),
+        ("UserSettings", "Navigation"),
     ];
     for (table, column) in columns {
         exec(&l.app, &format!(r#"ALTER TABLE "{table}" DROP COLUMN {column}"#)).await;
     }
-    let versions = ["130", "132", "133", "135", "136", "137", "138", "140", "141", "142", "143", "144", "145", "148", "149", "151", "152", "153", "163"];
+    let versions = ["130", "132", "133", "135", "136", "137", "138", "140", "141", "142", "143", "144", "145", "148", "149", "151", "152", "153", "163", "169"];
     exec(&l.app, r#"DROP TABLE "ListeningNotes""#).await;
     exec(&l.app, r#"DROP TABLE "YouTubeWaitingVideos""#).await;
     rerun_migrations(&l.app, &versions).await;

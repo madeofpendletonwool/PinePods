@@ -1174,7 +1174,23 @@
     "saved": "Saved",
     "search": "Search",
     "unmatched_podcasts_notification": "📻 You have {count} podcast(s) that aren't linked to Podcast Index. Linking them under Settings → Match Podcasts to Podcast Index gives host and guest lookups one more way to find them.",
-    "collections": "Collections"
+    "collections": "Collections",
+    "stats": "Stats"
+  },
+  "navigation_settings": {
+    "title": "Navigation",
+    "description": "Which pages are in the menu, and what the button in the top bar opens.",
+    "shortcut": "Top bar button",
+    "shortcut_about": "The button next to the search box. It's the queue unless you choose another page. The queue also opens from the player.",
+    "menu": "Menu",
+    "menu_about": "Drag pages into the order you like, and turn off the ones you don't use. A page that's off still opens from a link.",
+    "feed_about": "Every new episode of the last 30 days, newest first.",
+    "inbox_about": "The new episodes you haven't played, queued, saved, downloaded or dismissed yet.",
+    "reset": "Reset to default",
+    "show": "Show {page}",
+    "move_up": "Move {page} up",
+    "move_down": "Move {page} down",
+    "load_failed": "Couldn't load your menu"
   },
   "nextcloud_options": {
     "gpodder_sync_description": "GPodder synchronization allows you to manage your podcast subscriptions across multiple devices. Here you can manage devices registered with your GPodder account and control synchronization."
@@ -1879,6 +1895,9 @@
   "queue": {
     "no_queued_episodes_found": "No Queued Episodes Found",
     "no_queued_episodes_found_state_none": "No Queued Episodes Found - State is None",
+    "clear": "Clear queue",
+    "clear_question": "Take every episode out of the queue?",
+    "load_failed": "Couldn't load the queue",
     "queue": "Queue",
     "queue_episodes_instructions": "You can queue episodes by clicking the context button on each episode and clicking 'Queue Episode'. Doing this will play episodes in order of the queue after the currently playing episode is complete."
   },
@@ -2140,6 +2159,7 @@
     "failed_to_update_start_page": "Failed to update start page: ",
     "feed": "Feed",
     "home": "Home",
+    "inbox": "Inbox",
     "people_subscriptions": "People Subscriptions",
     "podcasts": "Podcasts",
     "queue": "Queue",

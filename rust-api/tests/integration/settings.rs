@@ -165,6 +165,32 @@ async fn language_preference_round_trips() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn each_user_has_their_own_navigation() {
+    let app = TestApp::new().await;
+    let (user, other) = (app.user("arranger").await, app.user("bystander").await);
+    let url = "/api/data/navigation";
+    let default = json!({ "menu": [], "shortcut": null });
+    assert_eq!(app.get(url).key(&user).send().await.ok_json(), default, "nothing chosen yet");
+
+    let chosen = json!({ "menu": [{ "page": "queue", "shown": true }, { "page": "feed", "shown": false }], "shortcut": "people_subs" });
+    assert_eq!(app.put(url).key(&user).json(&chosen).send().await.ok_json(), chosen);
+    assert_eq!(app.get(url).key(&user).send().await.ok_json(), chosen);
+    assert_eq!(app.get(url).key(&other).send().await.ok_json(), default);
+
+    for bad in [
+        json!({ "menu": [{ "page": "feed", "shown": true }, { "page": "feed", "shown": false }] }),
+        json!({ "menu": [{ "page": "https://example.com", "shown": true }] }),
+        json!({ "shortcut": "" }),
+    ] {
+        app.put(url).key(&user).json(&bad).send().await.assert_status(400);
+    }
+    app.get(url).send().await.assert_status(401);
+    assert_eq!(app.get(url).key(&user).send().await.ok_json(), chosen, "a refused change leaves it alone");
+
+    assert_eq!(app.put(url).key(&user).json(&json!({})).send().await.ok_json(), default);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn per_podcast_toggles_round_trip() {
     let app = TestApp::new().await;
     let user = app.user("tuner").await;

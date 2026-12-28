@@ -10405,3 +10405,29 @@ def migration_167_plugins(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "169",
+    "navigation",
+    "UserSettings.Navigation: which pages the web menu shows, and the top bar's shortcut",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_169_navigation(conn, db_type: str) -> None:
+    """JSON. NULL is the default menu."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("UserSettings")')
+            if "navigation" not in {row[1].lower() for row in cursor.fetchall()}:
+                cursor.execute('ALTER TABLE "UserSettings" ADD COLUMN navigation TEXT')
+        elif not _column_exists(cursor, db_type, "UserSettings", "Navigation"):
+            table = '"UserSettings"' if db_type == "postgresql" else "UserSettings"
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN Navigation TEXT")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

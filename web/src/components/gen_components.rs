@@ -1,8 +1,9 @@
-use crate::components::context::{AppState, EpisodeDetailState, EpisodeNavigationState, EpisodeStatusState, NotificationState, PageLoadState, PodcastFeedState, SearchState, UIState};
+use crate::components::context::{AppState, EpisodeDetailState, EpisodeNavigationState, NotificationState, PageLoadState, PodcastFeedState, SearchState};
 use crate::components::i18n::use_translation;
 
 use crate::components::gen_funcs::format_error_message;
 use crate::components::gen_funcs::format_time;
+use crate::components::nav_pages::TopbarShortcut;
 use crate::components::notification_center::{NotificationCenter, ToastNotification};
 use crate::components::remote_devices::{RemoteDevices, RemoteDevicesPanel};
 use crate::components::safehtml::SafeHtml;
@@ -324,19 +325,6 @@ pub fn search_bar() -> Html {
         Callback::from(move |_: MouseEvent| podcast_value.set("".to_string()))
     };
 
-    let (_, ui_dispatch) = use_store::<UIState>();
-    let queue_count_sel = use_selector(|state: &EpisodeStatusState| {
-        state.queued_episodes.as_ref().map(|q| q.episodes.len()).unwrap_or(0)
-    });
-    let queue_count = *queue_count_sel;
-
-    let toggle_queue = {
-        let ui_dispatch = ui_dispatch.clone();
-        Callback::from(move |_: MouseEvent| {
-            ui_dispatch.reduce_mut(|s| s.queue_panel_open = !s.queue_panel_open);
-        })
-    };
-
     // Desktop source picker dropdown
     let src_dropdown_open = use_state(|| false);
 
@@ -536,13 +524,7 @@ pub fn search_bar() -> Html {
                         // spacer — drawer-icon buttons are fixed-position at z-49
                     </div>
                     <form class="topbar-right" onsubmit={on_submit.clone()}>
-                        <button type="button" class="iconbtn topbar-queue-btn"
-                                onclick={toggle_queue.clone()} title="Queue">
-                            <i class="ph ph-queue"></i>
-                            if queue_count > 0 {
-                                <span class="topbar-queue-badge">{ queue_count }</span>
-                            }
-                        </button>
+                        <TopbarShortcut />
                         if search_on {
                             <div style="position: relative;">
                                 <button type="button" class="src-source"
@@ -597,13 +579,7 @@ pub fn search_bar() -> Html {
                         // spacer
                     </div>
                     <div class="topbar-right">
-                        <button type="button" class="iconbtn topbar-queue-btn"
-                                onclick={toggle_queue.clone()} title="Queue">
-                            <i class="ph ph-queue"></i>
-                            if queue_count > 0 {
-                                <span class="topbar-queue-badge">{ queue_count }</span>
-                            }
-                        </button>
+                        <TopbarShortcut />
                         <RemoteDevices />
                         if search_on {
                             <button type="button" class="iconbtn search-trigger"

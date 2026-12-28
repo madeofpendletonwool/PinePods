@@ -49,13 +49,11 @@ import 'package:pinepods_mobile/services/pinepods/server_features.dart';
 import 'package:pinepods_mobile/services/auth_notifier.dart';
 import 'package:pinepods_mobile/services/carplay/carplay_service.dart';
 import 'package:pinepods_mobile/services/settings/mobile_settings_service.dart';
-import 'package:pinepods_mobile/ui/library/downloads.dart';
 import 'package:pinepods_mobile/ui/library/library.dart';
 import 'package:pinepods_mobile/ui/podcast/mini_player.dart';
 import 'package:pinepods_mobile/ui/podcast/podcast_details.dart';
 import 'package:pinepods_mobile/ui/tab_navigator.dart';
 import 'package:pinepods_mobile/ui/search/search.dart';
-import 'package:pinepods_mobile/ui/pinepods/people/followed_people.dart';
 import 'package:pinepods_mobile/ui/pinepods/search.dart';
 import 'package:pinepods_mobile/ui/settings/settings.dart';
 import 'package:pinepods_mobile/ui/themes.dart';
@@ -63,19 +61,11 @@ import 'package:pinepods_mobile/ui/widgets/action_text.dart';
 import 'package:pinepods_mobile/ui/widgets/layout_selector.dart';
 import 'package:pinepods_mobile/ui/widgets/pinepods_bottom_nav.dart';
 import 'package:pinepods_mobile/ui/widgets/search_slide_route.dart';
-import 'package:pinepods_mobile/ui/pinepods/home.dart';
-import 'package:pinepods_mobile/ui/pinepods/feed.dart';
-import 'package:pinepods_mobile/ui/pinepods/inbox.dart';
+import 'package:pinepods_mobile/ui/pinepods/app_pages.dart';
 import 'package:pinepods_mobile/ui/pinepods/ask.dart';
 import 'package:pinepods_mobile/ui/pinepods/listening_notes.dart';
-import 'package:pinepods_mobile/ui/pinepods/saved.dart';
-import 'package:pinepods_mobile/ui/pinepods/queue.dart';
-import 'package:pinepods_mobile/ui/pinepods/history.dart';
-import 'package:pinepods_mobile/ui/pinepods/playlists.dart';
 import 'package:pinepods_mobile/ui/auth/auth_wrapper.dart';
 import 'package:pinepods_mobile/ui/pinepods/user_stats.dart';
-import 'package:pinepods_mobile/ui/pinepods/podcasts.dart';
-import 'package:pinepods_mobile/ui/pinepods/episode_search.dart';
 import 'package:pinepods_mobile/ui/pinepods/podcast_details.dart';
 import 'package:pinepods_mobile/entities/pinepods_search.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
@@ -453,10 +443,10 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
   }
 
   /// Switch the bottom-nav selection to the Downloads tab, if the user has it
-  /// enabled. No-op when Downloads has been removed from [bottomBarOrder].
+  /// enabled. No-op when Downloads isn't in the bar.
   void _openDownloadsTab() {
     final pager = Provider.of<PagerBloc>(context, listen: false);
-    final order = Provider.of<SettingsBloc>(context, listen: false).currentSettings.bottomBarOrder;
+    final order = Provider.of<SettingsBloc>(context, listen: false).currentSettings.bottomBarPages;
     final idx = order.indexOf('Downloads');
     if (idx >= 0) {
       pager.changePage(idx);
@@ -786,23 +776,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
                         actions: <Widget>[
                           // Only takes space once another device is online.
                           const RemoteDevicesButton(hideWhenEmpty: true),
-                          IconButton(
-                            tooltip: L.of(context)!.queue,
-                            icon: const Icon(PhosphorIconsRegular.queue),
-                            onPressed: () async {
-                              await Navigator.push(
-                                context,
-                                MaterialPageRoute<void>(
-                                  fullscreenDialog: false,
-                                  settings: const RouteSettings(name: 'queue'),
-                                  builder: (context) => Scaffold(
-                                    appBar: AppBar(title: Text(L.of(context)!.queue)),
-                                    body: const CustomScrollView(slivers: [PinepodsQueue()]),
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
+                          const TopBarShortcut(),
                           ValueListenableBuilder<ServerFeatures>(
                             valueListenable: ServerFeatures.current,
                             builder: (context, features, _) => !features.search
@@ -948,10 +922,11 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
                 stream: pager.currentPage,
                 initialData: 0,
                 builder: (BuildContext context, AsyncSnapshot<int> snapshot) {
+                  final settingsBloc = Provider.of<SettingsBloc>(context);
                   return StreamBuilder<AppSettings>(
-                    stream: Provider.of<SettingsBloc>(context).settings,
+                    stream: settingsBloc.settings,
                     builder: (context, settingsSnapshot) => PinepodsBottomNav(
-                      order: settingsSnapshot.data?.bottomBarOrder ?? defaultBottomBarOrder,
+                      order: (settingsSnapshot.data ?? settingsBloc.currentSettings).bottomBarPages,
                       selectedIndex: snapshot.data ?? 0,
                       onSelect: pager.changePage,
                     ),
@@ -967,38 +942,8 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
 
   Widget _fragment(int? index, EpisodeBloc searchBloc) {
     final settingsBloc = Provider.of<SettingsBloc>(context, listen: false);
-    final bottomBarOrder = settingsBloc.currentSettings.bottomBarOrder;
-
-    if (index == null || index < 0 || index >= bottomBarOrder.length) {
-      return const PinepodsHome(); // Default to Home
-    }
-
-    final pageLabel = bottomBarOrder[index];
-
-    switch (pageLabel) {
-      case 'Home':
-        return const PinepodsHome();
-      case 'Feed':
-        return const PinepodsFeed();
-      case 'Inbox':
-        return const PinepodsInbox();
-      case 'Saved':
-        return const PinepodsSaved();
-      case 'Podcasts':
-        return const PinepodsPodcasts();
-      case 'People':
-        return const PinepodsPeople();
-      case 'Downloads':
-        return const Downloads();
-      case 'History':
-        return const PinepodsHistory();
-      case 'Playlists':
-        return const PinepodsPlaylists();
-      case 'Search':
-        return const EpisodeSearchPage();
-      default:
-        return const PinepodsHome(); // Default to Home
-    }
+    final pages = settingsBloc.currentSettings.bottomBarPages;
+    return tabPage(pages[index != null && index >= 0 && index < pages.length ? index : 0]);
   }
 
   void _menuSelect(String choice) async {

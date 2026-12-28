@@ -168,4 +168,10 @@ abstract class SettingsService {
 
   List<String> get bottomBarOrder;
   set bottomBarOrder(List<String> value);
+
+  List<String> get bottomBarHidden;
+  set bottomBarHidden(List<String> value);
+
+  String get topBarShortcut;
+  set topBarShortcut(String value);
 }

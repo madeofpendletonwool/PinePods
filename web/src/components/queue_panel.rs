@@ -8,11 +8,62 @@ use crate::requests::pod_req::{
     QueuePodcastRequest, QueuedEpisodesResponse,
 };
 use crate::components::i18n::use_translation;
+use crate::components::labels::creds;
 use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::spawn_local;
 use web_sys::{DragEvent, MouseEvent};
 use yew::prelude::*;
 use yew_router::history::{BrowserHistory, History};
 use yewdux::prelude::*;
+
+/// The episode of the queue row a drag event is on, wherever in the row that is.
+pub fn dragged_over(e: &DragEvent) -> Option<i32> {
+    let target = e.target()?.dyn_into::<web_sys::Element>().ok()?;
+    target.closest("[data-id]").ok()??.get_attribute("data-id")?.parse().ok()
+}
+
+/// Starts dragging a queue row. Returns its episode.
+pub fn start_drag(e: &DragEvent) -> Option<i32> {
+    let id = dragged_over(e)?;
+    if let Some(data) = e.data_transfer() {
+        let _ = data.set_data("text/plain", &id.to_string());
+        data.set_effect_allowed("move");
+    }
+    Some(id)
+}
+
+/// Puts an episode of the queue where another one is, here and on the server.
+pub fn move_in_queue(dragged: i32, target: i32) {
+    let Some((server, key, user_id)) = creds() else { return };
+    let dispatch = Dispatch::<EpisodeStatusState>::global();
+    let Some(mut episodes) = dispatch.get().queued_episodes.as_ref().map(|q| q.episodes.clone()) else { return };
+    let at = |id: i32| episodes.iter().position(|e| e.episodeid == id);
+    let (Some(from), Some(to)) = (at(dragged), at(target)) else { return };
+    if from == to {
+        return;
+    }
+    let moved = episodes.remove(from);
+    episodes.insert(to, moved);
+    let order = episodes.iter().map(|e| ReorderQueueItem { episode_id: e.episodeid, is_youtube: e.is_youtube }).collect();
+    dispatch.reduce_mut(|s| s.queued_episodes = Some(QueuedEpisodesResponse { episodes }));
+    spawn_local(async move {
+        if let Err(e) = call_reorder_queue(&server, &Some(key), &user_id, order).await {
+            log::error!("Queue reorder failed: {e}");
+        }
+    });
+}
+
+pub fn clear_queue() {
+    let Some((server, key, user_id)) = creds() else { return };
+    spawn_local(async move {
+        if call_clear_queue(&server, &Some(key), &user_id).await.is_ok() {
+            Dispatch::<EpisodeStatusState>::global().reduce_mut(|s| {
+                s.queued_episodes = Some(QueuedEpisodesResponse { episodes: vec![] });
+                s.queued_episode_ids = Some(vec![]);
+            });
+        }
+    });
+}
 
 #[function_component(QueuePanel)]
 pub fn queue_panel() -> Html {
@@ -41,30 +92,7 @@ pub fn queue_panel() -> Html {
         })
     };
 
-    let on_clear_queue = {
-        let ep_dispatch = ep_dispatch.clone();
-        let app_state = app_state.clone();
-        Callback::from(move |_: MouseEvent| {
-            if let (Some(auth), Some(user)) = (
-                app_state.auth_details.as_ref(),
-                app_state.user_details.as_ref(),
-            ) {
-                let server = auth.server_name.clone();
-                let key = auth.api_key.clone();
-                let uid = user.UserID;
-                let dispatch = ep_dispatch.clone();
-                wasm_bindgen_futures::spawn_local(async move {
-                    if call_clear_queue(&server, &key, &uid).await.is_ok() {
-                        dispatch.reduce_mut(|s| {
-                            s.queued_episodes =
-                                Some(QueuedEpisodesResponse { episodes: vec![] });
-                            s.queued_episode_ids = Some(vec![]);
-                        });
-                    }
-                });
-            }
-        })
-    };
+    let on_clear_queue = Callback::from(|_: MouseEvent| clear_queue());
 
     let on_scrim_click = close.clone();
 
@@ -121,28 +149,7 @@ pub fn queue_panel() -> Html {
 
     let ondragstart = {
         let dragging_id = dragging_id.clone();
-        Callback::from(move |e: DragEvent| {
-            if let Some(tgt) = e.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) {
-                let mut el = tgt;
-                for _ in 0..8 {
-                    if let Some(id_str) = el.get_attribute("data-id") {
-                        if let Ok(id) = id_str.parse::<i32>() {
-                            dragging_id.set(Some(id));
-                            if let Some(dt) = e.data_transfer() {
-                                let _ = dt.set_data("text/plain", &id_str);
-                                dt.set_effect_allowed("move");
-                            }
-                        }
-                        break;
-                    }
-                    if let Some(parent) = el.parent_element() {
-                        el = parent;
-                    } else {
-                        break;
-                    }
-                }
-            }
-        })
+        Callback::from(move |e: DragEvent| dragging_id.set(start_drag(&e)))
     };
 
     let ondragover = Callback::from(|e: DragEvent| {
@@ -159,83 +166,11 @@ pub fn queue_panel() -> Html {
 
     let ondrop = {
         let dragging_id = dragging_id.clone();
-        let ep_dispatch = ep_dispatch.clone();
-        let ep_status = ep_status.clone();
-        let app_state = app_state.clone();
         Callback::from(move |e: DragEvent| {
             e.prevent_default();
-            let dragged = match *dragging_id {
-                Some(id) => id,
-                None => return,
-            };
-
-            let mut target_id = None::<i32>;
-            if let Some(tgt) = e.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) {
-                let mut el = tgt;
-                for _ in 0..8 {
-                    if let Some(id_str) = el.get_attribute("data-id") {
-                        target_id = id_str.parse::<i32>().ok();
-                        break;
-                    }
-                    if let Some(parent) = el.parent_element() {
-                        el = parent;
-                    } else {
-                        break;
-                    }
-                }
+            if let (Some(dragged), Some(target)) = (*dragging_id, dragged_over(&e)) {
+                move_in_queue(dragged, target);
             }
-
-            if let Some(tid) = target_id {
-                if tid != dragged {
-                    if let Some(queued) = ep_status.queued_episodes.as_ref() {
-                        let mut episodes = queued.episodes.clone();
-                        if let (Some(from), Some(to)) = (
-                            episodes.iter().position(|ep| ep.episodeid == dragged),
-                            episodes.iter().position(|ep| ep.episodeid == tid),
-                        ) {
-                            let item = episodes.remove(from);
-                            episodes.insert(to, item);
-
-                            let reorder_items: Vec<ReorderQueueItem> = episodes
-                                .iter()
-                                .map(|ep| ReorderQueueItem {
-                                    episode_id: ep.episodeid,
-                                    is_youtube: ep.is_youtube,
-                                })
-                                .collect();
-
-                            ep_dispatch.reduce_mut(|s| {
-                                s.queued_episodes =
-                                    Some(QueuedEpisodesResponse { episodes: episodes });
-                            });
-
-                            if let (Some(auth), Some(user)) = (
-                                app_state.auth_details.as_ref(),
-                                app_state.user_details.as_ref(),
-                            ) {
-                                let server = auth.server_name.clone();
-                                let key = auth.api_key.clone();
-                                let uid = user.UserID;
-                                wasm_bindgen_futures::spawn_local(async move {
-                                    if let Err(err) = call_reorder_queue(
-                                        &server,
-                                        &key,
-                                        &uid,
-                                        reorder_items,
-                                    )
-                                    .await
-                                    {
-                                        web_sys::console::log_1(
-                                            &format!("Queue reorder failed: {:?}", err).into(),
-                                        );
-                                    }
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-
             dragging_id.set(None);
         })
     };

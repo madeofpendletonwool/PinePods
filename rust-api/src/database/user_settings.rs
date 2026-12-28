@@ -692,6 +692,52 @@ impl DatabasePool {
         Ok(success)
     }
 
+    /// The user's web menu and top bar shortcut, as JSON. None if they never changed them.
+    pub async fn get_navigation(&self, user_id: i32) -> AppResult<Option<String>> {
+        Ok(dialect_match!(self, {
+            pg(pool) => {
+                q::query(r#"SELECT navigation FROM "UserSettings" WHERE userid = $1"#)
+                    .bind(user_id)
+                    .fetch_optional(pool)
+                    .await?
+                    .map(|row| row.try_get::<Option<String>, _>("navigation"))
+                    .transpose()?
+                    .flatten()
+            },
+            mysql(pool) => {
+                sqlx::query("SELECT Navigation FROM UserSettings WHERE UserID = ?")
+                    .bind(user_id)
+                    .fetch_optional(pool)
+                    .await?
+                    .map(|row| row.try_get::<Option<String>, _>("Navigation"))
+                    .transpose()?
+                    .flatten()
+            },
+        }))
+    }
+
+    pub async fn set_navigation(&self, user_id: i32, navigation: &str) -> AppResult<()> {
+        dialect_match!(self, {
+            pg(pool) => {
+                q::query(r#"INSERT INTO "UserSettings" (userid, navigation, theme) VALUES ($1, $2, 'Nordic')
+                            ON CONFLICT (userid) DO UPDATE SET navigation = EXCLUDED.navigation"#)
+                    .bind(user_id)
+                    .bind(navigation)
+                    .execute(pool)
+                    .await?;
+            },
+            mysql(pool) => {
+                sqlx::query("INSERT INTO UserSettings (UserID, Navigation, Theme) VALUES (?, ?, 'Nordic')
+                             ON DUPLICATE KEY UPDATE Navigation = VALUES(Navigation)")
+                    .bind(user_id)
+                    .bind(navigation)
+                    .execute(pool)
+                    .await?;
+            },
+        });
+        Ok(())
+    }
+
     /// Where Add to queue puts an episode when the client doesn't say. Bottom unless set.
     pub async fn get_queue_add_position(&self, user_id: i32) -> AppResult<crate::models::QueueAddPosition> {
         let value: Option<String> = dialect_match!(self, {

@@ -38,7 +38,8 @@ class SettingsBloc extends Bloc {
   final BehaviorSubject<int?> _pinepodsUserId = BehaviorSubject<int?>();
   final BehaviorSubject<String?> _pinepodsUsername = BehaviorSubject<String?>();
   final BehaviorSubject<String?> _pinepodsEmail = BehaviorSubject<String?>();
-  final BehaviorSubject<List<String>> _bottomBarOrder = BehaviorSubject<List<String>>();
+  final BehaviorSubject<({List<String> order, List<String> hidden})> _bottomBar = BehaviorSubject();
+  final BehaviorSubject<String> _topBarShortcut = BehaviorSubject<String>();
   final BehaviorSubject<bool> _autoDownloadWifiOnly = BehaviorSubject<bool>();
   final BehaviorSubject<bool> _preferServerDownloadSource = BehaviorSubject<bool>();
   final BehaviorSubject<bool> _pinepodsUseGravatar = BehaviorSubject<bool>();
@@ -121,6 +122,8 @@ class SettingsBloc extends Bloc {
       pinepodsUsername: _settingsService.pinepodsUsername,
       pinepodsEmail: _settingsService.pinepodsEmail,
       bottomBarOrder: _settingsService.bottomBarOrder,
+      bottomBarHidden: _settingsService.bottomBarHidden,
+      topBarShortcut: _settingsService.topBarShortcut,
       autoDownloadWifiOnly: _settingsService.autoDownloadWifiOnly,
       preferServerDownloadSource: _settingsService.preferServerDownloadSource,
       pinepodsUseGravatar: _settingsService.pinepodsUseGravatar,
@@ -278,10 +281,17 @@ class SettingsBloc extends Bloc {
       _settingsService.layoutMode = mode;
     });
 
-    _bottomBarOrder.listen((order) {
-      _currentSettings = _currentSettings.copyWith(bottomBarOrder: order);
+    _bottomBar.listen((bar) {
+      _currentSettings = _currentSettings.copyWith(bottomBarOrder: bar.order, bottomBarHidden: bar.hidden);
       _settings.add(_currentSettings);
-      _settingsService.bottomBarOrder = order;
+      _settingsService.bottomBarOrder = bar.order;
+      _settingsService.bottomBarHidden = bar.hidden;
+    });
+
+    _topBarShortcut.listen((page) {
+      _currentSettings = _currentSettings.copyWith(topBarShortcut: page);
+      _settings.add(_currentSettings);
+      _settingsService.topBarShortcut = page;
     });
 
     _autoDownloadWifiOnly.listen((value) {
@@ -399,7 +409,10 @@ class SettingsBloc extends Bloc {
 
   void Function(String?) get setPinepodsEmail => _pinepodsEmail.add;
 
-  void Function(List<String>) get setBottomBarOrder => _bottomBarOrder.add;
+  /// Every page in its order, and which of them don't show.
+  void setBottomBar(List<String> order, List<String> hidden) => _bottomBar.add((order: order, hidden: hidden));
+
+  void Function(String) get setTopBarShortcut => _topBarShortcut.add;
 
   void Function(bool) get setAutoDownloadWifiOnly => _autoDownloadWifiOnly.add;
 
@@ -611,7 +624,8 @@ class SettingsBloc extends Bloc {
     _pinepodsUserId.close();
     _pinepodsUsername.close();
     _pinepodsEmail.close();
-    _bottomBarOrder.close();
+    _bottomBar.close();
+    _topBarShortcut.close();
     _autoDownloadWifiOnly.close();
     _preferServerDownloadSource.close();
     _pinepodsUseGravatar.close();

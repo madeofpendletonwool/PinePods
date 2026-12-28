@@ -4,10 +4,10 @@
 
 import 'package:pinepods_mobile/entities/search_providers.dart';
 
-/// Every bottom-bar page, in the default order.
+/// Every page the bottom bar can have, in the default order.
 /// These are page ids, not display text; see bottomNavLabel.
 const List<String> defaultBottomBarOrder = [
-  'Home', 'Feed', 'Inbox', 'Saved', 'Podcasts', 'People', 'Downloads', 'History', 'Playlists', 'Search', // i18n-ignore
+  'Home', 'Feed', 'Inbox', 'Queue', 'Saved', 'Podcasts', 'People', 'Downloads', 'History', 'Playlists', 'Search', // i18n-ignore
 ];
 
 /// A saved bar order made usable: pages it doesn't know are dropped, and pages
@@ -16,6 +16,12 @@ List<String> normalizeBottomBarOrder(List<String> saved) {
   final known = saved.where(defaultBottomBarOrder.contains).toSet().toList();
   return [...known, ...defaultBottomBarOrder.where((p) => !known.contains(p))];
 }
+
+/// Pages that aren't in the bottom bar until they're turned on.
+const List<String> defaultBottomBarHidden = ['Queue']; // i18n-ignore
+
+/// The page the top bar's button opens unless another one is chosen.
+const String defaultTopBarShortcut = 'Queue'; // i18n-ignore
 
 class AppSettings {
   /// The current theme name.
@@ -76,8 +82,20 @@ class AppSettings {
 
   final String? pinepodsEmail;
 
-  /// Custom order for bottom navigation bar items
+  /// Custom order for bottom navigation bar items, hidden ones included.
   final List<String> bottomBarOrder;
+
+  /// The pages of [bottomBarOrder] that don't show.
+  final List<String> bottomBarHidden;
+
+  /// The page the top bar's button opens.
+  final String topBarShortcut;
+
+  /// The pages in the bottom bar. A tab's index is its position here.
+  List<String> get bottomBarPages {
+    final pages = bottomBarOrder.where((p) => !bottomBarHidden.contains(p)).toList();
+    return pages.isEmpty ? [bottomBarOrder.first] : pages;
+  }
 
   /// Only run automatic downloads while connected to WiFi/ethernet.
   final bool autoDownloadWifiOnly;
@@ -151,6 +169,8 @@ class AppSettings {
     this.pinepodsUsername,
     this.pinepodsEmail,
     required this.bottomBarOrder,
+    this.bottomBarHidden = defaultBottomBarHidden,
+    this.topBarShortcut = defaultTopBarShortcut,
     this.autoDownloadWifiOnly = true,
     this.preferServerDownloadSource = true,
     this.pinepodsUseGravatar = false,
@@ -192,6 +212,8 @@ class AppSettings {
         pinepodsUsername = null,
         pinepodsEmail = null,
         bottomBarOrder = defaultBottomBarOrder,
+        bottomBarHidden = defaultBottomBarHidden,
+        topBarShortcut = defaultTopBarShortcut,
         autoDownloadWifiOnly = true,
         preferServerDownloadSource = true,
         pinepodsUseGravatar = false,
@@ -232,6 +254,8 @@ class AppSettings {
     String? pinepodsUsername,
     String? pinepodsEmail,
     List<String>? bottomBarOrder,
+    List<String>? bottomBarHidden,
+    String? topBarShortcut,
     bool? autoDownloadWifiOnly,
     bool? preferServerDownloadSource,
     bool? pinepodsUseGravatar,
@@ -272,6 +296,8 @@ class AppSettings {
         pinepodsUsername: pinepodsUsername ?? this.pinepodsUsername,
         pinepodsEmail: pinepodsEmail ?? this.pinepodsEmail,
         bottomBarOrder: bottomBarOrder ?? this.bottomBarOrder,
+        bottomBarHidden: bottomBarHidden ?? this.bottomBarHidden,
+        topBarShortcut: topBarShortcut ?? this.topBarShortcut,
         autoDownloadWifiOnly: autoDownloadWifiOnly ?? this.autoDownloadWifiOnly,
         preferServerDownloadSource: preferServerDownloadSource ?? this.preferServerDownloadSource,
         pinepodsUseGravatar: pinepodsUseGravatar ?? this.pinepodsUseGravatar,

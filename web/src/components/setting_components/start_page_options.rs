@@ -72,6 +72,7 @@ pub fn startpage() -> Html {
     let pages = [
         ("home", "home"),
         ("feed", "feed"),
+        ("inbox", "inbox"),
         ("search", "search"),
         ("queue", "queue"),
         ("saved", "saved"),

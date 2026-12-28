@@ -30,6 +30,7 @@ pub(crate) mod loading;
 pub(crate) mod modal;
 pub mod login_shell;
 pub mod misc_func;
+pub mod nav_pages;
 pub(crate) mod navigation;
 pub(crate) mod notification_center;
 pub(crate) mod remote_devices;

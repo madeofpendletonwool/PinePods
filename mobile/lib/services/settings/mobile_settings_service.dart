@@ -328,6 +328,25 @@ class MobileSettingsService extends SettingsService {
   }
 
   @override
+  List<String> get bottomBarHidden =>
+      _sharedPreferences.getStringList('bottom_bar_hidden') ?? defaultBottomBarHidden;
+
+  @override
+  set bottomBarHidden(List<String> value) {
+    _sharedPreferences.setStringList('bottom_bar_hidden', value);
+    settingsNotifier.sink.add('bottom_bar_hidden');
+  }
+
+  @override
+  String get topBarShortcut => _sharedPreferences.getString('top_bar_shortcut') ?? defaultTopBarShortcut;
+
+  @override
+  set topBarShortcut(String value) {
+    _sharedPreferences.setString('top_bar_shortcut', value);
+    settingsNotifier.sink.add('top_bar_shortcut');
+  }
+
+  @override
   bool get autoDownloadWifiOnly => _sharedPreferences.getBool('autoDownloadWifiOnly') ?? true;
 
   @override
