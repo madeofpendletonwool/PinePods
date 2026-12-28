@@ -49,7 +49,10 @@ String timeLeftText(AppLocalizations l, Duration left) {
 
 /// "Downloading 12 of 40", or what is in the way.
 String downloadsHeadline(AppLocalizations l, PhoneDownloads queue) {
-  if (queue.pendingCount == 0) return l.downloads_all_done;
+  if (queue.pendingCount == 0) {
+    final failed = queue.failed.length;
+    return failed > 0 ? l.downloads_some_failed(failed) : l.downloads_all_done;
+  }
   final hold = queue.hold;
   if (hold != null) return waitTitle(l, hold);
   return l.downloading_status((queue.doneCount + 1).clamp(1, queue.totalCount), queue.totalCount);

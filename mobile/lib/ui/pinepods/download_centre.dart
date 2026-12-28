@@ -227,7 +227,7 @@ class _Overview extends StatelessWidget {
     final muted = softNeutral(theme).withValues(alpha: 0.7);
 
     final (icon, title) = done
-        ? (failed > 0 && queue.doneCount == 0)
+        ? failed > 0
               ? (PhosphorIconsRegular.warningCircle, l.downloads_some_failed(failed))
               : (PhosphorIconsFill.checkCircle, l.downloads_all_done)
         : hold != null
