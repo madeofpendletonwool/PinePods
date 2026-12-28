@@ -84,6 +84,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:pinepods_mobile/services/auto_download/download_cleanup_service.dart';
 import 'package:pinepods_mobile/services/global_services.dart';
+import 'package:pinepods_mobile/services/inbox_badge.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
 
 var theme = Themes.lightTheme().themeData;
@@ -236,6 +237,7 @@ class PinepodsPodcastAppState extends State<PinepodsPodcastApp> {
     ServerFeatures.refresh(settings.pinepodsServer, settings.pinepodsApiKey);
     unawaited(AskService.instance.signIn(settings.pinepodsServer, settings.pinepodsApiKey));
     PluginService.instance.signIn(settings.pinepodsServer, settings.pinepodsApiKey);
+    unawaited(InboxBadge.instance.syncAccount(settings.pinepodsServer, settings.pinepodsApiKey));
   }
 
   /// Adopt the account's language, as the web app does, when the user chose
@@ -705,6 +707,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
         final settings = Provider.of<SettingsBloc>(context, listen: false).currentSettings;
         ServerFeatures.refresh(settings.pinepodsServer, settings.pinepodsApiKey);
         unawaited(AskService.instance.refresh());
+        unawaited(InboxBadge.instance.refresh());
         DownloadCleanupService.run(
           context: context,
           pinepodsService: GlobalServices.pinepodsService,
@@ -727,6 +730,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
         print('Deep Link: App paused');
         audioBloc.transitionLifecycleState(LifecycleState.pause);
         GlobalServices.nowPlayingService?.setVisible(false);
+        unawaited(InboxBadge.instance.refresh());
         break;
       default:
         break;

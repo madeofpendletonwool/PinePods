@@ -78,9 +78,22 @@ class PinepodsService {
     return _client.get(url, headers: headers).timeout(_timeout);
   }
 
-  Future<http.Response> _post(Uri url, {Map<String, String>? headers, Object? body}) {
-    return _client.post(url, headers: headers, body: body).timeout(_timeout);
+  Future<http.Response> _post(Uri url, {Map<String, String>? headers, Object? body}) async {
+    final response = await _client.post(url, headers: headers, body: body).timeout(_timeout);
+    final notify = onInboxMayChange;
+    if (notify != null && response.statusCode == 200) {
+      final path = url.path.split('/api/data/').last;
+      if (_inboxPaths.hasMatch(path)) notify(progress: path == 'progress' || path == 'record_listen_duration');
+    }
+    return response;
   }
+
+  /// Called after something that can change what is in the inbox.
+  static void Function({bool progress})? onInboxMayChange;
+
+  static final _inboxPaths = RegExp(
+      r'^(inbox/(?!contains)|episodes/(un)?hide$|podcast/\d+/complete$|bulk_|queue_pod$|remove_|save_episode$|'
+      r'mark_episode_|download_podcast$|delete_episode$|progress$|record_listen_duration$|add_podcast$)');
 
   Future<http.Response> _put(Uri url, {Map<String, String>? headers, Object? body}) {
     return _client.put(url, headers: headers, body: body).timeout(_timeout);
@@ -888,6 +901,21 @@ class PinepodsService {
     if (response.statusCode != 200) throw _httpError(response);
     return ((jsonDecode(response.body) as Map<String, dynamic>)['changed'] as num?)?.toInt() ?? 0;
   }
+
+  /// Which of these episodes are in the inbox. Throws [ServerTooOldException] when the server
+  /// can't have episodes added to it.
+  Future<Set<(int, bool)>> inInbox(List<(int, bool)> episodes) async {
+    _requireAuth();
+    final response = await _post(Uri.parse('$_server/api/data/inbox/contains'),
+        headers: _jsonHeaders, body: jsonEncode({'episodes': _refs(episodes)}));
+    return {
+      for (final e in _triageBody(response)['episodes'] as List? ?? const [])
+        ((e['episode_id'] as num).toInt(), e['is_youtube'] == true),
+    };
+  }
+
+  /// Put episodes in the inbox, whatever their age and whether or not their podcast is followed.
+  Future<int> addToInbox(List<(int, bool)> episodes) => _inboxChange('inbox/add', {'episodes': _refs(episodes)});
 
   /// Take episodes out of the inbox.
   Future<int> dismissInbox(List<(int, bool)> episodes) => _inboxChange('inbox/dismiss', {'episodes': _refs(episodes)});

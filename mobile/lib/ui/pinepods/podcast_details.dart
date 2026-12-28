@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:math' show max;
 import 'package:flutter/material.dart';
 import 'package:pinepods_mobile/ui/pinepods/hidden_episodes.dart';
+import 'package:pinepods_mobile/ui/pinepods/in_inbox.dart';
 import 'package:pinepods_mobile/ui/pinepods/labels.dart';
 import 'package:http/http.dart' as http;
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
@@ -1884,8 +1885,21 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
           Navigator.of(context).pop();
           _hideEpisodeContextMenu();
         },
+        onAddedToInbox: () => _notCompleted({episode.episodeId}),
       ),
     );
+  }
+
+  /// Adding finished episodes to the inbox makes them unfinished again.
+  void _notCompleted(Set<int> ids) {
+    if (!mounted) return;
+    setState(() {
+      for (var i = 0; i < _episodes.length; i++) {
+        final e = _episodes[i];
+        if (e.completed && ids.contains(e.episodeId)) _episodes[i] = _updateEpisodeProperty(e, completed: false);
+      }
+      _filterEpisodes();
+    });
   }
 
   void _hideEpisodeContextMenu() {
@@ -2378,6 +2392,20 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
                         () => _bulkAction('queue_episodes', apply: (e) => _updateEpisodeProperty(e, queued: true))),
                     action(PhosphorIconsRegular.bookmarkSimple, L.of(context)!.save,
                         () => _bulkAction('save_episodes', apply: (e) => _updateEpisodeProperty(e, saved: true))),
+                    if (_selected.isNotEmpty)
+                      InInboxBuilder(
+                        episodes: [for (final id in _selected) (id, _isYoutube)],
+                        builder: (context, inInbox) => action(
+                            PhosphorIconsRegular.tray, inInbox ? L.of(context)!.inbox_remove : L.of(context)!.inbox_add,
+                            () async {
+                          final ids = _selectedIds;
+                          final done = await setInInbox(this.context, [for (final id in ids) (id, _isYoutube)], !inInbox,
+                              wereHidden: _showHidden);
+                          if (!done || !mounted) return;
+                          if (!inInbox) _notCompleted(ids.toSet());
+                          _setSelecting(false);
+                        }),
+                      ),
                     action(PhosphorIconsRegular.checkCircle, L.of(context)!.complete_action,
                         () => _bulkAction('mark_episodes_completed',
                             apply: (e) => _updateEpisodeProperty(e, completed: true))),
