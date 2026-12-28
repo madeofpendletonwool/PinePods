@@ -607,3 +607,96 @@ async fn a_channels_back_catalogue_is_not_transcribed_when_subscribing() {
     wait_for_transcript(&app, &user, fresh).await;
     assert_eq!(int(&app, r#"SELECT COUNT(*) FROM "EpisodeTranscripts""#).await, Some(1));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ad_prompt_can_be_changed_and_reset() {
+    let app = TestApp::new().await;
+    let admin = app.admin().await.clone();
+    let base = json!({ "transcription_model": "base", "llm_backend": "local", "llm_model": "m" });
+    let with = |extra: Value| {
+        let mut body = base.clone();
+        for (k, v) in extra.as_object().unwrap() {
+            body[k] = v.clone();
+        }
+        body
+    };
+    let settings = || async {
+        app.get("/api/data/ai_settings").key(&admin).send().await.ok_json()["settings"].clone()
+    };
+
+    save(&app, base.clone()).await;
+    let s = settings().await;
+    assert_eq!(s["ad_system_prompt"], Value::Null, "{s}");
+    assert_eq!(s["ad_instruction"], Value::Null, "{s}");
+    assert!(s["ad_system_prompt_default"].as_str().unwrap().contains("advertisements and sponsor reads"));
+    assert!(s["ad_instruction_default"].as_str().unwrap().contains("start_index"));
+
+    let custom = json!({ "ad_system_prompt": "Our rules.", "ad_instruction": "Our task." });
+    save(&app, with(custom)).await;
+    let s = settings().await;
+    assert_eq!(s["ad_system_prompt"], "Our rules.");
+    assert_eq!(s["ad_instruction"], "Our task.");
+
+    // Fields left out keep what is stored.
+    save(&app, base.clone()).await;
+    let s = settings().await;
+    assert_eq!(s["ad_system_prompt"], "Our rules.");
+    assert_eq!(s["ad_instruction"], "Our task.");
+
+    // Empty strings clear them.
+    save(&app, with(json!({ "ad_system_prompt": " ", "ad_instruction": "" }))).await;
+    let s = settings().await;
+    assert_eq!(s["ad_system_prompt"], Value::Null, "{s}");
+    assert_eq!(s["ad_instruction"], Value::Null, "{s}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn detection_uses_the_admin_and_podcast_prompts() {
+    let app = TestApp::new().await;
+    let (url, chats) = start_llm_mock().await;
+    let admin = app.admin().await.clone();
+    let user = app.user("listener").await;
+    let pod = podcast(&app, &user).await;
+    let ep = MediaRef::Episode(app.episode_id(&user, pod, "Episode 1").await);
+
+    let mut settings = remote_backends(&url);
+    settings["ad_system_prompt"] = json!("Mark only sponsor reads as ads.");
+    settings["ad_instruction"] = json!("Reply with the JSON only.");
+    save(&app, settings).await;
+
+    let rules = json!({ "podcast_id": pod, "prompt": "This show's Patreon plug counts as an ad." });
+    app.post("/api/data/podcast_ad_prompt").key(&admin).json(&rules).send().await.assert_ok();
+    let shown = app.get("/api/data/podcast_ad_prompt").key(&admin).query("podcast_id", pod).send().await.ok_json();
+    assert_eq!(shown["prompt"], rules["prompt"]);
+
+    detect(&app, &user, ep).await.assert_ok();
+    wait_for_ads(&app, &user, ep).await;
+    let sent = chats.lock().unwrap().clone();
+    let chat = sent.last().expect("asked the LLM");
+    let system = chat.body["messages"][0]["content"].as_str().unwrap();
+    assert!(system.starts_with("Mark only sponsor reads as ads."), "{system}");
+    assert!(system.ends_with("\n\nAdditional rules for this podcast:\nThis show's Patreon plug counts as an ad."), "{system}");
+    let prompt = chat.body["messages"][1]["content"].as_str().unwrap();
+    assert!(prompt.starts_with("Reply with the JSON only."), "{prompt}");
+
+    // The rules follow the feed: another subscriber's copy of the podcast has them too.
+    let partner = app.user("partner").await;
+    let partner_pod = app.subscribe(&partner, &app.fixtures().url("ads.xml"), 1).await;
+    let shown = app.get("/api/data/podcast_ad_prompt").key(&admin).query("podcast_id", partner_pod).send().await.ok_json();
+    assert_eq!(shown["prompt"], rules["prompt"]);
+
+    // Only admins see or change them.
+    for resp in [
+        app.get("/api/data/podcast_ad_prompt").key(&partner).query("podcast_id", pod).send().await,
+        app.post("/api/data/podcast_ad_prompt").key(&partner)
+            .json(&json!({ "podcast_id": pod, "prompt": "mine" })).send().await,
+    ] {
+        assert_eq!(resp.status, 403);
+    }
+
+    // An empty prompt clears the rules.
+    app.post("/api/data/podcast_ad_prompt").key(&admin)
+        .json(&json!({ "podcast_id": pod, "prompt": "" })).send().await.assert_ok();
+    let shown = app.get("/api/data/podcast_ad_prompt").key(&admin).query("podcast_id", pod).send().await.ok_json();
+    assert_eq!(shown["prompt"], Value::Null, "{shown}");
+}

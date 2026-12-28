@@ -46,6 +46,11 @@ fn clamp_chunk_seconds(seconds: i32) -> i32 {
     seconds.clamp(*CHUNK_SECONDS.start(), *CHUNK_SECONDS.end())
 }
 
+/// A stored text, trimmed; empty counts as unset.
+fn non_empty(value: Option<String>) -> Option<String> {
+    value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
 /// AI config as shown to (and updated from) the AI Settings page. Never carries the API keys —
 /// only whether one is set.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
@@ -71,6 +76,16 @@ pub struct AiSettings {
     pub transcription_chunk_seconds: i32,
     #[serde(default = "default_at_once")]
     pub transcription_at_once: i32,
+    /// Admin overrides of the ad detection prompt; empty means the built-in default.
+    #[serde(default)]
+    pub ad_system_prompt: Option<String>,
+    #[serde(default)]
+    pub ad_instruction: Option<String>,
+    /// The built-in prompts, for showing them as placeholders.
+    #[serde(default)]
+    pub ad_system_prompt_default: String,
+    #[serde(default)]
+    pub ad_instruction_default: String,
 }
 
 /// Update payload from the settings page. An API key is only written when `Some(non-empty)`,
@@ -104,6 +119,11 @@ pub struct AiSettingsUpdate {
     pub transcription_chunk_seconds: Option<i32>,
     #[serde(default)]
     pub transcription_at_once: Option<i32>,
+    /// Absent keeps the stored prompt; an empty string clears it.
+    #[serde(default)]
+    pub ad_system_prompt: Option<String>,
+    #[serde(default)]
+    pub ad_instruction: Option<String>,
 }
 
 /// Raw row incl. the still-encrypted API keys (internal only).
@@ -123,6 +143,8 @@ struct RawAiSettings {
     transcription_language: Option<String>,
     transcription_chunk_seconds: Option<i32>,
     transcription_at_once: Option<i32>,
+    ad_system_prompt: Option<String>,
+    ad_instruction: Option<String>,
 }
 
 impl RawAiSettings {
@@ -168,6 +190,8 @@ macro_rules! raw_from_row {
             transcription_language: r.try_get("transcription_language").ok().flatten(),
             transcription_chunk_seconds: r.try_get("transcription_chunk_seconds").ok().flatten(),
             transcription_at_once: r.try_get("transcription_at_once").ok().flatten(),
+            ad_system_prompt: r.try_get("ad_system_prompt").ok().flatten(),
+            ad_instruction: r.try_get("ad_instruction").ok().flatten(),
         }
     }};
 }
@@ -180,7 +204,8 @@ macro_rules! select_columns {
         TranscriptionBackend AS transcription_backend, TranscriptionUrl AS transcription_url,
         TranscriptionApiKey AS transcription_api_key, TranscriptionRemoteModel AS transcription_remote_model,
         TranscriptionLanguage AS transcription_language, TranscriptionChunkSeconds AS transcription_chunk_seconds,
-        TranscriptionAtOnce AS transcription_at_once"
+        TranscriptionAtOnce AS transcription_at_once, AdSystemPrompt AS ad_system_prompt,
+        AdInstruction AS ad_instruction"
     };
 }
 
@@ -232,7 +257,19 @@ pub async fn get_ai_settings(db_pool: &DatabasePool) -> Result<AiSettings, Strin
         transcription_url: raw.transcription_url,
         transcription_remote_model: raw.transcription_remote_model,
         transcription_language: raw.transcription_language,
+        ad_system_prompt: non_empty(raw.ad_system_prompt),
+        ad_instruction: non_empty(raw.ad_instruction),
+        ad_system_prompt_default: crate::services::ad_detection_llm::AD_SYSTEM_PROMPT.to_string(),
+        ad_instruction_default: crate::services::ad_detection_llm::AD_INSTRUCTION.to_string(),
     })
+}
+
+/// The admin's ad detection prompt overrides; empty counts as unset (use the defaults).
+pub async fn ad_prompt_overrides(db_pool: &DatabasePool) -> (Option<String>, Option<String>) {
+    match read_row(db_pool).await {
+        Ok(raw) => (non_empty(raw.ad_system_prompt), non_empty(raw.ad_instruction)),
+        Err(_) => (None, None),
+    }
 }
 
 /// Where an AI capability runs: transcription per `AISettings.TranscriptionBackend`, ad detection
@@ -378,6 +415,8 @@ pub async fn set_ai_settings(db_pool: &DatabasePool, update: AiSettingsUpdate) -
     let chunk_seconds =
         update.transcription_chunk_seconds.map(clamp_chunk_seconds).or(stored.transcription_chunk_seconds);
     let at_once = update.transcription_at_once.map(clamp_at_once).or(stored.transcription_at_once);
+    let ad_system_prompt = keep(update.ad_system_prompt, stored.ad_system_prompt);
+    let ad_instruction = keep(update.ad_instruction, stored.ad_instruction);
 
     let device = update.whisper_device.unwrap_or_else(|| "cpu".to_string());
     let compute = update.whisper_compute_type.unwrap_or_else(|| "int8".to_string());
@@ -389,14 +428,14 @@ pub async fn set_ai_settings(db_pool: &DatabasePool, update: AiSettingsUpdate) -
                     LlmUrl=$4, LlmApiKey=$5, WhisperDevice=$6, WhisperComputeType=$7,
                     TranscriptionBackend=$8, TranscriptionUrl=$9, TranscriptionApiKey=$10,
                     TranscriptionRemoteModel=$11, TranscriptionLanguage=$12, TranscriptionChunkSeconds=$13,
-                    TranscriptionAtOnce=$14,
+                    TranscriptionAtOnce=$14, AdSystemPrompt=$15, AdInstruction=$16,
                     UpdatedAt=CURRENT_TIMESTAMP WHERE AISettingsID = 1
             "#)
             .bind(&update.transcription_model).bind(&update.llm_backend).bind(&update.llm_model)
             .bind(&update.llm_url).bind(&llm_key).bind(&device).bind(&compute)
             .bind(&asr_backend).bind(&asr_url).bind(&asr_key)
             .bind(&asr_model).bind(&asr_language).bind(chunk_seconds)
-            .bind(at_once)
+            .bind(at_once).bind(&ad_system_prompt).bind(&ad_instruction)
             .execute(pool).await.map_err(|e| e.to_string())?;
         },
         mysql(pool) => {
@@ -405,14 +444,14 @@ pub async fn set_ai_settings(db_pool: &DatabasePool, update: AiSettingsUpdate) -
                     LlmUrl=?, LlmApiKey=?, WhisperDevice=?, WhisperComputeType=?,
                     TranscriptionBackend=?, TranscriptionUrl=?, TranscriptionApiKey=?,
                     TranscriptionRemoteModel=?, TranscriptionLanguage=?, TranscriptionChunkSeconds=?,
-                    TranscriptionAtOnce=?,
+                    TranscriptionAtOnce=?, AdSystemPrompt=?, AdInstruction=?,
                     UpdatedAt=CURRENT_TIMESTAMP WHERE AISettingsID = 1
             "#)
             .bind(&update.transcription_model).bind(&update.llm_backend).bind(&update.llm_model)
             .bind(&update.llm_url).bind(&llm_key).bind(&device).bind(&compute)
             .bind(&asr_backend).bind(&asr_url).bind(&asr_key)
             .bind(&asr_model).bind(&asr_language).bind(chunk_seconds)
-            .bind(at_once)
+            .bind(at_once).bind(&ad_system_prompt).bind(&ad_instruction)
             .execute(pool).await.map_err(|e| e.to_string())?;
         },
     });

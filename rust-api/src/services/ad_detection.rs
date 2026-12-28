@@ -12,7 +12,7 @@ use crate::services::ai_client::{AiSegment, JobProgress};
 use crate::services::media::MediaRef;
 use crate::services::auto_processing::{self, When};
 use crate::services::shared_videos::{self, Work};
-use crate::services::{ad_detection_llm, ai_client, audio_processing, language_model, transcription};
+use crate::services::{ad_detection_llm, ai_client, ai_settings, audio_processing, language_model, transcription};
 use serde::Serialize;
 use sqlx::Row;
 use std::collections::HashSet;
@@ -307,8 +307,11 @@ pub async fn detect_episode_ads(
     let model = language_model::current_unattended(db_pool)
         .await
         .ok_or_else(|| "AI features are off or ad detection is not configured".to_string())?;
+    let (system, instruction) = ai_settings::ad_prompt_overrides(db_pool).await;
+    let podcast = podcast_ad_prompt(db_pool, media).await;
+    let prompts = ad_detection_llm::AdPrompts::new(system.as_deref(), instruction.as_deref(), podcast.as_deref());
     on_progress(AdStage::Detecting, JobProgress { fraction: 0.0, waiting: false });
-    let result = ad_detection_llm::detect_ads(&model, &segments, |fraction| {
+    let result = ad_detection_llm::detect_ads(&model, &segments, &prompts, |fraction| {
         on_progress(AdStage::Detecting, JobProgress { fraction, waiting: false })
     })
     .await?;
@@ -424,6 +427,159 @@ pub async fn get_ad_skip_auto_activate(db_pool: &DatabasePool, podcast_id: i32) 
         .and_then(|r| r.try_get::<i8, _>("a").ok()).map(|a| a != 0).unwrap_or(true),
     });
     Ok(enabled)
+}
+
+/// The feed URL of the podcast a media item belongs to (episodes and videos both have one).
+async fn media_feed_url(db_pool: &DatabasePool, media: MediaRef) -> Option<String> {
+    let ((pg_table, pg_id), (my_table, my_id)) = (media.pg_table(), media.mysql_table());
+    dialect_match!(db_pool, {
+        pg(pool) => {
+            let sql = format!(
+                r#"SELECT p.feedurl AS feed FROM "Podcasts" p JOIN "{}" m ON m.podcastid = p.podcastid WHERE m.{} = $1"#,
+                pg_table, pg_id
+            );
+            q::query(sqlx::AssertSqlSafe(sql))
+                .bind(media.id())
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|r| r.try_get::<Option<String>, _>("feed").ok().flatten())
+        },
+        mysql(pool) => {
+            let sql = format!(
+                "SELECT p.FeedURL AS feed FROM Podcasts p JOIN {} m ON m.PodcastID = p.PodcastID WHERE m.{} = ?",
+                my_table, my_id
+            );
+            sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(media.id())
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|r| r.try_get::<Option<String>, _>("feed").ok().flatten())
+        },
+    })
+    .map(|f| f.trim().to_string())
+    .filter(|f| !f.is_empty())
+}
+
+/// The extra ad detection rules set for the media's podcast, if any.
+async fn podcast_ad_prompt(db_pool: &DatabasePool, media: MediaRef) -> Option<String> {
+    let feed = media_feed_url(db_pool, media).await?;
+    dialect_match!(db_pool, {
+        pg(pool) => q::query(r#"SELECT prompt FROM "PodcastAdPrompts" WHERE feedurl = $1"#)
+            .bind(&feed)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|r| r.try_get::<String, _>("prompt").ok()),
+        mysql(pool) => sqlx::query("SELECT Prompt FROM PodcastAdPrompts WHERE FeedURL = ?")
+            .bind(&feed)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|r| r.try_get::<String, _>("Prompt").ok()),
+    })
+}
+
+/// The feed URL of a podcast row.
+async fn podcast_feed_url(db_pool: &DatabasePool, podcast_id: i32) -> Result<Option<String>, String> {
+    let feed: Option<Option<String>> = dialect_match!(db_pool, {
+        pg(pool) => q::query(r#"SELECT feedurl FROM "Podcasts" WHERE podcastid = $1"#)
+            .bind(podcast_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?
+            .map(|r| r.try_get("feedurl").ok()),
+        mysql(pool) => sqlx::query("SELECT FeedURL FROM Podcasts WHERE PodcastID = ?")
+            .bind(podcast_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?
+            .map(|r| r.try_get("FeedURL").ok()),
+    });
+    Ok(feed.flatten().map(|f: String| f.trim().to_string()).filter(|f| !f.is_empty()))
+}
+
+/// The extra ad detection rules set for one podcast.
+pub async fn get_podcast_ad_prompt(db_pool: &DatabasePool, podcast_id: i32) -> Result<Option<String>, String> {
+    let Some(feed) = podcast_feed_url(db_pool, podcast_id).await? else {
+        return Ok(None);
+    };
+    let prompt = dialect_match!(db_pool, {
+        pg(pool) => q::query(r#"SELECT prompt FROM "PodcastAdPrompts" WHERE feedurl = $1"#)
+            .bind(&feed)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?
+            .and_then(|r| r.try_get::<String, _>("prompt").ok()),
+        mysql(pool) => sqlx::query("SELECT Prompt FROM PodcastAdPrompts WHERE FeedURL = ?")
+            .bind(&feed)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?
+            .and_then(|r| r.try_get::<String, _>("Prompt").ok()),
+    });
+    Ok(prompt)
+}
+
+/// Set or clear the extra ad detection rules for one podcast. They apply to every subscriber's
+/// copy of the same feed. An empty `prompt` clears them.
+pub async fn set_podcast_ad_prompt(db_pool: &DatabasePool, podcast_id: i32, prompt: &str) -> Result<(), String> {
+    let Some(feed) = podcast_feed_url(db_pool, podcast_id).await? else {
+        return Err("This podcast has no feed URL.".to_string());
+    };
+    let prompt = prompt.trim();
+    if prompt.is_empty() {
+        dialect_match!(db_pool, {
+            pg(pool) => {
+                q::query(r#"DELETE FROM "PodcastAdPrompts" WHERE feedurl = $1"#)
+                    .bind(&feed)
+                    .execute(pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            },
+            mysql(pool) => {
+                sqlx::query("DELETE FROM PodcastAdPrompts WHERE FeedURL = ?")
+                    .bind(&feed)
+                    .execute(pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            },
+        });
+        return Ok(());
+    }
+    dialect_match!(db_pool, {
+        pg(pool) => {
+            q::query(
+                r#"
+                INSERT INTO "PodcastAdPrompts" (feedurl, prompt, updatedat)
+                VALUES ($1, $2, CURRENT_TIMESTAMP)
+                ON CONFLICT (feedurl) DO UPDATE SET prompt = EXCLUDED.prompt, updatedat = CURRENT_TIMESTAMP
+            "#,
+            )
+            .bind(&feed)
+            .bind(prompt)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        },
+        mysql(pool) => {
+            sqlx::query(
+                "INSERT INTO PodcastAdPrompts (FeedURL, Prompt, UpdatedAt) VALUES (?, ?, CURRENT_TIMESTAMP)
+                 ON DUPLICATE KEY UPDATE Prompt = VALUES(Prompt), UpdatedAt = CURRENT_TIMESTAMP",
+            )
+            .bind(&feed)
+            .bind(prompt)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+        },
+    });
+    Ok(())
 }
 
 /// Record a user's confirm/deny of an ad segment. `status` must be `confirmed` or `rejected`.

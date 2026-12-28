@@ -47,6 +47,9 @@ struct Setup {
     llm_model: String,
     llm_url: String,
     llm_key: String,
+    /// Ad detection prompt overrides; empty uses the default.
+    ad_system_prompt: String,
+    ad_instruction: String,
 }
 
 fn filled(value: &str) -> Option<String> {
@@ -72,6 +75,8 @@ impl Setup {
             transcription_language: Some(self.asr_language.trim().to_string()),
             transcription_chunk_seconds: self.asr_chunk_seconds.trim().parse().ok(),
             transcription_at_once: self.asr_at_once.trim().parse().ok(),
+            ad_system_prompt: Some(self.ad_system_prompt.trim().to_string()),
+            ad_instruction: Some(self.ad_instruction.trim().to_string()),
         }
     }
 }
@@ -92,6 +97,8 @@ pub fn ai_settings() -> Html {
     let form: Form<Setup> = use_form();
     // Whether the server has a key for transcription, and for the language model.
     let has_keys = use_state(|| (false, false));
+    // The built-in ad detection prompts, shown as placeholders.
+    let ad_defaults = use_state(|| (String::new(), String::new()));
     let busy = use_state(|| false);
     let saving = use_state(|| false);
     // Bumped to read the status again, and the form as well.
@@ -110,13 +117,14 @@ pub fn ai_settings() -> Html {
         });
     }
     {
-        let (form, has_keys, models) = (form.clone(), has_keys.clone(), models.clone());
+        let (form, has_keys, models, ad_defaults) = (form.clone(), has_keys.clone(), models.clone(), ad_defaults.clone());
         use_effect_with((account.clone(), *reload_form), move |(account, _)| {
             if let Some((server, key, _)) = account.clone() {
                 spawn_local(async move {
                     let key = Some(key);
                     let Ok(s) = call_get_ai_settings(&server, &key).await else { return };
                     has_keys.set((s.has_transcription_api_key, s.has_api_key));
+                    ad_defaults.set((s.ad_system_prompt_default, s.ad_instruction_default));
                     form.load(Setup {
                         asr_backend: if s.transcription_backend == "openai" { "openai" } else { "sidecar" }.to_string(),
                         whisper_model: s.transcription_model,
@@ -131,6 +139,8 @@ pub fn ai_settings() -> Html {
                         llm_model: s.llm_model.unwrap_or_default(),
                         llm_url: s.llm_url.unwrap_or_default(),
                         llm_key: String::new(),
+                        ad_system_prompt: s.ad_system_prompt.unwrap_or_default(),
+                        ad_instruction: s.ad_instruction.unwrap_or_default(),
                     });
                     if let Ok(found) = call_get_ai_models(&server, &key, None).await {
                         models.set(found);
@@ -382,6 +392,14 @@ pub fn ai_settings() -> Html {
             <div class="st-form">
                 { segments(&i18n.t("ai_settings.llm_backend"), &backends, &form.llm_backend, form.set(|f, v| f.llm_backend = v)) }
                 <div class="pm-form-grid">{ language_model }</div>
+                { field(i18n.t("ai_settings.ad_prompt"), Some(i18n.t("ai_settings.ad_prompt_desc")), None, html! {
+                    <textarea class="input" rows="5" placeholder={ad_defaults.0.clone()}
+                        value={form.ad_system_prompt.clone()} oninput={form.typed(|f, v| f.ad_system_prompt = v)} />
+                }) }
+                { field(i18n.t("ai_settings.ad_instruction"), Some(i18n.t("ai_settings.ad_instruction_desc")), None, html! {
+                    <textarea class="input" rows="4" placeholder={ad_defaults.1.clone()}
+                        value={form.ad_instruction.clone()} oninput={form.typed(|f, v| f.ad_instruction = v)} />
+                }) }
                 <p class="pm-hint"><i class="ph ph-info"></i>{ " " }{ i18n.t("ai_settings.dynamic_ads_note") }</p>
             </div>
             { save_bar(&i18n, &form, *saving, on_save) }

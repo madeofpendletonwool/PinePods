@@ -1,3 +1,4 @@
+use crate::components::ad_prompt::PodcastAdPrompt;
 use crate::components::plugin_ui::PluginMenuButton;
 use crate::requests::plugin_req::ActionTarget;
 use crate::components::app_drawer::App_drawer;
@@ -3511,6 +3512,7 @@ pub fn episode_layout() -> Html {
                         }
                     </div>
                     }
+                    <PodcastAdPrompt podcast_id={*podcast_id} />
                 </section>
             }
 

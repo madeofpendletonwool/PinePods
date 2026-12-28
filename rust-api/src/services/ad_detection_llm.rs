@@ -14,7 +14,7 @@ use tracing::{info, warn};
 use crate::services::ai_client::{AdDetectResult, AdSpan, AiSegment, LlmSpec};
 use crate::services::language_model::{estimate_tokens, LanguageModel, ModelError};
 
-const AD_SYSTEM_PROMPT: &str = "You are an expert at detecting advertisements and sponsor reads in podcast \
+pub const AD_SYSTEM_PROMPT: &str = "You are an expert at detecting advertisements and sponsor reads in podcast \
 transcripts. Ads include host-read sponsor spots, promo codes, 'this episode is \
 brought to you by', dynamically inserted ads, promos for other podcasts or shows, \
 and calls to visit a sponsor's site. Episodes often open with one or more ads before \
@@ -23,7 +23,7 @@ content, listener mail, and self-promotion of the show's own membership are NOT 
 unless they are a paid sponsor read. Be precise about boundaries.";
 
 /// The task the model is given about a window; the numbered lines follow it.
-const AD_INSTRUCTION: &str = "Below are numbered podcast transcript segments as `index: [start-end] text`.\n\
+pub const AD_INSTRUCTION: &str = "Below are numbered podcast transcript segments as `index: [start-end] text`.\n\
 Identify contiguous runs of segments that are advertisements or sponsor reads.\n\
 Respond with ONLY JSON: {\"ads\": [{\"start_index\": N, \"end_index\": M}]} where each \
 object is one contiguous ad spanning segment indices N..M inclusive. If there are \
@@ -36,11 +36,47 @@ const MERGE_GAP: f64 = 5.0;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 const ERROR_BODY_LIMIT: usize = 200;
 
+/// What the model is told for one detection run: the ad definition (system prompt) and the task
+/// instruction; the numbered transcript lines follow the instruction, so it stays fixed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AdPrompts {
+    pub system: String,
+    pub instruction: String,
+}
+
+impl AdPrompts {
+    /// Non-empty `system` / `instruction` replace the built-in text; a non-empty `podcast` adds
+    /// rules for that podcast to the system prompt.
+    pub fn new(system: Option<&str>, instruction: Option<&str>, podcast: Option<&str>) -> Self {
+        let non_empty = |s: &&str| !s.trim().is_empty();
+        let mut system = match system.filter(non_empty) {
+            Some(s) => s.trim().to_string(),
+            None => AD_SYSTEM_PROMPT.to_string(),
+        };
+        if let Some(extra) = podcast.filter(non_empty) {
+            system.push_str("\n\nAdditional rules for this podcast:\n");
+            system.push_str(extra.trim());
+        }
+        let instruction = match instruction.filter(non_empty) {
+            Some(s) => s.trim().to_string(),
+            None => AD_INSTRUCTION.to_string(),
+        };
+        Self { system, instruction }
+    }
+}
+
+impl Default for AdPrompts {
+    fn default() -> Self {
+        Self::new(None, None, None)
+    }
+}
+
 fn env_usize(name: &str, default: usize) -> usize {
     std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
 }
 
 /// `AI_LLM_MAX_TOKENS`, as for the sidecar.
+#[cfg(test)]
 fn max_tokens() -> usize {
     env_usize("AI_LLM_MAX_TOKENS", 1024)
 }
@@ -55,21 +91,22 @@ fn max_retries() -> usize {
 pub async fn detect_ads(
     model: &LanguageModel,
     segments: &[AiSegment],
+    prompts: &AdPrompts,
     mut on_progress: impl FnMut(f64),
 ) -> Result<AdDetectResult, String> {
     if segments.is_empty() {
         return Ok(AdDetectResult { segments: Vec::new() });
     }
     let started = std::time::Instant::now();
-    let overhead = estimate_tokens(AD_SYSTEM_PROMPT) + estimate_tokens(AD_INSTRUCTION) + PROMPT_MARGIN_TOKENS;
+    let overhead = estimate_tokens(&prompts.system) + estimate_tokens(&prompts.instruction) + PROMPT_MARGIN_TOKENS;
     let budget = model.prompt_tokens.saturating_sub(overhead).max(200);
     let windows = chunk_segments(segments, budget, WINDOW_OVERLAP);
     let schema = reply_schema();
     let mut spans = Vec::new();
     let mut parsed = 0usize;
     for (i, &(lo, hi)) in windows.iter().enumerate() {
-        let user = window_prompt(segments, lo, hi, AD_INSTRUCTION);
-        let raw = model.chat(None, AD_SYSTEM_PROMPT, &user, &schema, |_| {}).await.map_err(|e| match e {
+        let user = window_prompt(segments, lo, hi, &prompts.instruction);
+        let raw = model.chat(None, &prompts.system, &user, &schema, |_| {}).await.map_err(|e| match e {
             ModelError::Unreachable => "The language model could not be reached.".to_string(),
             ModelError::Timeout => "The language model did not answer in time.".to_string(),
             ModelError::TooLong => "The transcript does not fit the language model's context.".to_string(),
@@ -318,7 +355,7 @@ pub async fn private_chat(llm: &LlmSpec, system: &str, user: &str, max_tokens: u
         .timeout(REQUEST_TIMEOUT)
         .build()
         .map_err(|_| ChatFailure::Unreachable)?;
-    let tokens = env_usize("AI_LLM_MAX_TOKENS", max_tokens());
+    let tokens = env_usize("AI_LLM_MAX_TOKENS", max_tokens);
     let (url, payload) = chat_request(llm, system, user, tokens).map_err(|_| ChatFailure::Unreachable)?;
     let data = send_chat(&client, llm, &url, payload, is_openai_chat(&url), true).await.map_err(|e| match e {
         LlmError::Rejected { status, .. } => ChatFailure::Status(status),
@@ -716,5 +753,21 @@ mod tests {
         let prompt = window_prompt(&segments, 1, 2, AD_INSTRUCTION);
         assert!(prompt.ends_with("\n\n1: [13-30] sponsor"), "{prompt}");
         assert!(prompt.contains(r#"{"ads": [{"start_index": N, "end_index": M}]}"#), "{prompt}");
+    }
+
+    #[test]
+    fn prompts_take_custom_text_and_podcast_rules() {
+        let defaults = AdPrompts::default();
+        assert_eq!(defaults.system, AD_SYSTEM_PROMPT);
+        assert_eq!(defaults.instruction, AD_INSTRUCTION);
+        let custom = AdPrompts::new(Some(" only sponsors "), Some(" just json "), None);
+        assert_eq!(custom.system, "only sponsors");
+        assert_eq!(custom.instruction, "just json");
+        // Blank text means "use the default".
+        assert_eq!(AdPrompts::new(Some("  "), Some(""), Some("")), defaults);
+        let with_podcast = AdPrompts::new(None, None, Some("Patreon plugs count as ads."));
+        assert!(with_podcast.system.starts_with(AD_SYSTEM_PROMPT));
+        assert!(with_podcast.system.ends_with("Additional rules for this podcast:\nPatreon plugs count as ads."));
+        assert_eq!(with_podcast.instruction, AD_INSTRUCTION);
     }
 }

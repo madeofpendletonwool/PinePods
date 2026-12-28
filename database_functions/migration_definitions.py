@@ -10463,3 +10463,62 @@ def migration_170_startup_scan_indexes(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "171",
+    "ad_prompts",
+    "Editable ad detection prompts: AISettings.AdSystemPrompt/AdInstruction and PodcastAdPrompts",
+    requires=["056"],
+    sqlite=True,
+)
+def migration_171_ad_prompts(conn, db_type: str) -> None:
+    """AISettings gains the admin's prompt overrides (NULL = the built-in defaults).
+    PodcastAdPrompts holds extra rules for one podcast, keyed by feed URL so every subscriber's
+    copy of a feed gets the same prompt."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "sqlite":
+            cols = {row[1].lower() for row in cursor.execute('PRAGMA table_info("AISettings")').fetchall()}
+            if "adsystemprompt" not in cols:
+                cursor.execute('ALTER TABLE "AISettings" ADD COLUMN adsystemprompt TEXT')
+            if "adinstruction" not in cols:
+                cursor.execute('ALTER TABLE "AISettings" ADD COLUMN adinstruction TEXT')
+        else:
+            for col in ("AdSystemPrompt", "AdInstruction"):
+                if not _column_exists(cursor, db_type, "AISettings", col):
+                    table = '"AISettings"' if db_type == "postgresql" else "AISettings"
+                    cursor.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "PodcastAdPrompts" (
+                    PodcastAdPromptID SERIAL PRIMARY KEY,
+                    FeedURL VARCHAR(512) NOT NULL UNIQUE,
+                    Prompt TEXT NOT NULL,
+                    UpdatedAt TIMESTAMP NOT NULL
+                )
+            """)
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "PodcastAdPrompts" (
+                    podcastadpromptid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    feedurl VARCHAR(512) NOT NULL UNIQUE,
+                    prompt TEXT NOT NULL,
+                    updatedat TIMESTAMP NOT NULL
+                )
+            """)
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS PodcastAdPrompts (
+                    PodcastAdPromptID INT AUTO_INCREMENT PRIMARY KEY,
+                    FeedURL VARCHAR(512) NOT NULL UNIQUE,
+                    Prompt MEDIUMTEXT NOT NULL,
+                    UpdatedAt DATETIME NOT NULL
+                )
+            """)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

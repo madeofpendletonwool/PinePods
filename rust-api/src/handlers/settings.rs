@@ -4981,6 +4981,82 @@ pub async fn get_ad_skip_auto_activate(
     Ok(Json(serde_json::json!({ "enabled": enabled })))
 }
 
+// Per-podcast extra ad detection rules (admin-only; they follow the podcast's feed URL, so
+// every subscriber's copy gets them)
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct PodcastAdPromptQuery {
+    pub podcast_id: i32,
+}
+
+#[utoipa::path(
+    get,
+    path = "/podcast_ad_prompt",
+    tag = "settings",
+    summary = "Get a podcast's extra ad detection rules (admin)",
+    params(PodcastAdPromptQuery),
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = serde_json::Value),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Admin access required"),
+    ),
+)]
+pub async fn get_podcast_ad_prompt(
+    State(state): State<AppState>,
+    Query(query): Query<PodcastAdPromptQuery>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+    let key_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    if !state.db_pool.user_admin_check(key_id).await? {
+        return Err(AppError::forbidden("Admin access required."));
+    }
+
+    let prompt = crate::services::ad_detection::get_podcast_ad_prompt(&state.db_pool, query.podcast_id)
+        .await
+        .map_err(|e| AppError::internal(&e))?;
+    Ok(Json(serde_json::json!({ "prompt": prompt })))
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct PodcastAdPromptRequest {
+    pub podcast_id: i32,
+    #[serde(default)]
+    pub prompt: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/podcast_ad_prompt",
+    tag = "settings",
+    summary = "Set a podcast's extra ad detection rules (admin)",
+    request_body = PodcastAdPromptRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = serde_json::Value),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 403, description = "Admin access required"),
+    ),
+)]
+pub async fn set_podcast_ad_prompt(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<PodcastAdPromptRequest>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+    let key_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    if !state.db_pool.user_admin_check(key_id).await? {
+        return Err(AppError::forbidden("Admin access required."));
+    }
+
+    crate::services::ad_detection::set_podcast_ad_prompt(&state.db_pool, request.podcast_id, &request.prompt)
+        .await
+        .map_err(|e| AppError::bad_request(&e))?;
+    Ok(Json(serde_json::json!({ "detail": "Podcast ad detection rules updated." })))
+}
+
 // ---- AI settings + model management (admin-only) ----
 
 #[utoipa::path(

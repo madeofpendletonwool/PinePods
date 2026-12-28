@@ -11713,6 +11713,85 @@
         ]
       }
     },
+    "/api/data/podcast_ad_prompt": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Get a podcast's extra ad detection rules (admin)",
+        "operationId": "get_podcast_ad_prompt",
+        "parameters": [
+          {
+            "name": "podcast_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Admin access required"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Set a podcast's extra ad detection rules (admin)",
+        "operationId": "set_podcast_ad_prompt",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PodcastAdPromptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Admin access required"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/podcast_download_summary/{user_id}": {
       "get": {
         "tags": [
@@ -19904,6 +19983,19 @@
               "null"
             ],
             "format": "int32"
+          },
+          "ad_system_prompt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absent keeps the stored prompt; an empty string clears it."
+          },
+          "ad_instruction": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -26515,6 +26607,21 @@
             "$ref": "#/components/schemas/PluginState"
           },
           "text": {
+            "type": "string"
+          }
+        }
+      },
+      "PodcastAdPromptRequest": {
+        "type": "object",
+        "required": [
+          "podcast_id"
+        ],
+        "properties": {
+          "podcast_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "prompt": {
             "type": "string"
           }
         }

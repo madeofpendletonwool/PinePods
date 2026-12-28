@@ -4519,6 +4519,15 @@ pub struct AiSettings {
     pub transcription_chunk_seconds: Option<i32>,
     #[serde(default)]
     pub transcription_at_once: Option<i32>,
+    /// Admin overrides of the ad detection prompt; empty means the built-in default.
+    #[serde(default)]
+    pub ad_system_prompt: Option<String>,
+    #[serde(default)]
+    pub ad_instruction: Option<String>,
+    #[serde(default)]
+    pub ad_system_prompt_default: String,
+    #[serde(default)]
+    pub ad_instruction_default: String,
 }
 
 #[derive(Deserialize, Debug)]
@@ -4566,6 +4575,9 @@ pub struct AiSettingsUpdate {
     pub transcription_language: Option<String>,
     pub transcription_chunk_seconds: Option<i32>,
     pub transcription_at_once: Option<i32>,
+    /// Absent keeps the stored prompt; an empty string clears it.
+    pub ad_system_prompt: Option<String>,
+    pub ad_instruction: Option<String>,
 }
 
 pub async fn call_update_ai_settings(
@@ -4591,6 +4603,60 @@ pub async fn call_update_ai_settings(
             .await
             .unwrap_or_else(|_| "Failed to read error message".to_string());
         Err(Error::msg(format!("Failed to update AI settings: {}", error_text)))
+    }
+}
+
+// ---- yt-dlp management (admin, #793) ----
+
+/// A podcast's extra ad detection rules (admin only). `None` when the account is not an admin
+/// or the server doesn't know the setting.
+pub async fn call_get_podcast_ad_prompt(
+    server_name: &str,
+    api_key: &Option<String>,
+    podcast_id: i32,
+) -> Result<Option<String>, Error> {
+    let url = format!("{}/api/data/podcast_ad_prompt?podcast_id={}", server_name, podcast_id);
+    let api_key_ref = api_key
+        .as_deref()
+        .ok_or_else(|| anyhow::Error::msg("API key is missing"))?;
+    let response = Request::get(&url).header("Api-Key", api_key_ref).send().await?;
+    if matches!(response.status(), 401 | 403 | 404) {
+        return Ok(None);
+    }
+    if response.ok() {
+        let data: serde_json::Value = response.json().await?;
+        Ok(data.get("prompt").and_then(|v| v.as_str()).map(str::to_string))
+    } else {
+        let status = response.status();
+        Err(Error::msg(format!("Failed to load podcast ad detection rules: {}", status)))
+    }
+}
+
+pub async fn call_set_podcast_ad_prompt(
+    server_name: &str,
+    api_key: &Option<String>,
+    podcast_id: i32,
+    prompt: &str,
+) -> Result<(), Error> {
+    let url = format!("{}/api/data/podcast_ad_prompt", server_name);
+    let api_key_ref = api_key
+        .as_deref()
+        .ok_or_else(|| anyhow::Error::msg("API key is missing"))?;
+    let body = serde_json::json!({ "podcast_id": podcast_id, "prompt": prompt });
+    let response = Request::post(&url)
+        .header("Content-Type", "application/json")
+        .header("Api-Key", api_key_ref)
+        .body(serde_json::to_string(&body)?)?
+        .send()
+        .await?;
+    if response.ok() {
+        Ok(())
+    } else {
+        let error_text = response
+            .text()
+            .await
+            .unwrap_or_else(|_| "Failed to read error message".to_string());
+        Err(Error::msg(format!("Failed to save podcast ad detection rules: {}", error_text)))
     }
 }
 
