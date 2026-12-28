@@ -1,6 +1,7 @@
 // Admin: the private networks and host names the server may fetch feeds, audio and images from,
 // with a checker that shows what the server does with a URL and offers what to trust.
 
+use super::ui::{use_question, Question};
 use crate::components::context::{AppState, NotificationState};
 use crate::requests::setting_reqs::{
     call_add_trusted_network, call_check_trusted_url, call_get_trusted_networks, call_remove_trusted_network,
@@ -18,10 +19,6 @@ fn notify_error(message: String) {
 
 fn notify_info(message: String) {
     Dispatch::<NotificationState>::global().reduce_mut(|s| s.info_message = Some(message));
-}
-
-fn confirm(message: &str) -> bool {
-    web_sys::window().and_then(|w| w.confirm_with_message(message).ok()).unwrap_or(false)
 }
 
 /// Translation key naming a kind of address space.
@@ -179,28 +176,33 @@ pub fn trusted_networks_section() -> Html {
         })
     };
 
+    let (ask, question_dialog) = use_question();
     let remove = {
         let (auth, reload, removing, check, check_url, run_check) =
             (auth.clone(), reload.clone(), removing.clone(), check.clone(), check_url.clone(), run_check.clone());
-        let question = i18n.t("trusted_networks.remove_confirm").to_string();
+        let (question, action) = (i18n.t("trusted_networks.remove_confirm"), i18n.t("trusted_networks.remove"));
         Callback::from(move |entry: TrustedNetwork| {
             let Some((server, key)) = auth.clone() else { return };
-            if !confirm(&question.replace("{value}", &entry.value)) {
-                return;
-            }
             let (reload, removing, check, check_url, run_check) =
                 (reload.clone(), removing.clone(), check.clone(), (*check_url).clone(), run_check.clone());
-            removing.set(Some(entry.id));
-            spawn_local(async move {
-                if let Err(e) = call_remove_trusted_network(&server, &key, entry.id).await {
-                    notify_error(e.to_string());
-                }
-                removing.set(None);
-                reload.set(*reload + 1);
-                if check.is_some() {
-                    run_check.emit(check_url);
-                }
+            let message = question.replace("{value}", &entry.value);
+            let run = Callback::from(move |_: ()| {
+                let (server, key, id) = (server.clone(), key.clone(), entry.id);
+                let (reload, removing, check, check_url, run_check) =
+                    (reload.clone(), removing.clone(), check.clone(), check_url.clone(), run_check.clone());
+                removing.set(Some(id));
+                spawn_local(async move {
+                    if let Err(e) = call_remove_trusted_network(&server, &key, id).await {
+                        notify_error(e.to_string());
+                    }
+                    removing.set(None);
+                    reload.set(*reload + 1);
+                    if check.is_some() {
+                        run_check.emit(check_url);
+                    }
+                });
             });
+            ask.emit(Question { message, action: action.clone(), run });
         })
     };
 
@@ -413,6 +415,7 @@ pub fn trusted_networks_section() -> Html {
 
     html! {
         <>
+            { question_dialog }
             <div class="settings-row">
                 <div class="settings-row-desc tn-intro">{ i18n.t("trusted_networks.intro") }</div>
             </div>

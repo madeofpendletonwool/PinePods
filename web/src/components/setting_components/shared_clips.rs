@@ -1,11 +1,11 @@
+use super::ui::{copy_button, empty, heading, icon_button, item, lead_icon};
 use crate::components::clips::{date_text, now};
-use crate::components::context::{AppState, NotificationState};
+use crate::components::context::AppState;
 use crate::components::i18n::use_translation;
 use crate::components::labels::creds;
 use crate::components::listening_notes::error;
 use crate::components::modal::{ConfirmModal, Modal, ModalSize};
 use crate::requests::notes_req::{call_get_shared_clips, call_share_clip, call_unshare_clip, Note};
-use crate::requests::notify::toast_info;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::HtmlSelectElement;
 use yew::prelude::*;
@@ -125,71 +125,44 @@ pub fn shared_clips() -> Html {
     };
 
     let server = creds().map(|c| c.0).unwrap_or_default();
-    let copied = i18n.t("shared_links.link_copied");
-    let row = |clip: &Note| {
+    let entry = |clip: &Note| {
         let Some(link) = &clip.share else { return html! {} };
         let (id, address) = (clip.note_id, link.address(&server));
         let show = |which: Open| {
             let open = open.clone();
             Callback::from(move |_: MouseEvent| open.set(Some(which.clone())))
         };
-        let on_copy = {
-            let (address, copied) = (address.clone(), copied.clone());
-            Callback::from(move |_: MouseEvent| {
-                if let Some(window) = web_sys::window() {
-                    let _ = window.navigator().clipboard().write_text(&address);
-                }
-                toast_info(&Dispatch::<NotificationState>::global(), copied.clone());
-            })
+        let expires = match link.expires_at {
+            Some(end) => i18n.t("shared_links.expires_on").replace("{date}", &date_text(end)),
+            None => i18n.t("clips.no_end"),
         };
-        let small = "margin-top:0;margin-bottom:0;";
-        html! {
-            <tr class="table-row border-b" key={id}>
-                <td class="px-6 py-4">
-                    <a href={address} target="_blank" rel="noopener noreferrer" class="font-semibold hover:underline">{ clip.title.clone().unwrap_or_default() }</a>
-                    <div class="settings-row-desc">{ clip.episode_title.clone().unwrap_or_default() }</div>
-                </td>
-                <td class="px-6 py-4">{ clip.podcast_name.clone().unwrap_or_default() }</td>
-                <td class="px-6 py-4">{ link.expires_at.map(date_text).unwrap_or_else(|| i18n.t("clips.no_end")) }</td>
-                <td class="px-6 py-4">
-                    <div class="flex items-center gap-2">
-                        <button type="button" onclick={on_copy} class="settings-button text-xs font-bold h-8 px-3 rounded" style={small}>{ i18n.t("shared_links.copy_link") }</button>
-                        // The server only renews links of episodes still in the library.
-                        if clip.available {
-                            <button type="button" onclick={show(Open::Expiry(id))} class="settings-button text-xs font-bold h-8 px-3 rounded" style={small}>{ i18n.t("shared_links.change_end") }</button>
-                        }
-                        <button type="button" onclick={show(Open::Remove(id))} class="download-button text-xs font-bold h-8 px-3 rounded" style={small}>{ i18n.t("shared_links.delete") }</button>
-                    </div>
-                </td>
-            </tr>
-        }
+        let from = [clip.episode_title.clone(), clip.podcast_name.clone(), Some(expires)];
+        item(
+            lead_icon("ph-scissors"),
+            html! { <a href={address.clone()} target="_blank" rel="noopener noreferrer">{ clip.title.clone().unwrap_or_default() }</a> },
+            html! { { from.into_iter().flatten().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ") } },
+            html! {
+                <>
+                    { copy_button(i18n.t("shared_links.copy_link"), i18n.t("shared_links.link_copied"), address) }
+                    // The server only renews links of episodes still in the library.
+                    if clip.available {
+                        { icon_button("ph-calendar-plus", i18n.t("shared_links.change_end"), false, show(Open::Expiry(id))) }
+                    }
+                    { icon_button("ph-trash", i18n.t("shared_links.delete"), false, show(Open::Remove(id))) }
+                </>
+            },
+        )
     };
 
     html! {
         <>
             { dialog }
-            <div class="settings-section-subhead">{ i18n.t("shared_links.clips") }</div>
-            <div class="relative overflow-x-auto">
-                <table class="w-full text-sm text-left rtl:text-right">
-                    <thead class="text-xs uppercase table-header">
-                        <tr>
-                            <th scope="col" class="px-6 py-3">{ i18n.t("shared_links.clip") }</th>
-                            <th scope="col" class="px-6 py-3">{ i18n.t("shared_links.podcast") }</th>
-                            <th scope="col" class="px-6 py-3">{ i18n.t("shared_links.expires") }</th>
-                            <th scope="col" class="px-6 py-3">{ i18n.t("shared_links.actions") }</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        if clips.is_empty() {
-                            <tr class="table-row border-b">
-                                <td colspan="4" class="px-6 py-4 text-center">{ i18n.t("shared_links.no_clip_links") }</td>
-                            </tr>
-                        } else {
-                            { for clips.iter().map(row) }
-                        }
-                    </tbody>
-                </table>
-            </div>
+            { heading(i18n.t("shared_links.clips"), None, html! {}) }
+            if clips.is_empty() {
+                { empty("ph-scissors", i18n.t("shared_links.no_clip_links")) }
+            } else {
+                <div class="st-list">{ for clips.iter().map(entry) }</div>
+            }
         </>
     }
 }

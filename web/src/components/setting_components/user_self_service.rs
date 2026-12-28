@@ -1,92 +1,47 @@
-use crate::components::context::{AppState, NotificationState};
-use crate::components::gen_funcs::format_error_message;
-use crate::requests::setting_reqs::{call_enable_disable_self_service, call_self_service_status};
-use std::borrow::Borrow;
-use web_sys::console;
-use yew::platform::spawn_local;
-use yew::prelude::*;
-use yewdux::prelude::*;
+//! Settings: whether people can create their own account from the login page.
+
+use super::ui::{say_failed, switch_row, use_account};
 use crate::components::i18n::use_translation;
+use crate::requests::setting_reqs::{call_enable_disable_self_service, call_self_service_status};
+use wasm_bindgen_futures::spawn_local;
+use yew::prelude::*;
 
 #[function_component(SelfServiceSettings)]
 pub fn self_service_settings() -> Html {
     let (i18n, _) = use_translation();
-    let (state, _dispatch) = use_store::<AppState>();
-    let api_key = state.auth_details.as_ref().map(|ud| ud.api_key.clone());
-    let _user_id = state.user_details.as_ref().map(|ud| ud.UserID.clone());
-    let server_name = state.auth_details.as_ref().map(|ud| ud.server_name.clone());
-
-    // Capture i18n strings before they get moved
-    let i18n_enable_user_self_service = i18n.t("user_self_service.enable_user_self_service").to_string();
-
-    let self_service_status = use_state(|| false);
+    let account = use_account();
+    let on = use_state(|| None::<bool>);
+    let busy = use_state(|| false);
 
     {
-        let self_service_status = self_service_status.clone();
-        use_effect_with(
-            (api_key.clone(), server_name.clone()),
-            move |(api_key, server_name)| {
-                let self_service_status = self_service_status.clone();
-                let api_key = api_key.clone();
-                let server_name = server_name.clone();
-                let future = async move {
-                    if let (Some(api_key), Some(server_name)) = (api_key, server_name) {
-                        let response =
-                            call_self_service_status(server_name, api_key.unwrap()).await;
-                        match response {
-                            Ok(self_service_status_response) => {
-                                self_service_status.set(self_service_status_response);
-                            }
-                            Err(e) => console::log_1(
-                                &format!("Error getting self service status: {}", e).into(),
-                            ),
-                        }
+        let on = on.clone();
+        use_effect_with(account.clone(), move |account| {
+            if let Some((server, key, _)) = account.clone() {
+                spawn_local(async move {
+                    match call_self_service_status(server, key).await {
+                        Ok(status) => on.set(Some(status)),
+                        Err(e) => log::error!("Error getting self service status: {e}"),
                     }
-                };
-                spawn_local(future);
-                // Return cleanup function
-                || {}
-            },
-        );
+                });
+            }
+        });
     }
-    let html_self_service = self_service_status.clone();
-    let loading = use_state(|| false);
-
-    html! {
-        <div class="settings-row">
-            <div>
-                <div class="settings-row-label">{&i18n_enable_user_self_service}</div>
-            </div>
-            <div class="settings-row-control">
-                <label class="toggle">
-                    <input type="checkbox" disabled={**loading.borrow()} checked={**self_service_status.borrow()} onclick={Callback::from(move |_| {
-                        let api_key = api_key.clone();
-                        let server_name = server_name.clone();
-                        let self_service_status = html_self_service.clone();
-                        let _dispatch = _dispatch.clone();
-                        let loading = loading.clone();
-                        let future = async move {
-                            loading.set(true);
-                            if let (Some(api_key), Some(server_name)) = (api_key, server_name) {
-                                let response = call_enable_disable_self_service(server_name, api_key.unwrap()).await;
-                                match response {
-                                    Ok(_) => {
-                                        let current_status = self_service_status.borrow().clone();
-                                        self_service_status.set(!*current_status);
-                                    },
-                                    Err(e) => {
-                                        let formatted_error = format_error_message(&e.to_string());
-                                        Dispatch::<NotificationState>::global().reduce_mut(|audio_state| audio_state.error_message = Option::from(format!("Error enabling/disabling self service: {}", formatted_error)));
-                                    },
-                                }
-                            }
-                            loading.set(false);
-                        };
-                        spawn_local(future);
-                    })} />
-                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                </label>
-            </div>
-        </div>
-    }
+    let onchange = {
+        let (on, busy, failed) = (on.clone(), busy.clone(), i18n.t("user_self_service.change_failed"));
+        Callback::from(move |wanted: bool| {
+            let Some((server, key, _)) = account.clone() else { return };
+            let (on, busy, failed) = (on.clone(), busy.clone(), failed.clone());
+            on.set(Some(wanted));
+            busy.set(true);
+            spawn_local(async move {
+                if let Err(e) = call_enable_disable_self_service(server, key).await {
+                    on.set(Some(!wanted));
+                    say_failed(&failed, e);
+                }
+                busy.set(false);
+            });
+        })
+    };
+    switch_row(i18n.t("user_self_service.enable_user_self_service"), Some(i18n.t("user_self_service.about")),
+        *on == Some(true), *busy || on.is_none(), onchange)
 }

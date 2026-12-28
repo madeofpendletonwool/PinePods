@@ -4742,7 +4742,7 @@ pub async fn call_get_ai_models(
     }
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, Clone)]
 pub struct AiPullModelRequest {
     pub kind: String,
     pub model: String,

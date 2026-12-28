@@ -1,333 +1,164 @@
-use crate::components::context::{AppState, NotificationState};
-use crate::components::gen_funcs::format_error_message;
-use crate::requests::setting_reqs::{
-    call_create_api_key, call_delete_api_key, call_get_api_info, DeleteAPIRequest,
+//! Settings: API keys. Admins see everyone's.
+
+use super::ui::{
+    add_button, chip, empty, icon_button, item, lead_icon, loading, say, say_failed, toolbar, use_account, Tone,
 };
-use yew::prelude::*;
-use yewdux::prelude::*;
-// use crate::gen_components::_ErrorMessageProps::error_message;
+use crate::components::clips::date_text;
 use crate::components::i18n::use_translation;
 use crate::components::modal::{ConfirmModal, CopyField, Modal};
+use crate::requests::setting_reqs::{
+    call_create_api_key, call_delete_api_key, call_get_api_info, APIInfo, DeleteAPIRequest,
+};
+use wasm_bindgen_futures::spawn_local;
+use yew::prelude::*;
+
+/// The account the server runs its own jobs with.
+const SERVER_USER: i32 = 1;
+
+/// A server timestamp as a date here, or as sent if it can't be read.
+pub fn date_of(timestamp: &str) -> String {
+    let iso = timestamp.trim().replacen(' ', "T", 1).replace(" UTC", "Z");
+    let seconds = js_sys::Date::parse(&iso) / 1000.0;
+    if seconds.is_finite() { date_text(seconds as i64) } else { timestamp.to_string() }
+}
+
+#[derive(Clone, PartialEq)]
+enum Open {
+    Created(String),
+    Delete(i32),
+}
 
 #[function_component(APIKeys)]
 pub fn api_keys() -> Html {
     let (i18n, _) = use_translation();
-    let (state, _dispatch) = use_store::<AppState>();
-    let user_id = state.user_details.as_ref().map(|ud| ud.UserID.clone());
-    let server_name = state.auth_details.as_ref().map(|ud| ud.server_name.clone());
-    let api_key = state.auth_details.as_ref().map(|ud| ud.api_key.clone());
-    let api_infos = use_state(|| Vec::new());
-    let new_api_key = use_state(|| String::new());
-    let selected_api_key_id: UseStateHandle<Option<i32>> = use_state(|| None);
-    let _dispatch_effect = _dispatch.clone();
-    let dispatch_call = _dispatch.clone();
+    let account = use_account();
+    let keys = use_state(|| None::<Vec<APIInfo>>);
+    let open = use_state(|| None::<Open>);
+    let busy = use_state(|| false);
+    let reload = use_state(|| 0u32);
 
-    // Capture all i18n strings at function start to avoid borrow checker issues
-    let i18n_error_getting_api_info = i18n.t("api_keys.error_getting_api_info").to_string();
-    let i18n_error_getting_api_info_2 = i18n.t("api_keys.error_getting_api_info").to_string();
-    let i18n_api_key_deleted_successfully = i18n.t("api_keys.api_key_deleted_successfully").to_string();
-    let i18n_error_deleting_api_key = i18n.t("api_keys.error_deleting_api_key").to_string();
-        let i18n_delete_api_key = i18n.t("api_keys.delete_api_key").to_string();
-    let i18n_delete_api_key_confirmation = i18n.t("api_keys.delete_api_key_confirmation").to_string();
-    let i18n_delete = i18n.t("api_keys.delete").to_string();
-    let i18n_cancel = i18n.t("api_keys.cancel").to_string();
-    let i18n_new_api_key_created = i18n.t("api_keys.new_api_key_created").to_string();
-    let i18n_api_key_save_instructions = i18n.t("api_keys.api_key_save_instructions").to_string();
-    let i18n_ok = i18n.t("api_keys.ok").to_string();
-    let i18n_request_api_key = i18n.t("api_keys.request_api_key").to_string();
-    let i18n_api_id = i18n.t("api_keys.api_id").to_string();
-    let i18n_last_4_digits = i18n.t("api_keys.last_4_digits").to_string();
-    let i18n_date_created = i18n.t("api_keys.date_created").to_string();
-    let i18n_user = i18n.t("api_keys.user").to_string();
-    // Define the type of user in the Vec
-    // let users: UseStateHandle<Vec<SettingsUser>> = use_state(|| Vec::new());
-
-    // Fetch the API keys when the component is first rendered or when api_key or server_name changes
     {
-        let api_infos = api_infos.clone();
-        let api_key = api_key.clone();
-        let server_name = server_name.clone();
-        let user_id = user_id.clone();
-
-        use_effect_with(
-            (api_key.clone(), server_name.clone()),
-            move |(api_key, server_name)| {
-                let api_infos = api_infos.clone();
-                let api_key_cloned = api_key.clone();
-                let server_name_cloned = server_name.clone();
-
-                let error_prefix = i18n_error_getting_api_info;
-                wasm_bindgen_futures::spawn_local(async move {
-                    if let Some(api_key) = api_key_cloned {
-                        if let Some(server_name) = server_name_cloned {
-                            match call_get_api_info(server_name, user_id.unwrap(), api_key.unwrap())
-                                .await
-                            {
-                                Ok(response) => {
-                                    api_infos.set(response.api_info);
-                                }
-                                Err(e) => {
-                                    let formatted_error = format_error_message(&e.to_string());
-                                    let error_msg = format!("{}{}", error_prefix, formatted_error);
-                                    Dispatch::<NotificationState>::global().reduce_mut(|audio_state| {
-                                        audio_state.error_message = Option::from(error_msg)
-                                    });
-                                }
-                            }
+        let (keys, failed) = (keys.clone(), i18n.t("api_keys.error_getting_api_info"));
+        use_effect_with((account.clone(), *reload), move |(account, _)| {
+            if let Some((server, key, user_id)) = account.clone() {
+                spawn_local(async move {
+                    match call_get_api_info(server, user_id, key).await {
+                        Ok(found) => keys.set(Some(found.api_info)),
+                        Err(e) => {
+                            say_failed(&failed, e);
+                            keys.set(Some(Vec::new()));
                         }
                     }
                 });
-
-                || ()
-            },
-        );
-    }
-
-    let _dispatch_refresh = _dispatch.clone();
-
-    // Add a new `use_effect_with` to re-fetch the API keys when a new API key is added
-    {
-        let api_infos = api_infos.clone();
-        let api_key = api_key.clone();
-        let server_name = server_name.clone();
-        let user_id = user_id.clone();
-        let new_api_key = new_api_key.clone();
-
-        use_effect_with(new_api_key.clone(), move |_| {
-            let api_infos = api_infos.clone();
-            let api_key_cloned = api_key.clone();
-            let server_name_cloned = server_name.clone();
-            let error_prefix = i18n_error_getting_api_info_2;
-
-            wasm_bindgen_futures::spawn_local(async move {
-                if !new_api_key.is_empty() {
-                    if let Some(api_key) = api_key_cloned {
-                        if let Some(server_name) = server_name_cloned {
-                            match call_get_api_info(server_name, user_id.unwrap(), api_key.unwrap())
-                                .await
-                            {
-                                Ok(response) => {
-                                    api_infos.set(response.api_info);
-                                }
-                                Err(e) => {
-                                    let formatted_error = format_error_message(&e.to_string());
-                                    let error_msg = format!("{}{}", error_prefix, formatted_error);
-                                    Dispatch::<NotificationState>::global().reduce_mut(|audio_state| {
-                                        audio_state.error_message = Option::from(error_msg)
-                                    });
-                                }
-                            }
-                        }
-                    }
-                }
-            });
-
-            || ()
+            }
         });
     }
 
-    // Define the state of the application
-    #[derive(Clone, PartialEq)]
-    enum PageState {
-        Hidden,
-        Shown,
-        Delete,
-    }
-
-    // Define the initial state
-    let page_state = use_state(|| PageState::Hidden);
-
-    // Define the function to close the modal
-    let close_modal = {
-        let page_state = page_state.clone();
-        Callback::from(move |_: ()| {
-            page_state.set(PageState::Hidden);
-        })
-    };
-
-    // Define the function to open the modal and request a new API key
-    let request_state = state.clone();
-    let request_api_key = {
-        let page_state = page_state.clone();
-        let new_api_key = new_api_key.clone();
-        let api_key = api_key.clone();
-        let server_name = server_name.clone();
-        Callback::from(move |_| {
-            let _dispatch = _dispatch.clone();
-            let api_key = api_key.clone();
-            let user_id = request_state
-                .user_details
-                .as_ref()
-                .map(|ud| ud.UserID.clone());
-            let server_name = server_name.clone();
-            let page_state = page_state.clone();
-            let new_api_key = new_api_key.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                match call_create_api_key(
-                    &server_name.unwrap(),
-                    user_id.unwrap(),
-                    &api_key.unwrap().unwrap(),
-                )
-                .await
-                {
-                    Ok(response) => {
-                        new_api_key.set(response.api_key);
-                        page_state.set(PageState::Shown); // Move to the edit page state
+    let on_create = {
+        let (account, open, busy, reload) = (account.clone(), open.clone(), busy.clone(), reload.clone());
+        let failed = i18n.t("api_keys.create_failed");
+        Callback::from(move |_: MouseEvent| {
+            let Some((server, key, user_id)) = account.clone().filter(|_| !*busy) else { return };
+            let (open, busy, reload, failed) = (open.clone(), busy.clone(), reload.clone(), failed.clone());
+            busy.set(true);
+            spawn_local(async move {
+                match call_create_api_key(&server, user_id, &key).await {
+                    Ok(created) => {
+                        open.set(Some(Open::Created(created.api_key)));
+                        reload.set(*reload + 1);
                     }
-                    Err(e) => {
-                        Dispatch::<NotificationState>::global().reduce_mut(|audio_state| {
-                            audio_state.error_message = Option::from(e.to_string())
-                        });
-                    }
+                    Err(e) => say_failed(&failed, e),
                 }
+                busy.set(false);
             });
         })
     };
-
-    // Define the function to open the modal and request a new API key
-    let delete_api_key = {
-        let page_state = page_state.clone();
-        let api_key = api_key.clone();
-        let server_name = server_name.clone();
-        let api_id = selected_api_key_id.clone();
-        // Assume you have user_id and api_key from context or props
-        let user_id = 1; // Example user_id
-        Callback::from(move |_| {
-            let _dispatch = dispatch_call.clone();
-            let api_key = api_key.clone();
-            // let user_id = state.user_details.as_ref().map(|ud| ud.UserID.clone());
-            let server_name = server_name.clone();
-            let page_state = page_state.clone();
-            let user_id = user_id.clone();
-            let api_id = api_id.clone();
-            let delete_body = DeleteAPIRequest {
-                user_id: user_id.to_string(),
-                api_id: api_id.unwrap().to_string(),
-            };
-            // Capture translated messages before async block
-            let success_msg = i18n_api_key_deleted_successfully.clone();
-            let error_prefix = i18n_error_deleting_api_key.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                match call_delete_api_key(
-                    &server_name.unwrap(),
-                    delete_body,
-                    &api_key.unwrap().unwrap(),
-                )
-                .await
-                {
-                    Ok(_) => {
-                        Dispatch::<NotificationState>::global().reduce_mut(|audio_state| {
-                            audio_state.info_message = Option::from(success_msg)
-                        });
-                        // Update UI accordingly, e.g., remove the deleted API key from the list
-                    }
-                    Err(e) => {
-                        let formatted_error = format_error_message(&e.to_string());
-                        let error_msg = format!("{}{}", error_prefix, formatted_error);
-                        Dispatch::<NotificationState>::global().reduce_mut(|audio_state| {
-                            audio_state.error_message = Option::from(error_msg)
-                        });
-                    }
+    let on_delete = {
+        let (account, open, busy, reload) = (account.clone(), open.clone(), busy.clone(), reload.clone());
+        let (done, failed) = (i18n.t("api_keys.api_key_deleted_successfully"), i18n.t("api_keys.error_deleting_api_key"));
+        Callback::from(move |id: i32| {
+            let Some((server, key, user_id)) = account.clone() else { return };
+            let (open, busy, reload, done, failed) = (open.clone(), busy.clone(), reload.clone(), done.clone(), failed.clone());
+            busy.set(true);
+            spawn_local(async move {
+                let request = DeleteAPIRequest { api_id: id.to_string(), user_id: user_id.to_string() };
+                match call_delete_api_key(&server, request, &key).await {
+                    Ok(_) => say(done),
+                    Err(e) => say_failed(&failed, e),
                 }
-                page_state.set(PageState::Hidden); // Hide modal after deletion
+                busy.set(false);
+                open.set(None);
+                reload.set(*reload + 1);
             });
         })
     };
-    let api_key_display = (*new_api_key).clone();
-
-    let on_api_key_row_click = {
-        let selected_api_key_id = selected_api_key_id.clone();
-        let page_state = page_state.clone();
-        move |api_key_id: i32| {
-            Callback::from(move |_| {
-                selected_api_key_id.set(Some(api_key_id));
-                page_state.set(PageState::Delete); // Assuming you have a PageState enum value for showing the delete modal
-            })
-        }
+    let close = {
+        let open = open.clone();
+        Callback::from(move |_: ()| open.set(None))
     };
 
-    let delete_api_modal = html! {
-        <ConfirmModal
-            title={i18n_delete_api_key.clone()}
-            message={Some(AttrValue::from(i18n_delete_api_key_confirmation.clone()))}
-            confirm_label={i18n_delete.clone()}
-            cancel_label={Some(AttrValue::from(i18n_cancel.clone()))}
-            icon={Some(AttrValue::Static("ph-trash"))}
-            danger=true
-            on_confirm={delete_api_key}
-            on_close={close_modal.clone()}
-        />
-    };
-
-    let create_api_modal = html! {
-        <Modal
-            title={i18n_new_api_key_created.clone()}
-            icon={Some(AttrValue::Static("ph-key"))}
-            on_close={close_modal.clone()}
-            footer={html! {
-                <button type="button" onclick={{
-                    let close_modal = close_modal.clone();
-                    Callback::from(move |_: MouseEvent| close_modal.emit(()))
-                }} class="pm-btn pm-btn--primary">
-                    <i class="ph ph-check"></i>
-                    {&i18n_ok}
-                </button>
-            }}
-        >
-            <div class="pm-callout pm-callout--warn">
-                <i class="ph ph-warning"></i>
-                <span>{&i18n_api_key_save_instructions}</span>
-            </div>
-            <CopyField value={api_key_display} />
-        </Modal>
-    };
-
-    html! {
-        <>
-        {
-            match *page_state {
-            PageState::Shown => create_api_modal,
-            PageState::Delete => delete_api_modal,
-            _ => html! {},
+    let own_ending: Option<(i32, String)> = account.as_ref().map(|(_, key, user_id)| {
+        let skip = key.chars().count().saturating_sub(4);
+        (*user_id, key.chars().skip(skip).collect())
+    });
+    let is_own = |k: &APIInfo| own_ending.as_ref().is_some_and(|(id, ending)| *id == k.userid && *ending == k.lastfourdigits);
+    let dialog = match (*open).clone() {
+        None => html! {},
+        Some(Open::Created(key)) => html! {
+            <Modal title={i18n.t("api_keys.new_api_key_created")} icon={Some(AttrValue::Static("ph-key"))} on_close={close.clone()}
+                footer={html! {
+                    <button type="button" class="pm-btn pm-btn--primary" onclick={close.reform(|_: MouseEvent| ())}>{ i18n.t("api_keys.ok") }</button>
+                }}>
+                <p class="pm-text">{ i18n.t("api_keys.api_key_save_instructions") }</p>
+                <CopyField value={key} />
+            </Modal>
+        },
+        Some(Open::Delete(id)) => {
+            let message = i18n.t("api_keys.delete_api_key_confirmation");
+            html! {
+                <ConfirmModal title={i18n.t("api_keys.delete_api_key")} message={Some(AttrValue::from(message))}
+                    confirm_label={i18n.t("api_keys.delete")} cancel_label={Some(AttrValue::from(i18n.t("api_keys.cancel")))}
+                    icon={Some(AttrValue::Static("ph-trash"))} danger=true busy={*busy}
+                    on_confirm={on_delete.reform(move |_| id)} on_close={close} />
             }
         }
-            <div class="settings-row">
-                <div><div class="settings-row-label">{&i18n_request_api_key}</div></div>
-                <div class="settings-row-control">
-                    <button onclick={request_api_key} class="btn btn-secondary" style="padding:6px 12px;">
-                        <i class="ph ph-key"></i>
-                        <span>{&i18n_request_api_key}</span>
-                    </button>
-                </div>
-            </div>
-            <div class="relative overflow-x-auto">
-                <table class="w-full text-sm text-left rtl:text-right">
-                    <thead class="text-xs uppercase table-header">
-                        <tr>
-                            <th scope="col" class="px-6 py-3">{&i18n_api_id}</th>
-                            <th scope="col" class="px-6 py-3">{&i18n_last_4_digits}</th>
-                            <th scope="col" class="px-6 py-3">{&i18n_date_created}</th>
-                            <th scope="col" class="px-6 py-3">{&i18n_user}</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                    {
-                        for (*api_infos).iter().map(|api_info| {
-                            let on_api_key_row_click = on_api_key_row_click.clone();
-                            let row_click_callback = on_api_key_row_click(api_info.apikeyid); // Capture the APIKeyID for the callback
-                            html! {
-                                <tr class="table-row border-b cursor-pointer" onclick={row_click_callback}>
-                                    <td class="px-6 py-4">{ api_info.apikeyid }</td>
-                                    <td class="px-6 py-4">{ &api_info.lastfourdigits }</td>
-                                    <td class="px-6 py-4">{ &api_info.created }</td>
-                                    <td class="px-6 py-4">{ &api_info.username }</td>
-                                </tr>
-                            }
-                        })
+    };
+
+    let entry = |k: &APIInfo| {
+        let id = k.apikeyid;
+        // The server refuses to delete either of these.
+        let actions = if k.userid == SERVER_USER || is_own(k) {
+            html! {}
+        } else {
+            let open = open.clone();
+            icon_button("ph-trash", i18n.t("api_keys.delete_api_key"), false,
+                Callback::from(move |_: MouseEvent| open.set(Some(Open::Delete(id)))))
+        };
+        item(
+            lead_icon("ph-key"),
+            html! {
+                <>
+                    <span class="st-mono">{ format!("•••• {}", k.lastfourdigits) }</span>
+                    if k.userid == SERVER_USER {
+                        { chip(i18n.t("api_keys.server_key"), Tone::Plain) }
+                    } else if is_own(k) {
+                        { chip(i18n.t("api_keys.this_browser"), Tone::Good) }
                     }
-                </tbody>
-                </table>
-            </div>
+                </>
+            },
+            html! { { format!("{} · {}", k.username, i18n.t("api_keys.created_on").replace("{date}", &date_of(&k.created))) } },
+            actions,
+        )
+    };
+    html! {
+        <>
+            { dialog }
+            { toolbar(i18n.t("api_keys.about"), add_button(i18n.t("api_keys.create"), on_create)) }
+            { match &*keys {
+                None => loading(),
+                Some(keys) if keys.is_empty() => empty("ph-key", i18n.t("api_keys.none")),
+                Some(keys) => html! { <div class="st-list">{ for keys.iter().map(entry) }</div> },
+            } }
         </>
     }
 }

@@ -1,499 +1,271 @@
-use crate::components::context::{AppState, NotificationState};
+//! Settings: make a podcast of a folder of audio files on the server.
+
+use super::ui::{field, say, say_failed, switch_row, use_account, use_form, Form};
 use crate::components::gen_components::ImagePicker;
-use crate::components::gen_funcs::format_error_message;
-use crate::requests::setting_reqs::{
-    call_add_local_podcast, call_add_local_podcast_artwork, call_detect_local_cover,
-    call_list_local_directories, LocalDirEntry,
-};
-use web_sys::{FormData, HtmlInputElement, HtmlTextAreaElement};
-use yew::prelude::*;
-use crate::components::modal::Modal;
-use yewdux::prelude::*;
 use crate::components::i18n::use_translation;
+use crate::components::modal::{label_text, Modal};
+use crate::requests::setting_reqs::{
+    call_add_local_podcast, call_add_local_podcast_artwork, call_detect_local_cover, call_list_local_directories,
+    LocalDirEntry,
+};
+use wasm_bindgen_futures::spawn_local;
+use web_sys::{File, FormData};
+use yew::prelude::*;
+
+/// Where the server keeps local media; paths are given relative to it.
+const MEDIA_ROOT: &str = "/opt/pinepods/local-media/";
+
+#[derive(Clone, PartialEq)]
+struct Podcast {
+    name: String,
+    folder: String,
+    author: String,
+    description: String,
+    explicit: bool,
+    auto_refresh: bool,
+}
+
+impl Default for Podcast {
+    fn default() -> Self {
+        Podcast {
+            name: String::new(),
+            folder: String::new(),
+            author: String::new(),
+            description: String::new(),
+            explicit: false,
+            auto_refresh: true,
+        }
+    }
+}
 
 #[function_component(LocalPodcast)]
 pub fn local_podcast() -> Html {
     let (i18n, _) = use_translation();
-    let (state, _dispatch) = use_store::<AppState>();
+    let account = use_account();
+    let form: Form<Podcast> = use_form();
+    let artwork = use_state(|| None::<File>);
+    // The cover found in the folder, used unless another is picked.
+    let detected = use_state(|| None::<String>);
+    let browsing = use_state(|| false);
+    let busy = use_state(|| false);
+    // Bumped after adding, to start over with an empty image picker.
+    let version = use_state(|| 0u32);
 
-    let api_key = state.auth_details.as_ref().map(|ud| ud.api_key.clone());
-    let user_id = state.user_details.as_ref().map(|ud| ud.UserID.clone());
-    let server_name = state.auth_details.as_ref().map(|ud| ud.server_name.clone());
-
-    let podcast_name = use_state(|| "".to_string());
-    let directory_path = use_state(|| "".to_string());
-    let description = use_state(|| "".to_string());
-    let author = use_state(|| "".to_string());
-    let explicit = use_state(|| false);
-    let auto_refresh = use_state(|| true);
-    let artwork_file: UseStateHandle<Option<web_sys::File>> = use_state(|| None);
-    let is_loading = use_state(|| false);
-    // Bumped after a successful add to force-remount the ImagePicker (clears its preview).
-    let form_version = use_state(|| 0u32);
-
-    // Directory browser modal state
-    let show_dir_browser = use_state(|| false);
-    let browser_path = use_state(|| "".to_string());
-    let browser_entries: UseStateHandle<Vec<LocalDirEntry>> = use_state(Vec::new);
-    let browser_loading = use_state(|| false);
-
-    // Cover art auto-detected from the chosen directory (full URL), shown as the default
-    // artwork preview until the user overrides it with their own image.
-    let detected_cover_url: UseStateHandle<Option<String>> = use_state(|| None);
-
-    let update_podcast_name = {
-        let podcast_name = podcast_name.clone();
-        Callback::from(move |e: InputEvent| {
-            let input: HtmlInputElement = e.target_dyn_into().unwrap();
-            podcast_name.set(input.value());
-        })
-    };
-
-    let update_directory_path = {
-        let directory_path = directory_path.clone();
-        Callback::from(move |e: InputEvent| {
-            let input: HtmlInputElement = e.target_dyn_into().unwrap();
-            directory_path.set(input.value());
-        })
-    };
-
-    let update_description = {
-        let description = description.clone();
-        Callback::from(move |e: InputEvent| {
-            // The description field is a <textarea>, so it must be cast to
-            // HtmlTextAreaElement (not HtmlInputElement, which would never match).
-            if let Some(input) = e.target_dyn_into::<HtmlTextAreaElement>() {
-                description.set(input.value());
-            }
-        })
-    };
-
-    let update_author = {
-        let author = author.clone();
-        Callback::from(move |e: InputEvent| {
-            let input: HtmlInputElement = e.target_dyn_into().unwrap();
-            author.set(input.value());
-        })
-    };
-
-    let toggle_explicit = {
-        let explicit = explicit.clone();
-        Callback::from(move |_: MouseEvent| {
-            explicit.set(!*explicit);
-        })
-    };
-
-    let toggle_auto_refresh = {
-        let auto_refresh = auto_refresh.clone();
-        Callback::from(move |_: MouseEvent| {
-            auto_refresh.set(!*auto_refresh);
-        })
-    };
-
-    let on_artwork_change = {
-        let artwork_file = artwork_file.clone();
-        Callback::from(move |file: Option<web_sys::File>| {
-            artwork_file.set(file);
-        })
-    };
-
-    // Fetch the directory listing for a given relative path and update the browser modal.
-    let navigate_dir = {
-        let api_key = api_key.clone().unwrap_or_default();
-        let server_name = server_name.clone().unwrap_or_default();
-        let browser_path = browser_path.clone();
-        let browser_entries = browser_entries.clone();
-        let browser_loading = browser_loading.clone();
-        Callback::from(move |path: String| {
-            let api_key = api_key.clone().unwrap_or_default();
-            let server_name = server_name.clone();
-            let browser_path = browser_path.clone();
-            let browser_entries = browser_entries.clone();
-            let browser_loading = browser_loading.clone();
-            browser_loading.set(true);
-            wasm_bindgen_futures::spawn_local(async move {
-                match call_list_local_directories(&server_name, &api_key, &path).await {
-                    Ok(listing) => {
-                        browser_path.set(listing.current_path);
-                        browser_entries.set(listing.directories);
-                    }
-                    Err(e) => {
-                        let formatted = format_error_message(&e.to_string());
-                        Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                            state.error_message = Some(format!("Failed to list directories: {}", formatted));
-                        });
-                    }
-                }
-                browser_loading.set(false);
-            });
-        })
-    };
-
-    // Fetch the auto-detected cover art for a directory and store its full URL.
-    let detect_cover = {
-        let api_key = api_key.clone().unwrap_or_default();
-        let server_name = server_name.clone().unwrap_or_default();
-        let detected_cover_url = detected_cover_url.clone();
-        Callback::from(move |path: String| {
-            let detected_cover_url = detected_cover_url.clone();
-            if path.trim().is_empty() {
-                detected_cover_url.set(None);
-                return;
-            }
-            let api_key = api_key.clone().unwrap_or_default();
-            let server_name = server_name.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                match call_detect_local_cover(&server_name, &api_key, &path).await {
-                    Ok(Some(rel_url)) => {
-                        detected_cover_url.set(Some(format!("{}{}", server_name, rel_url)));
-                    }
-                    _ => {
-                        detected_cover_url.set(None);
-                    }
-                }
-            });
-        })
-    };
-
-    let open_dir_browser = {
-        let show_dir_browser = show_dir_browser.clone();
-        let navigate_dir = navigate_dir.clone();
-        Callback::from(move |_: MouseEvent| {
-            show_dir_browser.set(true);
-            navigate_dir.emit(String::new());
-        })
-    };
-
-    // When the user finishes editing the manual path field, refresh the detected cover.
-    let on_dir_blur = {
-        let detect_cover = detect_cover.clone();
-        let directory_path = directory_path.clone();
-        Callback::from(move |_: FocusEvent| {
-            detect_cover.emit((*directory_path).clone());
-        })
-    };
-
-    let close_dir_browser = {
-        let show_dir_browser = show_dir_browser.clone();
-        Callback::from(move |_: MouseEvent| {
-            show_dir_browser.set(false);
-        })
-    };
-
-    let select_current_dir = {
-        let show_dir_browser = show_dir_browser.clone();
-        let directory_path = directory_path.clone();
-        let browser_path = browser_path.clone();
-        let detect_cover = detect_cover.clone();
-        Callback::from(move |_: MouseEvent| {
-            let selected = (*browser_path).clone();
-            directory_path.set(selected.clone());
-            show_dir_browser.set(false);
-            detect_cover.emit(selected);
-        })
-    };
-
-    let go_up_dir = {
-        let navigate_dir = navigate_dir.clone();
-        let browser_path = browser_path.clone();
-        Callback::from(move |_: MouseEvent| {
-            let current = (*browser_path).clone();
-            let parent = match current.rfind('/') {
-                Some(idx) => current[..idx].to_string(),
-                None => String::new(),
+    let detect = {
+        let (account, detected) = (account.clone(), detected.clone());
+        Callback::from(move |folder: String| {
+            let Some((server, key, _)) = account.clone().filter(|_| !folder.trim().is_empty()) else {
+                return detected.set(None);
             };
-            navigate_dir.emit(parent);
-        })
-    };
-
-    let add_local_podcast_cb = {
-        let api_key = api_key.clone().unwrap_or_default();
-        let server_name = server_name.clone().unwrap_or_default();
-        let user_id = user_id.clone();
-        let podcast_name = podcast_name.clone();
-        let directory_path = directory_path.clone();
-        let description = description.clone();
-        let author = author.clone();
-        let explicit = explicit.clone();
-        let auto_refresh = auto_refresh.clone();
-        let artwork_file = artwork_file.clone();
-        let is_loading = is_loading.clone();
-        let form_version = form_version.clone();
-        let detected_cover_url = detected_cover_url.clone();
-        let success_msg = i18n.t("local_podcast.podcast_added").to_string();
-        let error_prefix = i18n.t("local_podcast.failed_to_add").to_string();
-
-        Callback::from(move |_| {
-            let api_key = api_key.clone();
-            let server_name = server_name.clone();
-            let user_id_val = user_id.clone().unwrap_or_default();
-            let name_val = (*podcast_name).clone();
-            let dir_val = (*directory_path).clone();
-            let description_opt = if description.is_empty() { None } else { Some((*description).clone()) };
-            let author_opt = if author.is_empty() { None } else { Some((*author).clone()) };
-            let explicit_val = *explicit;
-            let auto_refresh_val = *auto_refresh;
-            let artwork_file = artwork_file.clone();
-            let is_loading = is_loading.clone();
-            let success_msg = success_msg.clone();
-            let error_prefix = error_prefix.clone();
-            // Handles for resetting the form after a successful add
-            let podcast_name = podcast_name.clone();
-            let directory_path = directory_path.clone();
-            let description = description.clone();
-            let author = author.clone();
-            let explicit_state = explicit.clone();
-            let auto_refresh_state = auto_refresh.clone();
-            let form_version = form_version.clone();
-            let detected_cover_url = detected_cover_url.clone();
-
-            if name_val.is_empty() || dir_val.is_empty() {
-                Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                    state.error_message = Some("Podcast name and directory path are required.".to_string());
-                });
-                return;
-            }
-
-            is_loading.set(true);
-            wasm_bindgen_futures::spawn_local(async move {
-                let api_key_str = api_key.unwrap_or_default();
-                match call_add_local_podcast(
-                    &server_name,
-                    user_id_val,
-                    &dir_val,
-                    &name_val,
-                    description_opt,
-                    author_opt,
-                    Some(explicit_val),
-                    auto_refresh_val,
-                    &api_key_str,
-                )
-                .await
-                {
-                    Ok(podcast) => {
-                        let podcast_id = podcast.podcastid;
-
-                        // Upload artwork if a file was selected
-                        if let Some(file) = (*artwork_file).clone() {
-                            if let Ok(form_data) = FormData::new() {
-                                let _ = form_data.append_with_str("podcast_id", &podcast_id.to_string());
-                                let _ = form_data.append_with_str("user_id", &user_id_val.to_string());
-                                let _ = form_data.append_with_blob_and_filename("artwork", &file, &file.name());
-                                let _ = call_add_local_podcast_artwork(
-                                    &server_name,
-                                    &api_key_str,
-                                    form_data,
-                                )
-                                .await;
-                            }
-                        }
-
-                        Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                            state.info_message = Some(success_msg.clone());
-                        });
-
-                        // Reset the form so it's clear the add succeeded and ready for the next.
-                        podcast_name.set(String::new());
-                        directory_path.set(String::new());
-                        description.set(String::new());
-                        author.set(String::new());
-                        explicit_state.set(false);
-                        auto_refresh_state.set(true);
-                        artwork_file.set(None);
-                        detected_cover_url.set(None);
-                        form_version.set(*form_version + 1);
-                    }
-                    Err(e) => {
-                        let formatted = format_error_message(&e.to_string());
-                        Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                            state.error_message = Some(format!("{}{}", error_prefix, formatted));
-                        });
-                    }
-                }
-                is_loading.set(false);
+            let detected = detected.clone();
+            spawn_local(async move {
+                let found = call_detect_local_cover(&server, &key, folder.trim()).await.ok().flatten();
+                detected.set(found.map(|path| format!("{server}{path}")));
             });
         })
+    };
+    let ready = !form.name.trim().is_empty() && !form.folder.trim().is_empty();
+    let onsubmit = {
+        let (form, artwork, detected) = (form.clone(), artwork.clone(), detected.clone());
+        let (busy, version) = (busy.clone(), version.clone());
+        let (added, failed) = (i18n.t("local_podcast.podcast_added"), i18n.t("local_podcast.failed_to_add"));
+        let no_artwork = i18n.t("local_podcast.artwork_failed");
+        Callback::from(move |e: SubmitEvent| {
+            e.prevent_default();
+            let Some((server, key, user_id)) = account.clone().filter(|_| ready && !*busy) else { return };
+            let (podcast, file) = ((*form).clone(), (*artwork).clone());
+            let (form, artwork, detected) = (form.clone(), artwork.clone(), detected.clone());
+            let (busy, version) = (busy.clone(), version.clone());
+            let (added, failed, no_artwork) = (added.clone(), failed.clone(), no_artwork.clone());
+            busy.set(true);
+            spawn_local(async move {
+                let given = |text: &str| Some(text.trim().to_string()).filter(|t| !t.is_empty());
+                let sent = call_add_local_podcast(
+                    &server,
+                    user_id,
+                    podcast.folder.trim(),
+                    podcast.name.trim(),
+                    given(&podcast.description),
+                    given(&podcast.author),
+                    Some(podcast.explicit),
+                    podcast.auto_refresh,
+                    &key,
+                );
+                match sent.await {
+                    Ok(made) => {
+                        let mut artwork_sent = Ok(());
+                        if let (Some(file), Ok(data)) = (file, FormData::new()) {
+                            let _ = data.append_with_str("podcast_id", &made.podcastid.to_string());
+                            let _ = data.append_with_str("user_id", &user_id.to_string());
+                            let _ = data.append_with_blob_and_filename("artwork", &file, &file.name());
+                            artwork_sent = call_add_local_podcast_artwork(&server, &key, data).await.map(|_| ());
+                        }
+                        match artwork_sent {
+                            Ok(()) => say(added),
+                            Err(e) => say_failed(&no_artwork, e),
+                        }
+                        form.load(Podcast::default());
+                        artwork.set(None);
+                        detected.set(None);
+                        version.set(*version + 1);
+                    }
+                    Err(e) => say_failed(&failed, e),
+                }
+                busy.set(false);
+            });
+        })
+    };
+    let browse = |on: bool| {
+        let browsing = browsing.clone();
+        Callback::from(move |_: ()| browsing.set(on))
+    };
+    let on_folder = {
+        let (form, detect, browsing) = (form.clone(), detect.clone(), browsing.clone());
+        Callback::from(move |folder: String| {
+            let chosen = folder.clone();
+            form.edit(move |f| f.folder = chosen);
+            detect.emit(folder);
+            browsing.set(false);
+        })
+    };
+    let on_blur = {
+        let folder = form.folder.clone();
+        detect.reform(move |_: FocusEvent| folder.clone())
+    };
+    let on_artwork = {
+        let artwork = artwork.clone();
+        Callback::from(move |file: Option<File>| artwork.set(file))
     };
 
     html! {
         <>
-            <div class="settings-row">
-                <div><div class="settings-row-label">{i18n.t("local_podcast.podcast_name_placeholder")}</div></div>
-                <div class="settings-row-control">
-                    <input
-                        id="local_podcast_name"
-                        oninput={update_podcast_name}
-                        value={(*podcast_name).clone()}
-                        class="input"
-                        placeholder={i18n.t("local_podcast.podcast_name_placeholder")}
-                    />
-                </div>
-            </div>
-            <div class="settings-row">
-                <div>
-                    <div class="settings-row-label">{i18n.t("local_podcast.directory_path_placeholder")}</div>
-                    <div class="settings-row-desc">{i18n.t("local_podcast.directory_path_help")}</div>
-                </div>
-                <div class="settings-row-control" style="display:flex; gap:8px; align-items:center;">
-                    <input
-                        id="local_podcast_dir"
-                        oninput={update_directory_path}
-                        onblur={on_dir_blur}
-                        value={(*directory_path).clone()}
-                        class="input"
-                        placeholder={i18n.t("local_podcast.directory_path_placeholder")}
-                    />
-                    <button
-                        type="button"
-                        onclick={open_dir_browser}
-                        class="btn btn-secondary"
-                        style="padding:6px 12px; white-space:nowrap;"
-                    >
-                        <i class="ph ph-folder-open"></i>
-                        {i18n.t("local_podcast.browse")}
-                    </button>
-                </div>
-            </div>
-            <div class="settings-row">
-                <div><div class="settings-row-label">{i18n.t("local_podcast.author_placeholder")}</div></div>
-                <div class="settings-row-control">
-                    <input
-                        id="local_podcast_author"
-                        oninput={update_author}
-                        value={(*author).clone()}
-                        class="input"
-                        placeholder={i18n.t("local_podcast.author_placeholder")}
-                    />
-                </div>
-            </div>
-            <div class="settings-row">
-                <div><div class="settings-row-label">{i18n.t("local_podcast.description_placeholder")}</div></div>
-                <div class="settings-row-control">
-                    <textarea
-                        id="local_podcast_description"
-                        oninput={update_description}
-                        value={(*description).clone()}
-                        class="input"
-                        placeholder={i18n.t("local_podcast.description_placeholder")}
-                        rows="3"
-                    />
-                </div>
-            </div>
-            <div class="settings-row">
-                <div><div class="settings-row-label">{i18n.t("local_podcast.explicit_label")}</div></div>
-                <div class="settings-row-control">
-                    <label class="toggle">
-                        <input
-                            id="local_podcast_explicit"
-                            type="checkbox"
-                            onclick={toggle_explicit}
-                            checked={*explicit}
-                        />
-                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                    </label>
-                </div>
-            </div>
-            <div class="settings-row">
-                <div>
-                    <div class="settings-row-label">{i18n.t("local_podcast.auto_refresh_label")}</div>
-                    <div class="settings-row-desc">{i18n.t("local_podcast.auto_refresh_help")}</div>
-                </div>
-                <div class="settings-row-control">
-                    <label class="toggle">
-                        <input
-                            id="local_podcast_auto_refresh"
-                            type="checkbox"
-                            onclick={toggle_auto_refresh}
-                            checked={*auto_refresh}
-                        />
-                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                    </label>
-                </div>
-            </div>
-            <div class="settings-row">
-                <div><div class="settings-row-label">{i18n.t("local_podcast.artwork_label")}</div></div>
-                <div class="settings-row-control">
-                    <ImagePicker
-                        key={format!("artwork-{}", *form_version)}
-                        id={format!("local_podcast_artwork_{}", *form_version)}
-                        on_change={on_artwork_change}
-                        accept="image/jpeg,image/png,image/gif,image/webp"
-                        supported_types="Supported formats: JPG, PNG, GIF, WebP"
-                        default_preview={(*detected_cover_url).clone()}
-                        default_preview_label="Auto-detected from folder"
-                    />
-                </div>
-            </div>
-            <div class="settings-row">
-                <div></div>
-                <div class="settings-row-control">
-                    <button
-                        onclick={add_local_podcast_cb}
-                        class="btn btn-secondary"
-                        style="padding:6px 12px;"
-                        disabled={*is_loading}
-                    >
-                        <i class="ph ph-plus"></i>
-                        {i18n.t("local_podcast.add_button")}
-                    </button>
-                </div>
-            </div>
-
-            if *show_dir_browser {
-                <Modal
-                    title={i18n.t("local_podcast.select_a_folder")}
-                    subtitle={Some(AttrValue::from(format!("/opt/pinepods/local-media/{}", *browser_path)))}
-                    icon={Some(AttrValue::Static("ph-folder-open"))}
-                    on_close={{
-                        let show_dir_browser = show_dir_browser.clone();
-                        Callback::from(move |_: ()| show_dir_browser.set(false))
-                    }}
-                    footer={html! {
-                        <>
-                            <button
-                                type="button"
-                                class="pm-btn pm-btn--ghost pm-foot-start"
-                                onclick={go_up_dir}
-                                disabled={browser_path.is_empty()}
-                            >
-                                <i class="ph ph-arrow-up"></i>
-                                {"Up"}
-                            </button>
-                            <button type="button" class="pm-btn pm-btn--ghost" onclick={close_dir_browser}>
-                                {i18n.t("local_podcast.cancel")}
-                            </button>
-                            <button type="button" class="pm-btn pm-btn--primary" onclick={select_current_dir} disabled={browser_path.is_empty()}>
-                                <i class="ph ph-check"></i>
-                                {i18n.t("local_podcast.select_this_folder")}
-                            </button>
-                        </>
-                    }}
-                >
-                    <div class="pm-list">
-                        if *browser_loading {
-                            <div class="pm-list-empty"><span class="pm-spinner"></span></div>
-                        } else if browser_entries.is_empty() {
-                            <div class="pm-list-empty">{i18n.t("local_podcast.no_subfolders")}</div>
-                        } else {
-                            { for browser_entries.iter().map(|entry| {
-                                let nav = navigate_dir.clone();
-                                let path = entry.path.clone();
-                                let onclick = Callback::from(move |_: MouseEvent| nav.emit(path.clone()));
-                                html! {
-                                    <button type="button" class="pm-list-item" {onclick}>
-                                        <i class="ph ph-folder"></i>
-                                        <span class="pm-list-text">{&entry.name}</span>
-                                        <span class="pm-list-meta">
-                                            { format!("{} audio file{}", entry.audio_count, if entry.audio_count == 1 { "" } else { "s" }) }
-                                        </span>
-                                        <i class="ph ph-caret-right pm-list-caret"></i>
-                                    </button>
-                                }
-                            }) }
-                        }
+            if *browsing { <FolderDialog on_pick={on_folder} on_close={browse(false)} /> }
+            <form id="local-podcast" class="st-form" {onsubmit}>
+                <div class="pm-form-grid">
+                    <div class="pm-span-2">
+                        { field(i18n.t("local_podcast.folder"), Some(i18n.t("local_podcast.directory_path_help")), None, html! {
+                            <span class="st-input-row">
+                                <input type="text" class="input" autocapitalize="none" placeholder={i18n.t("local_podcast.directory_path_placeholder")}
+                                    value={form.folder.clone()} oninput={form.typed(|f, v| f.folder = v)} onblur={on_blur} />
+                                <button type="button" class="pm-btn" onclick={browse(true).reform(|_: MouseEvent| ())}>
+                                    <i class="ph ph-folder-open"></i>{ i18n.t("local_podcast.browse") }
+                                </button>
+                            </span>
+                        }) }
                     </div>
-                </Modal>
-            }
+                    { field(i18n.t("local_podcast.podcast_name_placeholder"), None, None, html! {
+                        <input type="text" class="input" value={form.name.clone()} oninput={form.typed(|f, v| f.name = v)} />
+                    }) }
+                    { field(i18n.t("local_podcast.author_placeholder"), None, None, html! {
+                        <input type="text" class="input" value={form.author.clone()} oninput={form.typed(|f, v| f.author = v)} />
+                    }) }
+                    <div class="pm-span-2">
+                        { field(i18n.t("local_podcast.description_placeholder"), None, None, html! {
+                            <textarea class="input" rows="2" value={form.description.clone()} oninput={form.typed(|f, v| f.description = v)} />
+                        }) }
+                    </div>
+                    <div class="pm-field pm-span-2">
+                        <span class="pm-label">{ label_text(&i18n.t("local_podcast.artwork_label")) }</span>
+                        <ImagePicker
+                            key={format!("artwork-{}", *version)}
+                            id={format!("local_podcast_artwork_{}", *version)}
+                            on_change={on_artwork}
+                            accept="image/jpeg,image/png,image/gif,image/webp"
+                            supported_types={i18n.t("local_podcast.artwork_formats")}
+                            default_preview={(*detected).clone()}
+                            default_preview_label={i18n.t("local_podcast.artwork_detected")}
+                        />
+                    </div>
+                </div>
+            </form>
+            { switch_row(i18n.t("local_podcast.auto_refresh_label"), Some(i18n.t("local_podcast.auto_refresh_help")), form.auto_refresh,
+                *busy, form.set(|f, on| f.auto_refresh = on)) }
+            { switch_row(i18n.t("local_podcast.explicit_label"), None, form.explicit, *busy, form.set(|f, on| f.explicit = on)) }
+            <div class="st-form">
+                <button type="submit" form="local-podcast" class="pm-btn pm-btn--primary st-submit" disabled={!ready || *busy}>
+                    if *busy { <span class="pm-spinner"></span> } else { <i class="ph ph-plus"></i> }
+                    { i18n.t("local_podcast.add_button") }
+                </button>
+            </div>
         </>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct FolderDialogProps {
+    on_pick: Callback<String>,
+    on_close: Callback<()>,
+}
+
+/// Walks the folders of the server's local media.
+#[function_component(FolderDialog)]
+fn folder_dialog(props: &FolderDialogProps) -> Html {
+    let (i18n, _) = use_translation();
+    let account = use_account();
+    let path = use_state(String::new);
+    let folders = use_state(|| None::<Vec<LocalDirEntry>>);
+    {
+        let (folders, failed) = (folders.clone(), i18n.t("local_podcast.list_failed"));
+        use_effect_with((account, (*path).clone()), move |(account, path)| {
+            if let Some((server, key, _)) = account.clone() {
+                let path = path.clone();
+                folders.set(None);
+                spawn_local(async move {
+                    match call_list_local_directories(&server, &key, &path).await {
+                        Ok(found) => folders.set(Some(found.directories)),
+                        Err(e) => {
+                            say_failed(&failed, e);
+                            folders.set(Some(Vec::new()));
+                        }
+                    }
+                });
+            }
+        });
+    }
+    let on_up = {
+        let path = path.clone();
+        Callback::from(move |_: MouseEvent| {
+            path.set(path.rsplit_once('/').map(|(parent, _)| parent.to_string()).unwrap_or_default())
+        })
+    };
+    let on_select = {
+        let path = (*path).clone();
+        props.on_pick.reform(move |_: MouseEvent| path.clone())
+    };
+    html! {
+        <Modal title={i18n.t("local_podcast.select_a_folder")} subtitle={Some(AttrValue::from(format!("{MEDIA_ROOT}{}", *path)))}
+            icon={Some(AttrValue::Static("ph-folder-open"))} on_close={props.on_close.clone()}
+            footer={html! {
+                <>
+                    <button type="button" class="pm-btn pm-btn--ghost pm-foot-start" onclick={on_up} disabled={path.is_empty()}>
+                        <i class="ph ph-arrow-up"></i>{ i18n.t("local_podcast.up") }
+                    </button>
+                    <button type="button" class="pm-btn pm-btn--ghost" onclick={props.on_close.reform(|_: MouseEvent| ())}>{ i18n.t("local_podcast.cancel") }</button>
+                    <button type="button" class="pm-btn pm-btn--primary" onclick={on_select} disabled={path.is_empty()}>
+                        <i class="ph ph-check"></i>{ i18n.t("local_podcast.select_this_folder") }
+                    </button>
+                </>
+            }}>
+            <div class="pm-list">
+                { match &*folders {
+                    None => html! { <div class="pm-list-empty"><span class="pm-spinner"></span></div> },
+                    Some(found) if found.is_empty() => html! { <div class="pm-list-empty">{ i18n.t("local_podcast.no_subfolders") }</div> },
+                    Some(found) => found.iter().map(|folder| {
+                        let onclick = {
+                            let (path, next) = (path.clone(), folder.path.clone());
+                            Callback::from(move |_: MouseEvent| path.set(next.clone()))
+                        };
+                        html! {
+                            <button type="button" class="pm-list-item" {onclick}>
+                                <i class="ph ph-folder"></i>
+                                <span class="pm-list-text">{ &folder.name }</span>
+                                <span class="pm-list-meta">{ i18n.t("local_podcast.audio_files").replace("{count}", &folder.audio_count.to_string()) }</span>
+                                <i class="ph ph-caret-right pm-list-caret"></i>
+                            </button>
+                        }
+                    }).collect::<Html>(),
+                } }
+            </div>
+        </Modal>
     }
 }

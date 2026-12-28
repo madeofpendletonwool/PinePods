@@ -1568,13 +1568,17 @@ async fn settings_list_the_links_of_clips() {
     let (root, app) = render(Page::SettingsCards).await;
     let shown = text_once_shown(&root, &["Forever", "Unsubscribed"]).await;
     let press = |label: &str| {
-        let buttons = root.query_selector_all("td button, .pm-btn").unwrap();
+        let buttons = root.query_selector_all("button").unwrap();
         (0..buttons.length())
             .filter_map(|i| buttons.item(i)?.dyn_into::<web_sys::HtmlElement>().ok())
-            .find(|b| b.text_content().is_some_and(|t| t.trim() == label))
+            .find(|b| {
+                b.get_attribute("aria-label").as_deref() == Some(label)
+                    || b.text_content().is_some_and(|t| t.trim() == label)
+            })
             .expect("the button")
             .click()
     };
+    let renewable = root.query_selector_all("[aria-label='Change expiry']").unwrap().length();
     press("Change expiry");
     let dialog = text_once_shown(&root, &["From today, the link works for"]).await;
     press("Save");
@@ -1586,7 +1590,7 @@ async fn settings_list_the_links_of_clips() {
         assert_shows(&shown, text);
     }
     assert!(!shown.contains("Ended") && !shown.contains("Never shared"), "{shown}");
-    assert_eq!(shown.matches("Change expiry").count(), 1, "only where the server can renew it: {shown}");
+    assert_eq!(renewable, 1, "only where the server can renew it: {shown}");
     assert_shows(&dialog, "From today, the link works for");
     assert!(calls.contains("/notes/share/1"), "{calls}");
 }

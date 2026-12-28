@@ -140,7 +140,7 @@ const PAGES: &[PageDef] = &[
         title: "settings.page_sharing",
         group: Group::Personal,
         sections: &[
-            sec("rss_feeds", "ph-wifi", "settings.enable_disable_rss_feeds", Some("rss_feeds.rss_feed_description"), "rss feed subscribe external app"),
+            sec("rss_feeds", "ph-rss", "settings.enable_disable_rss_feeds", Some("rss_feeds.rss_feed_description"), "rss feed subscribe external app"),
             sec("shared_links", "ph-share-network", "settings.shared_links", Some("shared_links.description"), "share link public episode"),
         ],
     },
@@ -282,7 +282,7 @@ fn podcast_index_section() -> Html {
     html! {
         <>
             if !search_on {
-                <p class="settings-row-desc px-6 pt-4">{ i18n.t("podcast_index_matching.search_off") }</p>
+                <p class="st-note">{ i18n.t("podcast_index_matching.search_off") }</p>
             }
             <setting_components::podcast_index_matching::PodcastIndexMatching />
         </>
@@ -298,7 +298,7 @@ fn section_body(id: &str, themes_trigger: &UseStateHandle<u32>) -> Html {
         "theme" => html! {
             <>
                 <theme_options::ThemeOptions refresh_trigger={**themes_trigger} />
-                <div class="px-6 pb-4"><theme_options::ArtAccentOption /></div>
+                <theme_options::ArtAccentOption />
             </>
         },
         "custom_themes" => {
@@ -361,6 +361,8 @@ pub fn settings() -> Html {
     let server_name = post_state.auth_details.as_ref().map(|ud| ud.server_name.clone());
 
     let is_admin = use_state(|| false);
+    // Set once it's known which pages this user has.
+    let checked = use_state(|| false);
     let ai_available = use_state(|| false);
     let custom_themes_trigger = use_state(|| 0u32);
     let search = use_state(String::new);
@@ -369,6 +371,7 @@ pub fn settings() -> Html {
     {
         let is_admin = is_admin.clone();
         let ai_available = ai_available.clone();
+        let checked = checked.clone();
         use_effect_with(
             (api_key.clone(), user_id, server_name.clone()),
             move |_| {
@@ -389,6 +392,7 @@ pub fn settings() -> Html {
                                 });
                             }
                         }
+                        checked.set(true);
                     });
                 }
                 || ()
@@ -427,8 +431,12 @@ pub fn settings() -> Html {
         .as_deref()
         .and_then(|id| visible.iter().copied().find(|p| p.id == id))
         .or_else(|| section_param.as_deref().and_then(page_of_section));
+    // A link to a page that may still turn out to be this user's: wait for that, not show another.
+    let pending = requested.is_none()
+        && !*checked
+        && page_param.as_deref().is_some_and(|id| PAGES.iter().any(|p| p.id == id));
     // On narrow screens the page list is its own screen until a page is picked.
-    let chosen = requested.is_some();
+    let chosen = requested.is_some() || pending;
     let active = requested.or_else(|| visible.first().copied());
 
     let search_text = search.trim().to_lowercase();
@@ -503,6 +511,8 @@ pub fn settings() -> Html {
         } else {
             html! { <>{ for hits }</> }
         }
+    } else if pending {
+        setting_components::ui::loading()
     } else if let Some(page) = active {
         let single = page.sections.len() == 1;
         let page_info = page.sections.first().filter(|_| single).and_then(|s| s.info).map(|k| i18n.t(k).to_string());
@@ -535,7 +545,7 @@ pub fn settings() -> Html {
                 <div class="settings-nav-label">{ label }</div>
                 { for pages.into_iter().map(|p| {
                     let id = p.id;
-                    let is_active = !searching && active.is_some_and(|a| a.id == id);
+                    let is_active = !searching && !pending && active.is_some_and(|a| a.id == id);
                     html! {
                         <button
                             class={classes!("settings-nav-item", is_active.then_some("is-active"))}

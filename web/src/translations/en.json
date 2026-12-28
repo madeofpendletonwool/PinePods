@@ -115,7 +115,12 @@
     "copy_link": "Copy link",
     "link_copied": "Link copied",
     "change_end": "Change expiry",
-    "works_for": "From today, the link works for"
+    "works_for": "From today, the link works for",
+    "change_failed": "Couldn't change the link",
+    "deleted": "Link deleted",
+    "expires_on": "Expires {date}",
+    "extended": "Link extended",
+    "load_failed": "Couldn't load your shared links"
   },
   "api_keys": {
     "api_id": "API ID",
@@ -135,7 +140,14 @@
     "new_api_key_created": "New Api Key Created",
     "ok": "OK",
     "request_api_key": "Request API Key",
-    "user": "User"
+    "user": "User",
+    "about": "Keys let other apps and scripts sign in to this server as you.",
+    "create": "New key",
+    "create_failed": "Couldn't create an API key",
+    "created_on": "Created {date}",
+    "none": "No API keys yet.",
+    "server_key": "Used by the server",
+    "this_browser": "This browser"
   },
   "app_drawer": {
     "discover_hosts": "Discover Hosts",
@@ -311,7 +323,10 @@
     "delete_backup": "Delete backup",
     "confirm_delete_backup": "Delete this backup file?",
     "backup_deleted": "Backup file deleted successfully.",
-    "failed_to_delete_backup": "Failed to delete backup: "
+    "failed_to_delete_backup": "Failed to delete backup: ",
+    "manual_about": "Backups in the server's backup directory. You can also download one straight to this computer.",
+    "password_about": "The password of the PostgreSQL or MySQL database PinePods uses.",
+    "scheduled_about": "Backs up the whole server to its backup directory."
   },
   "common": {
     "add": "Add",
@@ -372,7 +387,14 @@
     "feed_url_placeholder": "https://bestpodcast.com/feed.xml",
     "password_optional": "Password (optional)",
     "podcast_successfully_added": "Podcast Successfully Added",
-    "username_optional": "Username (optional)"
+    "username_optional": "Username (optional)",
+    "address_hint": "For private and premium podcasts, or any that search can't find.",
+    "address_label": "Feed address",
+    "channel_label": "Channel",
+    "kind": "What to add",
+    "kind_feed": "Podcast feed",
+    "kind_youtube": "YouTube channel",
+    "needs_sign_in": "The feed needs a username and password"
   },
   "local_podcast": {
     "add_button": "Add Local Podcast",
@@ -393,9 +415,17 @@
     "select_a_folder": "Select a folder",
     "no_subfolders": "No subfolders here.",
     "cancel": "Cancel",
-    "select_this_folder": "Select this folder"
+    "select_this_folder": "Select this folder",
+    "folder": "Folder",
+    "artwork_failed": "The podcast was added, but its artwork wasn't",
+    "artwork_formats": "JPG, PNG, GIF or WebP",
+    "artwork_detected": "Found in the folder",
+    "list_failed": "Couldn't list the folders",
+    "up": "Up",
+    "audio_files": "Audio files: {count}"
   },
   "custom_theme_creator": {
+    "create_failed": "Couldn't create the theme",
     "create_theme": "Create Theme",
     "my_theme": "My Theme",
     "preview": "Preview",
@@ -550,7 +580,16 @@
     "testing": "Testing...",
     "update_settings": "Update Settings",
     "username": "Username",
-    "yes": "Yes"
+    "yes": "Yes",
+    "fill_in_for": "Fill in for",
+    "is_set_up": "Set up",
+    "not_set_up": "Not set up",
+    "password_keep": "Leave blank to keep the saved password.",
+    "sign_in": "Sign in to the mail server",
+    "sign_in_about": "Most mail servers need a username and password.",
+    "test_about": "Uses what's entered above, saved or not.",
+    "test_message": "This is a test email from your PinePods server. Your email settings work.",
+    "test_needs_password": "type the password again to send a test"
   },
   "episode_edit": {
     "title": "Edit details",
@@ -877,7 +916,8 @@
     "download_export_opml": "Download/Export OPML",
     "error_exporting_opml": "Error exporting OPML: ",
     "export_description": "You can export an OPML file containing your Podcasts here. This file can then be imported if you want to switch to a different podcast app or simply want a backup of your files just in case. Note, if you are exporting to add your podcasts to AntennaPod the Nextcloud Options below might better suit your needs. If you're an admin a full server backup might be a better solution as well on the Admin Settings Page.",
-    "export_options": "Export Options:"
+    "export_options": "Export Options:",
+    "about": "A list of the podcasts you follow, which any podcast app can import."
   },
   "feed": {
     "no_recent_episodes_description": "You can add new podcasts by using the search bar above. Search for your favorite podcast and click the plus button to add it.",
@@ -982,9 +1022,12 @@
     "import_description": "You can Import an OPML of podcasts here. If you're migrating from a different podcast app this is probably the solution you want. Most podcast apps allow you to export a backup of your saved podcasts to an OPML file and this option can easily import them into Pinepods. Note that this process can take awhile and you don't have to stay on this page while it imports. If you think it might be stuck, it's probably not.",
     "import_options": "Import Options:",
     "import_progress": "Import Progress",
-    "import_tip": "💡 After importing, you can link the new podcasts to their Podcast Index entries under Match Podcasts to Podcast Index. It gives host and guest lookups one more way to find them.",
-    "import_verification_text": "The following podcasts were found. Please unselect any podcasts you don't want to add, and then click the button below. A large amount of podcasts will take a little while to parse all the feeds and add them. The loading animation will disappear once all complete. Be patient!",
-    "opml_import_completed": "OPML Import Completed! You can link the new podcasts to their Podcast Index entries under Match Podcasts to Podcast Index, which gives host and guest lookups one more way to find them."
+    "import_tip": "After importing, you can link the new podcasts to their Podcast Index entries under Match Podcasts to Podcast Index. It gives host and guest lookups one more way to find them.",
+    "import_verification_text": "Untick any you don't want. Adding a lot of podcasts takes a while, and carries on if you leave this page.",
+    "opml_import_completed": "OPML Import Completed! You can link the new podcasts to their Podcast Index entries under Match Podcasts to Podcast Index, which gives host and guest lookups one more way to find them.",
+    "opml_file": "OPML file",
+    "found": "{count} podcasts found",
+    "import_count": "Import {count}"
   },
   "demo": {
     "banner_active": "Demo account, deleted in {time}.",
@@ -1108,7 +1151,16 @@
     "step_scan": "Scan this QR code with your authenticator app",
     "step_manual": "Can't scan it? Enter this key instead",
     "step_enter": "Enter the 6-digit code it shows",
-    "code_wrong": "That code didn't match. Wait for the next one and try again."
+    "code_wrong": "That code didn't match. Wait for the next one and try again.",
+    "about": "Asks for a code from your authenticator app when you sign in.",
+    "app_label": "Authenticator app",
+    "is_on": "On",
+    "set_up": "Set up",
+    "turn_off": "Turn off",
+    "turn_off_message": "Signing in will only need your password.",
+    "turn_off_title": "Turn off two-factor sign-in?",
+    "turned_off": "Two-factor sign-in is off",
+    "turned_on": "Two-factor sign-in is on"
   },
   "navigation": {
     "downloads": "Downloads",
@@ -1341,7 +1393,20 @@
     "username_password_or_token": "Choose either username/password OR access token, not both",
     "http_endpoint_url": "HTTP Endpoint URL",
     "token_authentication": "Auth Token",
-    "http_method": "HTTP Method"
+    "http_method": "HTTP Method",
+    "enable_about": "Tells you about new episodes of podcasts that have notifications turned on.",
+    "load_failed": "Couldn't load the notification settings",
+    "none_on": "None turned on",
+    "ntfy_access_token": "Access token",
+    "ntfy_password": "Password",
+    "ntfy_sign_in": "Sign in with a username and password, or an access token",
+    "ntfy_username": "Username",
+    "required": "This is needed to send notifications",
+    "save_settings_failed": "Couldn't save the notification settings",
+    "sending_to": "Sending to {names}",
+    "settings_saved_success": "Notification settings saved",
+    "test_notification_failed": "Couldn't send a test notification",
+    "test_notification_success": "Test notification sent"
   },
   "oauth_callback": {
     "api_key_not_found": "API key not found",
@@ -1413,7 +1478,14 @@
     "github_no_standard_scopes": "GitHub does not support standard OIDC scopes.",
     "standard_oidc_scopes": "Standard OIDC Scopes",
     "github_scopes": "GitHub Scopes",
-    "google_scopes": "Google Scopes"
+    "google_scopes": "Google Scopes",
+    "about": "Let people sign in with an identity provider such as Authentik, Keycloak or Google.",
+    "addresses": "Endpoints",
+    "button": "Sign-in button",
+    "claims": "Claims and roles",
+    "remove_message": "People who sign in with it won't be able to until it's added again.",
+    "remove_title": "Remove {name}?",
+    "secret_keep": "Leave blank to keep the saved secret."
   },
   "people": {
     "add_people": "Add people",
@@ -1702,7 +1774,12 @@
     "loading_podcasts": "Loading Podcasts...",
     "no_matches_found": "No Matches Found",
     "try_manual_search": "Try a manual search below.",
-    "search_off": "Search is turned off on this server, so only matching by Podcast Index id works."
+    "search_off": "Search is turned off on this server, so only matching by Podcast Index id works.",
+    "change_failed": "Couldn't change the podcast",
+    "load_failed": "Couldn't load the podcasts",
+    "matched": "Podcast matched",
+    "pick_entry": "Pick its Podcast Index entry",
+    "search_failed": "Couldn't search the Podcast Index"
   },
   "podcast_layout": {
     "add": "Add podcast",
@@ -1832,7 +1909,11 @@
     "selected_file_warning": "This will overwrite all current data with the selected backup.",
     "restore_from_selected": "Restore From Selected",
     "restoring_database": "Restoring database...",
-    "dont_close_window": "This may take a few minutes. Please don't close this window."
+    "dont_close_window": "This may take a few minutes. Please don't close this window.",
+    "confirm_title": "Restore this server?",
+    "from_server": "Backup on the server",
+    "from_upload": "Upload a file",
+    "started": "The restore has started"
   },
   "restore_overlay": {
     "title": "Server restore in progress",
@@ -1968,7 +2049,7 @@
     "edit_existing_user": "Edit Existing User",
     "email": "Email",
     "email_settings": "Email Settings",
-    "enable_disable_rss_feeds": "Enable/Disable RSS Feeds",
+    "enable_disable_rss_feeds": "RSS Feeds",
     "enter_email": "Enter email address",
     "enter_full_name": "Enter full name",
     "enter_new_password": "Enter new password",
@@ -2007,7 +2088,7 @@
     "timezone": "Timezone",
     "user_id": "User ID",
     "user_management": "User Management",
-    "user_management_description": "You can manage users here. Click a user in the table to manage settings for that existing user or click 'Create New' to add a new user. Note that the background_tasks user will always show and cannot be edited.",
+    "user_management_description": "Everyone with an account on this server. You can add, edit and delete users here.",
     "user_self_service_settings": "User Self Service Settings",
     "user_settings": "User Settings",
     "username": "Username",
@@ -2035,7 +2116,14 @@
     "episode_labels": "Episode labels",
     "inbox_settings": "Inbox",
     "page_inbox": "Inbox & labels",
-    "page_desktop": "Desktop app"
+    "page_desktop": "Desktop app",
+    "account_save_failed": "Couldn't save your account",
+    "account_saved": "Account saved",
+    "email_hint": "Used to reset your password.",
+    "load_account_failed": "Couldn't load your account",
+    "password_about": "Changes it for every device you sign in on.",
+    "password_change_failed": "Couldn't change the password",
+    "password_changed": "Password changed"
   },
   "shared_episode": {
     "episode_transcript": "Episode Transcript",
@@ -2068,7 +2156,11 @@
     "podcast_count_description": "The number shown on each podcast on the Podcasts page.",
     "podcast_count_total": "All episodes",
     "podcast_count_unplayed": "Unplayed episodes",
-    "failed_to_update_podcast_count": "Couldn't save the episode count setting: "
+    "failed_to_update_podcast_count": "Couldn't save the episode count setting: ",
+    "gravatar": "Use my Gravatar",
+    "gravatar_about": "Loads your picture from gravatar.com, using a hash of your email.",
+    "start_page": "Start page",
+    "start_page_about": "The page you see first."
   },
   "time_formats": {
     "12_hour": "12 Hour",
@@ -2161,7 +2253,9 @@
   "user_self_service": {
     "enable_user_self_service": "Enable User Self Service",
     "self_service_description": "You can enable or disable user self service setup here. That is as it sounds. Once enabled there's a button on the login screen that allows users to set themselves up. It's highly recommended that if you enable this option you disable server downloads and setup the email settings so users can do self service password resets. If you'd rather not enable this you can just set new users up manually using User Settings above.",
-    "user_self_service_settings": "User Self Service Settings:"
+    "user_self_service_settings": "User Self Service Settings:",
+    "about": "Anyone who can open the sign-in page can create an account. Set up email so they can reset their own passwords, and think about turning off server downloads.",
+    "change_failed": "Couldn't change the setting"
   },
   "user_stats": {
     "about_text": "Thanks for using Pinepods! This app was born from a love for podcasts, of homelabs, and a desire to have a secure and central location to manage personal data. Feel free to reach out for questions and open an issue if you have ideas for new features. Pull Requests on this software are welcome and encouraged. If you feel that you've gotten use out of this software and are thankful for it's existence donations to my Buymeacoffee are welcome but never required. Lastly, this app will ALWAYS remain open source.",
@@ -2406,7 +2500,10 @@
     "enable_ai": "AI features",
     "enable_ai_desc": "When off, every AI feature is hidden for all users and no AI work runs, even with the AI container connected.",
     "llm_remote_desc": "Transcript text is sent to this service.",
-    "llm_also_asks": "Also answers questions about transcripts and writes episode summaries. The questions go to the same model."
+    "llm_also_asks": "Also answers questions about transcripts and writes episode summaries. The questions go to the same model.",
+    "automatic": "Automatic",
+    "not_used": "Not used",
+    "pull_about": "Download a model into the AI container, or onto the Ollama server set above."
   },
   "ytdlp_settings": {
     "intro": "YouTube support relies on yt-dlp, which Google's changes break regularly. The bundled binary updates itself so YouTube fixes don't have to wait for a PinePods release.",
@@ -2952,5 +3049,31 @@
     "enable": "Allow plugins",
     "enable_desc": "Lets everyone on this server create tokens for programs that use PinePods for them. Turning it off disconnects every plugin; their tokens work again when you turn it back on.",
     "everyones": "Everyone's plugins"
+  },
+  "settings_ui": {
+    "unsaved": "You have unsaved changes",
+    "discard": "Discard",
+    "saved": "Saved",
+    "save_failed": "Couldn't save the setting"
+  },
+  "users": {
+    "about": "Everyone with an account on this server.",
+    "add": "Add user",
+    "add_failed": "Couldn't add the user",
+    "added": "User added",
+    "admin": "Admin",
+    "admin_about": "Can change server settings and manage users.",
+    "delete_failed": "Couldn't delete the user",
+    "delete_message": "This deletes their account, subscriptions and listening history. It can't be undone.",
+    "delete_title": "Delete {name}?",
+    "deleted": "User deleted",
+    "edit_title": "Edit {name}",
+    "last_admin": "the server needs at least one admin",
+    "load_failed": "Couldn't load the users",
+    "none": "No users yet.",
+    "password_keep": "Leave blank to keep the current one.",
+    "save_failed": "Couldn't save the user",
+    "saved": "User saved",
+    "you": "You"
   }
 }

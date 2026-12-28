@@ -1,291 +1,144 @@
-use crate::components::context::{AppState, NotificationState};
-use crate::components::gen_funcs::format_error_message;
+//! Settings: links the user shared, to whole episodes and to clips.
+
+use super::api_keys::date_of;
+use super::shared_clips::SharedClips;
+use super::ui::{
+    copy_button, empty, heading, icon_button, item, lead_icon, loading, say, say_failed, segments, use_account,
+};
+use crate::components::i18n::use_translation;
+use crate::components::modal::{ConfirmModal, Modal, ModalSize};
 use crate::requests::setting_reqs::{
     call_delete_shared_link, call_extend_shared_link, call_get_user_shared_links, SharedLink,
 };
-use crate::components::i18n::use_translation;
-use crate::components::setting_components::shared_clips::SharedClips;
+use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
-use crate::components::modal::{ConfirmModal, Modal, ModalSize};
-use yewdux::prelude::*;
+
+#[derive(Clone, PartialEq)]
+enum Open {
+    Delete(String),
+    Extend(String),
+}
 
 #[function_component(SharedLinks)]
 pub fn shared_links() -> Html {
     let (i18n, _) = use_translation();
-    let (state, dispatch) = use_store::<AppState>();
-    let user_id = state.user_details.as_ref().map(|ud| ud.UserID.clone());
-    let server_name = state.auth_details.as_ref().map(|ud| ud.server_name.clone());
-    let api_key = state.auth_details.as_ref().map(|ud| ud.api_key.clone());
+    let account = use_account();
+    let links = use_state(|| None::<Vec<SharedLink>>);
+    let open = use_state(|| None::<Open>);
+    let days = use_state(|| 30i64);
+    let busy = use_state(|| false);
+    let reload = use_state(|| 0u32);
 
-    let links: UseStateHandle<Vec<SharedLink>> = use_state(Vec::new);
-    let selected_code: UseStateHandle<Option<String>> = use_state(|| None);
-    let extend_days: UseStateHandle<i64> = use_state(|| 30);
-    let refresh_trigger = use_state(|| 0u32);
-
-    #[derive(Clone, PartialEq)]
-    enum ModalState {
-        Hidden,
-        ConfirmDelete,
-        ExtendExpiry,
-    }
-    let modal_state = use_state(|| ModalState::Hidden);
-
-    // Fetch shared links on mount and on refresh
     {
-        let links = links.clone();
-        let api_key = api_key.clone();
-        let server_name = server_name.clone();
-        let user_id = user_id.clone();
-        let dispatch_err = dispatch.clone();
-        let refresh_trigger = refresh_trigger.clone();
-
-        use_effect_with((api_key.clone(), *refresh_trigger), move |_| {
-            let links = links.clone();
-            let api_key = api_key.clone();
-            let server_name = server_name.clone();
-            let user_id = user_id.clone();
-            let _dispatch_err = dispatch_err.clone();
-
-            wasm_bindgen_futures::spawn_local(async move {
-                if let (Some(api_key), Some(server_name), Some(user_id)) =
-                    (api_key, server_name, user_id)
-                {
-                    if let Some(api_key) = api_key {
-                        match call_get_user_shared_links(&server_name, user_id, &api_key).await {
-                            Ok(resp) => links.set(resp.shared_links),
-                            Err(e) => {
-                                let msg = format_error_message(&e.to_string());
-                                Dispatch::<NotificationState>::global().reduce_mut(|s| {
-                                    s.error_message = Some(format!("Error loading shared links: {}", msg))
-                                });
-                            }
+        let (links, failed) = (links.clone(), i18n.t("shared_links.load_failed"));
+        use_effect_with((account.clone(), *reload), move |(account, _)| {
+            if let Some((server, key, user_id)) = account.clone() {
+                spawn_local(async move {
+                    match call_get_user_shared_links(&server, user_id, &key).await {
+                        Ok(found) => links.set(Some(found.shared_links)),
+                        Err(e) => {
+                            say_failed(&failed, e);
+                            links.set(Some(Vec::new()));
                         }
                     }
-                }
-            });
-            || ()
+                });
+            }
         });
     }
 
-    let close_modal = {
-        let modal_state = modal_state.clone();
-        Callback::from(move |_: ()| modal_state.set(ModalState::Hidden))
-    };
-
-    // Delete confirm handler
-    let confirm_delete = {
-        let selected_code = selected_code.clone();
-        let api_key = api_key.clone();
-        let server_name = server_name.clone();
-        let modal_state = modal_state.clone();
-        let refresh_trigger = refresh_trigger.clone();
-        let dispatch = dispatch.clone();
-        Callback::from(move |_| {
-            let code = (*selected_code).clone();
-            let api_key = api_key.clone();
-            let server_name = server_name.clone();
-            let modal_state = modal_state.clone();
-            let refresh_trigger = refresh_trigger.clone();
-            let _dispatch = dispatch.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                if let (Some(code), Some(api_key), Some(server_name)) =
-                    (code, api_key, server_name)
-                {
-                    if let Some(api_key) = api_key {
-                        match call_delete_shared_link(&server_name, &code, &api_key).await {
-                            Ok(_) => {
-                                Dispatch::<NotificationState>::global().reduce_mut(|s| {
-                                    s.info_message = Some("Shared link deleted.".to_string())
-                                });
-                                refresh_trigger.set(*refresh_trigger + 1);
-                            }
-                            Err(e) => {
-                                let msg = format_error_message(&e.to_string());
-                                Dispatch::<NotificationState>::global().reduce_mut(|s| {
-                                    s.error_message =
-                                        Some(format!("Error deleting link: {}", msg))
-                                });
-                            }
-                        }
-                    }
+    let on_confirm = {
+        let (account, open, days, busy, reload) = (account.clone(), open.clone(), days.clone(), busy.clone(), reload.clone());
+        let (deleted, extended, failed) =
+            (i18n.t("shared_links.deleted"), i18n.t("shared_links.extended"), i18n.t("shared_links.change_failed"));
+        Callback::from(move |_: ()| {
+            let (Some((server, key, _)), Some(change)) = (account.clone(), (*open).clone()) else { return };
+            let (open, busy, reload, days) = (open.clone(), busy.clone(), reload.clone(), *days);
+            let (deleted, extended, failed) = (deleted.clone(), extended.clone(), failed.clone());
+            busy.set(true);
+            spawn_local(async move {
+                let result = match change {
+                    Open::Delete(code) => call_delete_shared_link(&server, &code, &key).await.map(|_| deleted),
+                    Open::Extend(code) => call_extend_shared_link(&server, &code, days, &key).await.map(|_| extended),
+                };
+                match result {
+                    Ok(done) => say(done),
+                    Err(e) => say_failed(&failed, e),
                 }
-                modal_state.set(ModalState::Hidden);
+                busy.set(false);
+                open.set(None);
+                reload.set(*reload + 1);
             });
         })
     };
-
-    // Extend confirm handler
-    let confirm_extend = {
-        let selected_code = selected_code.clone();
-        let extend_days = extend_days.clone();
-        let api_key = api_key.clone();
-        let server_name = server_name.clone();
-        let modal_state = modal_state.clone();
-        let refresh_trigger = refresh_trigger.clone();
-        let dispatch = dispatch.clone();
-        Callback::from(move |_| {
-            let code = (*selected_code).clone();
-            let days = *extend_days;
-            let api_key = api_key.clone();
-            let server_name = server_name.clone();
-            let modal_state = modal_state.clone();
-            let refresh_trigger = refresh_trigger.clone();
-            let _dispatch = dispatch.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                if let (Some(code), Some(api_key), Some(server_name)) =
-                    (code, api_key, server_name)
-                {
-                    if let Some(api_key) = api_key {
-                        match call_extend_shared_link(&server_name, &code, days, &api_key).await {
-                            Ok(_) => {
-                                Dispatch::<NotificationState>::global().reduce_mut(|s| {
-                                    s.info_message = Some(format!(
-                                        "Shared link extended by {} days.",
-                                        days
-                                    ))
-                                });
-                                refresh_trigger.set(*refresh_trigger + 1);
-                            }
-                            Err(e) => {
-                                let msg = format_error_message(&e.to_string());
-                                Dispatch::<NotificationState>::global().reduce_mut(|s| {
-                                    s.error_message =
-                                        Some(format!("Error extending link: {}", msg))
-                                });
-                            }
-                        }
-                    }
-                }
-                modal_state.set(ModalState::Hidden);
-            });
-        })
+    let close = {
+        let open = open.clone();
+        Callback::from(move |_: ()| open.set(None))
     };
-
-    let on_days_change = {
-        let extend_days = extend_days.clone();
-        Callback::from(move |e: InputEvent| {
-            let input = e.target_unchecked_into::<web_sys::HtmlInputElement>();
-            if let Ok(val) = input.value().parse::<i64>() {
-                extend_days.set(val);
-            }
-        })
-    };
-
-    let delete_modal = html! {
-        <ConfirmModal
-            title={i18n.t("shared_links.delete_link")}
-            message={Some(AttrValue::from(i18n.t("shared_links.delete_link_confirm")))}
-            confirm_label={i18n.t("shared_links.delete")}
-            cancel_label={Some(AttrValue::from(i18n.t("shared_links.cancel")))}
-            icon={Some(AttrValue::Static("ph-link-break"))}
-            danger=true
-            on_confirm={confirm_delete}
-            on_close={close_modal.clone()}
-        />
-    };
-
-    let extend_modal = html! {
-        <Modal
-            title={i18n.t("shared_links.extend_link")}
-            subtitle={Some(AttrValue::from(i18n.t("shared_links.extend_link_description")))}
-            icon={Some(AttrValue::Static("ph-calendar-plus"))}
-            size={ModalSize::Sm}
-            on_close={close_modal.clone()}
-            footer={html! {
-                <>
-                    <button type="button" class="pm-btn pm-btn--ghost" onclick={{
-                        let close_modal = close_modal.clone();
-                        Callback::from(move |_: MouseEvent| close_modal.emit(()))
-                    }}>{i18n.t("shared_links.cancel")}</button>
-                    <button type="button" class="pm-btn pm-btn--primary" onclick={{
-                        let confirm_extend = confirm_extend.clone();
-                        Callback::from(move |_: MouseEvent| confirm_extend.emit(()))
+    let dialog = match &*open {
+        None => html! {},
+        Some(Open::Delete(_)) => html! {
+            <ConfirmModal title={i18n.t("shared_links.delete_link")}
+                message={Some(AttrValue::from(i18n.t("shared_links.delete_link_confirm")))}
+                confirm_label={i18n.t("shared_links.delete")} cancel_label={Some(AttrValue::from(i18n.t("shared_links.cancel")))}
+                icon={Some(AttrValue::Static("ph-link-break"))} danger=true busy={*busy} {on_confirm} on_close={close} />
+        },
+        Some(Open::Extend(_)) => {
+            let choice = |n: &'static str| (n, i18n.t("clips.days").replace("{count}", n));
+            let onpick = {
+                let days = days.clone();
+                Callback::from(move |n: String| days.set(n.parse().unwrap_or(30)))
+            };
+            html! {
+                <Modal title={i18n.t("shared_links.extend_link")} icon={Some(AttrValue::Static("ph-calendar-plus"))}
+                    size={ModalSize::Sm} on_close={close.clone()}
+                    footer={html! {
+                        <>
+                            <button type="button" class="pm-btn pm-btn--ghost" onclick={close.reform(|_: MouseEvent| ())}>{ i18n.t("shared_links.cancel") }</button>
+                            <button type="button" class="pm-btn pm-btn--primary" onclick={on_confirm.reform(|_: MouseEvent| ())} disabled={*busy}>
+                                { i18n.t("shared_links.extend") }
+                            </button>
+                        </>
                     }}>
-                        <i class="ph ph-check"></i>
-                        {i18n.t("shared_links.extend")}
-                    </button>
+                    <p class="pm-text">{ i18n.t("shared_links.extend_link_description") }</p>
+                    { segments(&i18n.t("shared_links.days_to_extend"),
+                        &[choice("7"), choice("30"), choice("90"), choice("365")], &days.to_string(), onpick) }
+                </Modal>
+            }
+        }
+    };
+
+    let server = account.as_ref().map(|(server, ..)| server.clone()).unwrap_or_default();
+    let entry = |link: &SharedLink| {
+        let address = format!("{server}/shared_episode/{}", link.share_code);
+        let show = |which: Open| {
+            let open = open.clone();
+            Callback::from(move |_: MouseEvent| open.set(Some(which.clone())))
+        };
+        let expires = i18n.t("shared_links.expires_on").replace("{date}", &date_of(&link.expiration_date));
+        item(
+            lead_icon("ph-microphone"),
+            html! { <a href={address.clone()} target="_blank" rel="noopener noreferrer">{ &link.episode_title }</a> },
+            html! { { format!("{} · {}", link.podcast_name, expires) } },
+            html! {
+                <>
+                    { copy_button(i18n.t("shared_links.copy_link"), i18n.t("shared_links.link_copied"), address) }
+                    { icon_button("ph-calendar-plus", i18n.t("shared_links.extend"), false, show(Open::Extend(link.share_code.clone()))) }
+                    { icon_button("ph-trash", i18n.t("shared_links.delete"), false, show(Open::Delete(link.share_code.clone()))) }
                 </>
-            }}
-        >
-            <div class="pm-field">
-                <label class="pm-label" for="extend-days">{i18n.t("shared_links.days_to_extend")}</label>
-                <input id="extend-days" type="number" min="1" max="365" value={extend_days.to_string()} oninput={on_days_change} class="input" />
-            </div>
-        </Modal>
+            },
+        )
     };
 
     html! {
         <>
-        {
-            match *modal_state {
-                ModalState::ConfirmDelete => delete_modal,
-                ModalState::ExtendExpiry => extend_modal,
-                ModalState::Hidden => html! {},
-            }
-        }
-        <div class="settings-section-subhead">{ i18n.t("shared_links.episodes") }</div>
-        <div class="relative overflow-x-auto">
-            <table class="w-full text-sm text-left rtl:text-right">
-                <thead class="text-xs uppercase table-header">
-                    <tr>
-                        <th scope="col" class="px-6 py-3">{i18n.t("shared_links.episode")}</th>
-                        <th scope="col" class="px-6 py-3">{i18n.t("shared_links.podcast")}</th>
-                        <th scope="col" class="px-6 py-3">{i18n.t("shared_links.expires")}</th>
-                        <th scope="col" class="px-6 py-3">{i18n.t("shared_links.actions")}</th>
-                    </tr>
-                </thead>
-                <tbody>
-                {
-                    if (*links).is_empty() {
-                        html! {
-                            <tr class="table-row border-b">
-                                <td colspan="4" class="px-6 py-4 text-center">{i18n.t("shared_links.no_links")}</td>
-                            </tr>
-                        }
-                    } else {
-                        html! {
-                            { for (*links).iter().map(|link| {
-                                let code_delete = link.share_code.clone();
-                                let code_extend = link.share_code.clone();
-                                let selected_code_delete = selected_code.clone();
-                                let selected_code_extend = selected_code.clone();
-                                let modal_delete = modal_state.clone();
-                                let modal_extend = modal_state.clone();
-
-                                let on_delete = Callback::from(move |_| {
-                                    selected_code_delete.set(Some(code_delete.clone()));
-                                    modal_delete.set(ModalState::ConfirmDelete);
-                                });
-                                let on_extend = Callback::from(move |_| {
-                                    selected_code_extend.set(Some(code_extend.clone()));
-                                    modal_extend.set(ModalState::ExtendExpiry);
-                                });
-
-                                html! {
-                                    <tr class="table-row border-b">
-                                        <td class="px-6 py-4">{ &link.episode_title }</td>
-                                        <td class="px-6 py-4">{ &link.podcast_name }</td>
-                                        <td class="px-6 py-4">{ &link.expiration_date }</td>
-                                        <td class="px-6 py-4">
-                                            <div class="flex items-center gap-2">
-                                                <button onclick={on_extend} class="settings-button text-xs font-bold h-8 px-3 rounded" style="margin-top:0;margin-bottom:0;">
-                                                    {i18n.t("shared_links.extend")}
-                                                </button>
-                                                <button onclick={on_delete} class="download-button text-xs font-bold h-8 px-3 rounded" style="margin-bottom:0;">
-                                                    {i18n.t("shared_links.delete")}
-                                                </button>
-                                            </div>
-                                        </td>
-                                    </tr>
-                                }
-                            })}
-                        }
-                    }
-                }
-                </tbody>
-            </table>
-        </div>
-        <SharedClips />
+            { dialog }
+            { heading(i18n.t("shared_links.episodes"), None, html! {}) }
+            { match &*links {
+                None => loading(),
+                Some(links) if links.is_empty() => empty("ph-link", i18n.t("shared_links.no_links")),
+                Some(links) => html! { <div class="st-list">{ for links.iter().map(entry) }</div> },
+            } }
+            <SharedClips />
         </>
     }
 }

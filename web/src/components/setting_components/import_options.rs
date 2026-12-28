@@ -1,3 +1,4 @@
+use super::ui::{heading, row};
 use crate::components::context::{AppState, NotificationState, PageLoadState};
 use crate::components::gen_funcs::parse_opml;
 use gloo::timers::callback::Interval;
@@ -57,11 +58,13 @@ pub fn import_options() -> Html {
     let i18n_import_tip = i18n.t("import_options.import_tip").to_string();
     let i18n_choose_file = i18n.t("import_options.choose_file").to_string();
     let i18n_import_verification_text = i18n.t("import_options.import_verification_text").to_string();
-    let i18n_add_them = i18n.t("import_options.add_them").to_string();
+    let i18n_opml_file = i18n.t("import_options.opml_file");
+    let i18n_import_found = i18n.t("import_options.found");
+    let i18n_import_count = i18n.t("import_options.import_count");
     let i18n_import_progress = i18n.t("import_options.import_progress").to_string();
     let i18n_currently_importing = i18n.t("import_options.currently_importing").to_string();
 
-    let onclick = {
+    let onchange = {
         let import_pods = import_pods.clone();
         let show_verification = show_verification.clone();
         Callback::from(move |e: Event| {
@@ -221,74 +224,52 @@ pub fn import_options() -> Html {
         })
     };
 
+    let toggle = |index: usize| {
+        let import_pods = import_pods.clone();
+        Callback::from(move |_: Event| {
+            let mut pods = (*import_pods).clone();
+            pods[index].selected = !pods[index].selected;
+            import_pods.set(pods);
+        })
+    };
+    let chosen = import_pods.iter().filter(|p| p.selected).count();
+    let importing = *total_podcasts > 0 && *import_progress < *total_podcasts as i32;
+    let percent = *import_progress * 100 / (*total_podcasts).max(1) as i32;
     html! {
         <>
-            <div class="settings-row">
-                <div><div class="settings-row-label">{&i18n_import_tip}</div></div>
-                <div class="settings-row-control">
-                    <label class="btn btn-secondary" for="fileInput" style="padding:6px 12px; cursor:pointer;">
-                        <i class="ph ph-upload-simple"></i>
-                        <span>{&i18n_choose_file}</span>
-                    </label>
-                    <input id="fileInput" style="display:none;" type="file" accept=".opml" onchange={onclick} />
-                </div>
-            </div>
-            {
-                if *show_verification {
-                    html! {
-                        <>
-                            <div class="settings-row">
-                                <div><div class="settings-row-label">{&i18n_import_verification_text}</div></div>
-                                <div class="settings-row-control">
-                                    <button class="btn btn-secondary" onclick={on_confirm} style="padding:6px 12px;">
-                                        <i class="ph ph-download-simple"></i>
-                                        <span>{&i18n_add_them}</span>
-                                    </button>
-                                </div>
-                            </div>
-                            if *total_podcasts > 0 {
-                                <div class="settings-row">
-                                    <div>
-                                        <div class="settings-row-label">{&i18n_import_progress}</div>
-                                        <div class="settings-row-desc">{format!("{}{}", &i18n_currently_importing, *current_podcast)}</div>
-                                    </div>
-                                    <div class="settings-row-control">
-                                        <span style="font-size:13px;color:var(--text-color);">
-                                            {format!("{}/{}", *import_progress, *total_podcasts)}
-                                        </span>
-                                        <i class="ph ph-spinner animate-spin" style="font-size:18px;color:var(--text-color);"></i>
-                                    </div>
-                                </div>
-                            }
-                            <div style="padding: 0 20px;">
-                                { for (*import_pods).iter().enumerate().map(|(index, podcast)| {
-                                    let toggle_selection = {
-                                        let import_pods = import_pods.clone();
-                                        Callback::from(move |_| {
-                                            let mut new_import_pods = (*import_pods).clone();
-                                            new_import_pods[index].selected = !new_import_pods[index].selected;
-                                            import_pods.set(new_import_pods);
-                                        })
-                                    };
-                                    html! {
-                                        <div class="podcast import-list" style="padding: 8px 0; border-bottom: 1px solid rgba(128,128,128,0.12); min-width: 0;">
-                                            <label class="toggle" style="cursor:pointer; width:100%; min-width:0; justify-content:flex-start; gap:12px;">
-                                                <input type="checkbox" checked={podcast.selected} onchange={toggle_selection} />
-                                                <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                                                <div style="min-width:0; overflow:hidden;">
-                                                    <span style="font-size:13px;font-weight:500;color:var(--text-color);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{&podcast.title}</span>
-                                                    <div style="font-size:11px;color:var(--text-secondary-color);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{&podcast.xml_url}</div>
-                                                </div>
-                                            </label>
-                                        </div>
-                                    }
-                                })}
-                            </div>
-                        </>
-                    }
-                } else {
-                    html! {}
+            { row(i18n_opml_file, Some(i18n_import_tip), html! {
+                <label class="st-file">
+                    <i class="ph ph-upload-simple"></i>
+                    <span>{ i18n_choose_file }</span>
+                    <input id="fileInput" type="file" accept=".opml,.xml" {onchange} />
+                </label>
+            }) }
+            if *show_verification {
+                { heading(i18n_import_found.replace("{count}", &import_pods.len().to_string()), Some(i18n_import_verification_text), html! {
+                    <button type="button" class="pm-btn pm-btn--sm pm-btn--primary" onclick={on_confirm} disabled={importing || chosen == 0}>
+                        <i class="ph ph-plus"></i>{ i18n_import_count.replace("{count}", &chosen.to_string()) }
+                    </button>
+                }) }
+                if importing {
+                    <div class="st-form">
+                        <div>
+                            <div class="st-item-title">{ format!("{i18n_import_progress} · {}/{}", *import_progress, *total_podcasts) }</div>
+                            <span class="st-item-about">{ format!("{i18n_currently_importing}{}", *current_podcast) }</span>
+                            <div class="st-progress"><div style={format!("width:{percent}%")}></div></div>
+                        </div>
+                    </div>
                 }
+                <div class="st-list st-list--scroll import-list">
+                    { for import_pods.iter().enumerate().map(|(index, podcast)| html! {
+                        <label class="st-item st-item--pick">
+                            <input type="checkbox" checked={podcast.selected} disabled={importing} onchange={toggle(index)} />
+                            <span class="st-item-text">
+                                <span class="st-item-title">{ &podcast.title }</span>
+                                <span class="st-item-about st-one-line">{ &podcast.xml_url }</span>
+                            </span>
+                        </label>
+                    }) }
+                </div>
             }
         </>
     }

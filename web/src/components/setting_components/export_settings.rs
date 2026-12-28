@@ -1,3 +1,4 @@
+use super::ui::row;
 use crate::components::context::{AppState, NotificationState};
 use crate::components::gen_funcs::format_error_message;
 use crate::requests::setting_reqs::call_backup_user;
@@ -75,17 +76,9 @@ pub fn export_options() -> Html {
         })
     };
 
-    html! {
-        <div class="settings-row">
-            <div>
-                <div class="settings-row-label">{i18n.t("export_settings.export_options")}</div>
-            </div>
-            <div class="settings-row-control">
-                <button onclick={onclick} class="btn btn-secondary" style="padding:6px 12px;">
-                    <i class="ph ph-download-simple"></i>
-                    <span>{i18n.t("export_settings.download_export_opml")}</span>
-                </button>
-            </div>
-        </div>
-    }
+    row(i18n.t("import_options.opml_file"), Some(i18n.t("export_settings.about")), html! {
+        <button type="button" {onclick} class="pm-btn pm-btn--sm">
+            <i class="ph ph-download-simple"></i>{ i18n.t("backup_server.download") }
+        </button>
+    })
 }
