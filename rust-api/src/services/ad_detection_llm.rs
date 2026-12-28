@@ -357,12 +357,12 @@ pub async fn private_chat(llm: &LlmSpec, system: &str, user: &str, max_tokens: u
         .map_err(|_| ChatFailure::Unreachable)?;
     let tokens = env_usize("AI_LLM_MAX_TOKENS", max_tokens);
     let (url, payload) = chat_request(llm, system, user, tokens).map_err(|_| ChatFailure::Unreachable)?;
-    let data = send_chat(&client, llm, &url, payload, is_openai_chat(&url), true).await.map_err(|e| match e {
+    let data = send_chat(&client, llm, &url, payload, is_openai_chat(&url)).await.map_err(|e| match e {
         LlmError::Rejected { status, .. } => ChatFailure::Status(status),
-        LlmError::Busy { status, .. } => ChatFailure::Status(status),
-        LlmError::Unreachable(_) => ChatFailure::Unreachable,
-        LlmError::Timeout(_) => ChatFailure::Timeout,
-        LlmError::Failed(_) => ChatFailure::BadReply,
+        LlmError::Busy { status } => ChatFailure::Status(status),
+        LlmError::Unreachable => ChatFailure::Unreachable,
+        LlmError::Timeout => ChatFailure::Timeout,
+        LlmError::Failed => ChatFailure::BadReply,
     })?;
     match reply_text(&llm.backend, &data) {
         Ok(text) if !text.trim().is_empty() => Ok(text),
@@ -371,14 +371,13 @@ pub async fn private_chat(llm: &LlmSpec, system: &str, user: &str, max_tokens: u
 }
 
 /// Post one chat request. `openai` is OpenAI's own endpoint, which may refuse the temperature, as
-/// may newer models behind the Anthropic API. `private` keeps what the endpoint says out of the log.
+/// may newer models behind the Anthropic API.
 async fn send_chat(
     client: &reqwest::Client,
     llm: &LlmSpec,
     url: &str,
     mut payload: Value,
     openai: bool,
-    private: bool,
 ) -> Result<Value, LlmError> {
     let request = |payload: &Value| {
         let mut req = client.post(url).json(payload);
@@ -397,41 +396,31 @@ async fn send_chat(
         openai && rejected_temperature(status, body)
             || llm.backend == "anthropic" && status == 400 && body.contains("temperature")
     };
-    match post_with_retry(request(&payload), url, private).await {
+    match post_with_retry(request(&payload)).await {
         // Some models accept only their default temperature: ask once more without it.
-        Err(LlmError::Rejected { status, body, .. }) if refused(status, &body) => {
+        Err(LlmError::Rejected { status, body }) if refused(status, &body) => {
             info!("{} does not accept temperature 0.1 for this model; retrying without it", url);
             if let Some(fields) = payload.as_object_mut() {
                 fields.remove("temperature");
             }
-            post_with_retry(request(&payload), url, private).await
+            post_with_retry(request(&payload)).await
         }
         other => other,
     }
 }
 
-/// Why a request to the LLM failed.
+/// Why a request to the LLM failed. Carries no message text: response bodies can repeat the prompt.
+#[derive(Debug)]
 enum LlmError {
-    /// The endpoint answered with a status that retrying won't change.
-    Rejected { status: u16, body: String, message: String },
+    /// The endpoint answered with a status that retrying won't change. `body` is kept for the
+    /// temperature retry; it stays out of the logs.
+    Rejected { status: u16, body: String },
     /// It kept answering 429 or 5xx.
-    Busy { status: u16, message: String },
-    Unreachable(String),
+    Busy { status: u16 },
+    Unreachable,
     /// It took the request and didn't answer in time.
-    Timeout(String),
-    Failed(String),
-}
-
-impl LlmError {
-    fn into_message(self) -> String {
-        match self {
-            LlmError::Rejected { message, .. }
-            | LlmError::Busy { message, .. }
-            | LlmError::Unreachable(message)
-            | LlmError::Timeout(message)
-            | LlmError::Failed(message) => message,
-        }
-    }
+    Timeout,
+    Failed,
 }
 
 /// Seconds to wait before retry `attempt` (0-based): `Retry-After` when it is a number, else
@@ -445,56 +434,37 @@ fn retry_wait(retry_after: Option<&str>, attempt: u32) -> Duration {
 }
 
 /// Send `req`, retrying on 429/5xx with backoff; returns the JSON body.
-async fn post_with_retry(req: reqwest::RequestBuilder, url: &str, private: bool) -> Result<Value, LlmError> {
+async fn post_with_retry(req: reqwest::RequestBuilder) -> Result<Value, LlmError> {
     let attempts = max_retries();
-    let mut last_status = String::new();
     let mut last_code = 0;
     for attempt in 0..attempts {
-        let req = req.try_clone().ok_or_else(|| LlmError::Failed("LLM request can't be retried".to_string()))?;
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| {
-                let kind = if e.is_timeout() && !e.is_connect() { LlmError::Timeout } else { LlmError::Unreachable };
-                kind(format!("LLM endpoint unreachable at {} ({})", url, e))
-            })?;
+        let req = req.try_clone().ok_or(LlmError::Failed)?;
+        let resp = req.send().await.map_err(|e| {
+            if e.is_timeout() && !e.is_connect() {
+                LlmError::Timeout
+            } else {
+                LlmError::Unreachable
+            }
+        })?;
         let status = resp.status();
         let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(str::to_string);
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| LlmError::Failed(format!("reading the LLM response from {}: {}", url, e)))?;
+        let body = resp.text().await.map_err(|_| LlmError::Failed)?;
         if status.as_u16() == 429 || status.is_server_error() {
             last_code = status.as_u16();
-            last_status = if private { status.to_string() } else { format!("{}: {}", status, truncate(body.trim())) };
             if attempt + 1 == attempts {
                 break;
             }
             let wait = retry_wait(retry_after.as_deref(), attempt as u32);
-            warn!(
-                "LLM endpoint {}; retrying in {:.1}s (attempt {}/{})",
-                last_status,
-                wait.as_secs_f64(),
-                attempt + 1,
-                attempts
-            );
+            warn!("LLM endpoint {}; retrying in {:.1}s (attempt {}/{})", status, wait.as_secs_f64(), attempt + 1, attempts);
             tokio::time::sleep(wait).await;
             continue;
         }
         if !status.is_success() {
-            let message = format!("{} returned {}: {}", url, status, truncate(body.trim()));
-            return Err(LlmError::Rejected { status: status.as_u16(), body, message });
+            return Err(LlmError::Rejected { status: status.as_u16(), body });
         }
-        return serde_json::from_str(&body).map_err(|e| {
-            LlmError::Failed(format!("LLM response from {} is not JSON ({}): {}", url, e, truncate(body.trim())))
-        });
+        return serde_json::from_str(&body).map_err(|_| LlmError::Failed);
     }
-    let message = format!(
-        "LLM endpoint rate-limited/unavailable after {} attempts ({}). Check your provider's \
-         balance/plan/rate limits or try a lighter model.",
-        attempts, last_status
-    );
-    Err(LlmError::Busy { status: last_code, message })
+    Err(LlmError::Busy { status: last_code })
 }
 
 fn truncate(text: &str) -> String {
@@ -706,7 +676,7 @@ mod tests {
         let (url, seen) = mock_chat(vec![(400, temperature_error("temperature")), (200, answer())]).await;
         let llm = spec("remote", &url);
         let (_, payload) = chat_request(&llm, "s", "u", 1024).unwrap();
-        let data = send_chat(&reqwest::Client::new(), &llm, &url, payload, true, false).await.unwrap_or_else(|e| panic!("{}", e.into_message()));
+        let data = send_chat(&reqwest::Client::new(), &llm, &url, payload, true).await.unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(reply_text("remote", &data).unwrap(), r#"{"ads": []}"#);
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 2);
@@ -722,8 +692,8 @@ mod tests {
             let (url, seen) = mock_chat(vec![(400, temperature_error(param))]).await;
             let llm = spec("remote", &url);
             let (_, payload) = chat_request(&llm, "s", "u", 1024).unwrap();
-            let err = send_chat(&reqwest::Client::new(), &llm, &url, payload, openai, false).await.unwrap_err().into_message();
-            assert!(err.contains("400"), "{err}");
+            let err = send_chat(&reqwest::Client::new(), &llm, &url, payload, openai).await.unwrap_err();
+            assert!(matches!(err, LlmError::Rejected { status: 400, .. }), "{param} {openai}: {err:?}");
             assert_eq!(seen.lock().unwrap().len(), 1, "{param} {openai}");
         }
     }
