@@ -57,6 +57,7 @@ pub mod gen_funcs;
 pub mod home_cards;
 pub(crate) mod rewind;
 pub mod playlist_overview;
+pub mod server_downloads;
 pub mod setting_components;
 pub mod theme;
 pub mod theme_palettes;

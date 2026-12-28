@@ -2,6 +2,7 @@
 
 use super::ui::use_saved;
 use crate::components::i18n::use_translation;
+use crate::components::server_downloads::ServerDownloads;
 use crate::requests::setting_reqs::{
     call_download_status, call_enable_disable_downloads, call_get_download_metadata_settings,
     call_set_download_metadata_settings, DownloadMetadataSettings as Files,
@@ -14,7 +15,13 @@ pub fn download_settings() -> Html {
     let downloads = use_saved(
         |server, key, _| call_download_status(server, key),
         // The server flips it.
-        |server, key, _, _: bool| call_enable_disable_downloads(server, key),
+        |server, key, _, on: bool| async move {
+            let saved = call_enable_disable_downloads(server, key).await;
+            if saved.is_ok() {
+                yewdux::Dispatch::<ServerDownloads>::global().reduce_mut(|s| s.enabled = on);
+            }
+            saved
+        },
         None,
     );
     let files = use_saved(

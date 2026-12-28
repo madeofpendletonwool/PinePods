@@ -1,3 +1,4 @@
+use crate::components::server_downloads::{use_server_downloads, BulkServerDownload, DownloadSize};
 use crate::components::plugin_ui::PluginMenuButton;
 use crate::requests::plugin_req::ActionTarget;
 use crate::components::app_drawer::App_drawer;
@@ -28,7 +29,7 @@ use crate::requests::pod_req::{
     call_get_auto_ad_detect, call_adjust_auto_ad_detect, AutoAdDetectRequest,
     call_get_auto_delete_on_complete, call_set_podcast_auto_delete_on_complete,
     call_get_ad_skip_auto_activate, call_adjust_ad_skip_auto_activate,
-    call_bulk_download_episodes, call_bulk_transcribe_episodes,
+    call_bulk_transcribe_episodes,
     call_bulk_mark_episodes_completed, call_bulk_mark_episodes_uncompleted, call_bulk_queue_episodes, call_bulk_save_episodes,
     call_check_podcast, call_clear_playback_speed, call_download_all_podcast,
     call_enable_auto_download, call_enable_auto_play_next, call_enable_auto_queue,
@@ -118,14 +119,7 @@ fn settings_icon() -> Html {
 
     }
 }
-#[allow(dead_code)]
-fn download_icon() -> Html {
-    html! {
-        <i class="ph ph-download text-2xl"></i>
 
-    }
-}
-#[allow(dead_code)]
 fn no_icon() -> Html {
     html! {}
 }
@@ -384,6 +378,7 @@ async fn restore_scroll(y: f64) {
 #[function_component(EpisodeLayout)]
 pub fn episode_layout() -> Html {
     let (i18n, _) = use_translation();
+    let server_downloads = use_server_downloads();
     let is_added = use_state(|| false);
     let (search_state, _search_dispatch) = use_store::<AppState>();
     let (search_data, _) = use_store::<SearchState>();
@@ -483,10 +478,6 @@ pub fn episode_layout() -> Html {
     let i18n_new_category_placeholder = i18n
         .t("episodes_layout.new_category_placeholder")
         .to_string();
-    let i18n_download_all_confirmation = i18n
-        .t("episodes_layout.download_all_confirmation")
-        .to_string();
-    let i18n_yes_download_all = i18n.t("episodes_layout.yes_download_all").to_string();
     let i18n_no_take_me_back = i18n.t("episodes_layout.no_take_me_back").to_string();
     let i18n_delete_podcast_confirmation = i18n
         .t("episodes_layout.delete_podcast_confirmation")
@@ -523,7 +514,6 @@ pub fn episode_layout() -> Html {
     let i18n_mark_complete = i18n.t("episodes_layout.mark_complete").to_string();
     let i18n_mark_incomplete = i18n.t("episodes_layout.mark_incomplete").to_string();
     let i18n_queue_episodes = i18n.t("episodes_layout.queue_episodes").to_string();
-    let i18n_download_episodes = i18n.t("episodes_layout.download_episodes").to_string();
     let i18n_no_episodes_found = i18n.t("episodes_layout.no_episodes_found").to_string();
     let i18n_no_episodes_description = i18n
         .t("episodes_layout.no_episodes_description")
@@ -1712,7 +1702,7 @@ pub fn episode_layout() -> Html {
         no_icon()
     };
     let download_all = if *is_added {
-        download_icon()
+        html! { <i class="ph ph-cloud-arrow-down text-2xl"></i> }
     } else {
         no_icon()
     };
@@ -3182,16 +3172,18 @@ pub fn episode_layout() -> Html {
                         <span class="toggle-track"><span class="toggle-thumb"></span></span>
                     </span>
                 </label>
-                <label class="pm-setting">
-                    <span class="pm-setting-text">
-                        <span class="pm-setting-title">{ label_text(&i18n_download_future_episodes) }</span>
-                        
-                    </span>
-                    <span class="toggle">
-                        <input type="checkbox" checked={*download_status} onclick={toggle_download} />
-                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                    </span>
-                </label>
+                if server_downloads {
+                    <label class="pm-setting">
+                        <span class="pm-setting-text">
+                            <span class="pm-setting-title">{ label_text(&i18n_download_future_episodes) }</span>
+
+                        </span>
+                        <span class="toggle">
+                            <input type="checkbox" checked={*download_status} onclick={toggle_download} />
+                            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                        </span>
+                    </label>
+                }
                 <crate::components::setting_components::desktop_settings::PodcastAutoDownload podcast_id={*podcast_id} />
                 <label class="pm-setting">
                     <span class="pm-setting-text">
@@ -3471,7 +3463,7 @@ pub fn episode_layout() -> Html {
                             </span>
                         </label>
                                             {
-                                                if auto_ad_detect_checked && every_new_episode && !*download_status {
+                                                if auto_ad_detect_checked && every_new_episode && !*download_status && server_downloads {
                                                     html! {
                                                         <div class="ep-ad-notice">
                                                             <i class="ph ph-warning"></i>
@@ -3485,7 +3477,7 @@ pub fn episode_layout() -> Html {
                                                             </div>
                                                         </div>
                                                     }
-                                                } else if auto_ad_detect_checked && every_new_episode {
+                                                } else if auto_ad_detect_checked && every_new_episode && *download_status {
                                                     html! {
                                                         <div class="ep-ad-notice is-ok">
                                                             <i class="ph ph-check-circle"></i>
@@ -3607,13 +3599,23 @@ pub fn episode_layout() -> Html {
     };
 
     // Define the modal components
+    let download_all_size = search_data
+        .podcast_feed_results
+        .as_ref()
+        .map(|feed| {
+            let missing = DownloadSize::of(feed.episodes.iter().filter(|e| !e.downloaded).map(|e| e.episodeduration));
+            let not_loaded = (feed.total.max(0) as usize).saturating_sub(feed.episodes.len());
+            missing.grown_to(missing.count + not_loaded)
+        })
+        .unwrap_or_default();
+    let (download_all_title, download_all_message) = download_all_size.question(&i18n);
     let download_all_model = html! {
         <ConfirmModal
-            title={i18n.t("episodes_layout.download_all_title")}
-            message={Some(AttrValue::from(i18n_download_all_confirmation.to_string()))}
-            confirm_label={i18n_yes_download_all.to_string()}
+            title={download_all_title}
+            message={Some(AttrValue::from(download_all_message))}
+            confirm_label={i18n.t("server_downloads.confirm")}
             cancel_label={Some(AttrValue::from(i18n_no_take_me_back.to_string()))}
-            icon={Some(AttrValue::Static("ph-download-simple"))}
+            icon={Some(AttrValue::Static("ph-cloud-arrow-down"))}
             danger={false}
             on_confirm={download_all_click.reform(|_: ()| MouseEvent::new("click").unwrap())}
             on_close={close_modal_unit.clone()}
@@ -5124,7 +5126,7 @@ pub fn episode_layout() -> Html {
                                                                         { button_content }
                                                                         <span>{ sub_label }</span>
                                                                     </button>
-                                                                    { if subscribed {
+                                                                    { if subscribed && server_downloads {
                                                                         html! {
                                                                             <button onclick={toggle_download} title={i18n.t("episodes_layout.download_all_episodes").to_string()} class="pd-icon-btn">
                                                                                 { download_all }
@@ -5725,7 +5727,7 @@ pub fn episode_layout() -> Html {
                                                             }
                                                             class="btn btn-secondary"
                                                         >
-                                                            <i class="ph ph-star"></i>
+                                                            <i class="ph ph-bookmark-simple"></i>
                                                             {&i18n.t("episodes_layout.save")}
                                                         </button>
 
@@ -5862,51 +5864,22 @@ pub fn episode_layout() -> Html {
                                                         </button>
 
                                                         // Download button
-                                                        <button
-                                                            onclick={
-                                                                let selected_ids = selected_ids.clone();
-                                                                let api_key = api_key.clone();
-                                                                let server_name = server_name.clone();
-                                                                let dispatch = _search_dispatch.clone();
+                                                        {
+                                                            // Counted from the loaded list, which has what isn't on the server yet.
+                                                            {
+                                                                let size = DownloadSize::of(
+                                                                    filtered_episodes
+                                                                        .iter()
+                                                                        .filter(|ep| selected_episodes.contains(&ep.episodeid) && !ep.downloaded)
+                                                                        .map(|ep| ep.episodeduration),
+                                                                );
                                                                 let selected_episodes = selected_episodes.clone();
-                                                                Callback::from(move |_| {
-                                                                    let selected_ids = selected_ids.clone();
-                                                                    let api_key = api_key.clone();
-                                                                    let server_name = server_name.clone();
-                                                                    let _dispatch = dispatch.clone();
-                                                                    let selected_episodes = selected_episodes.clone();
-                                                                    spawn_local(async move {
-                                                                        let request = BulkEpisodeActionRequest {
-                                                                            episode_ids: selected_ids,
-                                                                            user_id: user_id_value,
-                                                                            is_youtube: None,
-                                                                            position: None,
-                                                                        };
-                                                                        match call_bulk_download_episodes(
-                                                                            &server_name.unwrap_or_default(),
-                                                                            &api_key.flatten(),
-                                                                            &request
-                                                                        ).await {
-                                                                            Ok(message) => {
-                                                                                Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                                                                    state.info_message = Some(message);
-                                                                                });
-                                                                                selected_episodes.set(HashSet::new());
-                                                                            }
-                                                                            Err(e) => {
-                                                                                Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                                                                    state.error_message = Some(format!("Error: {}", e));
-                                                                                });
-                                                                            }
-                                                                        }
-                                                                    });
-                                                                })
+                                                                html! {
+                                                                    <BulkServerDownload episode_ids={selected_ids.clone()} {size}
+                                                                        on_done={Callback::from(move |_: ()| selected_episodes.set(HashSet::new()))} />
+                                                                }
                                                             }
-                                                            class="btn btn-secondary"
-                                                        >
-                                                            <i class="ph ph-download-simple"></i>
-                                                            {&i18n_download_episodes}
-                                                        </button>
+                                                        }
                                                 </div>
                                             </div>
                                         }

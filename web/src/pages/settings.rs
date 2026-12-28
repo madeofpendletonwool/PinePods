@@ -180,7 +180,7 @@ const PAGES: &[PageDef] = &[
         title: "settings.page_downloads",
         group: Group::Server,
         sections: &[
-            sec("downloads", "ph-download-simple", "settings.download_settings", Some("download_settings.server_download_description"), "server downloads folder metadata cover id3"),
+            sec("downloads", "ph-cloud-arrow-down", "settings.download_settings", Some("download_settings.server_download_description"), "server downloads folder metadata cover id3"),
             sec("ytdlp", "ph-youtube-logo", "settings.ytdlp_management", None, "youtube yt-dlp update channel"),
         ],
     },

@@ -882,7 +882,7 @@ pub fn user_stats() -> Html {
                     <div class="us-list-row"><i class="ph ph-play-circle"></i><span>{ t("podcasts_played") }</span><strong>{ group(stats.PodcastsPlayed as i64) }</strong></div>
                     <div class="us-list-row"><i class="ph ph-bookmark-simple"></i><span>{ t("episodes_saved") }</span><strong>{ group(stats.EpisodesSaved as i64) }</strong></div>
                     <div class="us-list-row">
-                        <i class="ph ph-download-simple"></i><span>{ t("episodes_downloaded") }</span>
+                        <i class="ph ph-cloud-arrow-down"></i><span>{ t("episodes_downloaded") }</span>
                         <strong>{ group(stats.EpisodesDownloaded as i64) }{ downloaded_size.map(|s| format!(" · {s}")).unwrap_or_default() }</strong>
                     </div>
                     <div class="us-list-row">

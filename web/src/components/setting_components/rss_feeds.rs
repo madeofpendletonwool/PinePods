@@ -144,7 +144,7 @@ pub fn rss_feed_settings() -> Html {
         ("ph-rss", "all_subscriptions", ""),
         ("ph-bookmark-simple", "saved", "&source=saved"),
         ("ph-queue", "queue", "&source=queue"),
-        ("ph-download-simple", "downloads", "&source=downloads"),
+        ("ph-cloud-arrow-down", "downloads", "&source=downloads"),
         ("ph-clock-counter-clockwise", "history", "&source=history"),
     ]
     .map(|(icon, name, source)| Feed { icon, name: i18n.t(&format!("rss_feeds.{name}")), source: source.to_string() });
