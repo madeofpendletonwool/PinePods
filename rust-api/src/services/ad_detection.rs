@@ -8,7 +8,7 @@
 //! each user's per-segment override, falling back to the podcast's `AdSkipAutoActivate` default.
 
 use crate::database::DatabasePool;
-use crate::services::ai_client::AiSegment;
+use crate::services::ai_client::{AiSegment, JobProgress};
 use crate::services::media::MediaRef;
 use crate::services::auto_processing::{self, When};
 use crate::services::shared_videos::{self, Work};
@@ -200,12 +200,12 @@ pub async fn clear_ad_segments(db_pool: &DatabasePool, media: MediaRef) -> Resul
 /// Fetch the media's stored generated transcript segments, transcribing first if none exist.
 /// When `user_id` has a server download that isn't the copy the transcript came from, the
 /// transcript is redone on that download, since that is what the user will play.
-/// `on_transcribe` follows that transcription (0.0–1.0); it isn't called when one exists.
+/// `on_transcribe` follows that transcription; it isn't called when one exists.
 async fn ensure_transcript_segments(
     db_pool: &DatabasePool,
     media: MediaRef,
     user_id: Option<i32>,
-    on_transcribe: impl FnMut(f64),
+    on_transcribe: impl FnMut(JobProgress),
 ) -> Result<Vec<AiSegment>, String> {
     let mut retranscribe = false;
     if let (Some(uid), MediaRef::Episode(id), Some(copy)) =
@@ -263,14 +263,14 @@ pub enum AdStage {
 
 /// Detect ads for an episode or video: ensure a transcript exists, run the LLM, store the ad
 /// ranges. `user_id` is who asked (see [`ensure_transcript_segments`]); `None` for automatic runs.
-/// `on_progress` is called with the step and its 0.0–1.0 progress: [`AdStage::Transcribing`]
-/// while a missing transcript is made, then [`AdStage::Detecting`] as detection windows complete.
+/// `on_progress` is called with the step and its progress: [`AdStage::Transcribing`] while a
+/// missing transcript is made, then [`AdStage::Detecting`] as detection windows complete.
 pub async fn detect_episode_ads(
     db_pool: &DatabasePool,
     media: MediaRef,
     force: bool,
     user_id: Option<i32>,
-    mut on_progress: impl FnMut(AdStage, f64),
+    mut on_progress: impl FnMut(AdStage, JobProgress),
 ) -> Result<usize, String> {
     if !ai_client::ad_detection_active(db_pool).await {
         return Err("AI features are off or ad detection is not configured".to_string());
@@ -303,12 +303,14 @@ pub async fn detect_episode_ads(
     }
     let length = segments.last().map(|s| s.end).unwrap_or(0.0);
     let llm = ai_settings::resolve_llm_spec(db_pool).await?;
-    on_progress(AdStage::Detecting, 0.0);
-    let detecting = |p| on_progress(AdStage::Detecting, p);
+    on_progress(AdStage::Detecting, JobProgress { fraction: 0.0, waiting: false });
     let result = if ai_settings::is_remote_llm(&llm.backend) {
-        ad_detection_llm::detect_ads(&segments, &llm, detecting).await?
+        ad_detection_llm::detect_ads(&segments, &llm, |fraction| {
+            on_progress(AdStage::Detecting, JobProgress { fraction, waiting: false })
+        })
+        .await?
     } else {
-        ai_client::detect_ads(&segments, None, &llm, detecting).await?
+        ai_client::detect_ads(&segments, None, &llm, |p| on_progress(AdStage::Detecting, p)).await?
     };
     let spans: Vec<(f64, f64)> = result
         .segments
