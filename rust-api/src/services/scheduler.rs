@@ -30,6 +30,7 @@ pub enum JobKind {
     FeedTranscripts,
     SponsorBlock,
     Chapters,
+    Backup,
 }
 
 impl JobKind {
@@ -42,6 +43,7 @@ impl JobKind {
             JobKind::FeedTranscripts => "feed transcripts",
             JobKind::SponsorBlock => "SponsorBlock check",
             JobKind::Chapters => "chapters",
+            JobKind::Backup => "backup",
         }
     }
 }
@@ -49,7 +51,7 @@ impl JobKind {
 /// At most one run per job kind at a time; a run that would overlap the previous one is skipped.
 #[derive(Default)]
 pub struct SingleFlight {
-    running: [AtomicBool; 7],
+    running: [AtomicBool; 8],
 }
 
 impl SingleFlight {
@@ -175,9 +177,7 @@ impl BackgroundScheduler {
         let backup_job = Job::new_async("0 * * * * *", move |_uuid, _l| {
             let state = backup_state.clone();
             Box::pin(async move {
-                if let Err(e) = Self::run_scheduled_backups(state.clone()).await {
-                    error!("❌ Scheduled backup run failed: {}", e);
-                }
+                guarded(JobKind::Backup, Self::run_scheduled_backups(state.clone())).await;
             })
         })?;
 
@@ -354,16 +354,17 @@ impl BackgroundScheduler {
             return Ok(());
         }
 
+        // Recorded before the dump: one that fails or is cut off by a restart waits for the next
+        // scheduled time instead of starting over every minute.
+        for s in &due {
+            state.db_pool.update_scheduled_backup_last_run(s.user_id, now).await?;
+        }
+
         // A full database dump is identical regardless of which user triggered it, so run once.
         info!("🗄️ Running scheduled backup ({} schedule(s) due)", due.len());
         match state.db_pool.execute_scheduled_backup(due[0].user_id).await {
             Ok(filename) => {
                 info!("✅ Scheduled backup created: {}", filename);
-                for s in &due {
-                    if let Err(e) = state.db_pool.update_scheduled_backup_last_run(s.user_id, now).await {
-                        warn!("Failed to update backup last_run for user {}: {}", s.user_id, e);
-                    }
-                }
                 // Enforce retention using the largest configured count among due schedules
                 // (None/0 = keep all). Only auto-generated scheduled backups are pruned.
                 let keep = due.iter().filter_map(|s| s.retention_count).max().unwrap_or(0);
@@ -371,10 +372,7 @@ impl BackgroundScheduler {
                     Self::prune_scheduled_backups(keep);
                 }
             }
-            Err(e) => {
-                error!("❌ Scheduled backup failed: {}", e);
-                return Err(e);
-            }
+            Err(e) => return Err(e),
         }
 
         Ok(())
