@@ -1,6 +1,6 @@
-//! Ad/sponsor detection pipeline (#790): feeds an episode's stored transcript segments to an LLM —
-//! a remote one called directly (`ad_detection_llm`), or the optional `pinepods-ai` sidecar's local
-//! one — which labels ad spans, and stores those as `EpisodeSkipSegments` rows with
+//! Ad/sponsor detection pipeline (#790): feeds an episode's stored transcript segments to the
+//! configured language model (remote, or the optional `pinepods-ai` sidecar's local one), which
+//! labels ad spans, and stores those as `EpisodeSkipSegments` rows with
 //! `Kind='ad'`/`Source='auto-ad'`.
 //!
 //! Ad segments are content-level (one detection per episode, shared across subscribers). Because
@@ -12,7 +12,7 @@ use crate::services::ai_client::{AiSegment, JobProgress};
 use crate::services::media::MediaRef;
 use crate::services::auto_processing::{self, When};
 use crate::services::shared_videos::{self, Work};
-use crate::services::{ad_detection_llm, ai_client, ai_settings, audio_processing, transcription};
+use crate::services::{ad_detection_llm, ai_client, audio_processing, language_model, transcription};
 use serde::Serialize;
 use sqlx::Row;
 use std::collections::HashSet;
@@ -304,16 +304,14 @@ pub async fn detect_episode_ads(
         }
     }
     let length = segments.last().map(|s| s.end).unwrap_or(0.0);
-    let llm = ai_settings::resolve_llm_spec(db_pool).await?;
+    let model = language_model::current_unattended(db_pool)
+        .await
+        .ok_or_else(|| "AI features are off or ad detection is not configured".to_string())?;
     on_progress(AdStage::Detecting, JobProgress { fraction: 0.0, waiting: false });
-    let result = if ai_settings::is_remote_llm(&llm.backend) {
-        ad_detection_llm::detect_ads(&segments, &llm, |fraction| {
-            on_progress(AdStage::Detecting, JobProgress { fraction, waiting: false })
-        })
-        .await?
-    } else {
-        ai_client::detect_ads(&segments, None, &llm, |p| on_progress(AdStage::Detecting, p)).await?
-    };
+    let result = ad_detection_llm::detect_ads(&model, &segments, |fraction| {
+        on_progress(AdStage::Detecting, JobProgress { fraction, waiting: false })
+    })
+    .await?;
     let spans: Vec<(f64, f64)> = result
         .segments
         .iter()

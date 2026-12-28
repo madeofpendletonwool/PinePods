@@ -51,36 +51,59 @@ fn local_model(chosen: Option<&str>, sidecar: &SidecarChat) -> Option<String> {
     (!file.is_empty() && sidecar.models.iter().any(|m| m == file)).then(|| chosen.to_string())
 }
 
-/// The one check for everything built on a language model: AI is turned on, a model is chosen, and
-/// what runs it answers. None means those features don't exist for anybody.
-pub async fn current(availability: &AiAvailability, db: &DatabasePool) -> Option<LanguageModel> {
-    if !availability.is_enabled() {
-        return None;
-    }
-    let mut spec = ai_settings::resolve_llm_spec(db).await.ok()?;
-    if ai_settings::is_remote_llm(&spec.backend) {
-        let set = |v: &Option<String>| v.as_deref().is_some_and(|v| !v.trim().is_empty());
-        if !set(&spec.url) || !set(&spec.model) || !availability.remote_llm_up(spec.url.as_deref()?.trim()).await {
-            return None;
-        }
-        return Some(LanguageModel { spec, remote: true, prompt_tokens: REMOTE_PROMPT_TOKENS });
-    }
-    if !availability.is_connected() {
-        return None;
-    }
-    let sidecar = availability.sidecar_chat();
+/// A remote model from `spec`, when its URL and model name are set.
+fn remote_model(spec: LlmSpec) -> Option<LanguageModel> {
+    let set = |v: &Option<String>| v.as_deref().is_some_and(|v| !v.trim().is_empty());
+    (set(&spec.url) && set(&spec.model)).then_some(LanguageModel { spec, remote: true, prompt_tokens: REMOTE_PROMPT_TOKENS })
+}
+
+/// The local model `spec` names (or the sidecar's default), when the sidecar has it.
+fn local_model_from(spec: LlmSpec, sidecar: &SidecarChat) -> Option<LanguageModel> {
+    let mut spec = spec;
     spec.model = Some(local_model(spec.model.as_deref(), &sidecar)?);
     // Some of the context goes to the reply and the chat's own markup.
     let room = sidecar.context.saturating_sub(REPLY_TOKENS + 200);
     Some(LanguageModel { spec, remote: false, prompt_tokens: LOCAL_PROMPT_TOKENS.min(room * 9 / 10) })
 }
 
+/// The one check for everything built on a language model: AI is turned on, a model is chosen, and
+/// what runs it answers. None means those features don't exist for anybody.
+pub async fn current(availability: &AiAvailability, db: &DatabasePool) -> Option<LanguageModel> {
+    if !availability.is_enabled() {
+        return None;
+    }
+    let spec = ai_settings::resolve_llm_spec(db).await.ok()?;
+    if ai_settings::is_remote_llm(&spec.backend) {
+        let url = spec.url.as_deref()?.trim().to_string();
+        let model = remote_model(spec)?;
+        return availability.remote_llm_up(&url).await.then_some(model);
+    }
+    if !availability.is_connected() {
+        return None;
+    }
+    local_model_from(spec, &availability.sidecar_chat())
+}
+
+/// Like [`current`], for background jobs (ad detection) that hold only the database: AI must be on
+/// in the settings, and for a local model the sidecar is asked what it has.
+pub async fn current_unattended(db: &DatabasePool) -> Option<LanguageModel> {
+    if !ai_settings::ai_enabled(db).await.unwrap_or(true) {
+        return None;
+    }
+    let spec = ai_settings::resolve_llm_spec(db).await.ok()?;
+    if ai_settings::is_remote_llm(&spec.backend) {
+        return remote_model(spec);
+    }
+    local_model_from(spec, &ai_client::check_health().await?)
+}
+
 impl LanguageModel {
     /// One chat; the reply should be JSON matching `schema` (local models are held to it, remote
-    /// ones are only asked). `on_status` hears `queued`, `reading` or `writing`.
+    /// ones are only asked). `on_status` hears `queued`, `reading` or `writing`. `availability`,
+    /// when there is one, is told when the model's server turns out to be gone.
     pub async fn chat(
         &self,
-        availability: &AiAvailability,
+        availability: Option<&AiAvailability>,
         system: &str,
         user: &str,
         schema: &Value,
@@ -91,7 +114,7 @@ impl LanguageModel {
                 warn!("The language model gave no answer: {:?}", e);
                 match e {
                     ChatFailure::Unreachable => {
-                        if let Some(url) = self.spec.url.as_deref() {
+                        if let (Some(availability), Some(url)) = (availability, self.spec.url.as_deref()) {
                             availability.set_remote_llm_up(url.trim(), false);
                         }
                         ModelError::Unreachable
@@ -108,7 +131,9 @@ impl LanguageModel {
             }
             if ai_client::is_interrupted(&e) {
                 info!("The AI service went away during a chat");
-                availability.sidecar_lost();
+                if let Some(availability) = availability {
+                    availability.sidecar_lost();
+                }
                 return ModelError::Unreachable;
             }
             warn!("The local language model gave no answer: {}", e);

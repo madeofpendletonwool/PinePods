@@ -282,7 +282,7 @@ async fn an_anthropic_llm_is_called_directly_and_its_key_never_reaches_the_brows
     assert_eq!(chat.body["model"], model.as_str());
     assert!(chat.body["system"].as_str().unwrap().contains("sponsor reads"));
     assert_eq!(chat.body["messages"].as_array().unwrap().len(), 1);
-    let via_sidecar = app.env.ai.requests("/detect_ads");
+    let via_sidecar = app.env.ai.requests("/chat");
     assert!(via_sidecar.iter().all(|r| r.body["llm"]["model"] != model.as_str()), "bypasses the sidecar");
 }
 

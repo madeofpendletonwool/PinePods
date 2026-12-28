@@ -1,7 +1,7 @@
 //! HTTP client + availability gating for the optional `pinepods-ai` sidecar (#726).
 //!
 //! The sidecar is optional: when `PINEPODS_AI_URL` is unset, or the service is unreachable, its
-//! features (model pulls, sidecar transcription, local-LLM ad detection) are disabled.
+//! features (model pulls, sidecar transcription, local-LLM chat) are disabled.
 //! Transcription can instead go to an OpenAI-compatible server (`services::transcription_openai`)
 //! and ad detection to a remote LLM (`services::ad_detection_llm`), neither of which needs the
 //! sidecar; [`transcription_active`] / [`ad_detection_active`] and their `_available` twins gate
@@ -233,7 +233,7 @@ pub struct AdSpan {
     pub end: f64,
 }
 
-/// The sidecar's `/detect_ads` response.
+/// The ad spans a detection run found.
 #[derive(Debug, Deserialize)]
 pub struct AdDetectResult {
     pub segments: Vec<AdSpan>,
@@ -447,23 +447,6 @@ pub async fn transcribe(
     let body = serde_json::json!({ "file_path": file_path, "language": language, "model": model });
     let v = post_job("/transcribe", body, on_progress).await?;
     serde_json::from_value::<TranscribeResult>(v).map_err(|e| format!("Failed to parse AI result: {}", e))
-}
-
-/// Detect ad/sponsor spans in an already-generated transcript. `segments` are the stored
-/// `{start,end,text}` timings; `llm` selects the backend (resolved from `AISettings`).
-pub async fn detect_ads(
-    segments: &[AiSegment],
-    language: Option<&str>,
-    llm: &LlmSpec,
-    on_progress: impl FnMut(JobProgress),
-) -> Result<AdDetectResult, String> {
-    let seg_json: Vec<serde_json::Value> = segments
-        .iter()
-        .map(|s| serde_json::json!({ "start": s.start, "end": s.end, "text": s.text }))
-        .collect();
-    let body = serde_json::json!({ "segments": seg_json, "language": language, "llm": llm });
-    let v = post_job("/detect_ads", body, on_progress).await?;
-    serde_json::from_value::<AdDetectResult>(v).map_err(|e| format!("Failed to parse AI ad result: {}", e))
 }
 
 /// What a chat on a local model answers when the prompt doesn't fit its context.

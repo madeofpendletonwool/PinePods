@@ -266,7 +266,7 @@ async fn chat(
             }
         };
         on_stage(Stage::Reading);
-        let reply = model.chat(&state.ai_available, system, user, schema, |s| on_stage(Stage::from_status(s)));
+        let reply = model.chat(Some(&state.ai_available), system, user, schema, |s| on_stage(Stage::from_status(s)));
         let reply = tokio::time::timeout(CHAT_TIMEOUT, reply).await.unwrap_or(Err(ModelError::Timeout));
         reply.map_err(|e| match e {
             ModelError::Unreachable => ModelFailure::Fatal(Failure::Unreachable),

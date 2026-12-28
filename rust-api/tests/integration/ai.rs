@@ -29,6 +29,7 @@ async fn show() -> Show {
 
 /// Sets the LLM the sidecar is told to use; the tag keeps this test's requests identifiable.
 async fn use_llm(app: &TestApp, model: &str) {
+    crate::harness::mock_ai::install(model);
     let admin = app.admin().await.clone();
     app.post("/api/data/ai_settings")
         .key(&admin)
@@ -316,10 +317,11 @@ async fn detecting_ads_transcribes_first_and_stores_the_ad_times() {
     assert_eq!(wait_for_transcript(&s.app, &s.user, s.episode, "complete").await["language"], "en");
 
     let model = format!("llm-{}", s.app.tag);
-    let asked = s.app.env.ai.requests("/detect_ads");
+    let asked = s.app.env.ai.requests("/chat");
     let request = asked.iter().find(|r| r.body["llm"]["model"] == model.as_str()).expect("asked the LLM");
     assert_eq!(request.body["llm"]["backend"], "local");
-    assert_eq!(request.body["segments"].as_array().unwrap().len(), 3);
+    let prompt = request.body["messages"][1]["content"].as_str().unwrap();
+    assert_eq!(prompt.lines().filter(|l| l.contains(": [")).count(), 3, "{prompt}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

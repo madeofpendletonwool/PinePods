@@ -1,7 +1,10 @@
-//! Ad detection against a remote LLM, run by the API itself so it works without the sidecar: an
-//! OpenAI-compatible `/chat/completions` endpoint (`remote`) or an Anthropic Messages endpoint
-//! (`anthropic`). A port of the sidecar's `/detect_ads` (pinepods-ai/main.py): same prompt, windows,
-//! span merging and retries. The `local` (bundled GGUF) backend still goes through the sidecar.
+//! The ad detection prompt and reply handling: the definition of an ad, the numbered transcript
+//! windows, and turning the model's reply into ad spans. The chats run through the shared
+//! [`LanguageModel`] (a remote OpenAI-compatible or Anthropic endpoint, or the sidecar's local
+//! model), so the prompt exists once here and works with every backend.
+//!
+//! The remote HTTP helpers below (`chat_request`, `send_chat`, `private_chat`) are shared with
+//! `language_model`.
 
 use std::time::Duration;
 
@@ -9,6 +12,7 @@ use serde_json::{json, Value};
 use tracing::{info, warn};
 
 use crate::services::ai_client::{AdDetectResult, AdSpan, AiSegment, LlmSpec};
+use crate::services::language_model::{estimate_tokens, LanguageModel, ModelError};
 
 const AD_SYSTEM_PROMPT: &str = "You are an expert at detecting advertisements and sponsor reads in podcast \
 transcripts. Ads include host-read sponsor spots, promo codes, 'this episode is \
@@ -18,9 +22,14 @@ the show itself starts, so the first segments can be ads with no lead-in. Normal
 content, listener mail, and self-promotion of the show's own membership are NOT ads \
 unless they are a paid sponsor read. Be precise about boundaries.";
 
-/// Remote endpoints have large context windows, so windows are big: fewer requests, gentler on
-/// provider rate limits.
-const WINDOW_CHARS: usize = 16000;
+/// The task the model is given about a window; the numbered lines follow it.
+const AD_INSTRUCTION: &str = "Below are numbered podcast transcript segments as `index: [start-end] text`.\n\
+Identify contiguous runs of segments that are advertisements or sponsor reads.\n\
+Respond with ONLY JSON: {\"ads\": [{\"start_index\": N, \"end_index\": M}]} where each \
+object is one contiguous ad spanning segment indices N..M inclusive. If there are \
+no ads, respond {\"ads\": []}.";
+/// Room left in a prompt beyond the instructions and the transcript lines.
+const PROMPT_MARGIN_TOKENS: usize = 60;
 const WINDOW_OVERLAP: usize = 10;
 /// Ad spans closer than this (seconds) are merged.
 const MERGE_GAP: f64 = 5.0;
@@ -41,28 +50,43 @@ fn max_retries() -> usize {
     env_usize("AI_LLM_MAX_RETRIES", 4).max(1)
 }
 
-/// Detect ad spans in a transcript with a `remote` or `anthropic` LLM. `on_progress` gets a
-/// 0.0–1.0 fraction after each window.
+/// Detect ad spans in a transcript with `model`. Transcript windows are sized to the model's
+/// prompt budget; `on_progress` gets a 0.0–1.0 fraction after each window.
 pub async fn detect_ads(
+    model: &LanguageModel,
     segments: &[AiSegment],
-    llm: &LlmSpec,
     mut on_progress: impl FnMut(f64),
 ) -> Result<AdDetectResult, String> {
     if segments.is_empty() {
         return Ok(AdDetectResult { segments: Vec::new() });
     }
     let started = std::time::Instant::now();
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(REQUEST_TIMEOUT)
-        .build()
-        .map_err(|e| e.to_string())?;
-    let windows = chunk_segments(segments, WINDOW_CHARS, WINDOW_OVERLAP);
+    let overhead = estimate_tokens(AD_SYSTEM_PROMPT) + estimate_tokens(AD_INSTRUCTION) + PROMPT_MARGIN_TOKENS;
+    let budget = model.prompt_tokens.saturating_sub(overhead).max(200);
+    let windows = chunk_segments(segments, budget, WINDOW_OVERLAP);
+    let schema = reply_schema();
     let mut spans = Vec::new();
+    let mut parsed = 0usize;
     for (i, &(lo, hi)) in windows.iter().enumerate() {
-        let raw = llm_chat(&client, llm, AD_SYSTEM_PROMPT, &window_prompt(segments, lo, hi)).await?;
-        spans.extend(window_spans(segments, lo, hi, extract_json(&raw).as_ref()));
+        let user = window_prompt(segments, lo, hi, AD_INSTRUCTION);
+        let raw = model.chat(None, AD_SYSTEM_PROMPT, &user, &schema, |_| {}).await.map_err(|e| match e {
+            ModelError::Unreachable => "The language model could not be reached.".to_string(),
+            ModelError::Timeout => "The language model did not answer in time.".to_string(),
+            ModelError::TooLong => "The transcript does not fit the language model's context.".to_string(),
+            ModelError::Refused(status) => format!("The language model refused the request (HTTP {}).", status),
+            ModelError::Failed => "The language model gave no usable answer.".to_string(),
+        })?;
+        match extract_json(&raw) {
+            Some(v) => {
+                parsed += 1;
+                spans.extend(window_spans(segments, lo, hi, Some(&v)));
+            }
+            None => warn!("Ad detection: the reply was not JSON (window {}/{})", i + 1, windows.len()),
+        }
         on_progress((i + 1) as f64 / windows.len() as f64);
+    }
+    if parsed == 0 {
+        return Err("The language model's reply was not the expected JSON - check the ad prompt.".to_string());
     }
     let merged = merge_spans(spans, MERGE_GAP);
     info!(
@@ -74,16 +98,45 @@ pub async fn detect_ads(
     Ok(AdDetectResult { segments: merged })
 }
 
-/// Split segments into `[lo, hi)` windows bounded by a character budget, overlapping by `overlap`
-/// segments so an ad straddling a window boundary is still seen whole.
-fn chunk_segments(segments: &[AiSegment], max_chars: usize, overlap: usize) -> Vec<(usize, usize)> {
+/// The JSON shape a reply must have; local models are held to it by a grammar.
+fn reply_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "ads": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": { "start_index": { "type": "integer" }, "end_index": { "type": "integer" } },
+                    "required": ["start_index", "end_index"]
+                }
+            }
+        },
+        "required": ["ads"]
+    })
+}
+
+/// The line a segment has in the prompt.
+fn segment_line(segments: &[AiSegment], i: usize) -> String {
+    let s = &segments[i];
+    format!("{}: [{:.0}-{:.0}] {}", i, s.start, s.end, s.text)
+}
+
+/// Split segments into `[lo, hi)` windows of about `budget` tokens, overlapping by `overlap`
+/// segments so an ad straddling a window boundary is still seen whole. A single segment longer
+/// than the budget is a window of its own.
+fn chunk_segments(segments: &[AiSegment], budget: usize, overlap: usize) -> Vec<(usize, usize)> {
     let mut windows = Vec::new();
     let n = segments.len();
     let mut i = 0;
     while i < n {
-        let (mut chars, mut j) = (0, i);
-        while j < n && chars < max_chars {
-            chars += segments[j].text.chars().count() + 12; // the index/timestamp prefix
+        let (mut tokens, mut j) = (0, i);
+        while j < n {
+            let line = estimate_tokens(&segment_line(segments, j));
+            if j > i && tokens + line > budget {
+                break;
+            }
+            tokens += line;
             j += 1;
         }
         windows.push((i, j));
@@ -95,21 +148,9 @@ fn chunk_segments(segments: &[AiSegment], max_chars: usize, overlap: usize) -> V
     windows
 }
 
-fn window_prompt(segments: &[AiSegment], lo: usize, hi: usize) -> String {
-    let lines: Vec<String> = (lo..hi)
-        .map(|i| {
-            let s = &segments[i];
-            format!("{}: [{:.0}-{:.0}] {}", i, s.start, s.end, s.text)
-        })
-        .collect();
-    format!(
-        "Below are numbered podcast transcript segments as `index: [start-end] text`.\n\
-         Identify contiguous runs of segments that are advertisements or sponsor reads.\n\
-         Respond with ONLY JSON: {{\"ads\": [{{\"start_index\": N, \"end_index\": M}}]}} where each \
-         object is one contiguous ad spanning segment indices N..M inclusive. If there are \
-         no ads, respond {{\"ads\": []}}.\n\n{}",
-        lines.join("\n")
-    )
+fn window_prompt(segments: &[AiSegment], lo: usize, hi: usize, instruction: &str) -> String {
+    let lines: Vec<String> = (lo..hi).map(|i| segment_line(segments, i)).collect();
+    format!("{}\n\n{}", instruction.trim(), lines.join("\n"))
 }
 
 /// Best-effort parse of an LLM reply into JSON, tolerating prose around it and a leading
@@ -256,12 +297,6 @@ fn reply_text(backend: &str, data: &Value) -> Result<String, String> {
         .ok_or_else(|| format!("LLM response has no choices[0].message.content: {}", truncate(&data.to_string())))
 }
 
-async fn llm_chat(client: &reqwest::Client, llm: &LlmSpec, system: &str, user: &str) -> Result<String, String> {
-    let (url, payload) = chat_request(llm, system, user, max_tokens())?;
-    let data = send_chat(client, llm, &url, payload, is_openai_chat(&url), false).await.map_err(LlmError::into_message)?;
-    reply_text(&llm.backend, &data)
-}
-
 /// Why a [`private_chat`] failed. Holds nothing the endpoint said, which could repeat the prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChatFailure {
@@ -283,7 +318,7 @@ pub async fn private_chat(llm: &LlmSpec, system: &str, user: &str, max_tokens: u
         .timeout(REQUEST_TIMEOUT)
         .build()
         .map_err(|_| ChatFailure::Unreachable)?;
-    let tokens = env_usize("AI_LLM_MAX_TOKENS", max_tokens);
+    let tokens = env_usize("AI_LLM_MAX_TOKENS", max_tokens());
     let (url, payload) = chat_request(llm, system, user, tokens).map_err(|_| ChatFailure::Unreachable)?;
     let data = send_chat(&client, llm, &url, payload, is_openai_chat(&url), true).await.map_err(|e| match e {
         LlmError::Rejected { status, .. } => ChatFailure::Status(status),
@@ -484,15 +519,18 @@ mod tests {
 
     #[test]
     fn short_transcripts_are_one_window() {
-        assert_eq!(chunk_segments(&segs(5, "hello"), 16000, 10), vec![(0, 5)]);
+        assert_eq!(chunk_segments(&segs(5, "hello"), 100, 10), vec![(0, 5)]);
     }
 
     #[test]
     fn windows_overlap_and_cover_everything() {
-        // 88 chars + 12 per segment: 10 segments fill a 1000-char window.
-        let segments = segs(30, &"x".repeat(88));
-        let windows = chunk_segments(&segments, 1000, 3);
-        assert_eq!(windows, vec![(0, 10), (7, 17), (14, 24), (21, 30)]);
+        // Every line is the same length (single-digit index, three-digit times): 22 tokens each,
+        // so a 110-token budget holds five of the nine.
+        let segments: Vec<AiSegment> =
+            (0..9).map(|i| seg(100.0 + i as f64 * 10.0, 110.0 + i as f64 * 10.0, &"x".repeat(63))).collect();
+        assert_eq!(estimate_tokens(&segment_line(&segments, 0)), 22);
+        let windows = chunk_segments(&segments, 110, 2);
+        assert_eq!(windows, vec![(0, 5), (3, 8), (6, 9)]);
     }
 
     #[test]
@@ -675,7 +713,7 @@ mod tests {
     #[test]
     fn prompt_numbers_segments() {
         let segments = vec![seg(0.4, 12.6, "intro"), seg(12.6, 30.0, "sponsor")];
-        let prompt = window_prompt(&segments, 1, 2);
+        let prompt = window_prompt(&segments, 1, 2, AD_INSTRUCTION);
         assert!(prompt.ends_with("\n\n1: [13-30] sponsor"), "{prompt}");
         assert!(prompt.contains(r#"{"ads": [{"start_index": N, "end_index": M}]}"#), "{prompt}");
     }

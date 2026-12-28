@@ -6,6 +6,7 @@
 //! reports a failure, [`AUDIO_CRASH`] drops the stream mid-job, audio starting with
 //! [`AUDIO_QUEUED`] and an LLM model named [`MODEL_QUEUED`] report that another job holds the
 //! model first, and an LLM model named [`MODEL_WHOLE_EPISODE`] claims the whole episode is an ad.
+//! Models used in a test are made "installed" with [`install`], so `/health` lists them.
 
 use std::sync::{Arc, Mutex};
 
@@ -62,7 +63,7 @@ impl MockAi {
                             Json(json!({
                                 "status": "ok",
                                 "features": ["chat"],
-                                "llm_local": [MODEL_CHAT, MODEL_CHAT_SLOW, MODEL_CHAT_CRASH],
+                                "llm_local": installed().lock().unwrap().clone(),
                                 "llm_n_ctx": 8192,
                             }))
                         }))
@@ -90,6 +91,27 @@ pub const MODEL_CHAT: &str = "chat-model.gguf";
 pub const MODEL_CHAT_SLOW: &str = "chat-slow.gguf";
 pub const MODEL_CHAT_CRASH: &str = "chat-crash.gguf";
 
+/// Models the stub sidecar reports as installed in its `/health`.
+fn installed() -> &'static Mutex<Vec<String>> {
+    static INSTALLED: std::sync::OnceLock<Mutex<Vec<String>>> = std::sync::OnceLock::new();
+    INSTALLED.get_or_init(|| {
+        Mutex::new(vec![
+            MODEL_CHAT, MODEL_CHAT_SLOW, MODEL_CHAT_CRASH, MODEL_WHOLE_EPISODE, MODEL_QUEUED, "llm",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect())
+    })
+}
+
+/// Report `model` as installed by the sidecar from now on.
+pub fn install(model: &str) {
+    let mut list = installed().lock().unwrap();
+    if !list.iter().any(|m| m == model) {
+        list.push(model.to_string());
+    }
+}
+
 type Log = State<Arc<Mutex<Vec<AiRequest>>>>;
 
 fn record(log: &Log, path: &str, headers: &HeaderMap, body: Value, audio: Option<Vec<u8>>) {
@@ -113,17 +135,31 @@ fn ndjson(lines: Vec<Value>) -> Response {
 async fn chat(log: Log, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     record(&log, "/chat", &headers, body.clone(), None);
     let text = |i: usize| body["messages"][i]["content"].as_str().unwrap_or_default();
-    match body["llm"]["model"].as_str() {
+    let model = body["llm"]["model"].as_str();
+    let reply = match model {
         Some(MODEL_CHAT_SLOW) => {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-            ndjson(vec![])
+            return ndjson(vec![]);
         }
-        Some(MODEL_CHAT_CRASH) => ndjson(vec![json!({ "type": "progress", "progress": 0.1, "status": "reading" })]),
-        _ => ndjson(vec![
-            json!({ "type": "progress", "progress": 0.1, "status": "reading" }),
-            json!({ "type": "result", "text": chat_reply(text(0), text(1)), "truncated": false }),
-        ]),
+        Some(MODEL_CHAT_CRASH) => return ndjson(vec![json!({ "type": "progress", "progress": 0.1, "status": "reading" })]),
+        // Claims the whole window it was shown is one ad.
+        Some(MODEL_WHOLE_EPISODE) => {
+            let numbers: Vec<i64> = text(1)
+                .lines()
+                .filter_map(|l| l.split_once(':')?.0.trim().parse().ok())
+                .collect();
+            let (first, last) = (numbers.first().copied().unwrap_or(0), numbers.last().copied().unwrap_or(0));
+            format!("{{\"ads\": [{{\"start_index\": {first}, \"end_index\": {last}}}]}}")
+        }
+        _ => chat_reply(text(0), text(1)),
+    };
+    let mut lines = Vec::new();
+    if model == Some(MODEL_QUEUED) {
+        lines.push(json!({ "type": "progress", "progress": 0.0, "status": "queued" }));
     }
+    lines.push(json!({ "type": "progress", "progress": 0.1, "status": "reading" }));
+    lines.push(json!({ "type": "result", "text": reply, "truncated": false }));
+    ndjson(lines)
 }
 
 /// What the stub model says. Asked for search terms, it offers "levain". Asked a question, it
@@ -132,6 +168,15 @@ async fn chat(log: Log, headers: HeaderMap, Json(body): Json<Value>) -> Response
 /// "chapter" (and one at a line that doesn't exist).
 /// Asked to check answers, it turns down those about rye.
 pub fn chat_reply(system: &str, user: &str) -> String {
+    if system.contains("advertisements and sponsor reads") {
+        let ads: Vec<Value> = user
+            .lines()
+            .filter(|l| l.contains(SPONSOR_LINE))
+            .filter_map(|l| l.split(':').next()?.trim().parse::<i64>().ok())
+            .map(|n| json!({ "start_index": n, "end_index": n }))
+            .collect();
+        return format!("Here you go: {}", json!({ "ads": ads }));
+    }
     let numbered: Vec<(i64, &str)> = user
         .lines()
         .filter_map(|l| l.strip_prefix('[')?.split_once("] "))
