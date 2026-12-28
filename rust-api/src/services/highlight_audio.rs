@@ -131,7 +131,7 @@ async fn source(db: &DatabasePool, user_id: i32, episode_id: i32, is_youtube: bo
 }
 
 /// The feed address and login of the user's podcast an episode is in.
-async fn feed_login(db: &DatabasePool, user_id: i32, episode_id: i32) -> AppResult<(String, Option<String>, Option<String>)> {
+pub async fn feed_login(db: &DatabasePool, user_id: i32, episode_id: i32) -> AppResult<(String, Option<String>, Option<String>)> {
     let row: Option<(String, Option<String>, Option<String>)> = dialect_match!(db, {
         pg(pool) => {
             q::query_as(r#"SELECT p.feedurl, p.username, p.password FROM "Episodes" e JOIN "Podcasts" p ON p.feedid = e.feedid

@@ -518,6 +518,21 @@ impl MediaElement {
 /// Waits before each attempt to continue after a playback error.
 const RECOVERY_DELAYS_MS: [u32; 4] = [1_000, 3_000, 8_000, 20_000];
 
+/// Show the episode as paused and say that it can't be played.
+fn give_up(element: &HtmlMediaElement, dispatch: &Dispatch<UIState>) {
+    crate::components::progress::play_failed();
+    let _ = element.pause();
+    let wanted = dispatch.get().audio_playing == Some(true);
+    dispatch.reduce_mut(|state| {
+        state.audio_playing = Some(false);
+        state.loading_episode_id = None;
+    });
+    if wanted {
+        let message = crate::components::i18n::current().t("audio.could_not_play");
+        Dispatch::<NotificationState>::global().reduce_mut(|state| state.error_message = Some(message));
+    }
+}
+
 /// Continue from the same place when the connection to the episode drops: browsers give up on
 /// the element at the first network error. After the last attempt it shows as paused, and play
 /// tries again.
@@ -541,13 +556,21 @@ fn recover_from_errors(element: &HtmlMediaElement, dispatch: Dispatch<UIState>) 
         let Some(element) = event.target().and_then(|t| t.dyn_into::<HtmlMediaElement>().ok()) else { return };
         let ours = |state: &UIState| state.media_element.as_ref().is_some_and(|m| m.as_media_element() == &element);
         let position = element.current_time();
-        // Released, or never started: nothing to go back to.
-        if !ours(&dispatch.get()) || position <= 0.0 || hls::owns(&element) {
+        // Released.
+        if !ours(&dispatch.get()) || hls::owns(&element) {
+            return;
+        }
+        // Nothing of it ever loaded, so there is no connection to win back.
+        if attempts.get() == 0 && element.ready_state() == 0 {
+            give_up(&element, &dispatch);
+            return;
+        }
+        if position <= 0.0 {
             return;
         }
         let Some(delay) = RECOVERY_DELAYS_MS.get(attempts.get()).copied() else {
             attempts.set(0);
-            dispatch.reduce_mut(|state| state.audio_playing = Some(false));
+            give_up(&element, &dispatch);
             return;
         };
         if dispatch.get().audio_playing != Some(true) {
@@ -764,6 +787,10 @@ impl UIState {
                 };
                 let _ = media.add_event_listener_with_callback("pause", pause_closure.as_ref().unchecked_ref());
                 pause_closure.forget();
+
+                let playing_closure = Closure::wrap(Box::new(crate::components::progress::play_started) as Box<dyn Fn()>);
+                let _ = media.add_event_listener_with_callback("playing", playing_closure.as_ref().unchecked_ref());
+                playing_closure.forget();
 
                 recover_from_errors(media.as_media_element(), dispatch.clone());
             }
