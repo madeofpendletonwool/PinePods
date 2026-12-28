@@ -16,9 +16,10 @@ impl DatabasePool {
                 .await?;
 
                 if let Some(row) = row {
-                    // Count saved episodes directly from SavedEpisodes table
+                    // Count saved episodes and videos directly from their tables
                     let saved_count_row = q::query(
-                        r#"SELECT COUNT(*) as saved_count FROM "SavedEpisodes" WHERE userid = $1"#
+                        r#"SELECT (SELECT COUNT(*) FROM "SavedEpisodes" WHERE userid = $1)
+                                + (SELECT COUNT(*) FROM "SavedVideos" WHERE userid = $1) as saved_count"#
                     )
                     .bind(user_id)
                     .fetch_one(pool)
@@ -85,10 +86,12 @@ impl DatabasePool {
 
                 if let Some(row) = row {
 
-                    // Count saved episodes directly from SavedEpisodes table
+                    // Count saved episodes and videos directly from their tables
                     let saved_count_row = sqlx::query(
-                        "SELECT COUNT(*) as saved_count FROM SavedEpisodes WHERE UserID = ?"
+                        "SELECT (SELECT COUNT(*) FROM SavedEpisodes WHERE UserID = ?)
+                              + (SELECT COUNT(*) FROM SavedVideos WHERE UserID = ?) as saved_count"
                     )
+                    .bind(user_id)
                     .bind(user_id)
                     .fetch_one(pool)
                     .await?;

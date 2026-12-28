@@ -10,7 +10,7 @@ impl DatabasePool {
                 if is_youtube {
                     // Check if already saved
                     let existing = q::query(
-                        r#"SELECT "SaveID" FROM "SavedVideos" WHERE "VideoID" = $1 AND "UserID" = $2"#
+                        r#"SELECT saveid FROM "SavedVideos" WHERE videoid = $1 AND userid = $2"#
                     )
                     .bind(episode_id)
                     .bind(user_id)
@@ -19,7 +19,7 @@ impl DatabasePool {
 
                     if existing.is_none() {
                         q::query(
-                            r#"INSERT INTO "SavedVideos" ("VideoID", "UserID") VALUES ($1, $2)"#
+                            r#"INSERT INTO "SavedVideos" (videoid, userid) VALUES ($1, $2)"#
                         )
                         .bind(episode_id)
                         .bind(user_id)
@@ -123,7 +123,7 @@ impl DatabasePool {
             pg(pool) => {
                 if is_youtube {
                     let result = q::query(
-                        r#"DELETE FROM "SavedVideos" WHERE "VideoID" = $1 AND "UserID" = $2"#
+                        r#"DELETE FROM "SavedVideos" WHERE videoid = $1 AND userid = $2"#
                     )
                     .bind(episode_id)
                     .bind(user_id)
@@ -498,7 +498,7 @@ impl DatabasePool {
                     for episode_id in episode_ids {
                         // Check if already saved to avoid duplicates
                         let existing = q::query(
-                            r#"SELECT "SaveID" FROM "SavedVideos" WHERE "VideoID" = $1 AND "UserID" = $2"#
+                            r#"SELECT saveid FROM "SavedVideos" WHERE videoid = $1 AND userid = $2"#
                         )
                         .bind(episode_id)
                         .bind(user_id)
@@ -507,7 +507,7 @@ impl DatabasePool {
                         
                         if existing.is_none() {
                             match q::query(
-                                r#"INSERT INTO "SavedVideos" ("VideoID", "UserID") VALUES ($1, $2)"#
+                                r#"INSERT INTO "SavedVideos" (videoid, userid) VALUES ($1, $2)"#
                             )
                             .bind(episode_id)
                             .bind(user_id)

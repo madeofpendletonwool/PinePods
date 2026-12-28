@@ -93,4 +93,5 @@ mod triage;
 mod transcription_openai;
 mod unsubscribed_episodes;
 mod user_episode_state;
+mod videos;
 mod youtube;
