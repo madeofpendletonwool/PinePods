@@ -2554,13 +2554,6 @@ a.category-box:hover {
     box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
 }
 
-.import-list {
-    display: flex;
-    align-items: center;
-    /* Aligns items vertically in the center */
-    gap: 8px;
-}
-
 .link {
     color: var(--link-color);
     text-decoration: none;

@@ -259,7 +259,7 @@ pub fn import_options() -> Html {
                         </div>
                     </div>
                 }
-                <div class="st-list st-list--scroll">
+                <div class="st-list st-list--scroll import-list">
                     { for import_pods.iter().enumerate().map(|(index, podcast)| html! {
                         <label class="st-item st-item--pick">
                             <input type="checkbox" checked={podcast.selected} disabled={importing} onchange={toggle(index)} />
