@@ -513,11 +513,36 @@ class PinepodsService {
       );
 
       // Queue API response received
-      return response.statusCode == 200;
+      if (response.statusCode != 200) return false;
     } catch (e) {
       _devLog('Error queueing episode: $e');
       return false;
     }
+    if (position == 'bottom') await _moveToBottomOnOldServer(episodeId, userId, isYoutube);
+    return true;
+  }
+
+  /// Servers before 0.9.3 ignore the position and add every episode at the top.
+  Future<void> _moveToBottomOnOldServer(int episodeId, int userId, bool isYoutube) async {
+    try {
+      if (!_isBefore093(await getPinepodsVersion())) return;
+      final queue = [
+        for (final e in await getQueuedEpisodes(userId)) (episodeId: e.episodeId, isYoutube: e.isYoutube),
+      ];
+      final added = (episodeId: episodeId, isYoutube: isYoutube);
+      if (!queue.remove(added)) return;
+      await reorderQueue(userId, [...queue, added]);
+    } catch (e) {
+      // It is in the queue, only not at the end.
+      _devLog('Error moving episode to the bottom of the queue: $e');
+    }
+  }
+
+  static bool _isBefore093(String version) {
+    final match = RegExp(r'^v?(\d+)\.(\d+)\.(\d+)').firstMatch(version.trim());
+    if (match == null) return false;
+    final [major, minor, patch] = [for (var i = 1; i <= 3; i++) int.parse(match.group(i)!)];
+    return major == 0 && (minor < 9 || (minor == 9 && patch < 3));
   }
 
   /// Move an episode to the top of the queue (position 1), inserting it if it

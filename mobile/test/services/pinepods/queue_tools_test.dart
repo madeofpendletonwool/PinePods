@@ -38,6 +38,55 @@ void main() {
     });
   });
 
+  group('add to the bottom of the queue', () {
+    Future<List<http.Request>> add(String version, String? position) async {
+      final sent = <http.Request>[];
+      final service = serviceWith((request) async {
+        sent.add(request);
+        return http.Response(
+          jsonEncode(switch (request.url.pathSegments.last) {
+            'get_pinepods_version' => {'data': version},
+            // Where a server that ignores the position puts it.
+            'get_queued_episodes' => {
+                'data': [
+                  for (final (id, video) in [(7, false), (1, false), (7, true)])
+                    {'episodeid': id, 'is_youtube': video, 'episodetitle': '$id'},
+                ],
+              },
+            _ => {'data': 'ok', 'message': 'ok'},
+          }),
+          200,
+        );
+      });
+      expect(await service.queueEpisode(7, 3, false, position: position), isTrue);
+      return sent;
+    }
+
+    test('a server before 0.9.3 is asked to move it there', () async {
+      final sent = await add('0.9.2', 'bottom');
+      expect(sent.last.url.path, '/api/data/reorder_queue');
+      expect(jsonDecode(sent.last.body), {
+        'episodes': [
+          {'episode_id': 1, 'is_youtube': false},
+          {'episode_id': 7, 'is_youtube': true},
+          {'episode_id': 7, 'is_youtube': false},
+        ],
+      });
+    });
+
+    test('a newer or unknown server does it itself', () async {
+      for (final version in ['0.9.3', '0.10.0', '1.0.0', 'nightly']) {
+        final sent = await add(version, 'bottom');
+        expect(jsonDecode(sent.first.body)['position'], 'bottom');
+        expect(sent.map((r) => r.url.pathSegments.last), isNot(contains('reorder_queue')), reason: version);
+      }
+    });
+
+    test('the top needs nothing more', () async {
+      expect(await add('0.9.2', 'top'), hasLength(1));
+    });
+  });
+
   group('queue auto-play', () {
     late MobileSettingsService settings;
     // The server's side: null is a server without the setting.
