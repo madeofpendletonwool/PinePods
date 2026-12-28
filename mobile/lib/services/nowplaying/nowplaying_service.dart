@@ -19,6 +19,7 @@ import 'package:logging/logging.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:web_socket_channel/status.dart' as ws_status;
 
+import 'package:pinepods_mobile/entities/plugin.dart';
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
 import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_audio_service.dart';
@@ -52,6 +53,9 @@ class NowPlayingDevice {
   final bool volumeMuted;
   final RemoteSleepTimer? sleepTimer;
 
+  /// What else it has to control, from a plugin's device.
+  final List<DeviceControl> controls;
+
   /// When this position was heard.
   final DateTime? receivedAt;
 
@@ -84,6 +88,7 @@ class NowPlayingDevice {
     this.volumeLevel,
     this.volumeMuted = false,
     this.sleepTimer,
+    this.controls = const [],
     this.receivedAt,
   });
 
@@ -130,6 +135,7 @@ class NowPlayingDevice {
       volumeLevel: (json['volume_level'] as num?)?.toDouble(),
       volumeMuted: json['volume_muted'] == true,
       sleepTimer: RemoteSleepTimer.fromJson(json['sleep_timer']),
+      controls: DeviceControl.listFromJson(json['controls']),
       receivedAt: receivedAt,
     );
   }
@@ -165,6 +171,8 @@ String commandErrorText(String name, String? reason) => switch (reason) {
       'no_server_address' => L.current.device_error_no_server_address(name),
       'not_downloaded' => L.current.device_error_not_downloaded(name),
       'nothing_next' => L.current.device_error_nothing_next,
+      'invalid' => L.current.device_error_invalid(name),
+      'unsupported' => L.current.device_error_unsupported(name),
       _ => L.current.device_error_failed(name),
     };
 
@@ -606,6 +614,13 @@ class NowPlayingService {
     });
     _asked = _Asked(cmdId, targetDeviceId, episodeId, isYoutube, handoff: false);
     return _outcome(cmdId);
+  }
+
+  /// Set one of a device's own controls; a button has no [value].
+  /// Completes with what went wrong, or null.
+  Future<String?> setControl(NowPlayingDevice device, String id, [Object? value]) async {
+    if (_channel == null) return lastCommandError.value = commandErrorText(device.deviceName.isEmpty ? L.current.that_device : device.deviceName, null);
+    return _outcome(sendCommand(device.deviceId, 'control', {'id': id, 'value': ?value}));
   }
 
   /// Go on from [seconds] on the speaker or TV that has this episode. False

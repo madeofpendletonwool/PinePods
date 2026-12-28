@@ -18,10 +18,21 @@ spec:
         {{- include "pinepods.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: backend
     spec:
+      {{- if not (kindIs "invalid" .Values.backend.automountServiceAccountToken) }}
+      automountServiceAccountToken: {{ .Values.backend.automountServiceAccountToken }}
+      {{- end }}
+      {{- with .Values.backend.securityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: backend
           image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"
           imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
+          {{- with .Values.backend.containerSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.backend.service.port }}

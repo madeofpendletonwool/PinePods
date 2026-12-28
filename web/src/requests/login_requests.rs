@@ -160,6 +160,9 @@ pub struct GetApiDetails {
     /// False when the server has PodPeopleDB turned off (older servers: on).
     #[serde(default = "default_on")]
     pub people_enabled: bool,
+    /// Whether an admin turned plugins on (older servers: they have none).
+    #[serde(default)]
+    pub plugins_enabled: bool,
 }
 
 fn default_on() -> bool {

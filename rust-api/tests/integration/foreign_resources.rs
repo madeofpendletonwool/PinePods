@@ -45,6 +45,9 @@ const VICTIM_VIEWS: &[&str] = &[
     "GET /api/data/user_history/{user_id}",
     "GET /api/data/get_user_shared_links/{user_id}",
     "GET /api/data/notes",
+    "GET /api/data/plugins",
+    "GET /api/data/plugins/interfaces",
+    "GET /api/data/plugins/{plugin_id}/settings",
     "GET /api/sync/devices",
     "GET /api/sync/server/app-passwords",
 ];
@@ -71,6 +74,7 @@ struct Ids {
     device: i32,
     app_password: i32,
     note: i32,
+    plugin: i32,
 }
 
 fn overrides(ids: Ids) -> impl Fn(&str) -> Option<Value> {
@@ -87,6 +91,7 @@ fn overrides(ids: Ids) -> impl Fn(&str) -> Option<Value> {
         "device_id" => Some(json!(ids.device)),
         "app_password_id" => Some(json!(ids.app_password)),
         "note_id" => Some(json!(ids.note)),
+        "plugin_id" => Some(json!(ids.plugin)),
         "limit" => Some(json!(100)),
         "offset" => Some(json!(0)),
         "sort_by" => Some(json!("date")),
@@ -174,7 +179,7 @@ async fn snapshot(app: &TestApp, spec: &Spec, labels: &[&str], who: &TestUser, i
 fn resource_addressed(spec: &Spec, op: &Operation) -> bool {
     let marker = |name: &str| match name {
         "podcast_id" | "target_podcast_id" | "episode_id" | "playing_episode_id" | "collection_id" | "playlist_id"
-        | "theme_id" | "api_id" | "device_id" | "app_password_id" | "note_id" => Some(json!(-777)),
+        | "theme_id" | "api_id" | "device_id" | "app_password_id" | "note_id" | "plugin_id" => Some(json!(-777)),
         "episode_ids" | "podcast_ids" | "secondary_podcast_ids" => Some(json!([-777])),
         _ => None,
     };
@@ -209,7 +214,7 @@ async fn users_cannot_reach_each_others_resources_by_id() {
     let podcast = app.subscribe(&victim, &url, 2).await;
     let episode = app.episode_id(&victim, podcast, &format!("Private episode 1 {secret}")).await;
 
-    let partial = Ids { user: victim.id, podcast, episode, collection: 0, playlist: 0, theme: 0, api_key: 0, device: 0, app_password: 0, note: 0 };
+    let partial = Ids { user: victim.id, podcast, episode, collection: 0, playlist: 0, theme: 0, api_key: 0, device: 0, app_password: 0, note: 0, plugin: 0 };
     for label in [
         "POST /api/data/collections/create",
         "POST /api/data/create_playlist",
@@ -244,6 +249,13 @@ async fn users_cannot_reach_each_others_resources_by_id() {
     let app_password = app.post("/api/sync/server/app-passwords").key(&victim).json(&json!({ "label": "victim" })).send().await.ok_json();
     let devices = fetch("/api/sync/devices".into()).await;
     let note = app.post("/api/data/notes").key(&victim).json(&json!({ "episode_id": episode, "start": 1, "end": 2, "text": secret })).send().await.ok_json();
+    let plugin = app.plugin(&victim, &pinepods_api::services::plugins::Scope::ALL).await;
+    app.put("/api/plugin/v1/interface")
+        .bearer(&plugin.token)
+        .json(&json!({ "settings": [{ "key": "url", "type": "text", "label": "Address" }], "actions": [{ "id": "send", "label": "Send", "places": ["episode"] }] }))
+        .send()
+        .await
+        .assert_ok();
     let v_ids = Ids {
         collection: id_of_named(&collections, &marker).unwrap_or_else(|| panic!("collection id in {collections}")),
         playlist: id_of_named(&playlists, &marker).unwrap_or_else(|| panic!("playlist id in {playlists}")),
@@ -256,6 +268,7 @@ async fn users_cannot_reach_each_others_resources_by_id() {
             .unwrap_or_else(|| panic!("device id in {devices}")) as i32,
         app_password: app_password["id"].as_i64().unwrap() as i32,
         note: note["note_id"].as_i64().unwrap() as i32,
+        plugin: plugin.id,
         ..partial
     };
     // Put the private episode in the victim's queue/saved/collection so tampering is visible.
@@ -264,7 +277,7 @@ async fn users_cannot_reach_each_others_resources_by_id() {
 
     // --- probe ---------------------------------------------------------------------------
     let a_ids = Ids { user: attacker.id, ..v_ids };
-    let attacker_self = Ids { user: attacker.id, podcast: 0, episode: 0, collection: 0, playlist: 0, theme: 0, api_key: 0, device: 0, app_password: 0, note: 0 };
+    let attacker_self = Ids { user: attacker.id, podcast: 0, episode: 0, collection: 0, playlist: 0, theme: 0, api_key: 0, device: 0, app_password: 0, note: 0, plugin: 0 };
 
     let mut ops: Vec<Operation> =
         spec.operations().into_iter().filter(|o| o.secured && resource_addressed(&spec, o)).collect();

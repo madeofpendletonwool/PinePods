@@ -124,6 +124,7 @@ async fn run() -> AppResult<()> {
         semantic: Default::default(),
         merged_episodes: Default::default(),
         cast: services::cast::CastHub::new(config.cast.clone()),
+        plugins: Default::default(),
     };
 
     // Apply the admin's AI on/off switch before anything can queue AI work.
@@ -195,13 +196,7 @@ async fn run() -> AppResult<()> {
 
     // The startup refresh runs in the background once requests are accepted.
     tokio::spawn(BackgroundScheduler::run_startup_refresh(scheduler_state.clone()));
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            shutdown_signal().await;
-            // Speakers play on; the next process picks them up where this one left them.
-            app_state.cast.stop(&app_state).await;
-        })
-        .await?;
+    pinepods_api::server::serve(listener, app, app_state, shutdown_signal()).await?;
 
     Ok(())
 }

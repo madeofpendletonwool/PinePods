@@ -317,7 +317,7 @@ fn storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
 }
 
-fn load() -> Pending {
+pub fn load() -> Pending {
     storage()
         .and_then(|s| s.get_item(STORAGE_KEY).ok()?)
         .and_then(|text| serde_json::from_str(&text).ok())

@@ -18,10 +18,12 @@ use yewdux::prelude::*;
 
 use crate::components::audio::on_play_click;
 use crate::components::player_ui::{Slider, SpeedControl};
+use crate::components::plugin_ui::icon_class;
+use crate::components::setting_components::plugin_settings::number;
 use crate::components::context::{AppState, UIState};
 use crate::requests::now_playing::{
     connect_now_playing_ws,
-    send_command, send_playback_to, NowPlayingDevice, NowPlayingState, PendingRemotePlay, SleepTimer,
+    send_command, send_playback_to, DeviceControl, NowPlayingDevice, NowPlayingState, PendingRemotePlay, SleepTimer,
 };
 use crate::requests::notify::{toast_error, toast_info};
 use crate::components::context::NotificationState;
@@ -103,31 +105,54 @@ fn failure_key(reason: Option<&str>) -> &'static str {
         Some("cannot_reach_server") => "remote_devices.error_cannot_reach_server",
         Some("no_server_address") => "remote_devices.error_no_server_address",
         Some("not_downloaded") => "remote_devices.error_not_downloaded",
+        Some("invalid") => "remote_devices.error_invalid",
+        Some("unsupported") => "remote_devices.error_unsupported",
         Some("nothing_next") => "remote_devices.error_nothing_next",
         Some(_) => "remote_devices.error_failed",
     }
 }
 
 /// A value that lives on another device: shows what the user picks at once, sends it when they
-/// stop moving, and goes back to what the device says after a moment.
+/// stop moving, and goes back to what the device says after a moment, or as soon as it fails.
+/// `send` returns the command's id.
 #[hook]
-fn use_remote_value(value: f64, send: Callback<f64>) -> (f64, Callback<f64>) {
-    let picked = use_state(|| None::<f64>);
+fn use_remote_value<T: Clone + PartialEq + 'static>(value: T, wait: u32, send: Callback<T, String>) -> (T, Callback<T>) {
+    let picked = use_state(|| None::<T>);
+    let sent = use_mut_ref(|| None::<String>);
     let (sending, forgetting) = (use_mut_ref(|| None::<Timeout>), use_mut_ref(|| None::<Timeout>));
+    {
+        let (picked, sent) = (picked.clone(), sent.clone());
+        let failed = use_selector(|s: &NowPlayingState| s.failed_id.clone());
+        use_effect_with(failed, move |failed| {
+            if failed.is_some() && **failed == *sent.borrow() {
+                picked.set(None);
+            }
+        });
+    }
     let change = {
         let picked = picked.clone();
-        Callback::from(move |v: f64| {
-            picked.set(Some(v));
+        Callback::from(move |v: T| {
+            picked.set(Some(v.clone()));
             *forgetting.borrow_mut() = None;
-            let (picked, send, forgetting) = (picked.clone(), send.clone(), forgetting.clone());
-            *sending.borrow_mut() = Some(Timeout::new(250, move || {
-                send.emit(v);
+            // What was sent before doesn't say anything about this one.
+            *sent.borrow_mut() = None;
+            let (picked, send, sent, forgetting) = (picked.clone(), send.clone(), sent.clone(), forgetting.clone());
+            let send = move || {
+                *sent.borrow_mut() = Some(send.emit(v));
                 *forgetting.borrow_mut() = Some(Timeout::new(2500, move || picked.set(None)));
-            }));
+            };
+            if wait == 0 {
+                send();
+            } else {
+                *sending.borrow_mut() = Some(Timeout::new(wait, send));
+            }
         })
     };
-    (picked.unwrap_or(value), change)
+    ((*picked).clone().unwrap_or(value), change)
 }
+
+/// How long a slider rests before what it's at is sent (ms).
+const SETTLED: u32 = 250;
 
 #[derive(Properties, PartialEq)]
 struct DeviceProps {
@@ -145,9 +170,9 @@ fn remote_seek(DeviceProps { device }: &DeviceProps) -> Html {
     });
     let id = device.device_id.clone();
     let send = Callback::from(move |to: f64| {
-        send_command(&id, "seek", json!({ "position_sec": to }));
+        send_command(&id, "seek", json!({ "position_sec": to }))
     });
-    let (position, change) = use_remote_value(device.position_now(), send);
+    let (position, change) = use_remote_value(device.position_now(), SETTLED, send);
     html! {
         <div class="rd-seek">
             <span class="rd-time">{ fmt_time(position) }</span>
@@ -167,9 +192,9 @@ fn remote_volume(DeviceProps { device }: &DeviceProps) -> Html {
     let (i18n, _) = use_translation();
     let id = device.device_id.clone();
     let send = Callback::from(move |level: f64| {
-        send_command(&id, "volume_set", json!({ "volume_level": level }));
+        send_command(&id, "volume_set", json!({ "volume_level": level }))
     });
-    let (level, change) = use_remote_value(device.volume_level.unwrap_or(0.0), send);
+    let (level, change) = use_remote_value(device.volume_level.unwrap_or(0.0), SETTLED, send);
     let muted = device.volume_muted.unwrap_or(false);
     let id = device.device_id.clone();
     let mute = Callback::from(move |e: MouseEvent| {
@@ -198,9 +223,9 @@ fn remote_volume(DeviceProps { device }: &DeviceProps) -> Html {
 fn remote_speed(DeviceProps { device }: &DeviceProps) -> Html {
     let id = device.device_id.clone();
     let send = Callback::from(move |speed: f64| {
-        send_command(&id, "set_speed", json!({ "speed": speed }));
+        send_command(&id, "set_speed", json!({ "speed": speed }))
     });
-    let (speed, on_change) = use_remote_value(if device.speed > 0.0 { device.speed } else { 1.0 }, send);
+    let (speed, on_change) = use_remote_value(if device.speed > 0.0 { device.speed } else { 1.0 }, SETTLED, send);
     html! { <SpeedControl {speed} {on_change} max={if device.is_speaker() { 2.0 } else { 3.0 }} /> }
 }
 
@@ -254,6 +279,159 @@ fn remote_sleep(DeviceProps { device }: &DeviceProps) -> Html {
                 </div>
             }
         </div>
+    }
+}
+
+/// How many of a device's own controls show before the rest are folded away.
+const CONTROLS_SHOWN: usize = 3;
+
+/// Whether this app can draw it.
+fn drawable(control: &DeviceControl) -> bool {
+    match control.kind.as_str() {
+        "toggle" | "button" => true,
+        "select" | "multi_select" => !control.options.is_empty(),
+        "slider" => control.min.zip(control.max).is_some_and(|(min, max)| min < max),
+        _ => false,
+    }
+}
+
+/// The controls a device brought itself, as many as fit; the rest behind "More controls".
+#[function_component(RemoteControls)]
+fn remote_controls(DeviceProps { device }: &DeviceProps) -> Html {
+    let (i18n, _) = use_translation();
+    let open = use_state(|| false);
+    let controls: Vec<_> = device.controls.iter().filter(|c| drawable(c)).collect();
+    if controls.is_empty() {
+        return html! {};
+    }
+    let few = controls.len() <= CONTROLS_SHOWN;
+    // Folding away a single one saves nothing.
+    let shown = if few || *open { controls.len() } else { CONTROLS_SHOWN - 1 };
+    let toggle = {
+        let open = open.clone();
+        Callback::from(move |_: MouseEvent| open.set(!*open))
+    };
+    html! {
+        <div class="rd-own">
+            { for controls.iter().take(shown).map(|c| html! {
+                <RemoteControl key={c.id.clone()} device_id={device.device_id.clone()} control={(*c).clone()} />
+            }) }
+            if !few {
+                <button type="button" class="rd-more" aria-expanded={open.to_string()} onclick={toggle}>
+                    <i class={classes!("ph", if *open { "ph-caret-up" } else { "ph-caret-down" })}></i>
+                    { i18n.t(if *open { "remote_devices.fewer_controls" } else { "remote_devices.more_controls" }) }
+                </button>
+            }
+        </div>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct ControlProps {
+    device_id: String,
+    control: DeviceControl,
+}
+
+/// One control of a device's own. Sends the `control` command.
+#[function_component(RemoteControl)]
+fn remote_control(ControlProps { device_id, control }: &ControlProps) -> Html {
+    let (i18n, _) = use_translation();
+    let send = {
+        let (device_id, id) = (device_id.clone(), control.id.clone());
+        Callback::from(move |value: Value| {
+            let args = if value.is_null() { json!({ "id": id }) } else { json!({ "id": id, "value": value }) };
+            send_command(&device_id, "control", args)
+        })
+    };
+    let wait = if control.kind == "slider" { SETTLED } else { 0 };
+    let press = send.clone();
+    let (value, change) = use_remote_value(control.value.clone().unwrap_or(Value::Null), wait, send);
+    let label = &control.label;
+    let icon = control.icon.as_ref().map(|name| html! { <i class={classes!("ph", icon_class(Some(name)))} aria-hidden="true"></i> });
+    let name = html! { <span class="rd-own-name" title={label.clone()}>{ icon.clone() }<span>{ label }</span></span> };
+
+    match control.kind.as_str() {
+        "toggle" => {
+            let on = value.as_bool().unwrap_or(false);
+            let onchange = Callback::from(move |_: Event| change.emit(json!(!on)));
+            html! {
+                <label class="rd-own-row">
+                    { name }
+                    <span class="toggle">
+                        <input type="checkbox" role="switch" checked={on} aria-label={label.clone()} {onchange} />
+                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                    </span>
+                </label>
+            }
+        }
+        "select" => {
+            let chosen = value.as_str().unwrap_or_default().to_string();
+            let known = control.options.iter().any(|o| o.value == chosen);
+            let onchange = Callback::from(move |e: Event| {
+                let picked = e.target_unchecked_into::<web_sys::HtmlSelectElement>().value();
+                if !picked.is_empty() {
+                    change.emit(json!(picked));
+                }
+            });
+            html! {
+                <label class="rd-own-row">
+                    { name }
+                    <span class="rd-select">
+                        <select aria-label={label.clone()} {onchange}>
+                            if !known { <option value="" selected={true} disabled={true}>{ i18n.t("remote_devices.not_known") }</option> }
+                            { for control.options.iter().map(|o| html! {
+                                <option key={o.value.clone()} value={o.value.clone()} selected={o.value == chosen}>{ &o.label }</option>
+                            }) }
+                        </select>
+                        <i class="ph ph-caret-down" aria-hidden="true"></i>
+                    </span>
+                </label>
+            }
+        }
+        "slider" => {
+            let (min, max) = (control.min.unwrap_or(0.0), control.max.unwrap_or(100.0));
+            let now = value.as_f64();
+            let text = now.map_or("–".to_string(), |n| n.to_string());
+            html! {
+                <div class="rd-own-row">
+                    { name }
+                    <Slider value={now.unwrap_or(min)} {min} {max} step={control.step.filter(|s| *s > 0.0).unwrap_or(1.0)}
+                        on_input={change.reform(number)} label={label.clone()} value_text={Some(AttrValue::from(text.clone()))} />
+                    <span class="rd-time rd-own-value">{ text }</span>
+                </div>
+            }
+        }
+        "multi_select" => {
+            let chosen: Vec<String> = value.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
+            html! {
+                <div class="rd-own-stack" role="group" aria-label={label.clone()}>
+                    { name }
+                    <div class="rd-choices">
+                        { for control.options.iter().map(|o| {
+                            let on = chosen.contains(&o.value);
+                            // In the order of the options, whatever order they were picked in.
+                            let next: Vec<_> = control.options.iter().map(|p| &p.value)
+                                .filter(|v| if **v == o.value { !on } else { chosen.contains(v) }).cloned().collect();
+                            let change = change.clone();
+                            let onclick = Callback::from(move |_: MouseEvent| change.emit(json!(next)));
+                            html! {
+                                <button type="button" key={o.value.clone()} class={classes!("rd-choice", on.then_some("is-on"))} aria-pressed={on.to_string()} {onclick}>
+                                    if on { <i class="ph ph-check" aria-hidden="true"></i> }<span>{ &o.label }</span>
+                                </button>
+                            }
+                        }) }
+                    </div>
+                </div>
+            }
+        }
+        _ => {
+            let onclick = Callback::from(move |_: MouseEvent| {
+                press.emit(Value::Null);
+            });
+            html! {
+                <button type="button" class="pp-pill rd-own-button" title={label.clone()} {onclick}>{ icon }<span>{ label }</span></button>
+            }
+        }
     }
 }
 
@@ -358,6 +536,7 @@ fn device_row(props: &DeviceRowProps) -> Html {
                     if has_sleep { <RemoteSleep device={device.clone()} /> }
                 </div>
             }
+            <RemoteControls device={device.clone()} />
         </div>
     }
 }

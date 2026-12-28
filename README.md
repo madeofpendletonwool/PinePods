@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  <img src="./images/screenshots/homepage.png" alt="PinePods home screen" width="900">
+  <img src="./images/screenshots/homepage.webp" alt="PinePods home screen" width="900">
 </p>
 
 ---
@@ -40,14 +40,14 @@ everything lives in your own database. Listen in the browser, on the desktop, on
 your phone, in the car, or even from the terminal.
 
 - :house: **Self-hosted & open source** — your podcasts and listening data stay on
-  your hardware (Postgres or MySQL/MariaDB).
+  your hardware (SQLite, PostgreSQL, or MySQL/MariaDB).
 - :busts_in_silhouette: **Multi-user** — one instance serves your whole family, each
   with their own library, stats, and settings.
 - :iphone: **Native apps everywhere** — web, Linux, Windows, macOS, Android, and iOS,
-  plus a CLI client.
+  plus a terminal client.
 - :twisted_rightwards_arrows: **Bring your own apps** — a built-in gpodder-compatible
   sync server lets you keep using AntennaPod and friends alongside PinePods.
-- :globe_with_meridians: **Speaks your language** — translated into 36 languages by
+- :globe_with_meridians: **Speaks your language** — translated into 39 languages by
   the community.
 
 > :point_right: Want the full story, deep configuration, and tutorials? Head to the
@@ -57,66 +57,72 @@ your phone, in the car, or even from the terminal.
 
 | | |
 |---|---|
-| :headphones: **Listen** | Audio **and video** podcasts, variable speed, chapters, transcripts, downloads, a persistent queue panel, **serial auto-play**, and **per-podcast auto-download**. |
-| :card_index_dividers: **Organize** | Subscriptions, **smart playlists**, manual playlists, saved episodes, **favorites & favorite categories**, full history, and **local file-system podcasts**. |
-| :mag: **Discover** | Search across **Podcast Index, iTunes, and YouTube**, search **inside your own library** for episodes, follow **podcast hosts** via [PodPeople DB](https://podpeopledb.com), and generate **shareable episode links**. |
-| :twisted_rightwards_arrows: **Sync & apps** | Built-in **gpodder server** (AntennaPod, etc.), **OIDC / SSO**, **MFA / TOTP**, web + desktop + mobile clients with **CarPlay** and **Android Auto**, plus the **Firewood** CLI. |
-| :art: **Make it yours** | Multiple built-in themes plus a **custom theme creator**, detailed **listening stats**, OPML import/export, push notifications (ntfy / webhook), and **36 languages**. |
+| :headphones: **Listen** | Audio **and video** podcasts and YouTube channels, chapters, transcripts, variable speed, silence trimming, a sleep timer, and a queue shared by all your devices. |
+| :inbox_tray: **Keep up** | A feed of everything new, an **Inbox** with **labels** for deciding what to hear next, **smart playlists**, **collections**, favorites, and **auto-download** per podcast. |
+| :mag: **Discover** | Search **Podcast Index, iTunes, and YouTube**, browse what's trending, **listen without subscribing**, search your library and **inside transcripts**, and follow **hosts and guests** via [PodPeopleDB](https://podpeopledb.com). |
+| :twisted_rightwards_arrows: **Sync & apps** | Web, desktop, and mobile apps with **CarPlay** and **Android Auto**, the **Firewood** terminal client, playback you can **send to another device**, and a built-in **gpodder server** for AntennaPod and others. |
+| :sparkles: **Optional AI** | Make transcripts and **skip ads**, on your own hardware or a service you choose. Off until you set it up. |
+| :bar_chart: **Look back** | Detailed listening **statistics**, and **Rewind**, a story of your month or year. |
+| :file_folder: **Keep it** | Server downloads, **local podcasts** from a folder of audio, scheduled backups, OPML import/export, RSS feeds of your library, and shareable episode links. |
+| :art: **Make it yours** | 25 themes plus a **custom theme creator**, notifications through ntfy, Gotify, or HTTP, **OIDC / SSO**, **MFA**, and **39 languages**. |
 
-See the [full feature catalog](https://www.pinepods.online/docs/intro) in the docs.
+See the [full feature list](https://www.pinepods.online/docs/intro) in the docs.
 
 ## Screenshots :camera:
 
-<p align="center"><strong>A home dashboard that picks up where you left off — with dozens of built-in themes plus a custom theme creator</strong></p>
-<p align="center">
-  <img width="49%" src="./images/screenshots/homepage.png" alt="Home dashboard">
-  <img width="49%" src="./images/screenshots/tonsofthemes.png" alt="Theme picker with many themes">
-</p>
-
 <p align="center"><strong>Browse your whole library and dig into any show</strong></p>
 <p align="center">
-  <img width="49%" src="./images/screenshots/podcastlayout.png" alt="Podcast library grid">
-  <img width="49%" src="./images/screenshots/singlepodcastpage.png" alt="Single podcast page">
+  <img width="49%" src="./images/screenshots/podcasts.webp" alt="Podcast library grid">
+  <img width="49%" src="./images/screenshots/podcast-page.webp" alt="A podcast's page with its hosts and guests">
 </p>
 
-<p align="center"><strong>One unified feed of every new episode across your subscriptions</strong></p>
+<p align="center"><strong>Every new episode in one feed, or sort through them in the Inbox</strong></p>
 <p align="center">
-  <img width="800" src="./images/screenshots/feedpage.png" alt="Unified episode feed">
+  <img width="49%" src="./images/screenshots/feed.webp" alt="Episode feed">
+  <img width="49%" src="./images/screenshots/inbox.webp" alt="Inbox with label filters">
 </p>
 
-<p align="center"><strong>Rich episode pages with show notes, chapters, and transcripts</strong></p>
+<p align="center"><strong>Episode pages with show notes, chapters, people, and transcripts</strong></p>
 <p align="center">
-  <img width="800" src="./images/screenshots/singleepisodepage.png" alt="Episode page with notes, chapters, and transcript tabs">
+  <img width="49%" src="./images/screenshots/episode-chapters.webp" alt="Chapters on an episode page">
+  <img width="49%" src="./images/screenshots/episode-transcript.webp" alt="Transcript on an episode page">
 </p>
 
-<p align="center"><strong>Listen your way — full-screen audio and native video playback</strong></p>
+<p align="center"><strong>Full-screen audio and video</strong></p>
 <p align="center">
-  <img width="32%" src="./images/screenshots/videoplayer.png" alt="Video player">
-  <img width="32%" src="./images/screenshots/fullscreenplayer.png" alt="Full-screen audio player">
-  <img width="32%" src="./images/screenshots/smallplayer.png" alt="Mini player">
+  <img width="49%" src="./images/screenshots/player.webp" alt="Full-screen audio player">
+  <img width="49%" src="./images/screenshots/video-player.webp" alt="Video player">
 </p>
 
-<p align="center"><strong>A persistent queue, smart playlists, library search, and detailed stats</strong></p>
+<p align="center"><strong>A queue that's always at hand, and new shows to try</strong></p>
 <p align="center">
-  <img width="49%" src="./images/screenshots/queuepage.png" alt="Queue side panel">
-  <img width="49%" src="./images/screenshots/playlistcreator.png" alt="Smart playlist creator">
+  <img width="49%" src="./images/screenshots/queue.webp" alt="Queue side panel">
+  <img width="49%" src="./images/screenshots/discover.webp" alt="Discover page">
 </p>
+
+<p align="center"><strong>Your listening in numbers, and 25 themes</strong></p>
 <p align="center">
-  <img width="49%" src="./images/screenshots/searchpage.png" alt="Search your library">
-  <img width="49%" src="./images/screenshots/userstats.png" alt="User statistics dashboard">
+  <img width="49%" src="./images/screenshots/statistics.webp" alt="Statistics page">
+  <img width="49%" src="./images/screenshots/themes.webp" alt="Theme picker">
 </p>
 
 <p align="center"><strong>Mobile apps for iOS & Android, with CarPlay and Android Auto</strong></p>
 <p align="center">
-  <img width="280" src="./images/screenshots/mobile.png" alt="Mobile home">
-  <img width="280" src="./images/screenshots/mobileepisode.png" alt="Mobile episode">
+  <img width="260" src="./images/screenshots/mobile-home.webp" alt="Mobile home">
+  <img width="260" src="./images/screenshots/mobile-episode.webp" alt="Mobile episode page">
+  <img width="260" src="./images/screenshots/mobile-player.webp" alt="Mobile player">
+</p>
+
+<p align="center"><strong>Firewood, for the terminal</strong></p>
+<p align="center">
+  <img width="800" src="./images/screenshots/firewood.webp" alt="The feed in Firewood">
 </p>
 
 ## Try it out! :zap:
 
-A public demo instance lives at **[try.pinepods.online](https://try.pinepods.online)** —
-make an account and take a look before you self-host. It's for evaluation only;
-accounts there are wiped periodically, so run your own server for real use.
+There's a public demo at **[try.pinepods.online](https://try.pinepods.online)**. Press
+**Try the demo** to get your own temporary account, already subscribed to a few podcasts.
+It's deleted after two hours, so run your own server for real use.
 
 ## Quick Start :rocket:
 
@@ -261,8 +267,8 @@ in. The web client is served by the server itself — the rest are optional nati
 |---|---|---|
 | :globe_with_meridians: **Web** | Built in — browse to your server's port | No install needed |
 | :penguin: **Linux** | [Flathub](https://flathub.org/apps/com.gooseberrydevelopment.pinepods), [AUR](https://aur.archlinux.org/packages/pinepods) (`paru -S pinepods`), or AppImage / `.deb` / `.rpm` on [Releases](https://github.com/madeofpendletonwool/PinePods/releases) | Flatpak recommended |
-| :window: **Windows** | `.exe` (installer) or `.msi` (portable) on [Releases](https://github.com/madeofpendletonwool/PinePods/releases) | |
-| :apple: **macOS** | `.dmg` (installer) or portable build on [Releases](https://github.com/madeofpendletonwool/PinePods/releases) | |
+| :window: **Windows** | `.exe` or `.msi` installer on [Releases](https://github.com/madeofpendletonwool/PinePods/releases) | |
+| :apple: **macOS** | `.dmg` on [Releases](https://github.com/madeofpendletonwool/PinePods/releases) | Apple Silicon |
 | :iphone: **iOS** | [App Store](https://apps.apple.com/us/app/pinepods/id6751441116) | CarPlay supported |
 | :robot: **Android** | [Google Play](https://play.google.com/store/apps/details?id=com.gooseberrydevelopment.pinepods), [IzzyOnDroid](https://apt.izzysoft.de/fdroid/index/apk/com.gooseberrydevelopment.pinepods), or [Obtainium](https://github.com/madeofpendletonwool/PinePods/releases) | Android Auto supported |
 | :computer: **Terminal** | [Pinepods Firewood](https://github.com/madeofpendletonwool/pinepods-firewood) (CLI) | |
@@ -273,7 +279,7 @@ auto-pulls the right architecture. Client setup details live in the
 
 ## Ecosystem
 
-**PodPeople DB** — A community database that supplements podcast *person* tags so you
+**PodPeopleDB** — A community database that supplements podcast *person* tags so you
 can follow hosts across every show they appear on, even when a feed doesn't publish
 host info. Use the hosted instance at [podpeopledb.com](https://podpeopledb.com) or
 [self-host your own](https://podpeopledb.com/docs/self-host).
@@ -295,7 +301,7 @@ for values.
 - :speech_balloon: **Matrix:** [#pinepods:matrix.org](https://matrix.to/#/#pinepods:matrix.org)
 - :memo: **Blog:** [pinepods.online/blog](https://www.pinepods.online/blog)
 - :earth_africa: **Translate PinePods:** contribute on
-  [Weblate](https://hosted.weblate.org) — 36 languages and counting.
+  [Weblate](https://hosted.weblate.org) — 39 languages and counting.
 - :bug: **Issues & contributing:** see [CONTRIBUTING.md](CONTRIBUTING.md) and the
   [issue tracker](https://github.com/madeofpendletonwool/PinePods/issues).
 

@@ -196,6 +196,8 @@ pub struct ConfigResponse {
     pub search_enabled: bool,
     /// False with `PEOPLE_ENABLED=false`: PodPeopleDB is off; people added stay on this server.
     pub people_enabled: bool,
+    /// Whether an admin turned plugins on: hide everything about them otherwise.
+    pub plugins_enabled: bool,
 }
 
 // Extract basic auth credentials from Authorization header
@@ -566,6 +568,7 @@ pub async fn get_config(
         people_url,
         search_enabled: state.config.api.search_enabled,
         people_enabled: state.config.api.people_enabled,
+        plugins_enabled: crate::services::plugins::enabled(&state).await?,
     }))
 }
 

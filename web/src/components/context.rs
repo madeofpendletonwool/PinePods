@@ -111,14 +111,12 @@ pub struct PodcastFeedState {
 }
 
 /// Episode detail state kept separate from AppState so that episode page navigation
-/// and transcript modal interactions do not trigger re-renders across all ~50 AppState subscribers.
+/// does not trigger re-renders across all ~50 AppState subscribers.
 #[derive(Default, Deserialize, Clone, PartialEq, Store, Debug)]
 pub struct EpisodeDetailState {
     pub fetched_episode: Option<Episode>,
     pub shared_fetched_episode: Option<SharedEpisodeResponse>,
     pub person_episode: Option<bool>,
-    pub show_transcript_modal: Option<bool>,
-    pub current_transcripts: Option<Vec<Transcript>>,
 }
 
 /// Search-specific state kept separate from AppState so that search keystrokes
@@ -891,11 +889,12 @@ pub struct PodcastState {
     pub added_podcast_urls: HashSet<String>,
 }
 
-/// What the server has turned on: the search service (search, Discover) and PodPeopleDB.
+/// What the server has turned on: the search service (search, Discover), PodPeopleDB and plugins.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct ServerFeatures {
     pub search: bool,
     pub people: bool,
+    pub plugins: bool,
 }
 
 #[yew::hook]
@@ -904,8 +903,8 @@ pub fn use_server_features() -> ServerFeatures {
         state
             .server_details
             .as_ref()
-            .map(|d| (d.search_enabled, d.people_enabled))
-            .unwrap_or((true, true))
+            .map(|d| (d.search_enabled, d.people_enabled, d.plugins_enabled))
+            .unwrap_or((true, true, false))
     });
-    ServerFeatures { search: features.0, people: features.1 }
+    ServerFeatures { search: features.0, people: features.1, plugins: features.2 }
 }

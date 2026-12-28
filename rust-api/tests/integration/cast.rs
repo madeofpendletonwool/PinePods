@@ -1228,3 +1228,113 @@ async fn a_start_that_outlasts_the_answer_still_shows_up() {
     refused(&mut phone, &id, "play_episode", json!({ "episode_id": eps[0], "is_youtube": false }), "offline").await;
     shows(&mut phone, &id, |d| d["episode_id"] == eps[0] && d["playing"] == true).await;
 }
+
+/// Ask as a plugin what follows, passing over `broken` like a player that can't play it.
+async fn told(app: &TestApp, plugin: &TestPlugin, mut body: Value, broken: Option<i32>) -> Value {
+    let mut passed = Vec::new();
+    loop {
+        let next = app.post("/api/plugin/v1/next").bearer(&plugin.token).json(&body).send().await.ok_json();
+        if next.is_null() || next["episode_id"].as_i64() != broken.map(i64::from) {
+            return next;
+        }
+        passed.push(json!({ "episode_id": body["episode_id"] }));
+        body = json!({ "episode_id": next["episode_id"], "playlist_id": next["playlist_id"], "anchor": next["anchor"], "skip": body["skip"], "passed_over": passed });
+    }
+}
+
+/// Skip (`S`) and finish (`F`) through the same library on a device and as a plugin that leaves
+/// the queue as it is, until nothing follows.
+async fn cast_and_plugin_agree(steps: &str, queued: &[usize], from_playlist: bool, plays_on: bool, broken: Option<usize>) {
+    use pinepods_api::services::plugins::Scope;
+    let tv = chromecast("TV").await;
+    let s = Scene::new(|_| {}).await;
+    let id = s.add(&tv.address).await;
+    let caster = s.app.admin().await;
+    let listener = &s.app.user("listener").await;
+    let (mut libraries, mut lists, mut plugins) = (Vec::new(), Vec::new(), Vec::new());
+    for user in [caster, listener] {
+        let (pod, eps) = s.show(user, 5).await;
+        queue(&s, user, &queued.iter().map(|i| eps[*i]).collect::<Vec<_>>()).await;
+        if let Some(i) = broken {
+            exec(&s.app, &format!(r#"UPDATE "Episodes" SET EpisodeURL = 'local://gone/x.mp3' WHERE EpisodeID = {}"#, eps[i])).await;
+        }
+        if plays_on {
+            exec(&s.app, &format!(r#"UPDATE "Podcasts" SET AutoPlayNext = TRUE WHERE PodcastID = {pod}"#)).await;
+        }
+        let list = json!({
+            "user_id": user.id, "name": "Mine", "include_unplayed": true, "include_partially_played": true, "include_played": false,
+            "sort_order": "date_asc", "group_by_podcast": false, "icon_name": "ph-playlist", "podcast_ids": [pod], "max_episodes": 3,
+        });
+        let list = s.app.post("/api/data/create_playlist").key(user).json(&list).send().await.ok_json()["playlist_id"].clone();
+        lists.push(if from_playlist { list } else { Value::Null });
+        libraries.push(eps);
+        plugins.push(s.app.plugin(user, &[Scope::Queue]).await);
+    }
+    let (casts, hears) = (&libraries[0], &libraries[1]);
+    let index = |eps: &[i32], next: &Value| next["episode_id"].as_i64().map(|id| eps.iter().position(|e| i64::from(*e) == id).unwrap());
+
+    let mut phone = Device::connect(s.port, caster, "phone").await;
+    let mut start = json!({ "episode_id": casts[0], "is_youtube": false });
+    if from_playlist {
+        start["playlist_id"] = lists[0].clone();
+    }
+    ok(&mut phone, &id, "play_episode", start).await;
+    let mut current = 0;
+    let (mut cast_list, mut list, mut anchor) = (lists[0].clone(), lists[1].clone(), Value::Null);
+    let (mut seen, mut ended) = (Vec::new(), false);
+    for (i, step) in steps.chars().chain(std::iter::repeat('F')).take(20).enumerate() {
+        let skip = step == 'S';
+        let at = format!("{steps} at {i}, after {seen:?}");
+        if !skip {
+            // The device reports it too, but only once it gets to the end below.
+            for (user, ep) in [(caster, casts[current]), (listener, hears[current])] {
+                let body = json!({ "updates": [{ "episode_id": ep, "position": 1800, "finished": true }] });
+                s.app.post("/api/data/progress").key(user).json(&body).send().await.assert_ok();
+            }
+        }
+        // What the device's user is told, with the queue as the device left it.
+        let same = json!({ "episode_id": casts[current], "playlist_id": cast_list, "skip": skip });
+        let same = told(&s.app, &plugins[0], same, broken.map(|i| casts[i])).await;
+        let next = json!({ "episode_id": hears[current], "playlist_id": list, "skip": skip, "anchor": anchor });
+        let next = told(&s.app, &plugins[1], next, broken.map(|i| hears[i])).await;
+        assert_eq!(index(casts, &same), index(hears, &next), "{at}");
+        assert_eq!(same["source"], next["source"], "{at}");
+
+        if skip && !same.is_null() {
+            ok(&mut phone, &id, "next", json!({})).await;
+        } else if skip {
+            refused(&mut phone, &id, "next", json!({}), "nothing_next").await;
+        } else {
+            tv.with(|p| p.jump(1799.5));
+        }
+        let expected = if same.is_null() { json!(if skip { casts[current] } else { 0 }) } else { same["episode_id"].clone() };
+        shows(&mut phone, &id, |d| d["episode_id"] == expected).await;
+        if next.is_null() {
+            ended = !skip;
+            if ended {
+                break;
+            }
+            continue;
+        }
+        current = index(hears, &next).unwrap();
+        seen.push((current, next["source"].clone()));
+        (cast_list, list, anchor) = (same["playlist_id"].clone(), next["playlist_id"].clone(), next["anchor"].clone());
+    }
+    assert!(ended && seen.len() > 3, "{seen:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_hears_the_queue_a_device_plays() {
+    cast_and_plugin_agree("SFFSSF", &[0, 1, 2, 3, 4], false, false, None).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_hears_the_playlist_and_podcast_a_device_plays() {
+    cast_and_plugin_agree("SF", &[0, 4, 1], true, false, None).await;
+    cast_and_plugin_agree("FS", &[2, 0], false, true, None).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_passes_over_what_a_device_does() {
+    cast_and_plugin_agree("SF", &[0, 1, 2, 3, 4], false, false, Some(2)).await;
+}
