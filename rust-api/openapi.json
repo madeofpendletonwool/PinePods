@@ -26728,6 +26728,33 @@
             ],
             "format": "int32",
             "description": "With a search: 0 when every term is in the title, 1 when some are, 2 when it matched on\nthe description alone. Results come in this order. Absent without a search."
+          },
+          "ads_detected": {
+            "type": "boolean",
+            "description": "Whether ad detection has run for the episode (false for videos)."
+          },
+          "ads_found": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Ad ranges detection found, skipped or not."
+          },
+          "ad_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Ad ranges the user's player skips (active or confirmed for them)."
+          },
+          "ad_seconds": {
+            "type": "number",
+            "format": "double",
+            "description": "Seconds those skipped ranges cover."
+          },
+          "audio_duration": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Length of the analyzed audio copy, when a transcript recorded it."
           }
         }
       },
