@@ -16,6 +16,7 @@ use crate::components::app_drawer::App_drawer;
 use crate::components::ask::{AskSearchEntry, AskState, AskWatcher, EpisodeChapters, EpisodeSummary, PodcastAsk};
 use crate::components::audio::AudioPlayerProps;
 use crate::components::clips::ClipOverlays;
+use crate::components::nav_pages::{NavState, TopbarShortcut};
 use crate::components::listening_notes::{open_new, NoteEditorOverlay};
 use crate::requests::notes_req::NoteTarget;
 use crate::components::recap::{self, RecapCard, RecapSettings, RecapState};
@@ -41,6 +42,7 @@ use crate::pages::saved::Saved;
 use crate::pages::search_new::SearchNew;
 use crate::pages::settings::Settings;
 use crate::components::setting_components::keep_latest_settings::KeepLatestDownloads;
+use crate::components::setting_components::navigation_settings::NavigationSettings;
 use crate::components::setting_components::new_podcast_settings::NewPodcastSettings;
 use crate::components::setting_components::plugins::{PluginAdminSection, PluginsSection};
 use crate::pages::user_stats::UserStats;
@@ -60,6 +62,7 @@ enum Page {
     Home,
     KeepLatest,
     Login,
+    Navigation,
     NewPodcasts,
     NotFound,
     Notes,
@@ -105,6 +108,7 @@ fn harness(props: &HarnessProps) -> Html {
         Page::Home => html! { <Home /> },
         Page::KeepLatest => html! { <KeepLatestDownloads podcast_id={Some(3)} /> },
         Page::Login => html! { <Login /> },
+        Page::Navigation => html! { <><App_drawer /><TopbarShortcut /><NavigationSettings /></> },
         Page::Notes => html! { <><Notes /><NoteEditorOverlay /><ClipOverlays /></> },
         Page::NewPodcasts => html! { <NewPodcastSettings /> },
         Page::NotFound => html! { <NotFound /> },
@@ -272,7 +276,7 @@ async fn the_downloads_page_has_an_empty_state() {
 
 #[wasm_bindgen_test]
 async fn the_queue_page_has_an_empty_state() {
-    shows_when_signed_in(Page::Queue, json!({}), &["No Queued Episodes Found"]).await;
+    shows_when_signed_in(Page::Queue, json!({ "/api/data/get_queued_episodes": { "data": [] } }), &["No Queued Episodes Found"]).await;
 }
 
 #[wasm_bindgen_test]
@@ -2306,4 +2310,142 @@ async fn on_a_wide_screen_the_summary_stays_above_the_tabs() {
         assert_shows(&shown, part);
     }
     assert!(!tabs.contains("Summary") && !tabs.contains("Chapters"), "{tabs}");
+}
+
+// The menu and the top bar's shortcut.
+
+/// The links of the menu, without settings and sign out.
+fn menu_links(root: &web_sys::Element) -> Vec<String> {
+    let links = root.query_selector_all(".sb-nav .sb-item > span:not(.sb-badge)").unwrap();
+    (0..links.length()).filter_map(|i| links.item(i)?.text_content()).collect()
+}
+
+fn forget_navigation() {
+    Dispatch::<NavState>::global().set(NavState::default());
+}
+
+#[wasm_bindgen_test]
+async fn the_menu_is_as_ever_until_it_is_changed() {
+    forget_navigation();
+    answer_api_with(json!({ "/api/data/navigation": { "menu": [], "shortcut": null } }));
+    sign_in();
+    let (root, app) = render(Page::Navigation).await;
+    assert_eq!(menu_links(&root), [
+        "Home", "Feed", "Inbox", "Collections", "Playlists", "Notes & clips", "History", "Server Downloads",
+        "Podcasts", "People You Follow", "Search", "Discover",
+    ]);
+    assert_eq!(root.query_selector_all(".sb-section").unwrap().length(), 3);
+    let shortcut = root.query_selector(".topbar-queue-btn").unwrap().expect("the queue button");
+    let panel_open = || Dispatch::<UIState>::global().get().queue_panel_open;
+    let before = panel_open();
+    shortcut.unchecked_into::<web_sys::HtmlElement>().click();
+    assert_ne!(panel_open(), before, "it opens the queue panel");
+    Dispatch::<UIState>::global().reduce_mut(|s| s.queue_panel_open = before);
+    close(root, app);
+    sign_out();
+    forget_navigation();
+}
+
+#[wasm_bindgen_test]
+async fn the_menu_and_shortcut_follow_the_settings() {
+    forget_navigation();
+    answer_api_with(json!({
+        "GET /api/data/navigation": { "menu": [{ "page": "queue", "shown": true }, { "page": "feed", "shown": false }], "shortcut": "inbox" },
+        "PUT /api/data/navigation": { "menu": [{ "page": "podcasts", "shown": true }, { "page": "queue", "shown": true }], "shortcut": "user_stats" },
+        "/api/data/inbox/count": { "count": 4 },
+    }));
+    sign_in();
+    let (root, app) = render(Page::Navigation).await;
+    let links = menu_links(&root);
+    assert!(links.contains(&"Queue".to_string()) && !links.contains(&"Feed".to_string()), "{links:?}");
+    let link = |root: &web_sys::Element| root.query_selector(".topbar-shortcut a").unwrap().expect("a link").get_attribute("href").unwrap();
+    assert!(link(&root).ends_with("/inbox"));
+    assert!(root.query_selector(".topbar-queue-btn").unwrap().is_none());
+
+    // Queue is first, so it only goes down. Feed is brought back.
+    let row = |id: &str, part: &str| {
+        let found = root.query_selector(&format!("[data-page={id}] {part}")).unwrap();
+        found.unwrap_or_else(|| panic!("no {part} for {id}")).unchecked_into::<web_sys::HtmlElement>()
+    };
+    let first = root.query_selector("[data-page]").unwrap().unwrap().get_attribute("data-page").unwrap();
+    assert!(row(&first, "button").has_attribute("disabled"));
+    assert!(root.query_selector(".st-savebar").unwrap().is_none(), "nothing to save yet");
+    row("queue", "button:nth-of-type(2)").click();
+    TimeoutFuture::new(50).await;
+    row("feed", "input").click();
+    TimeoutFuture::new(50).await;
+    let drag = |id: &str, event: &str| {
+        let event = js_sys::eval(&format!("new DragEvent('{event}', {{ bubbles: true, cancelable: true }})")).unwrap();
+        row(id, ".st-lead").dispatch_event(event.unchecked_ref()).unwrap();
+        TimeoutFuture::new(50)
+    };
+    drag("search", "dragstart").await;
+    drag("history", "dragover").await;
+    drag("history", "drop").await;
+    assert!(root.query_selector(".is-dragging, .is-before, .is-after").unwrap().is_none());
+    assert_eq!(menu_links(&root), links, "the menu waits for saving");
+
+    click(&root, ".st-savebar button", "Save").await;
+    TimeoutFuture::new(200).await;
+    let sent = js_sys::eval("window.__apiSent.filter(r => r.method === 'PUT').pop().body").unwrap().as_string().unwrap();
+    let sent: Value = serde_json::from_str(&sent).unwrap();
+    let order: Vec<&str> = sent["menu"].as_array().unwrap().iter().map(|p| p["page"].as_str().unwrap()).collect();
+    let at = |id: &str| order.iter().position(|p| *p == id).unwrap();
+    assert!(at("queue") > 0, "{order:?}");
+    assert_eq!(at("search") + 1, at("history"), "{order:?}");
+    assert_eq!(sent["menu"][at("feed")]["shown"], true);
+    assert_eq!(sent["shortcut"], "inbox");
+
+    // What the server stored is what shows.
+    let links = menu_links(&root);
+    let at = |name: &str| links.iter().position(|l| l == name).unwrap();
+    assert!(at("Podcasts") < at("Queue"), "{links:?}");
+    assert!(link(&root).ends_with("/user_stats"));
+    assert!(root.query_selector(".st-savebar").unwrap().is_none());
+    close(root, app);
+    sign_out();
+    forget_navigation();
+}
+
+#[wasm_bindgen_test]
+async fn an_older_server_has_the_default_menu() {
+    forget_navigation();
+    answer_api_with(json!({}));
+    sign_in();
+    let (root, app) = render(Page::Navigation).await;
+    assert_eq!(menu_links(&root)[..3], ["Home", "Feed", "Inbox"]);
+    assert!(root.query_selector(".topbar-queue-btn").unwrap().is_some());
+    close(root, app);
+    sign_out();
+    forget_navigation();
+}
+
+#[wasm_bindgen_test]
+async fn a_queued_episode_can_be_dragged_by_any_part_of_its_card() {
+    let episode = |id: i32, title: &str| {
+        json!({ "episodeid": id, "podcastid": 3, "podcastname": "Show", "episodetitle": title,
+                "episodepubdate": "2026-01-02T03:04:05", "episodeduration": 3600, "listenduration": 0 })
+    };
+    answer_api_with(json!({
+        "/api/data/get_queued_episodes": { "data": [episode(21, "Number One"), episode(22, "Number Two"), episode(23, "Number Three")] },
+        "/api/data/reorder_queue": { "message": "ok" },
+    }));
+    sign_in();
+    let (root, app) = render(Page::Queue).await;
+    let shown = text_once_shown(&root, &["Number Three"]).await;
+    assert_shows(&shown, "Number Three");
+    let drag = |id: i32, part: &str, event: &str| {
+        let event = js_sys::eval(&format!("new DragEvent('{event}', {{ bubbles: true, cancelable: true }})")).unwrap();
+        root.query_selector(&format!("[data-id='{id}'] {part}")).unwrap().unwrap().dispatch_event(event.unchecked_ref()).unwrap();
+        TimeoutFuture::new(50)
+    };
+    drag(21, ".ep-title", "dragstart").await;
+    drag(23, "img", "dragover").await;
+    drag(23, "img", "drop").await;
+    let rows = root.query_selector_all("[data-id] .ep-title").unwrap();
+    let titles: Vec<String> = (0..rows.length()).map(|i| rows.item(i).unwrap().text_content().unwrap().trim().to_string()).collect();
+    assert_eq!(titles, ["Number Two", "Number Three", "Number One"]);
+    assert_eq!(api_calls("reorder_queue"), 1);
+    close(root, app);
+    sign_out();
 }

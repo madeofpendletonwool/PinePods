@@ -1,7 +1,7 @@
 // lib/ui/widgets/pinepods_bottom_nav.dart
 import 'package:flutter/material.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
-import 'package:pinepods_mobile/ui/settings/bottom_bar_order.dart';
+import 'package:pinepods_mobile/ui/settings/navigation_settings.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
 
 /// How many tabs stay in the bar when the rest move into the More sheet.
@@ -10,7 +10,7 @@ const int bottomBarPinnedCount = 4;
 const double _minSlotWidth = 72.0;
 const double _maxSlotWidth = 96.0;
 
-/// Display name for a bottom-bar page id; unknown ids are shown as-is.
+/// Display name for a page id; unknown ids are shown as-is.
 String bottomNavLabel(BuildContext context, String page) {
   final l = L.of(context)!;
   return switch (page) {
@@ -24,6 +24,11 @@ String bottomNavLabel(BuildContext context, String page) {
     'History' => l.history,
     'Playlists' => l.playlists,
     'Search' => l.search,
+    'Queue' => l.queue,
+    'Notes' => l.listening_notes_title,
+    'Ask' => l.ask_title,
+    'Stats' => l.nav_stats,
+    'Settings' => l.settings_label,
     _ => page,
   };
 }
@@ -62,6 +67,16 @@ IconData bottomNavIcon(String label, {bool selected = false}) {
       return selected
           ? PhosphorIconsFill.magnifyingGlass
           : PhosphorIconsRegular.magnifyingGlass;
+    case 'Queue':
+      return selected ? PhosphorIconsFill.queue : PhosphorIconsRegular.queue;
+    case 'Notes':
+      return selected ? PhosphorIconsFill.notePencil : PhosphorIconsRegular.notePencil;
+    case 'Ask':
+      return selected ? PhosphorIconsFill.chatsCircle : PhosphorIconsRegular.chatsCircle;
+    case 'Stats':
+      return selected ? PhosphorIconsFill.chartBar : PhosphorIconsRegular.chartBar;
+    case 'Settings':
+      return selected ? PhosphorIconsFill.gear : PhosphorIconsRegular.gear;
     default:
       return selected ? PhosphorIconsFill.house : PhosphorIconsRegular.house;
   }
@@ -78,9 +93,10 @@ class PinepodsBottomNav extends StatelessWidget {
   const PinepodsBottomNav({
     super.key,
     required this.order,
-    required this.selectedIndex,
+    required int selectedIndex,
     required this.onSelect,
-  });
+    // The bar can shrink before the selection follows.
+  }) : selectedIndex = selectedIndex < order.length ? selectedIndex : 0;
 
   @override
   Widget build(BuildContext context) {
@@ -169,7 +185,7 @@ class PinepodsBottomNav extends StatelessWidget {
                 const SizedBox(height: 8),
                 TextButton.icon(
                   icon: const Icon(PhosphorIconsRegular.dotsSix, size: 18),
-                  label: Text(L.of(context)!.reorder_tabs),
+                  label: Text(L.of(context)!.customize_navigation),
                   style: TextButton.styleFrom(
                     foregroundColor: theme.textTheme.bodySmall?.color,
                   ),
@@ -178,7 +194,7 @@ class PinepodsBottomNav extends StatelessWidget {
                     Navigator.push(
                       context,
                       MaterialPageRoute<void>(
-                        builder: (_) => const BottomBarOrderWidget(),
+                        builder: (_) => const NavigationSettings(),
                       ),
                     );
                   },

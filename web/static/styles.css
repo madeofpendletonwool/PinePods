@@ -7622,6 +7622,7 @@ input[type="file"] { color: var(--text-color); font-size: 13px; }
 }
 .iconbtn i { font-size: 22px; }
 .iconbtn:hover { background: rgba(255,255,255,.07); }
+.topbar-shortcut { display: inline-flex; }
 
 .topbar-queue-badge {
     position: absolute;
@@ -8148,9 +8149,11 @@ body.search-takeover-open .drawer-icon { display: none; }
 }
 .queue-manage-search input::placeholder { color: var(--text-secondary-color); }
 .queue-manage-hint { margin: 12px 18px 0; font-size: 12.5px; color: var(--text-secondary-color); }
-.queue-page-head {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    margin-bottom: 12px;
+.inbox-header.queue-page-head { margin-bottom: 10px; padding-left: 0; padding-right: 0; }
+.queue-list-container .drag-handle-wrapper { width: 20px; margin: 0 -2px 0 -4px; cursor: grab; }
+.queue-list-container .drag-handle { background: transparent; font-size: 20px; }
+@media (max-width: 530px) {
+    .queue-list-container .drag-handle-wrapper { width: 16px; margin: 0 -4px 0 -6px; }
 }
 .queue-manage-warning {
     display: flex; align-items: center; gap: 8px;
@@ -8585,6 +8588,14 @@ button.plugin-action { max-width: 100%; }
 .st-empty > i { font-size: 26px; }
 .st-list--scroll { max-height: 420px; overflow-y: auto; }
 .st-item--pick { cursor: pointer; }
+.st-item--drag { cursor: grab; }
+.st-item--drag.is-dragging { opacity: .45; }
+.st-item--drag.is-before { box-shadow: inset 0 2px 0 var(--pm-accent); }
+.st-item--drag.is-after { box-shadow: inset 0 -2px 0 var(--pm-accent); }
+.st-item--drag.is-off :is(.st-lead, .st-item-title) { opacity: .5; }
+.st-grip { font-size: 18px; margin: 0 -4px 0 -8px; color: var(--text-secondary-color); }
+.st-with-icon { display: inline-flex; align-items: center; gap: 10px; }
+.st-with-icon > i { font-size: 20px; color: var(--pm-accent); }
 .st-item--pick input { width: 17px; height: 17px; flex-shrink: 0; accent-color: var(--pm-accent); }
 .st-theme-name { display: grid; grid-template-columns: minmax(0, 1fr) 180px; gap: 16px; align-items: end; }
 .st-theme-preview { padding: 12px; border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,.25); font-size: 13px; overflow-wrap: anywhere; }

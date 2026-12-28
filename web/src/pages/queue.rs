@@ -5,6 +5,8 @@ use crate::components::gen_components::{
 };
 use crate::components::loading::Loading;
 use crate::components::queue_manage_modal::{QueueManageModal, QueueSummary};
+use crate::components::queue_panel::{clear_queue, dragged_over, move_in_queue, start_drag};
+use crate::components::setting_components::ui::{use_question, Question};
 
 use crate::components::audio_player_bar::AudioPlayerBar;
 use crate::components::context::{AppState, EpisodeStatusState, FilterState, PodcastFeedState};
@@ -13,66 +15,10 @@ use crate::requests::episode::Episode;
 
 use crate::requests::pod_req::{self, PodcastResponseExtra, QueuedEpisodesResponse};
 use crate::components::i18n::use_translation;
-use wasm_bindgen::JsCast;
-use web_sys::{window, DragEvent, HtmlElement};
+use web_sys::DragEvent;
 use yew::prelude::*;
 use yew::{function_component, html, Html};
-use yew_router::history::BrowserHistory;
 use yewdux::prelude::*;
-
-// Add this at the top of your file
-#[allow(dead_code)]
-const SCROLL_THRESHOLD: f64 = 150.0; // Increased threshold for easier activation
-#[allow(dead_code)]
-const SCROLL_SPEED: f64 = 15.0; // Increased speed
-
-// Helper function to calculate responsive item height including all spacing
-#[allow(dead_code)]
-fn calculate_item_height(window_width: f64) -> f64 {
-    // Try to measure actual height from DOM first
-    if let Some(document) = web_sys::window().and_then(|w| w.document()) {
-        if let Ok(Some(first_item)) = document.query_selector(".item-container") {
-            if let Some(element) = first_item.dyn_ref::<web_sys::HtmlElement>() {
-                let rect = element.get_bounding_client_rect();
-                let actual_height = rect.height();
-                let margin_bottom = 16.0; // mb-4 = 1rem = 16px
-                let total_height = actual_height + margin_bottom;
-
-                web_sys::console::log_1(
-                    &format!(
-                        "MEASURED: width={}, container_height={}, margin={}, total={}",
-                        window_width, actual_height, margin_bottom, total_height
-                    )
-                    .into(),
-                );
-
-                return total_height;
-            }
-        }
-    }
-
-    // Fallback to estimated heights if measurement fails
-    if window_width <= 530.0 {
-        122.0 + 16.0 // Mobile: base height + mb-4
-    } else if window_width <= 768.0 {
-        150.0 + 16.0 // Tablet: base height + mb-4
-    } else {
-        221.0 + 16.0 // Desktop: base height + mb-4
-    }
-}
-
-#[derive(Clone, Debug)]
-#[allow(dead_code)]
-struct ScrollState {
-    interval_id: Option<i32>,
-}
-
-#[allow(dead_code)]
-fn stop_auto_scroll(interval_id: i32) {
-    if let Some(window) = window() {
-        window.clear_interval_with_handle(interval_id);
-    }
-}
 
 #[function_component(Queue)]
 pub fn queue() -> Html {
@@ -166,89 +112,70 @@ pub fn queue() -> Html {
         );
     }
 
+    let queued = ep_status.queued_episodes.as_ref().map(|q| q.episodes.clone()).unwrap_or_default();
+    let favorites: std::collections::HashSet<i32> = podcast_state
+        .podcast_feed_return_extra
+        .as_ref()
+        .and_then(|r| r.pods.as_ref())
+        .map(|pods| pods.iter().filter(|p| p.is_favorite).map(|p| p.podcastid).collect())
+        .unwrap_or_default();
+    let shown: Vec<Episode> = queued
+        .iter()
+        .filter(|e| !filter_state.favorites_only || favorites.contains(&e.podcastid))
+        .cloned()
+        .collect();
+
+    let (ask, question) = use_question();
+    let on_clear = {
+        let question = Question {
+            message: i18n.t("queue.clear_question"),
+            action: i18n.t("queue.clear"),
+            run: Callback::from(|_: ()| clear_queue()),
+        };
+        Callback::from(move |_: MouseEvent| ask.emit(question.clone()))
+    };
+    let open_manage = {
+        let manage_open = manage_open.clone();
+        Callback::from(move |_: MouseEvent| manage_open.set(true))
+    };
+
     html! {
         <>
         <div class="main-container">
             <Search_nav />
             <UseScrollToTop />
-                if *loading { // If loading is true, display the loading animation
-                    {
-                        html! { <Loading/> }
-                    }
-                } else {
-                    {
-                        html! {
-                            // Modern mobile-friendly queue page with tab-style page title
-                            <div class="mb-2">
-                                // Tab-style page indicator
-                                <div class="page-tab-indicator">
-                                    <i class="ph ph-queue tab-icon"></i>
-                                    {&i18n.t("queue.queue")}
-                                </div>
+            if *loading {
+                <Loading/>
+            } else {
+                <div class="inbox-header queue-page-head">
+                    <div class="inbox-title-row">
+                        <div>
+                            <h1 class="inbox-title">{ i18n.t("queue.queue") }</h1>
+                            if !shown.is_empty() { <QueueSummary episodes={shown.clone()} /> }
+                        </div>
+                        if !queued.is_empty() {
+                            <div class="inbox-actions">
+                                <button type="button" class="inbox-tool" onclick={open_manage} title={i18n.t("queue_panel.manage_queue")}>
+                                    <i class="ph ph-sliders-horizontal"></i>
+                                    <span>{ i18n.t("queue_panel.manage_queue") }</span>
+                                </button>
+                                <button type="button" class="inbox-tool" onclick={on_clear} title={i18n.t("queue.clear")}>
+                                    <i class="ph ph-broom"></i>
+                                    <span>{ i18n.t("queue.clear") }</span>
+                                </button>
                             </div>
                         }
-                    }
-
-                    {
-                        if let Some(queued_eps) = ep_status.queued_episodes.clone() {
-                            let favorite_podcast_ids: std::collections::HashSet<i32> = podcast_state
-                                .podcast_feed_return_extra
-                                .as_ref()
-                                .and_then(|pr| pr.pods.as_ref())
-                                .map(|pods| {
-                                    pods.iter()
-                                        .filter(|p| p.is_favorite)
-                                        .map(|p| p.podcastid)
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-
-                            let filtered_episodes: Vec<_> = queued_eps
-                                .episodes
-                                .into_iter()
-                                .filter(|ep| {
-                                    if !filter_state.favorites_only {
-                                        return true;
-                                    }
-                                    favorite_podcast_ids.contains(&ep.podcastid)
-                                })
-                                .collect();
-
-                            if filtered_episodes.is_empty() {
-                                // Render "No Queued Episodes Found" if episodes list is empty
-                                empty_message(
-                                    &i18n.t("queue.no_queued_episodes_found"),
-                                    &i18n.t("queue.queue_episodes_instructions")
-                                )
-                            } else {
-                                let open_manage = {
-                                    let manage_open = manage_open.clone();
-                                    Callback::from(move |_: MouseEvent| manage_open.set(true))
-                                };
-                                html! {
-                                    <>
-                                        <div class="queue-page-head">
-                                            <QueueSummary episodes={filtered_episodes.clone()} />
-                                            <button type="button" class="queue-manage-btn" onclick={open_manage}>
-                                                <i class="ph ph-sliders-horizontal"></i>
-                                                { i18n.t("queue_panel.manage_queue") }
-                                            </button>
-                                        </div>
-                                        <VirtualQueueList
-                                            episodes={filtered_episodes}
-                                        />
-                                    </>
-                                }
-                            }
-                        } else {
-                            empty_message(
-                                &i18n.t("queue.no_queued_episodes_found_state_none"),
-                                &i18n.t("queue.queue_episodes_instructions")
-                            )
-                        }
+                    </div>
+                </div>
+                if let Some(error) = (*error).clone() {
+                    { empty_message(&i18n.t("queue.load_failed"), &error) }
+                } else if shown.is_empty() {
+                    { empty_message(&i18n.t("queue.no_queued_episodes_found"), &i18n.t("queue.queue_episodes_instructions")) }
+                } else {
+                    <QueueList episodes={shown} />
                 }
             }
-        <AudioPlayerBar />
+            <AudioPlayerBar />
         </div>
         <App_drawer />
         if *manage_open {
@@ -257,258 +184,55 @@ pub fn queue() -> Html {
                 Callback::from(move |_| manage_open.set(false))
             } />
         }
+        { question }
         </>
     }
 }
 
 #[derive(Properties, PartialEq)]
-pub struct VirtualQueueListProps {
-    pub episodes: Vec<Episode>,
+struct QueueListProps {
+    episodes: Vec<Episode>,
 }
 
-#[function_component(VirtualQueueList)]
-pub fn virtual_queue_list(props: &VirtualQueueListProps) -> Html {
-    let (_state, _dispatch) = use_store::<AppState>();
-    let (_ep_status, ep_dispatch) = use_store::<EpisodeStatusState>();
-    let (post_state, _post_dispatch) = use_store::<AppState>();
-    let server_name = post_state
-        .auth_details
-        .as_ref()
-        .map(|ud| ud.server_name.clone());
-    let api_key = post_state
-        .auth_details
-        .as_ref()
-        .map(|ud| ud.api_key.clone());
-    let user_id = post_state.user_details.as_ref().map(|ud| ud.UserID.clone());
-    let _history = BrowserHistory::new();
+/// The queue's episodes, which can be dragged into another order.
+#[function_component(QueueList)]
+fn queue_list(props: &QueueListProps) -> Html {
+    let dragging = use_state(|| None::<i32>);
+    let list = use_node_ref();
 
-    let dragging_state = use_state(|| None::<i32>);
-    let _is_dragging = use_state(|| false);
-
-    let ondragstart = {
-        let dragging = dragging_state.clone();
-        Callback::from(move |e: DragEvent| {
-            web_sys::console::log_1(&"Desktop ondragstart triggered".into());
-            let target = e.target().unwrap();
-            let id = target
-                .dyn_ref::<HtmlElement>()
-                .unwrap()
-                .get_attribute("data-id")
-                .unwrap();
-            let parsed_id = id.parse::<i32>().unwrap();
-            web_sys::console::log_1(&format!("Setting dragging state to: {}", parsed_id).into());
-            dragging.set(Some(parsed_id));
-            e.data_transfer()
-                .unwrap()
-                .set_data("text/plain", &id)
-                .unwrap();
-            e.data_transfer().unwrap().set_effect_allowed("move");
-        })
-    };
-
-    let ondragenter = Callback::from(|e: DragEvent| {
-        e.prevent_default();
-        e.data_transfer().unwrap().set_drop_effect("move");
-    });
-
-    let ondragover = Callback::from(move |e: DragEvent| {
-        e.prevent_default();
-        let y = e.client_y();
-        let scroll_speed = 20.0;
-
-        // Find the virtual list container to scroll it instead of the window
-        if let Some(document) = web_sys::window().and_then(|w| w.document()) {
-            if let Ok(Some(container)) = document.query_selector(".queue-list-container") {
-                if let Some(container_element) = container.dyn_ref::<web_sys::HtmlElement>() {
-                    let container_rect = container_element.get_bounding_client_rect();
-                    let container_top = container_rect.top();
-                    let container_bottom = container_rect.bottom();
-
-                    // Scroll up if cursor is near the top of the container
-                    if (y as f64) < container_top + 50.0 {
-                        container_element
-                            .set_scroll_top(((container_element.scroll_top() as f64) - scroll_speed).max(0.0) as _);
-                    }
-
-                    // Scroll down if cursor is near the bottom of the container
-                    if (y as f64) > container_bottom - 50.0 {
-                        container_element
-                            .set_scroll_top(((container_element.scroll_top() as f64) + scroll_speed) as _);
-                    }
-                }
-            }
-        }
-    });
-
-    let ondrop = {
-        let dragging = dragging_state.clone();
-        let dispatch = ep_dispatch.clone();
-        let all_episodes = props.episodes.clone();
-        let server_name = server_name.clone();
-        let api_key = api_key.clone();
-        let user_id = user_id.clone();
+    let ondragover = {
+        let list = list.clone();
         Callback::from(move |e: DragEvent| {
             e.prevent_default();
-
-            web_sys::console::log_1(&"Desktop ondrop triggered".into());
-
-            if let Some(dragged_id) = *dragging {
-                web_sys::console::log_1(&format!("Dragged ID: {}", dragged_id).into());
-
-                let mut target_index = None;
-
-                // First try to find a visible target element
-                let mut target = e.target().unwrap().dyn_into::<web_sys::Element>().unwrap();
-                let mut attempts = 0;
-                while !target.has_attribute("data-id")
-                    && target.parent_element().is_some()
-                    && attempts < 10
-                {
-                    target = target.parent_element().unwrap();
-                    attempts += 1;
+            // Dragging near an edge scrolls the list.
+            if let Some(list) = list.cast::<web_sys::Element>() {
+                let (edges, y) = (list.get_bounding_client_rect(), e.client_y() as f64);
+                if y < edges.top() + 50.0 {
+                    list.set_scroll_top(list.scroll_top() - 20.0);
+                } else if y > edges.bottom() - 50.0 {
+                    list.set_scroll_top(list.scroll_top() + 20.0);
                 }
-
-                if let Some(target_id_str) = target.get_attribute("data-id") {
-                    web_sys::console::log_1(
-                        &format!("Found target element with ID: {}", target_id_str).into(),
-                    );
-                    if let Ok(target_id) = target_id_str.parse::<i32>() {
-                        if target_id != dragged_id {
-                            target_index =
-                                all_episodes.iter().position(|x| x.episodeid == target_id);
-                        }
-                    }
-                } else {
-                    // No visible target found - calculate virtual drop position using mouse coordinates
-                    web_sys::console::log_1(
-                        &"No visible target found, calculating virtual position".into(),
-                    );
-                    let client_y = e.client_y() as f64;
-
-                    if let Some(document) = web_sys::window().and_then(|w| w.document()) {
-                        if let Ok(Some(container)) =
-                            document.query_selector(".virtual-list-container")
-                        {
-                            if let Some(container_element) =
-                                container.dyn_ref::<web_sys::HtmlElement>()
-                            {
-                                let container_rect = container_element.get_bounding_client_rect();
-                                let scroll_top = container_element.scroll_top() as f64;
-
-                                // Calculate which episode index the drop position corresponds to
-                                // Use responsive item height calculation
-                                let window_width = web_sys::window()
-                                    .unwrap()
-                                    .inner_width()
-                                    .unwrap()
-                                    .as_f64()
-                                    .unwrap();
-                                let item_height = calculate_item_height(window_width);
-                                let relative_y = (client_y - container_rect.top()) + scroll_top;
-                                let virtual_index = (relative_y / item_height).floor() as usize;
-
-                                web_sys::console::log_1(
-                                    &format!("Virtual drop index calculated: {}", virtual_index)
-                                        .into(),
-                                );
-
-                                // Clamp to valid range
-                                target_index =
-                                    Some(virtual_index.min(all_episodes.len().saturating_sub(1)));
-                            }
-                        }
-                    }
-                }
-
-                // Perform the reorder if we have a valid target
-                if let Some(target_idx) = target_index {
-                    web_sys::console::log_1(
-                        &format!(
-                            "Reordering: dragged {} to position {}",
-                            dragged_id, target_idx
-                        )
-                        .into(),
-                    );
-
-                    let mut episodes_vec = all_episodes.clone();
-                    if let Some(dragged_index) =
-                        episodes_vec.iter().position(|x| x.episodeid == dragged_id)
-                    {
-                        if dragged_index != target_idx {
-                            // Remove and reinsert at the correct position
-                            let dragged_item = episodes_vec.remove(dragged_index);
-                            let insert_idx = if dragged_index < target_idx {
-                                target_idx
-                            } else {
-                                target_idx
-                            };
-                            episodes_vec.insert(insert_idx.min(episodes_vec.len()), dragged_item);
-
-                            web_sys::console::log_1(&"Calling reorder queue API".into());
-
-                            // Extract queue items, keeping is_youtube so podcast and
-                            // YouTube ids that collide are repositioned correctly.
-                            let reorder_items: Vec<pod_req::ReorderQueueItem> = episodes_vec
-                                .iter()
-                                .map(|ep| pod_req::ReorderQueueItem {
-                                    episode_id: ep.episodeid,
-                                    is_youtube: ep.is_youtube,
-                                })
-                                .collect();
-
-                            dispatch.reduce_mut(|state| {
-                                state.queued_episodes = Some(QueuedEpisodesResponse {
-                                    episodes: episodes_vec.clone(),
-                                });
-                            });
-
-                            // Make a backend call to update the order on the server side
-                            let server_name = server_name.clone();
-                            let api_key = api_key.clone();
-                            let user_id = user_id.clone();
-                            wasm_bindgen_futures::spawn_local(async move {
-                                if let Err(err) = pod_req::call_reorder_queue(
-                                    &server_name.unwrap(),
-                                    &api_key.unwrap(),
-                                    &user_id.unwrap(),
-                                    reorder_items,
-                                )
-                                .await
-                                {
-                                    web_sys::console::log_1(
-                                        &format!("Failed to update order on server: {:?}", err)
-                                            .into(),
-                                    );
-                                } else {
-                                    web_sys::console::log_1(
-                                        &"Reorder queue API call successful".into(),
-                                    );
-                                }
-                            });
-                        } else {
-                            web_sys::console::log_1(&"Same position, no reorder needed".into());
-                        }
-                    }
-                } else {
-                    web_sys::console::log_1(&"No valid target index found".into());
-                }
-            } else {
-                web_sys::console::log_1(&"No dragged ID found".into());
             }
-
-            dragging.set(None);
         })
     };
-
     let drag_callbacks = DragCallbacks {
-        ondragstart: Some(ondragstart),
-        ondragenter: Some(ondragenter),
+        ondragstart: Some({
+            let dragging = dragging.clone();
+            Callback::from(move |e: DragEvent| dragging.set(start_drag(&e)))
+        }),
+        ondragenter: Some(Callback::from(|e: DragEvent| e.prevent_default())),
         ondragover: Some(ondragover),
-        ondrop: Some(ondrop),
+        ondrop: Some(Callback::from(move |e: DragEvent| {
+            e.prevent_default();
+            if let (Some(dragged), Some(target)) = (*dragging, dragged_over(&e)) {
+                move_in_queue(dragged, target);
+            }
+            dragging.set(None);
+        })),
     };
 
     html! {
-        <div class="queue-list-container flex-grow overflow-y-auto">
+        <div class="queue-list-container flex-grow overflow-y-auto" ref={list}>
             { for props.episodes.iter().map(|ep| html! {
                 <EpisodeListItem
                     key={ep.episodeid}

@@ -806,3 +806,61 @@ fn a_transcript_published_in_several_formats_is_listed_once() {
     ]);
     assert_eq!(listed.iter().map(|t| t.url.as_str()).collect::<Vec<_>>(), ["vtt", "de"]);
 }
+
+mod navigation {
+    use crate::components::nav_pages::{arrange, in_sections, shortcut_pages, PAGES};
+    use crate::requests::navigation_req::MenuPage;
+    use wasm_bindgen_test::*;
+
+    fn saved(pages: &[(&str, bool)]) -> Vec<MenuPage> {
+        pages.iter().map(|(page, shown)| MenuPage { page: page.to_string(), shown: *shown }).collect()
+    }
+
+    fn ids(menu: &[MenuPage]) -> Vec<&'static str> {
+        arrange(menu).into_iter().filter(|(_, shown)| *shown).map(|(page, _)| page.id).collect()
+    }
+
+    #[wasm_bindgen_test]
+    fn the_default_menu_has_every_page_but_the_queue() {
+        let expected: Vec<_> = PAGES.iter().map(|p| p.id).filter(|id| *id != "queue").collect();
+        assert_eq!(ids(&[]), expected);
+    }
+
+    #[wasm_bindgen_test]
+    fn a_saved_menu_keeps_its_order_and_hidden_pages() {
+        let mut menu = vec![("queue", true), ("gone", true)];
+        menu.extend(PAGES.iter().map(|p| (p.id, p.id != "feed")));
+        let shown = ids(&saved(&menu));
+        assert_eq!(shown[..3], ["queue", "home", "inbox"]);
+        assert_eq!(shown.len(), PAGES.len() - 1);
+    }
+
+    #[wasm_bindgen_test]
+    fn a_page_added_since_the_menu_was_saved_goes_after_the_one_before_it() {
+        let without_inbox: Vec<_> = PAGES.iter().rev().filter(|p| p.id != "inbox").map(|p| (p.id, true)).collect();
+        let shown = ids(&saved(&without_inbox));
+        let at = shown.iter().position(|id| *id == "feed").unwrap();
+        assert_eq!(shown[at + 1], "inbox");
+        assert_eq!(shown.len(), PAGES.len());
+    }
+
+    #[wasm_bindgen_test]
+    fn headings_go_once_sections_are_mixed() {
+        let pages = |ids: &[&str]| -> Vec<_> { ids.iter().map(|id| PAGES.iter().find(|p| p.id == *id).unwrap()).collect() };
+        assert!(in_sections(&pages(&["podcasts", "search", "feed", "home", "discover"])));
+        assert!(!in_sections(&pages(&["feed", "podcasts", "home"])));
+        assert!(in_sections(&[]));
+    }
+
+    #[wasm_bindgen_test]
+    fn every_page_has_its_own_id_and_icon() {
+        let ids: Vec<_> = shortcut_pages().map(|p| p.id).collect();
+        let icons: Vec<_> = shortcut_pages().map(|p| p.icon).collect();
+        for mut seen in [ids, icons] {
+            let count = seen.len();
+            seen.sort();
+            seen.dedup();
+            assert_eq!(seen.len(), count);
+        }
+    }
+}

@@ -12,6 +12,7 @@ pub mod clip_page;
 pub mod clips;
 pub mod collections;
 pub mod websocket;
+pub mod navigation;
 pub mod notifications;
 // pub mod async_tasks_examples;  // File was deleted
 pub mod refresh;

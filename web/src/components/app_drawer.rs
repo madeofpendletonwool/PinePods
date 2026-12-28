@@ -1,5 +1,6 @@
 use crate::components::context::{AppState, FilterState, NotificationState, PageLoadState, UserPreferencesState, UserStatsStore};
 use crate::components::queue_panel::QueuePanel;
+use crate::components::nav_pages::{arrange, in_sections, use_navigation, use_page_available, NavPage, INBOX};
 use crate::components::navigation::use_back_button;
 use crate::pages::routes::Route;
 use crate::requests::pod_req::{call_get_pinepods_version, connect_to_episode_websocket};
@@ -34,34 +35,15 @@ pub fn back_button() -> Html {
 #[function_component(App_drawer)]
 pub fn app_drawer() -> Html {
     let (i18n, _) = use_translation();
-    let features = crate::components::context::use_server_features();
     let (stats_state, stats_dispatch) = use_store::<UserStatsStore>();
     // let selection = use_state(|| "".to_string());
     // let (state, _dispatch) = use_store::<AppState>();
 
     // Capture i18n strings before they get moved
     let i18n_pinepods = i18n.t("app_drawer.pinepods").to_string();
-    let i18n_home = i18n.t("navigation.home").to_string();
-    let i18n_feed = i18n.t("app_drawer.feed").to_string();
-    let i18n_inbox = i18n.t("app_drawer.inbox").to_string();
-    let ask_ready = crate::components::ask::use_ask_ready();
-    let i18n_ask = i18n.t("ask.title").to_string();
-    let i18n_notes = i18n.t("app_drawer.notes").to_string();
-    let i18n_search = i18n.t("navigation.search").to_string();
-    let i18n_collections = i18n.t("navigation.collections").to_string();
-    let i18n_playlists = i18n.t("navigation.playlists").to_string();
-    let i18n_history = i18n.t("navigation.history").to_string();
-    let i18n_server_downloads = i18n.t("app_drawer.server_downloads").to_string();
-    let i18n_local_downloads = i18n.t("app_drawer.local_downloads").to_string();
-    let i18n_subscribed_people = i18n.t("app_drawer.subscribed_people").to_string();
-    let i18n_discover = i18n.t("app_drawer.discover").to_string();
-    let i18n_podcasts = i18n.t("navigation.podcasts").to_string();
     let i18n_settings = i18n.t("app_drawer.settings").to_string();
     let i18n_sign_out = i18n.t("app_drawer.sign_out").to_string();
     let i18n_loading = i18n.t("common.loading").to_string();
-    let i18n_listen = i18n.t("app_drawer.section_listen").to_string();
-    let i18n_library = i18n.t("app_drawer.section_library").to_string();
-    let i18n_explore = i18n.t("app_drawer.section_explore").to_string();
 
     let is_drawer_open = use_state(|| false);
     let drawer_rotation = if *is_drawer_open {
@@ -221,13 +203,16 @@ pub fn app_drawer() -> Html {
     .any(|&path| current_path == path);
 
     let current_route = use_route::<Route>();
-    let nav_item = |route: Route, icon: &str, label: &str| -> Html {
+    let nav_item = |route: Route, icon: &str, label: &str, count: Option<i64>| -> Html {
         let active = current_route.as_ref() == Some(&route);
         html! {
             <div onclick={toggle_drawer.clone()}>
                 <Link<Route> to={route} classes={classes!("sb-item", active.then_some("is-active"))}>
                     <i class={classes!("ph", icon.to_string())}></i>
                     <span>{label.to_string()}</span>
+                    if let Some(n) = count {
+                        <span class="sb-badge">{ if n > 999 { "999+".to_string() } else { n.to_string() } }</span>
+                    }
                 </Link<Route>>
             </div>
         }
@@ -244,26 +229,24 @@ pub fn app_drawer() -> Html {
             || ()
         });
     }
-    let inbox_item = {
-        let active = current_route.as_ref() == Some(&Route::Inbox);
+    let navigation = use_navigation();
+    let available = use_page_available();
+    let pages: Vec<&NavPage> = arrange(&navigation.menu)
+        .into_iter()
+        .filter(|(page, shown)| *shown && available(page))
+        .map(|(page, _)| page)
+        .collect();
+    let sections = in_sections(&pages);
+    let menu = pages.iter().enumerate().map(|(i, page)| {
+        let starts_section = sections && (i == 0 || pages[i - 1].section != page.section);
+        let count = (*inbox_count).filter(|n| page.id == INBOX && *n > 0);
         html! {
-            <div onclick={toggle_drawer.clone()}>
-                <Link<Route> to={Route::Inbox} classes={classes!("sb-item", active.then_some("is-active"))}>
-                    <i class="ph ph-tray"></i>
-                    <span>{i18n_inbox.clone()}</span>
-                    if let Some(n) = (*inbox_count).filter(|n| *n > 0) {
-                        <span class="sb-badge">{ if n > 999 { "999+".to_string() } else { n.to_string() } }</span>
-                    }
-                </Link<Route>>
-            </div>
+            <>
+                if starts_section { <div class="sb-section">{ i18n.t(page.section.label_key()) }</div> }
+                { nav_item(page.route.clone(), page.icon, &i18n.t(page.label_key), count) }
+            </>
         }
-    };
-
-    let local_download_link = if crate::desktop::is_desktop() {
-        nav_item(Route::LocalDownloads, "ph-folder-open", &i18n_local_downloads)
-    } else {
-        html! {}
-    };
+    });
 
     html! {
         <div class="relative">
@@ -294,34 +277,14 @@ pub fn app_drawer() -> Html {
 
                 // Navigation links
                 <nav class="sb-nav">
-                    <div class="sb-section">{&i18n_listen}</div>
-                    { nav_item(Route::Home, "ph-house", &i18n_home) }
-                    { nav_item(Route::Feed, "ph-bell-ringing", &i18n_feed) }
-                    { inbox_item }
-                    { nav_item(Route::Collections, "ph-bookmark-simple", &i18n_collections) }
-                    { nav_item(Route::Playlists, "ph-list-checks", &i18n_playlists) }
-                    { nav_item(Route::Notes, "ph-note-pencil", &i18n_notes) }
-                    { nav_item(Route::PodHistory, "ph-clock-counter-clockwise", &i18n_history) }
-                    { nav_item(Route::Downloads, "ph-download-simple", &i18n_server_downloads) }
-                    { local_download_link }
-                    <div class="sb-section">{&i18n_library}</div>
-                    { nav_item(Route::Podcasts, "ph-microphone-stage", &i18n_podcasts) }
-                    { nav_item(Route::SubscribedPeople, "ph-user", &i18n_subscribed_people) }
-                    { nav_item(Route::Search, "ph-magnifying-glass", &i18n_search) }
-                    if ask_ready {
-                        { nav_item(Route::Ask, "ph-chats-circle", &i18n_ask) }
-                    }
-                    if features.search {
-                        <div class="sb-section">{&i18n_explore}</div>
-                        { nav_item(Route::Discover, "ph-compass", &i18n_discover) }
-                    }
+                    { for menu }
                 </nav>
 
                 // Settings + sign out at bottom
                 <div class="sb-bottom">
                     <hr class="sb-hr" />
-                    { nav_item(Route::Settings, "ph-gear", &i18n_settings) }
-                    { nav_item(Route::LogOut, "ph-sign-out", &i18n_sign_out) }
+                    { nav_item(Route::Settings, "ph-gear", &i18n_settings, None) }
+                    { nav_item(Route::LogOut, "ph-sign-out", &i18n_sign_out, None) }
                 </div>
             </div>
 

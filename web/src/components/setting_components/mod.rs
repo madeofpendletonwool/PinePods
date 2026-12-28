@@ -13,6 +13,7 @@ pub mod keep_latest_settings;
 pub mod new_podcast_settings;
 pub mod inbox_settings;
 pub mod mfa_settings;
+pub mod navigation_settings;
 pub mod nextcloud_options;
 pub mod notifications;
 pub mod oidc;

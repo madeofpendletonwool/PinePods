@@ -2,10 +2,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:pinepods_mobile/ui/pinepods/app_pages.dart';
 import 'package:pinepods_mobile/ui/pinepods/hidden_episodes.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/bloc/podcast/audio_bloc.dart';
-import 'package:pinepods_mobile/bloc/ui/pager_bloc.dart';
 import 'package:pinepods_mobile/services/network/connectivity_service.dart';
 import 'package:pinepods_mobile/services/podcast/podcast_service.dart';
 import 'package:pinepods_mobile/ui/utils/local_download_utils.dart';
@@ -663,17 +663,8 @@ class _PinepodsHomeState extends State<PinepodsHome> with HidesEpisodes {
   }
 
   /// Switch the bottom-nav selection to the Downloads tab (the full offline
-  /// library). No-op if the user has removed Downloads from their tab bar.
-  void _goToDownloads() {
-    final pager = Provider.of<PagerBloc>(context, listen: false);
-    final order = Provider.of<SettingsBloc>(context, listen: false)
-        .currentSettings
-        .bottomBarOrder;
-    final idx = order.indexOf('Downloads');
-    if (idx >= 0) {
-      pager.changePage(idx);
-    }
-  }
+  /// library), or open it as a page if it isn't in the bar.
+  void _goToDownloads() => openAppPage(context, 'Downloads'); // i18n-ignore
 
   Future<void> _playLocalDownload(Episode episode) async {
     final audioService = GlobalServices.pinepodsAudioService;

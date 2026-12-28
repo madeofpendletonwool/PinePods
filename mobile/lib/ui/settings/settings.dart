@@ -19,7 +19,7 @@ import 'package:pinepods_mobile/ui/settings/sponsorblock_setting.dart';
 import 'package:pinepods_mobile/ui/settings/new_podcast_settings.dart';
 import 'package:pinepods_mobile/ui/settings/server_download_defaults.dart';
 import 'package:pinepods_mobile/ui/settings/settings_section_label.dart';
-import 'package:pinepods_mobile/ui/settings/bottom_bar_order.dart';
+import 'package:pinepods_mobile/ui/settings/navigation_settings.dart';
 import 'package:pinepods_mobile/ui/widgets/action_text.dart';
 import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/ui/settings/server_addresses_section.dart';
@@ -200,14 +200,14 @@ class _SettingsState extends State<Settings> {
               SettingsDividerLabel(label: L.of(context)!.settings_navigation),
               const Divider(),
               ListTile(
-                title: Text(L.of(context)!.reorganize_bottom_bar),
-                subtitle: Text(L.of(context)!.reorganize_bottom_bar_description),
+                title: Text(L.of(context)!.customize_navigation),
+                subtitle: Text(L.of(context)!.customize_navigation_description),
                 leading: const Icon(PhosphorIconsRegular.list),
                 onTap: () {
                   Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (context) => const BottomBarOrderWidget(),
+                      builder: (context) => const NavigationSettings(),
                     ),
                   );
                 },

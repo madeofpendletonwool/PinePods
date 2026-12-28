@@ -67,6 +67,7 @@ const PAGES: &[PageDef] = &[
             sec("theme", "ph-paint-roller", "settings.change_theme", Some("settings.choose_preferred_theme"), "theme dark light colour color accent artwork"),
             sec("custom_themes", "ph-palette", "settings.custom_themes", Some("settings.custom_themes_description"), "theme colour color create"),
             sec("display", "ph-monitor", "settings.display_settings", Some("start_page_options.start_page_description"), "start page home landing count layout"),
+            sec("navigation", "ph-sidebar-simple", "navigation_settings.title", Some("navigation_settings.description"), "menu sidebar nav bar pages order hide show reorder shortcut top bar icon queue feed inbox"),
         ],
     },
     PageDef {
@@ -310,6 +311,7 @@ fn section_body(id: &str, themes_trigger: &UseStateHandle<u32>) -> Html {
             }
         }
         "display" => html! { <start_page_options::StartPageOptions /> },
+        "navigation" => html! { <navigation_settings::NavigationSettings /> },
         "playback" => html! { <playback_settings::PlaybackSettings /> },
         "auto_delete" => html! { <auto_delete_settings::AutoDeleteSettings /> },
         "new_podcasts" => html! { <new_podcast_settings::NewPodcastSettings /> },

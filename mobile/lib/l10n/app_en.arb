@@ -1252,8 +1252,22 @@
   "pause_for_interruptions": "Pause for interruptions",
   "pause_for_interruptions_description": "Pause when another app plays a notification sound. When off, Pinepods lowers its volume and keeps playing",
   "settings_navigation": "Navigation",
-  "reorganize_bottom_bar": "Reorganize Bottom Bar",
-  "reorganize_bottom_bar_description": "Customize the order of bottom navigation items",
+  "customize_navigation": "Customize navigation",
+  "customize_navigation_description": "Choose the pages in the bottom bar, and what the top bar's button opens",
+  "top_bar_shortcut": "Top bar button",
+  "top_bar_shortcut_description": "The page it opens. Tap to choose another.",
+  "bottom_bar_hide_description": "Turn off the pages you don't use.",
+  "nav_hidden": "Hidden",
+  "nav_show_page": "Show {page}",
+  "@nav_show_page": {
+    "placeholders": {
+      "page": {
+        "type": "String"
+      }
+    }
+  },
+  "nav_stats": "Stats",
+  "navigation_saved": "Navigation saved",
   "fast_forward_interval": "Fast-forward interval",
   "rewind_interval": "Rewind interval",
   "download_management": "Download Management",
@@ -1903,7 +1917,6 @@
       }
     }
   },
-  "bottom_bar_order_saved": "Bottom bar order saved!",
   "in_bottom_bar": "In bottom bar",
   "under_more": "Under More",
   "reset_to_default": "Reset to Default",
@@ -2047,7 +2060,6 @@
   "server_unavailable": "Server Unavailable",
   "error_details": "Error Details",
   "troubleshooting_tips": "Troubleshooting Tips",
-  "reorder_tabs": "Reorder tabs",
   "episode_filter": "Episode Filter",
   "whos_in_this_episode": "Who's in this episode?",
   "who_hosts_this_show": "Who hosts this show?",

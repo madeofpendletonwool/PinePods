@@ -8799,6 +8799,76 @@
         ]
       }
     },
+    "/api/data/navigation": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Your web menu and top bar shortcut",
+        "operationId": "get_navigation",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Navigation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Change your web menu and top bar shortcut",
+        "description": "Replaces both. An empty object goes back to the defaults.",
+        "operationId": "set_navigation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Navigation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What was stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Navigation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A page id is invalid or listed twice"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/new_podcast_defaults": {
       "put": {
         "tags": [
@@ -24673,6 +24743,22 @@
           }
         }
       },
+      "MenuPage": {
+        "type": "object",
+        "required": [
+          "page",
+          "shown"
+        ],
+        "properties": {
+          "page": {
+            "type": "string",
+            "description": "The page's id, such as `feed` or `queue`."
+          },
+          "shown": {
+            "type": "boolean"
+          }
+        }
+      },
       "MergePodcastsRequest": {
         "type": "object",
         "required": [
@@ -24779,6 +24865,25 @@
           "seconds": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "Navigation": {
+        "type": "object",
+        "properties": {
+          "menu": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MenuPage"
+            },
+            "description": "Every page of the menu in order, hidden ones included. Empty for the default menu. The app\nadds pages that aren't listed."
+          },
+          "shortcut": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The page the top bar's shortcut opens. Left out, it's the queue."
           }
         }
       },
