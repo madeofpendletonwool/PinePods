@@ -18,6 +18,7 @@ import 'package:pinepods_mobile/entities/home_data.dart';
 import 'package:pinepods_mobile/entities/people.dart';
 import 'package:pinepods_mobile/entities/podcast.dart';
 import 'package:pinepods_mobile/entities/youtube_channel.dart';
+import 'package:pinepods_mobile/services/ask/ask_service.dart' show AskEpisode;
 
 /// Debug-only logger: in release builds this compiles out, so request URLs and
 /// other diagnostics never reach the device console in production.
@@ -3954,6 +3955,31 @@ class PinepodsService {
     return TranscriptSearchPage.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
   }
 
+  /// Moments about what [query] says without having its words. None where the
+  /// server doesn't search by meaning.
+  Future<List<RelatedMoment>> getRelatedMoments(String query) async => [
+        for (final m in await _related('related', {'q': query}, 'moments')) RelatedMoment.fromJson(m),
+      ];
+
+  /// Other episodes about the same as this one.
+  Future<List<AskEpisode>> getSimilarEpisodes(int episodeId) async => [
+        for (final e in await _related('similar_episodes', {'episode_id': '$episodeId'}, 'episodes')) AskEpisode.fromJson(e),
+      ];
+
+  Future<List<Map<String, dynamic>>> _related(String path, Map<String, String> query, String list) async {
+    if (_server == null || _apiKey == null) return const [];
+    try {
+      final url = Uri.parse('$_server/api/data/transcripts/$path').replace(queryParameters: query);
+      final response = await _get(url, headers: {'Api-Key': _apiKey!});
+      if (response.statusCode != 200) return const [];
+      final body = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+      return (body[list] as List<dynamic>).cast<Map<String, dynamic>>();
+    } catch (e) {
+      _devLog('Error looking for what is related: $e');
+      return const [];
+    }
+  }
+
   // Fetch podcast 2.0 data for a specific episode
   Future<Map<String, dynamic>?> fetchPodcasting2Data(
     int episodeId,
@@ -5222,4 +5248,18 @@ class ServerThemeSettings {
         lightTheme: json['light_theme'] as String?,
         darkTheme: json['dark_theme'] as String?,
       );
+}
+
+/// Something said about what was searched for, in other words.
+class RelatedMoment {
+  final AskEpisode episode;
+
+  /// Seconds into the episode; null for transcripts without times.
+  final double? start;
+  final String text;
+
+  RelatedMoment.fromJson(Map<String, dynamic> json)
+      : episode = AskEpisode.fromJson(json['episode'] as Map<String, dynamic>),
+        start = (json['start'] as num?)?.toDouble(),
+        text = json['text'] as String? ?? '';
 }

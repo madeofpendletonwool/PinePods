@@ -15069,6 +15069,60 @@
         ]
       }
     },
+    "/api/data/transcripts/related": {
+      "get": {
+        "tags": [
+          "episodes"
+        ],
+        "summary": "Moments in transcripts related to a search",
+        "description": "Empty while searching by meaning is off, has no index or its model can't be reached.",
+        "operationId": "related_moments",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "The same as for `/transcripts/search`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Default 6, at most 20.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Related moments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelatedMoments"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/transcripts/search": {
       "get": {
         "tags": [
@@ -15119,6 +15173,60 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TranscriptSearchResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/transcripts/similar_episodes": {
+      "get": {
+        "tags": [
+          "episodes"
+        ],
+        "summary": "Episodes about the same as another",
+        "description": "Empty while searching by meaning is off, the episode isn't indexed or none is close enough.",
+        "operationId": "similar_episodes",
+        "parameters": [
+          {
+            "name": "episode_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Default 6, at most 20.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Similar episodes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarEpisodes"
                 }
               }
             }
@@ -28156,6 +28264,49 @@
           }
         }
       },
+      "RelatedMoment": {
+        "type": "object",
+        "description": "A stretch of an episode.",
+        "required": [
+          "episode",
+          "source",
+          "text"
+        ],
+        "properties": {
+          "episode": {
+            "$ref": "#/components/schemas/AskEpisode"
+          },
+          "source": {
+            "type": "string",
+            "description": "`generated`, `feed` or `upload`."
+          },
+          "start": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Seconds into the episode; null for transcripts without timings."
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "RelatedMoments": {
+        "type": "object",
+        "required": [
+          "moments"
+        ],
+        "properties": {
+          "moments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelatedMoment"
+            }
+          }
+        }
+      },
       "ReleaseLag": {
         "type": "object",
         "description": "How soon after release episodes were first played.",
@@ -29756,6 +29907,20 @@
           "threshold": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "SimilarEpisodes": {
+        "type": "object",
+        "required": [
+          "episodes"
+        ],
+        "properties": {
+          "episodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AskEpisode"
+            }
           }
         }
       },

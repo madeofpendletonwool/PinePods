@@ -67,6 +67,8 @@ pub struct TranscriptVectors<'a> {
     pub model: &'a str,
     pub dimensions: i32,
     pub passages: i32,
+    /// See `vectors::centre`.
+    pub centre: Vec<u8>,
     pub vectors: Vec<u8>,
 }
 
@@ -215,12 +217,12 @@ impl DatabasePool {
         Ok(execute!(
             self,
             format!(
-                r#"{insert} "TranscriptVectors" (transcriptid, model, dimensions, passages, vectors)
-                   SELECT t.transcriptid, $1{name}, $2{int}, $3{int}, $4{bytes} FROM "EpisodeTranscripts" t
-                   WHERE t.transcriptid = $5 AND CAST(t.createdat AS {text}) = $6
+                r#"{insert} "TranscriptVectors" (transcriptid, model, dimensions, passages, centre, vectors)
+                   SELECT t.transcriptid, $1{name}, $2{int}, $3{int}, $4{bytes}, $5{bytes} FROM "EpisodeTranscripts" t
+                   WHERE t.transcriptid = $6 AND CAST(t.createdat AS {text}) = $7
                      AND EXISTS (SELECT 1 FROM "AISettings" s WHERE s.aisettingsid = 1 AND s.semanticsearch = TRUE){conflict}"#
             ),
-            [v.model, v.dimensions, v.passages, v.vectors, v.transcript_id, v.version]
+            [v.model, v.dimensions, v.passages, v.centre, v.vectors, v.transcript_id, v.version]
         ) > 0)
     }
 
@@ -247,6 +249,57 @@ impl DatabasePool {
     pub async fn delete_semantic_index(&self) -> AppResult<()> {
         execute!(self, r#"DELETE FROM "TranscriptVectors""#, []);
         Ok(())
+    }
+
+    /// The model a transcript was indexed with.
+    pub async fn transcript_model(&self, transcript_id: i32) -> AppResult<Option<String>> {
+        Ok(fetch_optional!(self, r#"SELECT model AS model FROM "TranscriptVectors" WHERE transcriptid = $1"#, [transcript_id], |r| r
+            .str("model")?))
+    }
+
+    /// The centres of these transcripts: a small part of the index, whose size is a vector for each.
+    pub async fn transcript_centres(&self, model: &str, transcript_ids: &[i32]) -> AppResult<Vec<(i32, Vec<u8>)>> {
+        let mut out = Vec::with_capacity(transcript_ids.len());
+        for some in transcript_ids.chunks(1000) {
+            let ids = some.iter().map(i32::to_string).collect::<Vec<_>>().join(", ");
+            out.extend(fetch_all!(
+                self,
+                format!(
+                    r#"SELECT transcriptid AS transcriptid, centre AS centre FROM "TranscriptVectors"
+                       WHERE model = $1 AND centre IS NOT NULL AND passages > 0 AND transcriptid IN ({ids})"#
+                ),
+                [model],
+                |r| (r.int("transcriptid")? as i32, r.bytes("centre")?)
+            ));
+        }
+        Ok(out)
+    }
+
+    /// Indexed transcripts whose centre isn't known: which, how long their vectors are, and those.
+    pub async fn vectors_without_centre(&self, model: &str, limit: i64) -> AppResult<Vec<(i32, i64, Vec<u8>)>> {
+        Ok(fetch_all!(
+            self,
+            r#"SELECT transcriptid AS transcriptid, dimensions AS dimensions, vectors AS vectors FROM "TranscriptVectors"
+               WHERE model = $1 AND centre IS NULL ORDER BY transcriptid LIMIT $2"#,
+            [model, limit],
+            |r| (r.int("transcriptid")? as i32, r.int("dimensions")?, r.bytes("vectors")?)
+        ))
+    }
+
+    pub async fn store_centre(&self, transcript_id: i32, model: &str, centre: Vec<u8>) -> AppResult<()> {
+        execute!(self, r#"UPDATE "TranscriptVectors" SET centre = $1 WHERE transcriptid = $2 AND model = $3"#, [centre, transcript_id, model]);
+        Ok(())
+    }
+
+    /// Episodes the user hid.
+    pub async fn hidden_episodes(&self, user_id: i32) -> AppResult<std::collections::HashSet<i32>> {
+        let ids = fetch_all!(
+            self,
+            r#"SELECT episodeid AS episodeid FROM "UserEpisodeState" WHERE userid = $1 AND hidden = TRUE"#,
+            [user_id],
+            |r| r.int("episodeid")? as i32
+        );
+        Ok(ids.into_iter().collect())
     }
 
     /// The vectors `model` made of these transcripts. The caller checked who may see them.

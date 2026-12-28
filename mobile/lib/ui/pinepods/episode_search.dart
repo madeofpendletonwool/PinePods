@@ -10,6 +10,7 @@ import 'package:pinepods_mobile/services/search_history_service.dart';
 import 'package:pinepods_mobile/ui/pinepods/ask.dart';
 import 'package:pinepods_mobile/ui/widgets/episode_context_menu.dart';
 import 'package:pinepods_mobile/ui/pinepods/podcast_nav.dart';
+import 'package:pinepods_mobile/ui/pinepods/related.dart';
 import 'package:pinepods_mobile/ui/widgets/paginated_episode_list.dart';
 import 'package:pinepods_mobile/ui/pinepods/episode_details.dart';
 import 'package:provider/provider.dart';
@@ -126,13 +127,13 @@ class _EpisodeSearchPageState extends State<EpisodeSearchPage> with TickerProvid
     }
   }
 
-  void _playFrom(SearchEpisodeResult result, double seconds) {
+  void _playFrom(PinepodsEpisode episode, double seconds) {
     final service = _audioService;
     if (service == null) {
       _showSnackBar(L.of(context)!.audio_service_not_available, Colors.red);
       return;
     }
-    service.playFrom(result.toPinepodsEpisode(), seconds).catchError((e) {
+    service.playFrom(episode, seconds).catchError((e) {
       _showSnackBar(L.current.failed_to_play_episode(e.toString()), Colors.red);
     });
   }
@@ -745,7 +746,7 @@ class _EpisodeSearchPageState extends State<EpisodeSearchPage> with TickerProvid
                 context,
                 MaterialPageRoute(builder: (_) => PinepodsEpisodeDetails(initialEpisode: hit.episode.toPinepodsEpisode())),
               ),
-              onPlayFrom: (t) => _playFrom(hit.episode, t),
+              onPlayFrom: (t) => _playFrom(hit.episode.toPinepodsEpisode(), t),
             ),
           if (page.results.length < page.total)
             Padding(
@@ -1058,6 +1059,12 @@ class _EpisodeSearchPageState extends State<EpisodeSearchPage> with TickerProvid
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           if (showTranscripts) _buildTranscriptSection(),
+                          if (showTranscripts)
+                            RelatedMomentsSection(
+                              service: _pinepodsService,
+                              query: _transcriptQuery,
+                              onPlayFrom: (episode, t) => _playFrom(episode.toEpisode(), t),
+                            ),
                           if (_isLoading)
                             _buildLoadingIndicator()
                           else if (_errorMessage != null)

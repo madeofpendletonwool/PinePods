@@ -25,6 +25,7 @@ pub enum AskScope {
 pub struct ReadableTranscript {
     pub transcript_id: i32,
     pub episode_id: i32,
+    pub podcast_id: i32,
     /// `generated`, `feed` or `upload`.
     pub source: String,
     pub title: String,
@@ -143,7 +144,7 @@ impl DatabasePool {
         let rows = fetch_all!(
             self,
             format!(
-                r#"SELECT t.transcriptid AS transcriptid, t.episodeid AS episodeid, t.source AS source,
+                r#"SELECT t.transcriptid AS transcriptid, t.episodeid AS episodeid, p.podcastid AS podcastid, t.source AS source,
                           e.episodetitle AS episodetitle, p.podcastname AS podcastname, e.episodepubdate AS episodepubdate,
                           t.createdat AS createdat
                    {READABLE}{filter}
@@ -159,6 +160,7 @@ impl DatabasePool {
                 ),
                 transcript_id: r.int("transcriptid")? as i32,
                 episode_id: r.int("episodeid")? as i32,
+                podcast_id: r.int("podcastid")? as i32,
                 source: r.str("source")?,
                 title: r.str("episodetitle")?,
                 podcast: r.str("podcastname")?,

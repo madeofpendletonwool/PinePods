@@ -229,10 +229,11 @@ class _Moment extends StatelessWidget {
   }
 }
 
-class _EpisodeHead extends StatelessWidget {
+/// An episode in a list of what was found: opens it, or its podcast.
+class AskEpisodeHead extends StatelessWidget {
   final AskEpisode episode;
 
-  const _EpisodeHead(this.episode);
+  const AskEpisodeHead(this.episode, {super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -363,7 +364,7 @@ class _SourceCardState extends State<_SourceCard> {
         builder: (context, _) {
           final notes = _notes.on(_target);
           return _Card(children: [
-            _EpisodeHead(widget.episode),
+            AskEpisodeHead(widget.episode),
             for (final s in widget.sources)
               _Moment(
                 text: s.text,
@@ -1271,7 +1272,7 @@ class _CatchUpViewState extends State<_CatchUpView> {
             ],
             for (final e in episodes ?? const <CatchUpEpisode>[])
               _Card(children: [
-                _EpisodeHead(e.episode),
+                AskEpisodeHead(e.episode),
                 ..._summaryBody(context, e.summary, (t) => _playFrom(context, e.episode, t)),
               ]),
           ],

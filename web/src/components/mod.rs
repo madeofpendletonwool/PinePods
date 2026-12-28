@@ -57,6 +57,7 @@ pub mod home_cards;
 pub(crate) mod rewind;
 pub mod playlist_overview;
 pub mod podcast_semantic;
+pub mod related;
 pub mod setting_components;
 pub mod theme;
 pub mod theme_palettes;

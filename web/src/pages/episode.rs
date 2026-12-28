@@ -16,6 +16,7 @@ use crate::components::listening_notes::{open_new, use_item_notes, NotesSection,
 use crate::components::loading::Loading;
 use crate::components::people::{AddPeopleSheet, PeopleLayout, PeopleStrip};
 use crate::components::safehtml::SafeHtml;
+use crate::components::related::SimilarEpisodes;
 use crate::components::transcript_hits::{highlight_terms, play_from};
 use crate::components::transcript_tools::{use_transcript_tools, TranscriptToolsArgs};
 use crate::components::transcript_upload::{is_upload, uploaded_transcript_entry};
@@ -2276,6 +2277,12 @@ fn episode_page() -> Html {
                                         </div>
                                     },
                                 } }
+
+                                if library_podcast {
+                                    <div hidden={is_mobile && effective_tab != EpisodeTab::Notes}>
+                                        <SimilarEpisodes episode_id={episode.episodeid} />
+                                    </div>
+                                }
 
                                 { if *show_add_people && *ep_in_db {
                                     let show_add_people = show_add_people.clone();

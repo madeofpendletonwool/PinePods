@@ -1,10 +1,11 @@
 //! Searching transcripts by meaning: the admin's switch, its embedding model and the state of its
-//! index, and the choice of a podcast.
+//! index, the choice of a podcast, and what else is about the same.
 
 use gloo_net::http::{Request, Response};
 use serde::{Deserialize, Serialize};
 
 use crate::components::labels::creds;
+use crate::requests::ask_req::AskEpisode;
 
 #[derive(Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(default)]
@@ -128,4 +129,46 @@ pub async fn call_choose_podcast_semantic(podcast_id: i32, enabled: bool) -> Res
     let request = Request::post(&choice_url(&server)).header("Api-Key", &key).json(&body).map_err(|e| e.to_string())?;
     let response = request.send().await.map_err(|e| e.to_string())?;
     if response.ok() { Ok(()) } else { Err(response.status().to_string()) }
+}
+
+/// Something said about what was searched for, in other words.
+#[derive(Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+pub struct RelatedMoment {
+    pub episode: AskEpisode,
+    /// `generated`, `feed` or `upload`.
+    pub source: String,
+    pub start: Option<f64>,
+    pub text: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Related {
+    moments: Vec<RelatedMoment>,
+    episodes: Vec<AskEpisode>,
+}
+
+/// Nothing when it fails, as on older servers.
+async fn related(path: &str) -> Related {
+    let Some((server, key, _)) = creds() else { return Related::default() };
+    match Request::get(&format!("{server}/api/data/transcripts/{path}")).header("Api-Key", &key).send().await {
+        Ok(response) if response.ok() => response.json().await.unwrap_or_default(),
+        _ => Related::default(),
+    }
+}
+
+pub async fn call_related_moments(query: &str) -> Vec<RelatedMoment> {
+    if query.is_empty() {
+        return Vec::new();
+    }
+    related(&format!("related?q={}", urlencoding::encode(query))).await.moments
+}
+
+/// Other episodes about the same as this one.
+pub async fn call_similar_episodes(episode_id: i32) -> Vec<AskEpisode> {
+    if episode_id == 0 {
+        return Vec::new();
+    }
+    related(&format!("similar_episodes?episode_id={episode_id}")).await.episodes
 }

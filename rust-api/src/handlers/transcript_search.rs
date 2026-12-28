@@ -1,4 +1,4 @@
-//! Searching inside the transcripts of the caller's episodes.
+//! Searching inside the transcripts of the caller's episodes, and what else in them is about the same.
 
 use axum::{
     extract::{Query, State},
@@ -8,9 +8,10 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    database::TranscriptSearchEpisode,
+    database::{ask::AskEpisode, TranscriptSearchEpisode},
     error::AppError,
     handlers::{extract_api_key, require_valid_api_key},
+    services::semantic::related::{self, RelatedMoment},
     services::transcript_search::{find_moments, parse_query, wanted, Moment},
     AppState,
 };
@@ -93,4 +94,83 @@ pub async fn search_transcripts(
         terms: wanted(&terms).into_iter().map(|t| t.text.clone()).collect(),
         searchable_episodes,
     }))
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct RelatedMomentsQuery {
+    /// The same as for `/transcripts/search`.
+    pub q: String,
+    /// Default 6, at most 20.
+    pub limit: Option<usize>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct RelatedMoments {
+    pub moments: Vec<RelatedMoment>,
+}
+
+/// Moments that are about what's searched for without having its words, best first. Something is
+/// nearly always found, so they may be far off.
+#[utoipa::path(
+    get,
+    path = "/transcripts/related",
+    tag = "episodes",
+    summary = "Moments in transcripts related to a search",
+    description = "Empty while searching by meaning is off, has no index or its model can't be reached.",
+    params(RelatedMomentsQuery),
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Related moments", body = RelatedMoments),
+        (status = 401, description = "Invalid or missing API key"),
+    ),
+)]
+pub async fn related_moments(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<RelatedMomentsQuery>,
+) -> Result<Json<RelatedMoments>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+    let user_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    let moments = related::moments(&state, user_id, &params.q, params.limit.unwrap_or(6).clamp(1, 20)).await?;
+    Ok(Json(RelatedMoments { moments }))
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct SimilarEpisodesQuery {
+    pub episode_id: i32,
+    /// Default 6, at most 20.
+    pub limit: Option<usize>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct SimilarEpisodes {
+    pub episodes: Vec<AskEpisode>,
+}
+
+/// Episodes of the caller's podcasts that are about the same as another, best first, by what's said
+/// in their transcripts.
+#[utoipa::path(
+    get,
+    path = "/transcripts/similar_episodes",
+    tag = "episodes",
+    summary = "Episodes about the same as another",
+    description = "Empty while searching by meaning is off, the episode isn't indexed or none is close enough.",
+    params(SimilarEpisodesQuery),
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Similar episodes", body = SimilarEpisodes),
+        (status = 401, description = "Invalid or missing API key"),
+    ),
+)]
+pub async fn similar_episodes(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<SimilarEpisodesQuery>,
+) -> Result<Json<SimilarEpisodes>, AppError> {
+    let api_key = extract_api_key(&headers)?;
+    require_valid_api_key(&state, &api_key).await?;
+    let user_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    let episodes = related::episodes(&state, user_id, params.episode_id, params.limit.unwrap_or(6).clamp(1, 20)).await?;
+    Ok(Json(SimilarEpisodes { episodes }))
 }

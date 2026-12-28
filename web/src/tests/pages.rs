@@ -22,6 +22,7 @@ use crate::components::recap::{self, RecapCard, RecapSettings, RecapState};
 use crate::components::setting_components::sponsorblock_settings::SponsorBlockSettings;
 use crate::components::triage::{set_hidden, CompleteEpisodesModal, HiddenState};
 use crate::components::podcast_semantic::PodcastSemanticSetting;
+use crate::components::related::{RelatedMoments, SimilarEpisodes};
 use crate::components::setting_components::semantic_settings::SemanticSettings;
 use crate::components::setting_components::shared_links::SharedLinks;
 use crate::components::setting_components::start_page_options::StartPageOptions;
@@ -75,6 +76,8 @@ enum Page {
     Search,
     Semantic,
     PodcastSemantic,
+    RelatedMoments,
+    SimilarEpisodes,
     Settings,
     SponsorBlock,
     SettingsCards,
@@ -121,6 +124,8 @@ fn harness(props: &HarnessProps) -> Html {
         Page::Search => html! { <SearchNew /> },
         Page::Semantic => html! { <SemanticSettings /> },
         Page::PodcastSemantic => html! { <PodcastSemanticSetting podcast_id={1} /> },
+        Page::RelatedMoments => html! { <RelatedMoments term="burning out" /> },
+        Page::SimilarEpisodes => html! { <SimilarEpisodes episode_id={5} /> },
         Page::Settings => html! { <Settings /> },
         Page::SponsorBlock => html! { <SponsorBlockSettings /> },
         Page::Recap => html! { <><AskWatcher /><RecapCard /><RecapSettings /></> },
@@ -2343,6 +2348,33 @@ async fn a_podcast_can_be_chosen_where_that_is_asked() {
     sign_out();
 }
 
+#[wasm_bindgen_test]
+async fn what_is_about_the_same_is_shown_and_nothing_else() {
+    let episode = json!({ "episode_id": 7, "title": "Taking a break", "podcast": "Work Talk", "published": "2026-05-04T08:00:00" });
+    let found = json!({
+        "/api/data/transcripts/related": { "moments": [
+            { "episode": episode, "source": "generated", "start": 754.0, "text": "I just couldn't get up anymore" },
+        ] },
+        "/api/data/transcripts/similar_episodes": { "episodes": [episode] },
+    });
+    shows_when_signed_in(Page::RelatedMoments, found.clone(), &["Related moments", "Taking a break", "12:34", "couldn't get up"]).await;
+    shows_when_signed_in(Page::SimilarEpisodes, found, &["More like this", "Taking a break", "Work Talk"]).await;
+
+    // No index, and an older server.
+    let none = json!({ "/api/data/transcripts/related": { "moments": [] }, "/api/data/transcripts/similar_episodes": { "episodes": [] } });
+    for answers in [none, json!({})] {
+        for page in [Page::RelatedMoments, Page::SimilarEpisodes] {
+            answer_api_with(answers.clone());
+            sign_in();
+            let (root, app) = render(page).await;
+            TimeoutFuture::new(200).await;
+            assert_eq!(text(&root), "");
+            close(root, app);
+            sign_out();
+        }
+    }
+}
+
 /// The page of an episode with a description, that can have a summary and chapters made.
 async fn episode_page(phone: bool, podcasting_2: Value) -> (web_sys::Element, impl FnOnce()) {
     let history = web_sys::window().unwrap().history().unwrap();
@@ -2357,6 +2389,9 @@ async fn episode_page(phone: bool, podcasting_2: Value) -> (web_sys::Element, im
         "/api/data/check_episode_in_db/2": { "episode_in_db": true },
         "/api/data/people/episode/11": [],
         "/api/data/fetch_podcasting_2_data": podcasting_2,
+        "/api/data/transcripts/similar_episodes": { "episodes": [
+            { "episode_id": 7, "title": "Baking at dawn", "podcast": "Oven Talk", "published": "2026-05-04T08:00:00" }
+        ] },
     })));
     sign_in();
     let width = if phone { 390 } else { 1280 };
@@ -2383,7 +2418,7 @@ async fn episode_page(phone: bool, podcasting_2: Value) -> (web_sys::Element, im
 async fn on_a_phone_the_description_comes_first_and_the_rest_is_in_tabs() {
     let chapters = json!([{ "startTime": 0, "title": "Hello" }, { "startTime": 200, "title": "Sourdough" }]);
     let (root, close) = episode_page(true, json!({ "chapters": chapters, "transcripts": [], "people": [] })).await;
-    let first = text_once_shown(&root, &["All about rye", "Chapters", "Summary", "Transcript"]).await;
+    let first = text_once_shown(&root, &["All about rye", "Chapters", "Summary", "Transcript", "Baking at dawn"]).await;
     click(&root, ".ep-tab", "Chapters").await;
     let listed = text_once_shown(&root, &["Sourdough"]).await;
     click(&root, ".ep-tab", "Summary").await;
@@ -2392,12 +2427,12 @@ async fn on_a_phone_the_description_comes_first_and_the_rest_is_in_tabs() {
     click(&root, ".ep-pane button", "Add people").await;
     let people = root.owner_document().unwrap().body().unwrap().inner_text();
     close();
-    for tab in ["All about rye", "Chapters", "Summary", "Transcript"] {
+    for tab in ["All about rye", "Chapters", "Summary", "Transcript", "Baking at dawn"] {
         assert_shows(&first, tab);
     }
     assert!(!first.contains("Summarise") && !first.contains("Sourdough"), "{first}");
     assert_shows(&listed, "Sourdough");
-    assert!(!listed.contains("All about rye"), "{listed}");
+    assert!(!listed.contains("All about rye") && !listed.contains("Baking at dawn"), "{listed}");
     assert_shows(&summary, "Summarise");
     assert_shows(&people, "on this episode?");
 }
@@ -2416,10 +2451,10 @@ async fn on_a_phone_chapters_can_be_made_from_their_tab() {
 #[wasm_bindgen_test]
 async fn on_a_wide_screen_the_summary_stays_above_the_tabs() {
     let (root, close) = episode_page(false, json!({ "chapters": [], "transcripts": [], "people": [] })).await;
-    let shown = text_once_shown(&root, &["All about rye", "Summarise", "Make chapters"]).await;
+    let shown = text_once_shown(&root, &["All about rye", "Summarise", "Make chapters", "Baking at dawn"]).await;
     let tabs = text(&root.query_selector(".ep-tabs").unwrap().expect("tabs"));
     close();
-    for part in ["All about rye", "Summarise", "Make chapters"] {
+    for part in ["All about rye", "Summarise", "Make chapters", "Baking at dawn"] {
         assert_shows(&shown, part);
     }
     assert!(!tabs.contains("Summary") && !tabs.contains("Chapters"), "{tabs}");

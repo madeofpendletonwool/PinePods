@@ -16,6 +16,7 @@ import 'package:pinepods_mobile/entities/pinepods_search.dart';
 import 'package:pinepods_mobile/entities/people.dart';
 import 'package:pinepods_mobile/ui/widgets/podcast_html.dart';
 import 'package:pinepods_mobile/ui/widgets/episode_description.dart';
+import 'package:pinepods_mobile/ui/pinepods/related.dart';
 import 'package:pinepods_mobile/ui/pinepods/podcast_details.dart';
 import 'package:pinepods_mobile/ui/pinepods/podcast_nav.dart';
 import 'package:pinepods_mobile/ui/pinepods/episode_ai_section.dart';
@@ -903,6 +904,8 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
                               onSeek: _handleTimestampTap,
                               onSegmentsChanged: _resupplySkipSegmentsIfPlaying,
                             ),
+                          if (_userId != null && _episode!.episodeId > 0 && !_episode!.isYoutube)
+                            SimilarEpisodesSection(service: _pinepodsService, episodeId: _episode!.episodeId),
                         ],
                       ),
                     ),
