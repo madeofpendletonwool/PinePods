@@ -405,6 +405,43 @@ impl DatabasePool {
         })
     }
 
+    /// What a task about `media` is called: its title and the user's name for its podcast (or
+    /// the video's channel). Both are `None` when unknown.
+    pub async fn get_media_names(
+        &self,
+        media: crate::services::media::MediaRef,
+        user_id: i32,
+    ) -> AppResult<(Option<String>, Option<String>)> {
+        use crate::services::media::MediaRef;
+        let names = match media {
+            MediaRef::Episode(id) => dialect_match!(self, {
+                pg(pool) => q::query_as::<(Option<String>, Option<String>)>(
+                    r#"SELECT e.episodetitle, p.podcastname FROM "Episodes" e
+                       LEFT JOIN "Podcasts" p ON p.feedid = e.feedid AND p.userid = $1 WHERE e.episodeid = $2"#,
+                )
+                .bind(user_id).bind(id).fetch_optional(pool).await?,
+                mysql(pool) => sqlx::query_as::<_, (Option<String>, Option<String>)>(
+                    "SELECT e.EpisodeTitle, p.PodcastName FROM Episodes e
+                     LEFT JOIN Podcasts p ON p.FeedID = e.FeedID AND p.UserID = ? WHERE e.EpisodeID = ?",
+                )
+                .bind(user_id).bind(id).fetch_optional(pool).await?,
+            }),
+            MediaRef::Video(id) => dialect_match!(self, {
+                pg(pool) => q::query_as::<(Option<String>, Option<String>)>(
+                    r#"SELECT v.videotitle, p.podcastname FROM "YouTubeVideos" v
+                       LEFT JOIN "Podcasts" p ON p.podcastid = v.podcastid WHERE v.videoid = $1"#,
+                )
+                .bind(id).fetch_optional(pool).await?,
+                mysql(pool) => sqlx::query_as::<_, (Option<String>, Option<String>)>(
+                    "SELECT v.VideoTitle, p.PodcastName FROM YouTubeVideos v
+                     LEFT JOIN Podcasts p ON p.PodcastID = v.PodcastID WHERE v.VideoID = ?",
+                )
+                .bind(id).fetch_optional(pool).await?,
+            }),
+        };
+        Ok(names.unwrap_or((None, None)))
+    }
+
     // Check if episode exists in database - matches Python check_episode_exists function
     pub async fn check_episode_exists(&self, user_id: i32, episode_title: &str, episode_url: &str) -> AppResult<bool> {
         dialect_match!(self, {

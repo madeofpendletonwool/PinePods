@@ -175,6 +175,10 @@ def _queued_line(progress: float = 0.0) -> str:
     return json.dumps({"type": "progress", "progress": progress, "status": "queued"}) + "\n"
 
 
+def _progress_line(progress: float = 0.0) -> str:
+    return json.dumps({"type": "progress", "progress": round(progress, 4)}) + "\n"
+
+
 class _JobStream(StreamingResponse):
     """A job's NDJSON lines. A caller that hangs up ends the job at once, so it lets go of its slot
     or the LLM; left to garbage collection, that can take forever on an idle server."""
@@ -305,10 +309,13 @@ def transcribe(req: TranscribeRequest, x_ai_token: Optional[str] = Header(defaul
     model_name = req.model or MODEL_NAME
 
     def stream():
-        if not _transcribe_slots.acquire(blocking=False):
+        waited = not _transcribe_slots.acquire(blocking=False)
+        if waited:
             yield _queued_line()
             _transcribe_slots.acquire()
         try:
+            if waited:  # the first segment can be minutes away
+                yield _progress_line()
             with _whisper_models.use((model_name, DEVICE, COMPUTE_TYPE)) as model:
                 yield from _transcribe(model, model_name, path, req.language)
         except Exception as e:  # model failed to load
@@ -480,9 +487,13 @@ def _detect(req: DetectAdsRequest, segments: list[dict]):
         for wi, (lo, hi) in enumerate(windows):
             # A local model does one thing at a time (see _llm_lock), window by window, so a chat
             # gets its turn during a long episode.
+            waited = False
             while not _llm_lock.acquire(timeout=2):
+                waited = True
                 yield _queued_line(round(progress, 4))
             try:
+                if waited:  # the window can take minutes
+                    yield _progress_line(progress)
                 all_spans.extend(_detect_window(req.llm, segments, lo, hi))
             finally:
                 _llm_lock.release()

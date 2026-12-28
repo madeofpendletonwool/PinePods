@@ -371,7 +371,7 @@ pub async fn transcribe_episode(
     media: MediaRef,
     force: bool,
     prefer_user: Option<i32>,
-    on_progress: impl FnMut(f64),
+    mut on_progress: impl FnMut(ai_client::JobProgress),
 ) -> Result<(), String> {
     if !ai_client::transcription_active(db_pool).await {
         return Err("AI features are off or transcription is not configured".to_string());
@@ -442,7 +442,10 @@ pub async fn transcribe_episode(
             ai_client::transcribe(&file_path, None, Some(&model), on_progress).await
         }
         _ => match ai_settings::remote_asr(db_pool).await {
-            Ok(asr) => transcription_openai::transcribe(&file_path, &asr, on_progress).await,
+            Ok(asr) => {
+                let remote = |fraction| on_progress(ai_client::JobProgress { fraction, waiting: false });
+                transcription_openai::transcribe(&file_path, &asr, remote).await
+            }
             Err(e) => Err(e),
         },
     };

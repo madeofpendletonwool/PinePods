@@ -32,6 +32,11 @@ struct BackendTaskInfo {
     pub created_at: String,
     pub updated_at: String,
     pub result: Option<serde_json::Value>,
+    /// Which episode (or video) and podcast the task is about, when the server knows.
+    #[serde(default)]
+    pub episode_title: Option<String>,
+    #[serde(default)]
+    pub podcast_name: Option<String>,
     #[serde(default)]
     pub completed_at: Option<String>,
     #[serde(default)]
@@ -115,6 +120,13 @@ impl From<BackendTaskInfo> for TaskProgress {
         // Add status message if available
         if let Some(message) = &backend_task.message {
             details.insert("status_text".to_string(), message.clone());
+        }
+
+        // The names the server keeps on the task, so a reloaded list still says what it's for.
+        for (key, name) in [("episode_title", &backend_task.episode_title), ("podcast_name", &backend_task.podcast_name)] {
+            if let Some(name) = name {
+                details.entry(key.to_string()).or_insert_with(|| name.clone());
+            }
         }
 
         // Check if task is completed before moving values

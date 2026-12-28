@@ -2,7 +2,7 @@
 //! per-user review, silence detection, automatic runs on new episodes, and model management.
 
 use crate::harness::files::{assert_gone, mp3_bytes, wav_with_gap};
-use crate::harness::mock_ai::{AUDIO_CRASH, AUDIO_ERROR, MODEL_WHOLE_EPISODE, SPONSOR_LINE};
+use crate::harness::mock_ai::{AUDIO_CRASH, AUDIO_ERROR, AUDIO_QUEUED, MODEL_QUEUED, MODEL_WHOLE_EPISODE, SPONSOR_LINE};
 use crate::harness::*;
 
 struct Show {
@@ -505,4 +505,119 @@ async fn silence_in_a_download_is_found_and_offered_as_skips() {
     let end = gaps[0]["end_time"].as_f64().unwrap();
     assert!((2.5..=3.5).contains(&start), "gap starts at 3s: {gaps:?}");
     assert!((6.5..=7.5).contains(&end), "gap ends at 7s: {gaps:?}");
+}
+
+/// Runs `start` and follows the task of `task_type` about the show's episode until it finishes:
+/// the texts it showed, in order and without repeats, and the details of its last update.
+async fn watch_task(s: &Show, task_type: &str, start: impl std::future::Future<Output = ()>) -> (Vec<String>, Value) {
+    let mut updates = s.app.state.task_manager.subscribe_to_progress();
+    start.await;
+    let mut texts: Vec<String> = Vec::new();
+    loop {
+        let update = tokio::time::timeout(std::time::Duration::from_secs(60), updates.recv())
+            .await
+            .expect("the task finishes")
+            .expect("task updates");
+        if update.task_type != task_type || update.item_id != Some(s.episode) {
+            continue;
+        }
+        if let Some(text) = update.details["status_text"].as_str() {
+            if texts.last().map(String::as_str) != Some(text) {
+                texts.push(text.to_string());
+            }
+        }
+        if update.completed_at.is_some() {
+            return (texts, update.details);
+        }
+    }
+}
+
+/// Starts an ad detection on the show's episode and follows its task until it finishes.
+async fn watch_detection(s: &Show) -> (Vec<String>, Value) {
+    watch_task(s, "detect_ads", start_detection(&s.app, &s.user, s.episode)).await
+}
+
+/// Starts a transcription of the show's episode and follows its task until it finishes.
+async fn watch_transcription(s: &Show) -> (Vec<String>, Value) {
+    watch_task(s, "transcribe_episode", start_transcript(&s.app, &s.user, s.episode, false)).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn detecting_ads_without_a_transcript_shows_the_transcription_as_its_first_step() {
+    let s = show().await;
+    use_llm(&s.app, &format!("llm-{}", s.app.tag)).await;
+    let (texts, _) = watch_detection(&s).await;
+
+    let at = |text: &str| texts.iter().position(|t| t == text).unwrap_or_else(|| panic!("no {text:?} in {texts:?}"));
+    assert!(at("Step 1 of 2: Transcribing…") < at("Step 2 of 2: Detecting ads…"), "{texts:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn detecting_ads_in_a_transcribed_episode_is_a_single_step() {
+    let s = show().await;
+    use_llm(&s.app, &format!("llm-{}", s.app.tag)).await;
+    start_transcript(&s.app, &s.user, s.episode, false).await;
+    wait_for_transcript(&s.app, &s.user, s.episode, "complete").await;
+
+    let (texts, _) = watch_detection(&s).await;
+    assert!(texts.iter().any(|t| t == "Detecting ads…"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.starts_with("Step")), "{texts:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transcription_that_waits_for_another_ai_job_says_so() {
+    let s = show_with_audio(AUDIO_QUEUED.to_vec()).await;
+    let (texts, _) = watch_transcription(&s).await;
+    let waiting = texts
+        .iter()
+        .position(|t| t == "Waiting for another AI job…")
+        .unwrap_or_else(|| panic!("no waiting text in {texts:?}"));
+    assert!(texts[waiting + 1..].iter().any(|t| t == "Transcribing…"), "{texts:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_detection_that_waits_for_another_ai_job_says_so_on_its_transcription_step() {
+    let s = show_with_audio(AUDIO_QUEUED.to_vec()).await;
+    use_llm(&s.app, &format!("llm-{}", s.app.tag)).await;
+    let (texts, _) = watch_detection(&s).await;
+    let at = |text: &str| texts.iter().position(|t| t == text).unwrap_or_else(|| panic!("no {text:?} in {texts:?}"));
+    let waiting = at("Step 1 of 2: Waiting for another AI job…");
+    assert!(at("Step 1 of 2: Transcribing…") < waiting, "named before the AI container answers: {texts:?}");
+    assert!(texts[waiting..].iter().any(|t| t == "Step 1 of 2: Transcribing…"), "{texts:?}");
+    assert!(waiting < at("Step 2 of 2: Detecting ads…"), "{texts:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_detection_that_waits_for_another_ai_job_says_so_on_its_detection_step() {
+    let s = show().await;
+    use_llm(&s.app, MODEL_QUEUED).await;
+    start_transcript(&s.app, &s.user, s.episode, false).await;
+    wait_for_transcript(&s.app, &s.user, s.episode, "complete").await;
+    let (texts, _) = watch_detection(&s).await;
+    let waiting = texts
+        .iter()
+        .position(|t| t == "Waiting for another AI job…")
+        .unwrap_or_else(|| panic!("no waiting text in {texts:?}"));
+    assert!(texts[waiting..].iter().any(|t| t == "Detecting ads…"), "{texts:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ai_jobs_name_their_episode_and_podcast_like_downloads() {
+    let s = show().await;
+    use_llm(&s.app, &format!("llm-{}", s.app.tag)).await;
+    let podcast = format!("AI Show {}", s.app.tag);
+    let (_, done) = watch_detection(&s).await;
+    assert_eq!(done["episode_title"], "Episode 1");
+    assert_eq!(done["podcast_name"], podcast.as_str());
+
+    // What a reloaded page reads.
+    let tasks = s.app.get(&format!("/api/tasks/user/{}", s.user.id)).key(&s.user).send().await.ok_json();
+    let task = tasks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["task_type"] == "detect_ads" && t["item_id"] == s.episode)
+        .expect("the task is listed");
+    assert_eq!(task["episode_title"], "Episode 1");
+    assert_eq!(task["podcast_name"], podcast.as_str());
 }

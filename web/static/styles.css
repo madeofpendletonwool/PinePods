@@ -6107,6 +6107,8 @@ button.item-container-action-button.item-container-action-button {
   display: flex; align-items: center; gap: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
 .nc-dir-2 .nc-line2 { margin-top: 1px; }
+/* A card's podcast, above its title; block, so a long name ends in an ellipsis. */
+.nc-line2.nc-podcast { display: block; line-height: 1.3; }
 .nc-dot-sep { opacity: .5; }
 .nc-status-word.k-active  { color: var(--nc-accent); }
 .nc-status-word.k-success { color: var(--success-color); }

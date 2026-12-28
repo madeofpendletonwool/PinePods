@@ -334,10 +334,18 @@ where
     }
 }
 
+/// A sidecar job's progress: the 0.0–1.0 fraction done, and whether it is still waiting for
+/// another job to free the model (the sidecar's `queued` status).
+#[derive(Debug, Clone, Copy)]
+pub struct JobProgress {
+    pub fraction: f64,
+    pub waiting: bool,
+}
+
 /// POST `body` to `{base}{path}` and consume the sidecar's NDJSON stream, invoking
 /// `on_progress` with each 0.0–1.0 fraction and returning the final `result` line's JSON.
-/// Shared by `/transcribe`, `/detect_ads`, and `/models/pull`. No overall timeout — long
-/// jobs can take many minutes.
+/// Used by `/models/pull`; transcription and ad detection go through [`post_job`]. No overall
+/// timeout — long jobs can take many minutes.
 async fn post_ndjson(
     path: &str,
     body: serde_json::Value,
@@ -415,17 +423,29 @@ async fn post_ndjson_status(
     })
 }
 
+/// [`post_ndjson_status`] with each progress line as a [`JobProgress`].
+async fn post_job(
+    path: &str,
+    body: serde_json::Value,
+    mut on_progress: impl FnMut(JobProgress),
+) -> Result<serde_json::Value, String> {
+    post_ndjson_status(path, body, |fraction, status| {
+        on_progress(JobProgress { fraction, waiting: status == Some("queued") })
+    })
+    .await
+}
+
 /// Request a transcription of a locally-downloaded file. `file_path` must be a path the sidecar
 /// can read (it shares the downloads mount). `model` overrides the sidecar's default whisper model
-/// (None uses its configured default). `on_progress` is called with each 0.0–1.0 fraction.
+/// (None uses its configured default). `on_progress` is called with the transcription's progress.
 pub async fn transcribe(
     file_path: &str,
     language: Option<&str>,
     model: Option<&str>,
-    on_progress: impl FnMut(f64),
+    on_progress: impl FnMut(JobProgress),
 ) -> Result<TranscribeResult, String> {
     let body = serde_json::json!({ "file_path": file_path, "language": language, "model": model });
-    let v = post_ndjson("/transcribe", body, on_progress).await?;
+    let v = post_job("/transcribe", body, on_progress).await?;
     serde_json::from_value::<TranscribeResult>(v).map_err(|e| format!("Failed to parse AI result: {}", e))
 }
 
@@ -435,14 +455,14 @@ pub async fn detect_ads(
     segments: &[AiSegment],
     language: Option<&str>,
     llm: &LlmSpec,
-    on_progress: impl FnMut(f64),
+    on_progress: impl FnMut(JobProgress),
 ) -> Result<AdDetectResult, String> {
     let seg_json: Vec<serde_json::Value> = segments
         .iter()
         .map(|s| serde_json::json!({ "start": s.start, "end": s.end, "text": s.text }))
         .collect();
     let body = serde_json::json!({ "segments": seg_json, "language": language, "llm": llm });
-    let v = post_ndjson("/detect_ads", body, on_progress).await?;
+    let v = post_job("/detect_ads", body, on_progress).await?;
     serde_json::from_value::<AdDetectResult>(v).map_err(|e| format!("Failed to parse AI ad result: {}", e))
 }
 
