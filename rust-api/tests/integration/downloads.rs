@@ -118,16 +118,42 @@ async fn only_the_owner_can_play_a_download() {
     resp.assert_status(403);
 }
 
+async fn play(app: &TestApp, user: &TestUser, episode: i32, range: Option<&str>) -> http::TestResponse {
+    let mut request = app.get(&stream_uri(user, episode)).query("api_key", &user.api_key).query("user_id", user.id);
+    if let Some(range) = range {
+        request = request.header("range", range);
+    }
+    request.send().await
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn an_episode_that_is_not_downloaded_has_nothing_to_stream() {
+async fn a_download_whose_file_is_gone_plays_from_its_host() {
     let s = show().await;
-    let resp = s.app
-        .get(&stream_uri(&s.user, s.episode))
-        .query("api_key", &s.user.api_key)
-        .query("user_id", s.user.id)
-        .send()
-        .await;
-    resp.assert_status(404);
+    let path = downloaded(&s.app, &s.user, s.episode).await;
+    std::fs::remove_file(&path).unwrap();
+    let fetched = s.app.fixtures().hits(s.audio_path).len();
+
+    let whole = play(&s.app, &s.user, s.episode, None).await;
+    whole.assert_ok();
+    assert_eq!(whole.body, mp3_bytes());
+    assert!(whole.headers["content-type"].to_str().unwrap().starts_with("audio/"));
+    assert!(s.app.fixtures().hits(s.audio_path).len() > fetched);
+    assert!(location(&s.app, &s.user, s.episode).await.is_some(), "the download stays: its folder may only be unmounted");
+
+    s.app.fixtures().serve(s.audio_path, Fixture::new("text/html", "<html>moved</html>"));
+    let gone = play(&s.app, &s.user, s.episode, None).await;
+    assert!(gone.status.is_server_error() || gone.status.is_client_error(), "{}", gone.status);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_episode_that_is_not_downloaded_plays_from_its_host_for_its_user_only() {
+    let s = show().await;
+    let resp = play(&s.app, &s.user, s.episode, None).await;
+    resp.assert_ok();
+    assert_eq!(resp.body, mp3_bytes());
+
+    let stranger = s.app.user("stranger").await;
+    play(&s.app, &stranger, s.episode, None).await.assert_status(404);
 }
 
 #[tokio::test(flavor = "multi_thread")]

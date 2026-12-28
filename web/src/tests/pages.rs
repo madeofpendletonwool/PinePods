@@ -2307,3 +2307,67 @@ async fn on_a_wide_screen_the_summary_stays_above_the_tabs() {
     }
     assert!(!tabs.contains("Summary") && !tabs.contains("Chapters"), "{tabs}");
 }
+
+/// Load `src` in the player as a click on play does, starting at `position`.
+fn start_playing(src: &str, position: f64) -> web_sys::HtmlMediaElement {
+    let ui = Dispatch::<UIState>::global();
+    plays(11);
+    crate::components::progress::count_play_once_started();
+    ui.reduce_mut(|s| {
+        s.audio_playing = Some(true);
+        s.loading_episode_id = Some(11);
+        s.set_media_source(src.to_string(), false, Dispatch::<UIState>::global());
+    });
+    let element = ui.get().media_element.as_ref().unwrap().as_media_element().clone();
+    element.set_current_time(position);
+    let _ = element.play().map(|playing| {
+        wasm_bindgen_futures::spawn_local(async move {
+            let _ = wasm_bindgen_futures::JsFuture::from(playing).await;
+        })
+    });
+    element
+}
+
+fn plays_counted() -> f64 {
+    js_sys::eval("window.__apiSent.filter(r => r.path.includes('increment_played')).length").unwrap().as_f64().unwrap()
+}
+
+#[wasm_bindgen_test]
+async fn an_episode_that_cannot_be_played_says_so_and_counts_for_nothing() {
+    answer_api_with(json!({}));
+    sign_in();
+    let ui = Dispatch::<UIState>::global();
+    let notices = Dispatch::<NotificationState>::global();
+    // From the start, and where the user left off.
+    for position in [0.0, 754.0] {
+        notices.reduce_mut(|n| n.error_message = None);
+        let element = start_playing("/no-such-episode.mp3", position);
+        assert!(!crate::components::progress::is_playing(&element), "nothing has loaded yet");
+        for _ in 0..50 {
+            if notices.get().error_message.is_some() {
+                break;
+            }
+            gloo_timers::future::TimeoutFuture::new(100).await;
+        }
+        assert_shows(notices.get().error_message.as_deref().unwrap_or_default(), "couldn't be played");
+        assert_eq!((ui.get().audio_playing, ui.get().loading_episode_id), (Some(false), None));
+        assert!(element.paused());
+    }
+    // The next thing to play doesn't count for the one that failed.
+    crate::components::progress::play_started();
+    gloo_timers::future::TimeoutFuture::new(50).await;
+    assert_eq!(plays_counted(), 0.0);
+
+    crate::components::progress::count_play_once_started();
+    crate::components::progress::play_started();
+    crate::components::progress::play_started();
+    gloo_timers::future::TimeoutFuture::new(50).await;
+    let counted = plays_counted();
+    notices.reduce_mut(|n| n.error_message = None);
+    ui.reduce_mut(|s| {
+        s.currently_playing = None;
+        s.media_element = None;
+    });
+    sign_out();
+    assert_eq!(counted, 1.0, "once, however often it's paused and resumed");
+}

@@ -3600,11 +3600,13 @@ pub struct StreamQuery {
     path = "/stream/{episode_id}",
     tag = "podcasts",
     summary = "Stream episode",
+    description = "Sends the episode's file on the server. Without one, a podcast episode is fetched from its host and passed on.",
     params(StreamQuery, ("episode_id" = i32, Path)),
     security(("api_key" = [])),
     responses(
         (status = 200, description = "Audio/media stream", content_type = "application/octet-stream"),
         (status = 401, description = "Invalid or missing API key"),
+        (status = 404, description = "No such episode, or its audio is neither on the server nor with its host"),
     ),
 )]
 pub async fn stream_episode(
@@ -3626,6 +3628,12 @@ pub async fn stream_episode(
         info!("Looking up regular episode file path");
         state.db_pool.get_download_location(episode_id, query.user_id).await?
     };
+    if let Some(path) = &file_path {
+        if !tokio::fs::metadata(path).await.is_ok_and(|m| m.is_file()) {
+            warn!("Downloaded file {} is missing. Is the downloads folder mounted?", path);
+            file_path = None;
+        }
+    }
 
     // Fall back to local-media episodes, which are not recorded in DownloadedEpisodes.
     // Their episode URL is a local:// pseudo-URL pointing under /opt/pinepods/local-media.
@@ -3636,6 +3644,14 @@ pub async fn stream_episode(
                 let resolved = crate::handlers::local_podcast::validate_local_media_path(raw)?;
                 info!("Resolved local-media episode to: {}", resolved.display());
                 file_path = Some(resolved.to_string_lossy().to_string());
+            } else {
+                // A player can still think the episode is downloaded: send it from its host.
+                let (feed_url, username, password) =
+                    crate::services::highlight_audio::feed_login(&state.db_pool, query.user_id, episode_id).await?;
+                let login = crate::services::http::feed_credentials_for(&url, &feed_url, username.as_deref(), password.as_deref())
+                    .map(|(user, password)| (user.to_string(), password.to_string()));
+                let video = state.db_pool.episode_is_video(episode_id).await?;
+                return super::media_stream::serve_remote_episode(&url, login.as_ref(), video, method, &headers).await;
             }
         }
     }
@@ -3652,7 +3668,7 @@ pub async fn stream_episode(
         
         super::media_stream::serve_episode_file(&path, method, &headers).await
     } else {
-        Err(AppError::not_found("Episode not found or not downloaded"))
+        Err(AppError::not_found("Episode not found, or its file is missing"))
     }
 }
 

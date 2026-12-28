@@ -20,7 +20,6 @@ use crate::requests::pod_req::{
     call_get_auto_play_next_status, call_get_next_playlist_episode, call_get_next_podcast_episode,
     call_get_play_episode_details, call_get_podcast_id_from_ep,
     call_get_queued_episodes,
-    call_increment_played,
     call_move_queue_episode_to_top,
     call_reorder_queue,
     call_update_episode_duration,
@@ -2035,24 +2034,7 @@ fn play_episode(
             }
         });
 
-        let increment_server_name = server_name.clone();
-        let increment_api_key = api_key.clone();
-        let increment_user_id = user_id.clone();
-        spawn_local(async move {
-            let add_history_future = call_increment_played(
-                &increment_server_name,
-                &increment_api_key,
-                increment_user_id,
-            );
-            match add_history_future.await {
-                Ok(_) => {
-                    // web_sys::console::log_1(&"Successfully incremented playcount".into());
-                }
-                Err(_e) => {
-                    web_sys::console::log_1(&format!("Failed to increment: {:?}", _e).into());
-                }
-            }
-        });
+        crate::components::progress::count_play_once_started();
 
         // Determine the source URL. Prefer the server download endpoint whenever the
         // episode is downloaded to the server — regardless of which UI context started

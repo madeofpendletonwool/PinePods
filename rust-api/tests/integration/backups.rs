@@ -290,6 +290,43 @@ async fn a_due_schedule_writes_a_backup_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_failed_backup_waits_for_the_next_scheduled_time() {
+    let app = TestApp::new().await;
+    let backups = BackupEnv::claim(&app).await;
+    let admin = app.admin().await.clone();
+    assert_eq!(schedule(&app, &admin, "0 0 2 * * *", true, None).await, 200);
+    make_due(&app).await;
+    let state = Arc::new(app.state.clone());
+
+    // A file where the folder should be: nothing can be written.
+    std::fs::remove_dir_all(backups.dir()).unwrap();
+    std::fs::write(backups.dir(), "").unwrap();
+    let failed = pinepods_api::services::scheduler::run_backup_job(state.clone()).await;
+    std::fs::remove_file(backups.dir()).unwrap();
+    std::fs::create_dir_all(backups.dir()).unwrap();
+    assert!(failed.is_err());
+
+    pinepods_api::services::scheduler::run_backup_job(state).await.unwrap();
+    assert!(scheduled_files(&backups).is_empty(), "not tried again until the next occurrence");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_interrupted_backup_is_replaced_by_the_next() {
+    let app = TestApp::new().await;
+    let backups = BackupEnv::claim(&app).await;
+    let admin = app.admin().await.clone();
+    assert_eq!(schedule(&app, &admin, "0 0 2 * * *", true, None).await, 200);
+    std::fs::write(backups.dir().join("scheduled_backup.part"), "-- half").unwrap();
+    assert!(files(&app, &admin).await.is_empty(), "half a backup isn't offered for restoring");
+    make_due(&app).await;
+
+    pinepods_api::services::scheduler::run_backup_job(Arc::new(app.state.clone())).await.unwrap();
+    let left = scheduled_files(&backups);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].ends_with(".sql"), "{left:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_disabled_schedule_does_nothing() {
     let app = TestApp::new().await;
     let backups = BackupEnv::claim(&app).await;

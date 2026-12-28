@@ -20,7 +20,7 @@ use yewdux::prelude::*;
 
 use crate::components::context::{AppState, EpisodeStatusState, UIState};
 use crate::requests::pod_req::{
-    call_get_episode_metadata, call_increment_listen_time, call_mark_episode_completed, call_record_listen_duration, EpisodeRequest,
+    call_get_episode_metadata, call_increment_listen_time, call_increment_played, call_mark_episode_completed, call_record_listen_duration, EpisodeRequest,
     MarkEpisodeCompletedRequest, RecordListenDurationRequest,
 };
 
@@ -301,6 +301,7 @@ thread_local! {
     static TRACKER: RefCell<Tracker> = RefCell::new(Tracker::default());
     static STARTED: Cell<bool> = const { Cell::new(false) };
     static TICKS: Cell<u32> = const { Cell::new(0) };
+    static PLAY_TO_COUNT: Cell<bool> = const { Cell::new(false) };
     static SENDING: Cell<bool> = const { Cell::new(false) };
     static SEND_AGAIN: Cell<bool> = const { Cell::new(false) };
     /// The server predates `/progress`; use the endpoints it has.
@@ -344,14 +345,42 @@ fn record(updates: Vec<Update>) {
     save(&pending);
 }
 
+/// Whether sound is coming out. An element whose file never loaded isn't paused either.
+pub fn is_playing(element: &web_sys::HtmlMediaElement) -> bool {
+    !element.paused() && !element.ended() && element.ready_state() > 0
+}
+
+/// Add to the user's play count when the episode being started is heard, not when it's asked for.
+pub fn count_play_once_started() {
+    PLAY_TO_COUNT.with(|p| p.set(true));
+}
+
+/// The player has begun to play.
+pub fn play_started() {
+    if !PLAY_TO_COUNT.with(|p| p.replace(false)) {
+        return;
+    }
+    let Some(creds) = credentials() else { return };
+    spawn_local(async move {
+        if let Err(e) = call_increment_played(&creds.server, &creds.api_key, creds.user_id).await {
+            web_sys::console::log_1(&format!("Failed to count the play: {e:?}").into());
+        }
+    });
+}
+
+/// The episode being started can't be played.
+pub fn play_failed() {
+    PLAY_TO_COUNT.with(|p| p.set(false));
+}
+
 fn sample() -> Option<Sample> {
     let state = Dispatch::<UIState>::global().get();
     let playing = state.currently_playing.as_ref().filter(|p| p.episode_id != 0)?;
     let (position, playing_now, rate, src) = if let Some(m) = state.media_element.as_ref() {
         let e = m.as_media_element();
-        (e.current_time(), !e.paused() && !e.ended(), e.playback_rate(), e.current_src())
+        (e.current_time(), is_playing(e), e.playback_rate(), e.current_src())
     } else if let Some(a) = state.audio_element.as_ref() {
-        (a.current_time(), !a.paused() && !a.ended(), a.playback_rate(), a.current_src())
+        (a.current_time(), is_playing(a), a.playback_rate(), a.current_src())
     } else {
         return None;
     };

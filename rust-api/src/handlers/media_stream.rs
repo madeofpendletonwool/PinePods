@@ -114,10 +114,24 @@ pub(super) async fn serve_item(item: &source::Item, sound_only: bool, method: Me
     Ok(response)
 }
 
-/// Fetch an episode for a device that can't, or mustn't, do it itself.
+/// Send an episode that has no file here from its host. The caller must have checked access to it.
+pub(super) async fn serve_remote_episode(url: &str, login: Option<&(String, String)>, video: bool, method: Method, headers: &HeaderMap) -> AppResult<Response> {
+    let kind = source::content_type(url, video);
+    // A stream's playlist names its parts relative to its own address.
+    if !url.starts_with("http") || kind == "application/x-mpegurl" {
+        return Err(AppError::not_found("Episode not found, or its file is missing"));
+    }
+    let mut response = pass_on(url, login, kind, method, headers).await?;
+    let h = response.headers_mut();
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, header::HeaderValue::from_static("nosniff"));
+    h.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    Ok(response)
+}
+
+/// Fetch an episode for a player that can't, or mustn't, do it itself.
 async fn pass_on(url: &str, login: Option<&(String, String)>, announced: &str, method: Method, headers: &HeaderMap) -> AppResult<Response> {
     let failed = |why: String| {
-        tracing::warn!("Fetching an episode for a speaker failed: {why}");
+        tracing::warn!("Fetching an episode from its host failed: {why}");
         AppError::external_error("The episode couldn't be fetched")
     };
     url_guard::ensure_safe_public_url_async(url).await.map_err(failed)?;

@@ -719,23 +719,39 @@ impl DatabasePool {
         Ok(())
     }
 
-    // Execute backup to file (called by scheduler)
+    // Execute backup to file (called by scheduler, one at a time)
     pub async fn execute_scheduled_backup(&self, _user_id: i32) -> AppResult<String> {
-        use tokio::process::Command;
         use chrono::Utc;
 
         // Generate backup filename with timestamp
         let timestamp = Utc::now().format("%Y%m%d_%H%M%S");
         let backup_filename = format!("scheduled_backup_{}.sql", timestamp);
-        let backup_path = format!("{}/{}", crate::paths::backups_dir(), backup_filename);
+        let dir = std::path::PathBuf::from(crate::paths::backups_dir());
+        // Named .sql only once it's complete, so an interrupted one is never listed or restored.
+        let part = dir.join("scheduled_backup.part");
 
         // Ensure backup directory exists (matches manual_backup_to_directory)
         if let Err(e) = std::fs::create_dir_all(crate::paths::backups_dir()) {
             return Err(AppError::internal(&format!("Failed to create backup directory: {}", e)));
         }
 
-        if let Some(result) = self.sqlite_backup_to(std::path::Path::new(&backup_path)).await {
-            return result.map(|_| backup_filename);
+        // Left behind when the server stopped during a backup.
+        let _ = tokio::fs::remove_file(&part).await;
+        if let Err(e) = self.dump_scheduled_backup(&part).await {
+            let _ = tokio::fs::remove_file(&part).await;
+            return Err(e);
+        }
+        tokio::fs::rename(&part, dir.join(&backup_filename))
+            .await
+            .map_err(|e| AppError::internal(format!("Failed to save the backup: {}", e)))?;
+        Ok(backup_filename)
+    }
+
+    async fn dump_scheduled_backup(&self, path: &std::path::Path) -> AppResult<()> {
+        use tokio::process::Command;
+
+        if let Some(result) = self.sqlite_backup_to(path).await {
+            return result;
         }
 
         // Get database password from environment
@@ -764,7 +780,7 @@ impl DatabasePool {
                    // cross-version schema drift on restore.
                    .arg("--exclude-table-data=public.\"Sessions\"")
                    .arg("--exclude-table-data=public.\"GpodderSessions\"")
-                   .arg("-f").arg(&backup_path)
+                   .arg("-f").arg(path)
                    .env("PGPASSWORD", &db_password);
 
                 let output = cmd.output().await
@@ -786,7 +802,7 @@ impl DatabasePool {
                    .arg("-u").arg(&db_user)
                    .arg(format!("-p{}", &db_password))
                    .arg(&db_name)
-                   .arg("--result-file").arg(&backup_path)
+                   .arg("--result-file").arg(path)
                    .arg("--single-transaction")
                    .arg("--routines")
                    .arg("--triggers")
@@ -805,7 +821,7 @@ impl DatabasePool {
             },
         });
 
-        Ok(backup_filename)
+        Ok(())
     }
 }
 

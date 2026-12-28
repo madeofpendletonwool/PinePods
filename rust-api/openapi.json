@@ -14535,6 +14535,7 @@
           "podcasts"
         ],
         "summary": "Stream episode",
+        "description": "Sends the episode's file on the server. Without one, a podcast episode is fetched from its host and passed on.",
         "operationId": "stream_episode",
         "parameters": [
           {
@@ -14596,6 +14597,9 @@
           },
           "401": {
             "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "No such episode, or its audio is neither on the server nor with its host"
           }
         },
         "security": [

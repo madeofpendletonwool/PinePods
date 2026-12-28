@@ -242,6 +242,7 @@
     "picture_off": "Turn the picture off",
     "picture_on": "Turn the picture on",
     "chapters": "Chapters",
+    "could_not_play": "This episode couldn't be played. Its audio may be missing or unreachable.",
     "live": "Live",
     "no_audio_playing": "No audio playing",
     "no_chapters_available": "No chapters available",
