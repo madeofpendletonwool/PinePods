@@ -32,6 +32,7 @@ pub mod user_self_settings;
 pub mod user_settings;
 pub mod shared_clips;
 pub mod shared_links;
+pub mod ui;
 pub mod update_services;
 pub mod desktop_settings;
 pub mod cast;

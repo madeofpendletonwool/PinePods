@@ -1,10 +1,11 @@
-use crate::components::context::{AppState, NotificationState};
-use crate::components::gen_funcs::format_error_message;
+//! Settings: make a theme from your own colors.
+
+use super::ui::{field, say_failed, use_account};
 use crate::requests::setting_reqs::{call_create_custom_theme, CreateCustomThemeRequest};
 use crate::components::i18n::use_translation;
 use wasm_bindgen_futures::spawn_local;
+use web_sys::HtmlInputElement;
 use yew::prelude::*;
-use yewdux::prelude::*;
 
 struct ColorField {
     label: &'static str,
@@ -68,366 +69,107 @@ pub struct CustomThemeCreatorProps {
 #[function_component(CustomThemeCreator)]
 pub fn custom_theme_creator(props: &CustomThemeCreatorProps) -> Html {
     let (i18n, _) = use_translation();
-    let i18n_preview = i18n.t("custom_theme_creator.preview").to_string();
-    let i18n_my_theme = i18n.t("custom_theme_creator.my_theme").to_string();
-    let i18n_theme_name = i18n.t("custom_theme_creator.theme_name").to_string();
-    let i18n_create_theme = i18n.t("custom_theme_creator.create_theme").to_string();
-    let (state, dispatch) = use_store::<AppState>();
-
-    let theme_name = use_state(|| "".to_string());
+    let account = use_account();
+    let name = use_state(String::new);
+    // One for each of COLOR_FIELDS, in its order.
+    let colors = use_state(default_colors);
     let saving = use_state(|| false);
 
-    // One state handle per color field
-    let background_color      = use_state(|| default_for("background_color").to_string());
-    let secondary_background  = use_state(|| default_for("secondary_background").to_string());
-    let container_background  = use_state(|| default_for("container_background").to_string());
-    let button_color          = use_state(|| default_for("button_color").to_string());
-    let container_button_color= use_state(|| default_for("container_button_color").to_string());
-    let button_text_color     = use_state(|| default_for("button_text_color").to_string());
-    let text_color            = use_state(|| default_for("text_color").to_string());
-    let text_secondary_color  = use_state(|| default_for("text_secondary_color").to_string());
-    let border_color          = use_state(|| default_for("border_color").to_string());
-    let accent_color          = use_state(|| default_for("accent_color").to_string());
-    let prog_bar_color        = use_state(|| default_for("prog_bar_color").to_string());
-    let standout_color        = use_state(|| default_for("standout_color").to_string());
-    let hover_color           = use_state(|| default_for("hover_color").to_string());
-    let link_color            = use_state(|| default_for("link_color").to_string());
-    let thumb_color           = use_state(|| default_for("thumb_color").to_string());
-    let unfilled_color        = use_state(|| default_for("unfilled_color").to_string());
-    let check_box_color       = use_state(|| default_for("check_box_color").to_string());
-    let bonus_color           = use_state(|| default_for("bonus_color").to_string());
-    let error_color           = use_state(|| default_for("error_color").to_string());
-
-    let get_color = |key: &str| -> String {
-        match key {
-            "background_color"       => (*background_color).clone(),
-            "secondary_background"   => (*secondary_background).clone(),
-            "container_background"   => (*container_background).clone(),
-            "button_color"           => (*button_color).clone(),
-            "container_button_color" => (*container_button_color).clone(),
-            "button_text_color"      => (*button_text_color).clone(),
-            "text_color"             => (*text_color).clone(),
-            "text_secondary_color"   => (*text_secondary_color).clone(),
-            "border_color"           => (*border_color).clone(),
-            "accent_color"           => (*accent_color).clone(),
-            "prog_bar_color"         => (*prog_bar_color).clone(),
-            "standout_color"         => (*standout_color).clone(),
-            "hover_color"            => (*hover_color).clone(),
-            "link_color"             => (*link_color).clone(),
-            "thumb_color"            => (*thumb_color).clone(),
-            "unfilled_color"         => (*unfilled_color).clone(),
-            "check_box_color"        => (*check_box_color).clone(),
-            "bonus_color"            => (*bonus_color).clone(),
-            "error_color"            => (*error_color).clone(),
-            _ => "#000000".to_string(),
-        }
-    };
-
-    let make_color_input = |key: &'static str, label: &'static str| {
-        let bg_h = background_color.clone();
-        let sec_bg_h = secondary_background.clone();
-        let con_bg_h = container_background.clone();
-        let btn_h = button_color.clone();
-        let con_btn_h = container_button_color.clone();
-        let btn_txt_h = button_text_color.clone();
-        let txt_h = text_color.clone();
-        let txt_sec_h = text_secondary_color.clone();
-        let brd_h = border_color.clone();
-        let acc_h = accent_color.clone();
-        let prg_h = prog_bar_color.clone();
-        let std_h = standout_color.clone();
-        let hov_h = hover_color.clone();
-        let lnk_h = link_color.clone();
-        let thm_h = thumb_color.clone();
-        let unf_h = unfilled_color.clone();
-        let chk_h = check_box_color.clone();
-        let bon_h = bonus_color.clone();
-        let err_h = error_color.clone();
-
-        let current_val = match key {
-            "background_color"       => (*bg_h).clone(),
-            "secondary_background"   => (*sec_bg_h).clone(),
-            "container_background"   => (*con_bg_h).clone(),
-            "button_color"           => (*btn_h).clone(),
-            "container_button_color" => (*con_btn_h).clone(),
-            "button_text_color"      => (*btn_txt_h).clone(),
-            "text_color"             => (*txt_h).clone(),
-            "text_secondary_color"   => (*txt_sec_h).clone(),
-            "border_color"           => (*brd_h).clone(),
-            "accent_color"           => (*acc_h).clone(),
-            "prog_bar_color"         => (*prg_h).clone(),
-            "standout_color"         => (*std_h).clone(),
-            "hover_color"            => (*hov_h).clone(),
-            "link_color"             => (*lnk_h).clone(),
-            "thumb_color"            => (*thm_h).clone(),
-            "unfilled_color"         => (*unf_h).clone(),
-            "check_box_color"        => (*chk_h).clone(),
-            "bonus_color"            => (*bon_h).clone(),
-            "error_color"            => (*err_h).clone(),
-            _ => "#000000".to_string(),
-        };
-
-        let on_change = Callback::from(move |e: Event| {
-            let input: web_sys::HtmlInputElement = e.target_unchecked_into();
-            let val = input.value();
-            match key {
-                "background_color"       => bg_h.set(val),
-                "secondary_background"   => sec_bg_h.set(val),
-                "container_background"   => con_bg_h.set(val),
-                "button_color"           => btn_h.set(val),
-                "container_button_color" => con_btn_h.set(val),
-                "button_text_color"      => btn_txt_h.set(val),
-                "text_color"             => txt_h.set(val),
-                "text_secondary_color"   => txt_sec_h.set(val),
-                "border_color"           => brd_h.set(val),
-                "accent_color"           => acc_h.set(val),
-                "prog_bar_color"         => prg_h.set(val),
-                "standout_color"         => std_h.set(val),
-                "hover_color"            => hov_h.set(val),
-                "link_color"             => lnk_h.set(val),
-                "thumb_color"            => thm_h.set(val),
-                "unfilled_color"         => unf_h.set(val),
-                "check_box_color"        => chk_h.set(val),
-                "bonus_color"            => bon_h.set(val),
-                "error_color"            => err_h.set(val),
-                _ => {}
-            }
-        });
-
-        html! {
-            <div class="custom-theme-color-row">
-                <label class="custom-theme-color-label">{label}</label>
-                <div class="custom-theme-color-input-wrap">
-                    <input
-                        type="color"
-                        value={current_val.clone()}
-                        onchange={on_change}
-                        class="custom-theme-color-picker"
-                    />
-                    <span class="custom-theme-color-hex">{current_val}</span>
-                </div>
-            </div>
-        }
-    };
-
-    let on_name_input = {
-        let theme_name = theme_name.clone();
-        Callback::from(move |e: InputEvent| {
-            let input: web_sys::HtmlInputElement = e.target_unchecked_into();
-            theme_name.set(input.value());
-        })
-    };
-
-    let on_submit = {
-        let theme_name = theme_name.clone();
-        let saving = saving.clone();
-        let on_created = props.on_created.clone();
-        let dispatch = dispatch.clone();
-        let state = state.clone();
-
-        let bg = (*background_color).clone();
-        let sec_bg = (*secondary_background).clone();
-        let con_bg = (*container_background).clone();
-        let btn = (*button_color).clone();
-        let con_btn = (*container_button_color).clone();
-        let btn_txt = (*button_text_color).clone();
-        let txt = (*text_color).clone();
-        let txt_sec = (*text_secondary_color).clone();
-        let brd = (*border_color).clone();
-        let acc = (*accent_color).clone();
-        let prg = (*prog_bar_color).clone();
-        let std = (*standout_color).clone();
-        let hov = (*hover_color).clone();
-        let lnk = (*link_color).clone();
-        let thm = (*thumb_color).clone();
-        let unf = (*unfilled_color).clone();
-        let chk = (*check_box_color).clone();
-        let bon = (*bonus_color).clone();
-        let err = (*error_color).clone();
-
-        // Reset handles for after submit
-        let bg_h = background_color.clone();
-        let sec_bg_h = secondary_background.clone();
-        let con_bg_h = container_background.clone();
-        let btn_h = button_color.clone();
-        let con_btn_h = container_button_color.clone();
-        let btn_txt_h = button_text_color.clone();
-        let txt_h = text_color.clone();
-        let txt_sec_h = text_secondary_color.clone();
-        let brd_h = border_color.clone();
-        let acc_h = accent_color.clone();
-        let prg_h = prog_bar_color.clone();
-        let std_h = standout_color.clone();
-        let hov_h = hover_color.clone();
-        let lnk_h = link_color.clone();
-        let thm_h = thumb_color.clone();
-        let unf_h = unfilled_color.clone();
-        let chk_h = check_box_color.clone();
-        let bon_h = bonus_color.clone();
-        let err_h = error_color.clone();
-
+    let onsubmit = {
+        let (name, colors, saving, on_created) = (name.clone(), colors.clone(), saving.clone(), props.on_created.clone());
+        let failed = i18n.t("custom_theme_creator.create_failed");
         Callback::from(move |e: SubmitEvent| {
             e.prevent_default();
-            let name = (*theme_name).trim().to_string();
-            if name.is_empty() {
-                return;
-            }
-
-            if let (Some(api_key), Some(user_id), Some(server_name)) = (
-                state.auth_details.as_ref().and_then(|d| d.api_key.clone()),
-                state.user_details.as_ref().map(|d| d.UserID),
-                state.auth_details.as_ref().map(|d| d.server_name.clone()),
-            ) {
-                saving.set(true);
-                let saving = saving.clone();
-                let theme_name = theme_name.clone();
-                let on_created = on_created.clone();
-                let _dispatch = dispatch.clone();
-
-                let req = CreateCustomThemeRequest {
-                    user_id,
-                    name: name.clone(),
-                    background_color: bg.clone(),
-                    secondary_background: sec_bg.clone(),
-                    container_background: con_bg.clone(),
-                    button_color: btn.clone(),
-                    container_button_color: con_btn.clone(),
-                    button_text_color: btn_txt.clone(),
-                    text_color: txt.clone(),
-                    text_secondary_color: txt_sec.clone(),
-                    border_color: brd.clone(),
-                    accent_color: acc.clone(),
-                    prog_bar_color: prg.clone(),
-                    standout_color: std.clone(),
-                    hover_color: hov.clone(),
-                    link_color: lnk.clone(),
-                    thumb_color: thm.clone(),
-                    unfilled_color: unf.clone(),
-                    check_box_color: chk.clone(),
-                    bonus_color: bon.clone(),
-                    error_color: err.clone(),
-                };
-
-                let bg_h = bg_h.clone();
-                let sec_bg_h = sec_bg_h.clone();
-                let con_bg_h = con_bg_h.clone();
-                let btn_h = btn_h.clone();
-                let con_btn_h = con_btn_h.clone();
-                let btn_txt_h = btn_txt_h.clone();
-                let txt_h = txt_h.clone();
-                let txt_sec_h = txt_sec_h.clone();
-                let brd_h = brd_h.clone();
-                let acc_h = acc_h.clone();
-                let prg_h = prg_h.clone();
-                let std_h = std_h.clone();
-                let hov_h = hov_h.clone();
-                let lnk_h = lnk_h.clone();
-                let thm_h = thm_h.clone();
-                let unf_h = unf_h.clone();
-                let chk_h = chk_h.clone();
-                let bon_h = bon_h.clone();
-                let err_h = err_h.clone();
-
-                spawn_local(async move {
-                    match call_create_custom_theme(&server_name, &api_key, &req).await {
-                        Ok(_) => {
-                            // Reset form
-                            theme_name.set("".to_string());
-                            bg_h.set(default_for("background_color").to_string());
-                            sec_bg_h.set(default_for("secondary_background").to_string());
-                            con_bg_h.set(default_for("container_background").to_string());
-                            btn_h.set(default_for("button_color").to_string());
-                            con_btn_h.set(default_for("container_button_color").to_string());
-                            btn_txt_h.set(default_for("button_text_color").to_string());
-                            txt_h.set(default_for("text_color").to_string());
-                            txt_sec_h.set(default_for("text_secondary_color").to_string());
-                            brd_h.set(default_for("border_color").to_string());
-                            acc_h.set(default_for("accent_color").to_string());
-                            prg_h.set(default_for("prog_bar_color").to_string());
-                            std_h.set(default_for("standout_color").to_string());
-                            hov_h.set(default_for("hover_color").to_string());
-                            lnk_h.set(default_for("link_color").to_string());
-                            thm_h.set(default_for("thumb_color").to_string());
-                            unf_h.set(default_for("unfilled_color").to_string());
-                            chk_h.set(default_for("check_box_color").to_string());
-                            bon_h.set(default_for("bonus_color").to_string());
-                            err_h.set(default_for("error_color").to_string());
-                            saving.set(false);
-                            on_created.emit(());
-                        }
-                        Err(e) => {
-                            let formatted = format_error_message(&e.to_string());
-                            Dispatch::<NotificationState>::global().reduce_mut(|s| {
-                                s.error_message =
-                                    Some(format!("Failed to create theme: {}", formatted));
-                            });
-                            saving.set(false);
-                        }
+            let theme_name = name.trim().to_string();
+            let Some((server, key, user_id)) = account.clone().filter(|_| !theme_name.is_empty() && !*saving) else { return };
+            let color = |field: &str| color_of(&colors, field);
+            let request = CreateCustomThemeRequest {
+                user_id,
+                name: theme_name,
+                background_color: color("background_color"),
+                secondary_background: color("secondary_background"),
+                container_background: color("container_background"),
+                button_color: color("button_color"),
+                container_button_color: color("container_button_color"),
+                button_text_color: color("button_text_color"),
+                text_color: color("text_color"),
+                text_secondary_color: color("text_secondary_color"),
+                border_color: color("border_color"),
+                accent_color: color("accent_color"),
+                prog_bar_color: color("prog_bar_color"),
+                standout_color: color("standout_color"),
+                hover_color: color("hover_color"),
+                link_color: color("link_color"),
+                thumb_color: color("thumb_color"),
+                unfilled_color: color("unfilled_color"),
+                check_box_color: color("check_box_color"),
+                bonus_color: color("bonus_color"),
+                error_color: color("error_color"),
+            };
+            let (name, colors, saving) = (name.clone(), colors.clone(), saving.clone());
+            let (on_created, failed) = (on_created.clone(), failed.clone());
+            saving.set(true);
+            spawn_local(async move {
+                match call_create_custom_theme(&server, &key, &request).await {
+                    Ok(_) => {
+                        name.set(String::new());
+                        colors.set(default_colors());
+                        on_created.emit(());
                     }
-                });
-            }
+                    Err(e) => say_failed(&failed, e),
+                }
+                saving.set(false);
+            });
         })
     };
-
-    let preview_bg = get_color("background_color");
-    let preview_text = get_color("text_color");
-    let preview_swatch1 = get_color("prog_bar_color");
-    let preview_swatch2 = get_color("standout_color");
-    let name_val = (*theme_name).clone();
-    let is_disabled = *saving || (*theme_name).trim().is_empty();
-
+    let on_name = {
+        let name = name.clone();
+        Callback::from(move |e: InputEvent| name.set(e.target_unchecked_into::<HtmlInputElement>().value()))
+    };
+    let swatch = |field: &str| html! { <span style={format!("background-color:{};", color_of(&colors, field))}></span> };
     html! {
-        <div class="custom-theme-creator p-6 space-y-6">
-            // Live preview card
-            <div class="custom-theme-preview-wrap">
-                <span class="custom-theme-preview-label">{ &i18n_preview }</span>
-                <div class="custom-theme-preview-card" style={format!(
-                    "background-color:{};border-radius:10px;padding:12px;min-height:74px;box-shadow:0 1px 4px rgba(0,0,0,.25);display:inline-block;min-width:160px;",
-                    preview_bg
-                )}>
-                    <div style={format!("color:{};font-size:13px;font-weight:600;line-height:1.2;margin-bottom:6px;", preview_text)}>
-                        if name_val.is_empty() { { &i18n_my_theme } } else { {name_val.clone()} }
-                    </div>
-                    <div style="display:flex;gap:4px;">
-                        <span style={format!("display:inline-block;width:18px;height:18px;border-radius:4px;background-color:{};", preview_swatch1)}></span>
-                        <span style={format!("display:inline-block;width:18px;height:18px;border-radius:4px;background-color:{};opacity:0.6;", preview_swatch2)}></span>
-                    </div>
+        <form class="st-form" {onsubmit}>
+            <div class="st-theme-name">
+                { field(i18n.t("custom_theme_creator.theme_name"), None, None, html! {
+                    <input type="text" class="input" maxlength="255" value={(*name).clone()} oninput={on_name} />
+                }) }
+                <div class="st-theme-preview" style={format!("background-color:{};color:{};",
+                    color_of(&colors, "background_color"), color_of(&colors, "text_color"))}>
+                    <strong>{ if name.trim().is_empty() { i18n.t("custom_theme_creator.my_theme") } else { (*name).clone() } }</strong>
+                    <div>{ swatch("prog_bar_color") }{ swatch("standout_color") }</div>
                 </div>
             </div>
-
-            <form onsubmit={on_submit} class="space-y-4">
-                // Theme name input
-                <div class="custom-theme-name-row">
-                    <label class="custom-theme-name-label">{ &i18n_theme_name }</label>
-                    <input
-                        type="text"
-                        placeholder="My Custom Theme"
-                        value={(*theme_name).clone()}
-                        oninput={on_name_input}
-                        class="custom-theme-name-input"
-                        maxlength="255"
-                    />
-                </div>
-
-                // Color pickers grid
-                <div class="custom-theme-colors-grid">
-                    { COLOR_FIELDS.iter().map(|f| make_color_input(f.key, f.label)).collect::<Html>() }
-                </div>
-
-                <button
-                    type="submit"
-                    class="custom-theme-submit-btn"
-                    disabled={is_disabled}
-                >
-                    if *saving {
-                        <span class="animate-spin inline-block mr-2">{"⟳"}</span>
-                        {"Saving..."}
-                    } else {
-                        <i class="ph ph-plus-circle mr-1"></i>
-                        { &i18n_create_theme }
+            <div class="st-colors">
+                { for COLOR_FIELDS.iter().zip(colors.iter()).enumerate().map(|(index, (color, value))| {
+                    let onchange = {
+                        let colors = colors.clone();
+                        Callback::from(move |e: Event| {
+                            let mut next = (*colors).clone();
+                            next[index] = e.target_unchecked_into::<HtmlInputElement>().value();
+                            colors.set(next);
+                        })
+                    };
+                    html! {
+                        <label>
+                            <input type="color" value={value.clone()} {onchange} />
+                            <span>{ color.label }</span>
+                            <span class="st-mono">{ value }</span>
+                        </label>
                     }
-                </button>
-            </form>
-        </div>
+                }) }
+            </div>
+            <button type="submit" class="pm-btn pm-btn--primary st-submit" disabled={*saving || name.trim().is_empty()}>
+                if *saving { <span class="pm-spinner"></span> } else { <i class="ph ph-plus"></i> }
+                { i18n.t("custom_theme_creator.create_theme") }
+            </button>
+        </form>
     }
+}
+
+fn default_colors() -> Vec<String> {
+    COLOR_FIELDS.iter().map(|field| default_for(field.key).to_string()).collect()
+}
+
+fn color_of(colors: &[String], key: &str) -> String {
+    COLOR_FIELDS.iter().position(|field| field.key == key).map(|i| colors[i].clone()).unwrap_or_default()
 }

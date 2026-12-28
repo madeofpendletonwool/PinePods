@@ -2,6 +2,7 @@
 //! on episode cards, the picker overlay (mounted once at the app root) and the settings manager.
 //! The store also keeps the inbox count shown in the drawer.
 
+use crate::components::setting_components::ui::{use_question, Question};
 use crate::components::context::{AppState, NotificationState};
 use crate::components::i18n::use_translation;
 use crate::requests::inbox_req::{self, EpisodeLabel, EpisodeRef, LABEL_COLORS};
@@ -367,13 +368,15 @@ pub fn label_manager() -> Html {
         })
     };
 
+    let (ask, question_dialog) = use_question();
     let i18n_delete_confirm = i18n.t("labels.delete_confirm").to_string();
     let i18n_episodes = i18n.t("labels.episode_count").to_string();
 
     html! {
         <div class="label-manager">
+            { question_dialog }
             if state.labels.is_empty() {
-                <p class="item_container-text text-sm mb-3">{ i18n.t("labels.none_yet") }</p>
+                <p class="settings-row-desc">{ i18n.t("labels.none_yet") }</p>
             }
             <ul class="label-manager-list">
                 { for state.labels.iter().map(|l| {
@@ -405,7 +408,7 @@ pub fn label_manager() -> Html {
                                 <form class="label-new" {onsubmit}>
                                     <input
                                         type="text"
-                                        class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                                        class="input"
                                         maxlength="64"
                                         value={name.clone()}
                                         oninput={Callback::from(move |e: InputEvent| {
@@ -434,26 +437,26 @@ pub fn label_manager() -> Html {
                             Callback::from(move |_| editing.set(Some((l.label_id, l.name.clone(), l.color.clone()))))
                         };
                         let confirm = i18n_delete_confirm.replace("{name}", &l.name);
+                        let (ask, action) = (ask.clone(), i18n.t("labels.delete"));
                         let delete = Callback::from(move |_| {
-                            let ok = web_sys::window().and_then(|w| w.confirm_with_message(&confirm).ok()).unwrap_or(false);
-                            if !ok {
-                                return;
-                            }
-                            let Some((server, api_key, _)) = creds() else { return };
-                            spawn_local(async move {
-                                match inbox_req::call_delete_label(&server, &api_key, id).await {
-                                    Ok(()) => reload(),
-                                    Err(e) => toast_error(&Dispatch::<NotificationState>::global(), e.to_string()),
-                                }
+                            let run = Callback::from(move |_: ()| {
+                                let Some((server, api_key, _)) = creds() else { return };
+                                spawn_local(async move {
+                                    match inbox_req::call_delete_label(&server, &api_key, id).await {
+                                        Ok(()) => reload(),
+                                        Err(e) => toast_error(&Dispatch::<NotificationState>::global(), e.to_string()),
+                                    }
+                                });
                             });
+                            ask.emit(Question { message: confirm.clone(), action: action.clone(), run });
                         });
                         html! {
                             <li class="label-manager-row">
                                 <span class={classes!("ep-label", color_class(&l.color))}>{ l.name.clone() }</span>
                                 <span class="label-manager-count">{ i18n_episodes.replace("{count}", &l.episode_count.to_string()) }</span>
                                 <span class="label-manager-actions">
-                                    <button class="ico" title={i18n.t("labels.rename")} onclick={start_edit}><i class="ph ph-pencil-simple"></i></button>
-                                    <button class="ico" title={i18n.t("labels.delete")} onclick={delete}><i class="ph ph-trash"></i></button>
+                                    <button class="pm-icon-btn" aria-label={i18n.t("labels.rename")} title={i18n.t("labels.rename")} onclick={start_edit}><i class="ph ph-pencil-simple"></i></button>
+                                    <button class="pm-icon-btn" aria-label={i18n.t("labels.delete")} title={i18n.t("labels.delete")} onclick={delete}><i class="ph ph-trash"></i></button>
                                 </span>
                             </li>
                         }
@@ -463,7 +466,7 @@ pub fn label_manager() -> Html {
             <form class="label-new" onsubmit={save_new}>
                 <input
                     type="text"
-                    class="search-bar-input border text-sm rounded-lg block w-full p-2.5"
+                    class="input"
                     maxlength="64"
                     placeholder={i18n.t("labels.new_label")}
                     value={(*new_name).clone()}

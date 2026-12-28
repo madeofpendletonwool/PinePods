@@ -1,1020 +1,305 @@
-use crate::components::context::{AppState, NotificationState};
-use crate::components::gen_funcs::validate_user_input;
-use crate::components::gen_funcs::{
-    encode_password, validate_email, validate_username, ValidationError,
+//! Settings: the server's users, for admins.
+
+use super::ui::{
+    add_button, chip, empty, field, icon_button, item, lead_initial, loading, say, say_failed, switch, toolbar,
+    use_account, use_form, Form, Tone,
 };
-use crate::requests::setting_reqs::call_get_user_info;
+use crate::components::gen_funcs::{encode_password, validate_email, validate_password, validate_username};
+use crate::components::i18n::use_translation;
+use crate::components::modal::{ConfirmModal, Modal};
 use crate::requests::setting_reqs::{
-    call_add_user, call_check_admin, call_delete_user, call_set_email, call_set_fullname,
+    call_add_user, call_check_admin, call_delete_user, call_get_user_info, call_set_email, call_set_fullname,
     call_set_isadmin, call_set_password, call_set_username, AddSettingsUserRequest, SettingsUser,
 };
-use std::borrow::Borrow;
-use wasm_bindgen::JsCast;
-use web_sys::console;
-use yew::platform::spawn_local;
+use anyhow::Error;
+use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
-use yewdux::prelude::*;
-use crate::components::i18n::use_translation;
-use crate::components::modal::Modal;
-// use crate::gen_components::_ErrorMessageProps::error_message;
+
+/// The account the server runs its own jobs with. It can't be edited, so it isn't listed.
+const SERVER_USER: i32 = 1;
+
+#[derive(Clone, PartialEq)]
+enum Open {
+    New,
+    Edit(SettingsUser),
+    Delete(SettingsUser),
+}
 
 #[function_component(UserSettings)]
 pub fn user_settings() -> Html {
     let (i18n, _) = use_translation();
-    let (state, _dispatch) = use_store::<AppState>();
-    let ui_user = _dispatch.clone();
-    let ui_wasm = _dispatch.clone();
-    let server_name = state.auth_details.as_ref().map(|ud| ud.server_name.clone());
-    let api_key = state.auth_details.as_ref().map(|ud| ud.api_key.clone());
-    let new_username = use_state(|| "".to_string());
-    let new_password = use_state(|| "".to_string());
-    let email = use_state(|| "".to_string());
-    let fullname = use_state(|| "".to_string());
-    let admin_status = use_state(|| false);
-    let selected_user_id = use_state(|| None);
-    let error_message_container = use_state(|| "".to_string());
-    let admin_edit_status = use_state(|| 0);
-    let update_trigger = use_state(|| false);
-
-    // Define the type of user in the Vec
-    let users: UseStateHandle<Vec<SettingsUser>> = use_state(|| Vec::new());
-    // let selected_user = users
-    //     .iter()
-    //     .find(|u| Some(Some(u.userid)) == *selected_user_id);
+    let account = use_account();
+    let users = use_state(|| None::<Vec<SettingsUser>>);
+    let open = use_state(|| None::<Open>);
+    let busy = use_state(|| false);
+    let reload = use_state(|| 0u32);
 
     {
-        let users = users.clone();
-        let update_trigger_effect = update_trigger.clone();
-        use_effect_with(
-            (api_key.clone(), server_name.clone(), *update_trigger_effect),
-            move |(api_key, server_name, _update_trigger_effect)| {
-                let users = users.clone();
-                let api_key = api_key.clone();
-                let server_name = server_name.clone();
-                let future = async move {
-                    if let (Some(api_key), Some(server_name)) = (api_key, server_name) {
-                        let response = call_get_user_info(server_name, api_key.unwrap()).await;
-                        match response {
-                            Ok(user_info) => {
-                                users.set(user_info);
-                            }
-                            Err(e) => {
-                                console::log_1(&format!("Error getting user info: {}", e).into());
-
-                                // Dispatch::<NotificationState>::global().reduce_mut(|state| state.error_message = Option::from(format!("Error getting user info: {}", e).to_string()))
-                            }
+        let (users, failed) = (users.clone(), i18n.t("users.load_failed"));
+        use_effect_with((account.clone(), *reload), move |(account, _)| {
+            if let Some((server, key, _)) = account.clone() {
+                spawn_local(async move {
+                    match call_get_user_info(server, key).await {
+                        Ok(found) => users.set(Some(found.into_iter().filter(|u| u.userid != SERVER_USER).collect())),
+                        Err(e) => {
+                            say_failed(&failed, e);
+                            users.set(Some(Vec::new()));
                         }
                     }
-                };
-                spawn_local(future);
-                // Return cleanup function
-                || {}
-            },
-        );
-    }
-
-    {
-        let selected_user_id = selected_user_id.clone();
-        let users = users.clone();
-        let new_username = new_username.clone();
-        let fullname = fullname.clone();
-        let email = email.clone();
-        let admin_status = admin_status.clone();
-        let new_password = new_password.clone(); // Add this
-
-        use_effect_with(selected_user_id.clone(), move |_| {
-            if let Some(Some(user_id)) = *selected_user_id {
-                if let Some(user) = users.iter().find(|u| u.userid == user_id) {
-                    new_username.set(user.username.clone());
-                    fullname.set(user.fullname.clone());
-                    email.set(user.email.clone());
-                    admin_status.set(user.isadmin == 1);
-                    new_password.set("password".to_string()); // Set default password
-                }
+                });
             }
-            || ()
         });
     }
 
-    // Define the state of the application
-    #[derive(Clone, PartialEq)]
-    enum PageState {
-        Hidden,
-        Shown,
-        Edit,
-    }
-    #[allow(non_camel_case_types)]
-    enum email_error_notice {
-        Hidden,
-        Shown,
-    }
-    #[allow(non_camel_case_types)]
-    enum password_error_notice {
-        Hidden,
-        Shown,
-    }
-    #[allow(non_camel_case_types)]
-    enum username_error_notice {
-        Hidden,
-        Shown,
-    }
-    #[allow(non_camel_case_types)]
-    enum error_container_state {
-        Hidden,
-        Shown,
-    }
-
-    //Define States for error message
-    let email_error = use_state(|| email_error_notice::Hidden);
-    let password_error = use_state(|| password_error_notice::Hidden);
-    let username_error = use_state(|| username_error_notice::Hidden);
-    let error_container = use_state(|| error_container_state::Hidden);
-
-    // Define the initial state
-    let page_state = use_state(|| PageState::Hidden);
-
-    let on_close_modal = {
-        let page_state = page_state.clone();
+    let close = {
+        let open = open.clone();
+        Callback::from(move |_: ()| open.set(None))
+    };
+    let on_saved = {
+        let (open, reload) = (open.clone(), reload.clone());
         Callback::from(move |_: ()| {
-            page_state.set(PageState::Hidden);
+            open.set(None);
+            reload.set(*reload + 1);
         })
     };
-    let close_click = {
-        let on_close_modal = on_close_modal.clone();
-        Callback::from(move |_: MouseEvent| on_close_modal.emit(()))
-    };
-
-    // Define the callback functions
-    let on_create_new_user = {
-        let page_state = page_state.clone();
-        Callback::from(move |_| {
-            page_state.set(PageState::Shown);
-        })
-    };
-
-    let on_fullname_change = {
-        let fullname = fullname.clone();
-        Callback::from(move |e: InputEvent| {
-            let value = e
-                .target_unchecked_into::<web_sys::HtmlInputElement>()
-                .value();
-            // This resets the default value to whatever was typed
-            fullname.set(value);
-        })
-    };
-
-    let on_username_change = {
-        let new_username = new_username.clone();
-        Callback::from(move |e: InputEvent| {
-            let value = e
-                .target_unchecked_into::<web_sys::HtmlInputElement>()
-                .value();
-            // This resets the default value to whatever was typed
-            new_username.set(value);
-        })
-    };
-
-    let on_email_change = {
-        let email = email.clone();
-        Callback::from(move |e: InputEvent| {
-            let value = e
-                .target_unchecked_into::<web_sys::HtmlInputElement>()
-                .value();
-            // This resets the default value to whatever was typed
-            email.set(value);
-        })
-    };
-
-    let on_password_change = {
-        let new_password = new_password.clone();
-        Callback::from(move |e: InputEvent| {
-            new_password.set(
-                e.target_unchecked_into::<web_sys::HtmlInputElement>()
-                    .value(),
-            );
-        })
-    };
-
-    let on_admin_change = {
-        let admin_status = admin_status.clone();
-        Callback::from(move |e: Event| {
-            let target = e.target().unwrap();
-            let input = target.dyn_into::<web_sys::HtmlInputElement>().unwrap();
-            admin_status.set(input.checked());
-        })
-    };
-    let error_container_create = error_container.clone();
-    let error_message_container_create = error_message_container.clone();
-    let on_create_submit = {
-        let page_state = page_state.clone();
-        let server_name = server_name.clone();
-        let api_key = api_key.clone();
-        let fullname = fullname.clone().to_string();
-        let new_username = new_username.clone().to_string();
-        let email = email.clone().to_string();
-        let new_password = new_password.clone();
-        let username_error = username_error.clone();
-        let password_error = password_error.clone();
-        let email_error = email_error.clone();
-        let on_update_trigger = update_trigger.clone();
-        // Capture translated message before move
-        let invalid_user_data_msg = i18n.t("settings.invalid_user_data").to_string();
-
-        Callback::from(move |e: MouseEvent| {
-            let invalid_user_data_msg = invalid_user_data_msg.clone();
-            let error_container = error_container_create.clone();
-            let error_message_container = error_message_container_create.clone();
-            let update_trigger = on_update_trigger.clone();
-            let call_server = server_name.clone();
-            let call_api = api_key.clone();
-            let new_username = new_username.clone();
-            let new_password = new_password.clone();
-            let fullname = fullname.clone();
-            let email = email.clone();
-
-            e.prevent_default();
-
-            // Validate input
-            let errors = validate_user_input(&new_username, &new_password, &email);
-
-            if errors.contains(&ValidationError::UsernameTooShort) {
-                username_error.set(username_error_notice::Shown);
-            } else {
-                username_error.set(username_error_notice::Hidden);
-            }
-
-            if errors.contains(&ValidationError::PasswordTooShort) {
-                password_error.set(password_error_notice::Shown);
-            } else {
-                password_error.set(password_error_notice::Hidden);
-            }
-
-            if errors.contains(&ValidationError::InvalidEmail) {
-                email_error.set(email_error_notice::Shown);
-            } else {
-                email_error.set(email_error_notice::Hidden);
-            }
-
-            if errors.is_empty() {
-                match encode_password(&new_password) {
-                    Ok(hash_pw) => {
-                        let user_settings = AddSettingsUserRequest {
-                            fullname: fullname.clone(),
-                            username: new_username.clone(),
-                            email: email.clone(),
-                            hash_pw: hash_pw.clone(),
-                        };
-                        let add_user_request = Some(user_settings);
-                        page_state.set(PageState::Hidden);
-
-                        wasm_bindgen_futures::spawn_local(async move {
-                            let on_update_trigger = update_trigger.clone();
-                            if let Some(add_user_request_value) = add_user_request {
-                                match call_add_user(
-                                    call_server.unwrap(),
-                                    call_api.unwrap().unwrap(),
-                                    &add_user_request_value,
-                                )
-                                .await
-                                {
-                                    Ok(_success) => {
-                                        on_update_trigger.set(!*update_trigger);
-                                    }
-                                    Err(e) => {
-                                        error_container.set(error_container_state::Shown);
-                                        // Display the actual error message from the server
-                                        error_message_container.set(e.to_string());
-                                    }
-                                }
-                            } else {
-                                error_container.set(error_container_state::Shown);
-                                error_message_container
-                                    .set(invalid_user_data_msg.clone());
-                            }
-                        });
-                    }
-                    Err(e) => {
-                        error_container.set(error_container_state::Shown);
-                        error_message_container.set(format!("Error creating password hash: {}", e));
-                    }
+    let on_delete = {
+        let (account, busy, on_saved) = (account.clone(), busy.clone(), on_saved.clone());
+        let (done, failed) = (i18n.t("users.deleted"), i18n.t("users.delete_failed"));
+        Callback::from(move |id: i32| {
+            let Some((server, key, _)) = account.clone() else { return };
+            let (busy, on_saved, done, failed) = (busy.clone(), on_saved.clone(), done.clone(), failed.clone());
+            busy.set(true);
+            spawn_local(async move {
+                match call_delete_user(server, key, id).await {
+                    Ok(_) => say(done),
+                    Err(e) => say_failed(&failed, e),
                 }
-            }
+                busy.set(false);
+                on_saved.emit(());
+            });
         })
     };
-
-    // Define the modal components
-    let create_user_modal = html! {
-        <Modal
-            title={i18n.t("settings.create_new_user")}
-            icon={Some(AttrValue::Static("ph-user-plus"))}
-            on_close={on_close_modal.clone()}
-            footer={html! {
-                <>
-                    <button type="button" onclick={close_click.clone()} class="pm-btn pm-btn--ghost">{i18n.t("common.cancel")}</button>
-                    <button type="submit" form="create-user-form" onclick={on_create_submit} class="pm-btn pm-btn--primary">
-                        <i class="ph ph-user-plus"></i>
-                        {i18n.t("settings.submit")}
-                    </button>
-                </>
-            }}
-        >
-            <form id="create-user-form" class="pm-body-form" action="#">
-                <div class={classes!("pm-field", matches!(*username_error, username_error_notice::Shown).then_some("has-error"))}>
-                    <label for="username" class="pm-label">{i18n.t("settings.username")}</label>
-                    <input oninput={on_username_change.clone()} placeholder="pinepods_user1" type="text" id="username" name="username" class="input" autocomplete="off" required=true />
-                    if matches!(*username_error, username_error_notice::Shown) {
-                        <p class="pm-error"><i class="ph ph-warning-circle"></i>{i18n.t("settings.username_min_length")}</p>
-                    }
-                </div>
-                <div class="pm-field">
-                    <label for="fullname" class="pm-label">{i18n.t("settings.full_name")}</label>
-                    <input oninput={on_fullname_change.clone()} placeholder="Pinepods User" type="text" id="fullname" name="fullname" class="input" autocomplete="off" required=true />
-                </div>
-                <div class={classes!("pm-field", matches!(*email_error, email_error_notice::Shown).then_some("has-error"))}>
-                    <label for="email" class="pm-label">{i18n.t("settings.email")}</label>
-                    <input oninput={on_email_change.clone()} placeholder="user@pinepods.online" type="email" id="email" name="email" class="input" autocomplete="off" required=true />
-                    if matches!(*email_error, email_error_notice::Shown) {
-                        <p class="pm-error"><i class="ph ph-warning-circle"></i>{i18n.t("settings.invalid_email_address")}</p>
-                    }
-                </div>
-                <div class={classes!("pm-field", matches!(*password_error, password_error_notice::Shown).then_some("has-error"))}>
-                    <label for="password" class="pm-label">{i18n.t("settings.password")}</label>
-                    <input oninput={on_password_change.clone()} placeholder="my_S3creT_P@$$" type="password" id="password" name="password" class="input" autocomplete="new-password" required=true />
-                    if matches!(*password_error, password_error_notice::Shown) {
-                        <p class="pm-error"><i class="ph ph-warning-circle"></i>{i18n.t("settings.password_min_length")}</p>
-                    }
-                </div>
-            </form>
-        </Modal>
-    };
-
-    let _user_dispatch = ui_user.clone();
-    let edit_admin_call = admin_edit_status.clone();
-    let on_user_row_click = {
-        let selected_user_id = selected_user_id.clone();
-        let page_state = page_state.clone();
-        move |select_user_id: i32, is_admin: i32| {
-            // admin_edit_status.set(is_admin);
-            Callback::from(move |_| {
-                if select_user_id == 1 {
-                    Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                        state.error_message =
-                            Option::from("You cannot edit the background_tasks user.".to_string())
-                    });
-                    return;
-                }
-                edit_admin_call.set(is_admin);
-                selected_user_id.set(Some(Some(select_user_id))); // Wrap the value in double Some()
-                page_state.set(PageState::Edit); // Move to the edit page state
-            })
+    let dialog = match (*open).clone() {
+        None => html! {},
+        Some(Open::New) => html! { <UserDialog user={None::<SettingsUser>} {on_saved} on_close={close} /> },
+        Some(Open::Edit(user)) => html! { <UserDialog user={Some(user)} {on_saved} on_close={close} /> },
+        Some(Open::Delete(user)) => {
+            let id = user.userid;
+            html! {
+                <ConfirmModal title={i18n.t("users.delete_title").replace("{name}", &user.username)}
+                    message={Some(AttrValue::from(i18n.t("users.delete_message")))}
+                    confirm_label={i18n.t("settings.delete_user")} cancel_label={Some(AttrValue::from(i18n.t("common.cancel")))}
+                    icon={Some(AttrValue::Static("ph-trash"))} danger=true busy={*busy}
+                    on_confirm={on_delete.reform(move |_| id)} on_close={close} />
+            }
         }
     };
 
-    let error_message_container_edit = error_message_container.clone();
-    let error_container_edit = error_container.clone();
-
-    let delete_dispatch = ui_user.clone();
-    let on_delete_click = {
-        let server_name = server_name.clone();
-        let api_key = api_key.clone();
-        let selected_user_id = selected_user_id.clone();
-        let page_state = page_state.clone();
-        let user_dispatch = delete_dispatch.clone();
-        Callback::from(move |e: MouseEvent| {
-            e.prevent_default();
-            if let Some(Some(user_id)) = *selected_user_id {
-                let server_name = server_name.clone();
-                let api_key = api_key.clone();
-                let page_state = page_state.clone();
-                let _user_dispatch = user_dispatch.clone();
-                wasm_bindgen_futures::spawn_local(async move {
-                    match call_delete_user(server_name.unwrap(), api_key.unwrap().unwrap(), user_id)
-                        .await
-                    {
-                        Ok(_response) => {
-                            Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                state.info_message = Some("User deleted successfully".to_string())
-                            });
-                            page_state.set(PageState::Hidden); // Navigate back to the list page state
-                        }
-                        Err(e) => {
-                            web_sys::console::log_1(
-                                &format!("Failed to delete user: {}", e).into(),
-                            );
-                            Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                state.error_message = Some("Failed to delete user".to_string())
-                            });
-                        }
-                    }
-                });
-            } else {
-                Dispatch::<NotificationState>::global()
-                    .reduce_mut(|state| state.error_message = Some("No user selected".to_string()));
-            }
-        })
+    let me = account.as_ref().map(|(_, _, user_id)| *user_id);
+    let show = |which: Open| {
+        let open = open.clone();
+        Callback::from(move |_: MouseEvent| open.set(Some(which.clone())))
     };
-    let edit_users = users.clone();
-    let username_users = users.clone();
-    let admin_status_clone = admin_status.clone();
-    let on_edit_submit = {
-        let fullname = fullname.clone().to_string();
-        let page_state = page_state.clone();
-        let new_username = new_username.clone().to_string();
-        let server_name = server_name.clone();
-        let api_key = api_key.clone();
-        let email = email.clone().to_string();
-        let new_password = new_password.clone();
-        let dispatch_wasm = ui_wasm.clone();
-        let edit_selected_user_id = selected_user_id.clone();
-        let username_error_edit = username_error.clone();
-        let email_error_edit = email_error.clone();
-        let password_error_edit = password_error.clone();
-        let on_update_trigger = update_trigger.clone();
-        Callback::from(move |e: MouseEvent| {
-            let error_container = error_container_edit.clone();
-            let error_message_container = error_message_container_edit.clone();
-            // let update_trigger = on_update_trigger.clone();
-            let username_error = username_error_edit.clone();
-            let email_error = email_error_edit.clone();
-            let password_error = password_error_edit.clone();
-
-            let dispatch_wasm = dispatch_wasm.clone();
-            let new_username = new_username.clone();
-            let new_password = new_password.clone();
-            let fullname = fullname.clone();
-            let email = email.clone();
-            let admin_status = admin_status_clone.clone();
-            let call_selected_user_id = edit_selected_user_id.clone();
-            e.prevent_default();
-
-            // Check if each field has input and call the corresponding API function
-            let _fullname_dispatch = dispatch_wasm.clone();
-            let page_state_name = page_state.clone();
-            let page_state_user = page_state.clone();
-            let page_state_pass = page_state.clone();
-            let page_state_email = page_state.clone();
-            let page_state_true = page_state.clone();
-            let page_state_false = page_state.clone();
-            let admin_edit_status_call = admin_edit_status.clone();
-            let admin_edit_status_false = admin_edit_status.clone();
-            let update_trigger_name = on_update_trigger.clone();
-            let update_trigger_user = on_update_trigger.clone();
-            let update_trigger_pass = on_update_trigger.clone();
-            let update_trigger_email = on_update_trigger.clone();
-            let update_trigger_true = on_update_trigger.clone();
-            let update_trigger_false = on_update_trigger.clone();
-            let error_container_name = error_container.clone();
-            let error_message_container_name = error_message_container.clone();
-            if !fullname.is_empty()
-                && fullname
-                    != username_users
-                        .iter()
-                        .find(|u| Some(Some(u.userid)) == *selected_user_id)
-                        .map(|u| u.fullname.clone())
-                        .unwrap_or_default()
-            {
-                wasm_bindgen_futures::spawn_local({
-                    let update_trigger_in_check = update_trigger_name.clone();
-                    let server_name_cloned = server_name.clone();
-                    let api_key_cloned = api_key.clone();
-                    let name_cloned = fullname.clone();
-                    let selected_user_id_cloned = call_selected_user_id.clone();
-
-                    async move {
-                        if let Some(server_name_unwrapped) = server_name_cloned {
-                            if let Some(api_key_unwrapped) =
-                                api_key_cloned.as_ref().and_then(|key| key.as_ref())
-                            {
-                                if let Some(user_id) = *selected_user_id_cloned {
-                                    page_state_name.set(PageState::Hidden);
-                                    match call_set_fullname(
-                                        server_name_unwrapped,
-                                        api_key_unwrapped.clone(),
-                                        user_id.unwrap(),
-                                        name_cloned,
-                                    )
-                                    .await
-                                    {
-                                        Ok(_) => {
-                                            update_trigger_in_check.set(!*update_trigger_in_check);
-                                        }
-                                        Err(e) => {
-                                            error_container_name.set(error_container_state::Shown);
-                                            error_message_container_name.set(
-                                                format!("Error updating name: {}", e).to_string(),
-                                            );
-                                        }
-                                    }
-                                } else {
-                                    Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                        state.error_message = Option::from(
-                                            "User ID not available for name update.".to_string(),
-                                        )
-                                    });
-                                }
-                            } else {
-                                Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                    state.error_message = Option::from(
-                                        "API key not available for name update.".to_string(),
-                                    )
-                                });
-                            }
-                        } else {
-                            Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                state.error_message = Option::from(
-                                    "Server name not available for name update.".to_string(),
-                                )
-                            });
-                        }
-                    }
-                });
-            }
-            let error_container_user = error_container.clone();
-            let error_message_container_user = error_message_container.clone();
-            if !new_username.is_empty()
-                && new_username
-                    != username_users
-                        .iter()
-                        .find(|u| Some(Some(u.userid)) == *selected_user_id)
-                        .map(|u| u.username.clone())
-                        .unwrap_or_default()
-            {
-                wasm_bindgen_futures::spawn_local({
-                    let server_name_cloned = server_name.clone();
-                    let api_key_cloned = api_key.clone();
-                    let update_trigger_in_check = update_trigger_user.clone();
-
-                    let user_cloned = new_username.clone();
-                    let selected_user_id_cloned = call_selected_user_id.clone();
-
-                    async move {
-                        if let Some(server_name_unwrapped) = server_name_cloned {
-                            if let Some(api_key_unwrapped) =
-                                api_key_cloned.as_ref().and_then(|key| key.as_ref())
-                            {
-                                if let Some(user_id) = *selected_user_id_cloned {
-                                    let errors = validate_username(new_username.clone().as_str());
-
-                                    if errors.contains(&ValidationError::UsernameTooShort) {
-                                        username_error.set(username_error_notice::Shown);
-                                    } else {
-                                        page_state_user.set(PageState::Hidden);
-                                        match call_set_username(
-                                            server_name_unwrapped,
-                                            api_key_unwrapped.clone(),
-                                            user_id.unwrap(),
-                                            user_cloned,
-                                        )
-                                        .await
-                                        {
-                                            Ok(_) => {
-                                                update_trigger_in_check
-                                                    .set(!*update_trigger_in_check);
-                                            }
-                                            Err(_e) => {
-                                                error_container_user
-                                                    .set(error_container_state::Shown);
-                                                error_message_container_user.set("Error updating username. Username cannot be empty.".to_string());
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                        state.error_message = Option::from(
-                                            "API key not available for username update."
-                                                .to_string(),
-                                        )
-                                    });
-                                }
-                            } else {
-                                Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                    state.error_message = Option::from(
-                                        "API key not available for username update.".to_string(),
-                                    )
-                                });
-                            }
-                        } else {
-                            Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                state.error_message = Option::from(
-                                    "Server name not available for username update.".to_string(),
-                                )
-                            });
-                        }
-                    }
-                });
-            }
-            let error_container_email = error_container.clone();
-            let error_message_container_email = error_message_container.clone();
-            if !email.is_empty()
-                && email
-                    != username_users
-                        .iter()
-                        .find(|u| Some(Some(u.userid)) == *selected_user_id)
-                        .map(|u| u.email.clone())
-                        .unwrap_or_default()
-            {
-                wasm_bindgen_futures::spawn_local({
-                    let server_name_cloned = server_name.clone();
-                    let api_key_cloned = api_key.clone();
-                    let email_cloned = email.clone();
-                    let selected_user_id_cloned = call_selected_user_id.clone();
-                    let update_trigger_in_check = update_trigger_email.clone();
-
-                    async move {
-                        if let Some(server_name_unwrapped) = server_name_cloned {
-                            if let Some(api_key_unwrapped) =
-                                api_key_cloned.as_ref().and_then(|key| key.as_ref())
-                            {
-                                if let Some(user_id) = *selected_user_id_cloned {
-                                    let errors = validate_email(email_cloned.clone().as_str());
-
-                                    if errors.contains(&ValidationError::InvalidEmail) {
-                                        email_error.set(email_error_notice::Shown);
-                                    } else {
-                                        page_state_email.set(PageState::Hidden);
-                                        match call_set_email(
-                                            server_name_unwrapped,
-                                            api_key_unwrapped.clone(),
-                                            user_id.unwrap(),
-                                            email_cloned,
-                                        )
-                                        .await
-                                        {
-                                            Ok(_) => {
-                                                update_trigger_in_check
-                                                    .set(!*update_trigger_in_check);
-                                            }
-                                            Err(_e) => {
-                                                error_container_email
-                                                    .set(error_container_state::Shown);
-                                                error_message_container_email.set(format!("Error updating email. The formatting didn't look quite right").to_string());
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    console::log_1(
-                                        &"User ID not available for email update.".into(),
-                                    );
-                                }
-                            } else {
-                                console::log_1(&"API key not available for email update.".into());
-                            }
-                        } else {
-                            console::log_1(&"Server name not available for email update.".into());
-                        }
-                    }
-                });
-            }
-
-            let error_container_pass = error_container.clone();
-            let error_message_container_pass = error_message_container.clone();
-
-            if !new_password.is_empty() && new_password.to_string() != "password" {
-                wasm_bindgen_futures::spawn_local({
-                    let server_name_cloned = server_name.clone();
-                    let api_key_cloned = api_key.clone();
-                    let new_password_cloned = new_password.clone();
-                    let selected_user_id_cloned = (*call_selected_user_id).clone();
-                    let update_trigger_in_check = update_trigger_pass.clone();
-
-                    async move {
-                        if let Some(server_name_unwrapped) = server_name_cloned {
-                            if let Some(api_key_unwrapped) =
-                                api_key_cloned.as_ref().and_then(|key| key.as_ref())
-                            {
-                                if let Some(Some(user_id)) = selected_user_id_cloned {
-                                    match encode_password(&new_password_cloned) {
-                                        Ok(hash_pw) => {
-                                            let errors = validate_email(
-                                                &new_password_cloned.clone().as_str(),
-                                            );
-
-                                            if errors.contains(&ValidationError::PasswordTooShort) {
-                                                password_error.set(password_error_notice::Shown);
-                                            } else {
-                                                page_state_pass.set(PageState::Hidden);
-                                                match call_set_password(
-                                                    server_name_unwrapped,
-                                                    api_key_unwrapped.clone(),
-                                                    user_id,
-                                                    hash_pw,
-                                                )
-                                                .await
-                                                {
-                                                    Ok(_) => {
-                                                        update_trigger_in_check
-                                                            .set(!*update_trigger_in_check);
-                                                    }
-                                                    Err(_e) => {
-                                                        error_container_pass
-                                                            .set(error_container_state::Shown);
-                                                        error_message_container_pass.set(format!("Error updating password. Passwords must be at least 6 characters long.").to_string());
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        Err(e) => {
-                                            console::log_1(
-                                                &format!("Password encoding failed: {:?}", e)
-                                                    .into(),
-                                            );
-                                        }
-                                    }
-                                } else {
-                                    console::log_1(
-                                        &"User ID not available for password update.".into(),
-                                    );
-                                }
-                            } else {
-                                console::log_1(
-                                    &"API key not available for password update.".into(),
-                                );
-                            }
-                        } else {
-                            console::log_1(
-                                &"Server name not available for password update.".into(),
-                            );
-                        }
-                    }
-                });
-            }
-            let error_container_admin = error_container.clone();
-            let error_message_container_admin = error_message_container.clone();
-            if *admin_status == true {
-                wasm_bindgen_futures::spawn_local({
-                    let server_name_cloned = server_name.clone();
-                    let api_key_cloned = api_key.clone();
-                    let admin_status_cloned = admin_status.clone();
-                    let selected_user_id_cloned = (*call_selected_user_id).clone();
-                    let update_trigger_in_check = update_trigger_true.clone();
-
-                    let users = edit_users.clone();
-
-                    async move {
-                        let current_admin_status = users
-                            .iter()
-                            .find(|u| Some(Some(u.userid)) == selected_user_id_cloned)
-                            .map(|u| u.isadmin == 1)
-                            .unwrap_or(false);
-                        if *admin_status_cloned != current_admin_status {
-                            if let Some(server_name_unwrapped) = server_name_cloned {
-                                if let Some(api_key_unwrapped) =
-                                    api_key_cloned.as_ref().and_then(|key| key.as_ref())
-                                {
-                                    if let Some(Some(user_id)) = selected_user_id_cloned {
-                                        if *admin_edit_status_call == 0 {
-                                            page_state_true.set(PageState::Hidden);
-                                        }
-                                        // page_state_true.set(PageState::Hidden);
-                                        match call_set_isadmin(
-                                            server_name_unwrapped,
-                                            api_key_unwrapped.clone(),
-                                            user_id,
-                                            *admin_status_cloned,
-                                        )
-                                        .await
-                                        {
-                                            Ok(_) => {
-                                                update_trigger_in_check
-                                                    .set(!*update_trigger_in_check);
-                                            }
-                                            Err(e) => {
-                                                error_container_admin
-                                                    .set(error_container_state::Shown);
-                                                error_message_container_admin.set(
-                                                    format!("Error updating admin status: {:?}", e)
-                                                        .to_string(),
-                                                );
-                                            }
-                                        }
-                                    } else {
-                                        console::log_1(
-                                            &"User ID not available for admin status update."
-                                                .into(),
-                                        );
-                                    }
-                                } else {
-                                    console::log_1(
-                                        &"API key not available for admin status update.".into(),
-                                    );
-                                }
-                            } else {
-                                console::log_1(
-                                    &"Server name not available for admin status update.".into(),
-                                );
-                            }
-                        }
-                    }
-                });
-            }
-
-            if *admin_status == false {
-                wasm_bindgen_futures::spawn_local({
-                    let server_name_cloned = server_name.clone();
-                    let api_key_cloned = api_key.clone();
-                    let admin_status_cloned = admin_status.clone();
-                    let selected_user_id_cloned = (*call_selected_user_id).clone();
-                    let update_trigger_in_check = update_trigger_false.clone();
-
-                    let users = edit_users.clone();
-
-                    async move {
-                        let current_admin_status = users
-                            .iter()
-                            .find(|u| Some(Some(u.userid)) == selected_user_id_cloned)
-                            .map(|u| u.isadmin == 1)
-                            .unwrap_or(false);
-                        if *admin_status_cloned != current_admin_status {
-                            if let Some(server_name_unwrapped) = server_name_cloned {
-                                if let Some(api_key_unwrapped) =
-                                    api_key_cloned.as_ref().and_then(|key| key.as_ref())
-                                {
-                                    if let Some(Some(user_id)) = selected_user_id_cloned {
-                                        match call_check_admin(
-                                            server_name_unwrapped.clone(),
-                                            api_key_unwrapped.clone(),
-                                            user_id,
-                                        )
-                                        .await
-                                        {
-                                            Ok(final_admin) => {
-                                                if final_admin.final_admin == true {
-                                                    error_container
-                                                        .set(error_container_state::Shown);
-                                                    error_message_container.set(format!("Unable to remove admin status from final administrator").to_string());
-                                                } else {
-                                                    if *admin_edit_status_false == 1 {
-                                                        page_state_false.set(PageState::Hidden);
-                                                    }
-                                                    // page_state_false.set(PageState::Hidden);
-                                                    match call_set_isadmin(
-                                                        server_name_unwrapped,
-                                                        api_key_unwrapped.clone(),
-                                                        user_id,
-                                                        *admin_status_cloned,
-                                                    )
-                                                    .await
-                                                    {
-                                                        Ok(_) => {
-                                                            update_trigger_in_check
-                                                                .set(!*update_trigger_in_check);
-                                                        }
-                                                        Err(e) => {
-                                                            error_container
-                                                                .set(error_container_state::Shown);
-                                                            error_message_container.set(
-                                                                format!(
-                                                                    "Error updating admin status: {:?}",
-                                                                    e
-                                                                )
-                                                                .to_string(),
-                                                            );
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            Err(e) => console::log_1(
-                                                &format!("Error checking admin status: {:?}", e)
-                                                    .into(),
-                                            ),
-                                        }
-                                    } else {
-                                        console::log_1(
-                                            &"User ID not available for admin status update."
-                                                .into(),
-                                        );
-                                    }
-                                } else {
-                                    console::log_1(
-                                        &"API key not available for admin status update.".into(),
-                                    );
-                                }
-                            } else {
-                                console::log_1(
-                                    &"Server name not available for admin status update.".into(),
-                                );
-                            }
-                        }
-                    }
-                });
-            }
-
-            // Handle admin status change if applicable
-        })
-    };
-
-    // Define the modal components
-    let edit_user_modal = html! {
-        <Modal
-            title={i18n.t("settings.edit_existing_user")}
-            subtitle={Some(AttrValue::from(i18n.t("settings.change_user_fields_instructions")))}
-            icon={Some(AttrValue::Static("ph-user-gear"))}
-            on_close={on_close_modal.clone()}
-            footer={html! {
+    let entry = |user: &SettingsUser| {
+        let is_me = me == Some(user.userid);
+        item(
+            lead_initial(&user.username),
+            html! {
                 <>
-                    <button type="button" onclick={on_delete_click} class="pm-btn pm-btn--ghost pm-foot-start" style="color:var(--error-color);">
-                        <i class="ph ph-trash"></i>
-                        {i18n.t("settings.delete_user")}
-                    </button>
-                    <button type="button" onclick={close_click.clone()} class="pm-btn pm-btn--ghost">{i18n.t("common.cancel")}</button>
-                    <button type="submit" form="edit-user-form" onclick={on_edit_submit} class="pm-btn pm-btn--primary">
-                        <i class="ph ph-floppy-disk"></i>
-                        {i18n.t("settings.submit")}
-                    </button>
+                    <span>{ &user.username }</span>
+                    if user.isadmin != 0 { { chip(i18n.t("users.admin"), Tone::Good) } }
+                    if is_me { { chip(i18n.t("users.you"), Tone::Plain) } }
                 </>
-            }}
-        >
-            <form id="edit-user-form" class="pm-body-form" action="#">
-                <div class={classes!("pm-field", matches!(*username_error, username_error_notice::Shown).then_some("has-error"))}>
-                    <label for="username" class="pm-label">{i18n.t("settings.username")}</label>
-                    <input oninput={on_username_change.clone()} value={new_username.to_string()} placeholder="pinepods_user1" type="text" id="username" name="username" class="input" autocomplete="off" required=true />
-                    if matches!(*username_error, username_error_notice::Shown) {
-                        <p class="pm-error"><i class="ph ph-warning-circle"></i>{i18n.t("settings.username_min_length")}</p>
+            },
+            html! { { [&user.fullname, &user.email].into_iter().filter(|t| !t.is_empty()).cloned().collect::<Vec<_>>().join(" · ") } },
+            html! {
+                <>
+                    { icon_button("ph-pencil-simple", i18n.t("settings.edit_existing_user"), false, show(Open::Edit(user.clone()))) }
+                    if !is_me {
+                        { icon_button("ph-trash", i18n.t("settings.delete_user"), false, show(Open::Delete(user.clone()))) }
                     }
-                </div>
-                <div class="pm-field">
-                    <label for="fullname" class="pm-label">{i18n.t("settings.full_name")}</label>
-                    <input oninput={on_fullname_change} value={fullname.to_string()} placeholder="Pinepods User" type="text" id="fullname" name="fullname" class="input" autocomplete="off" required=true />
-                </div>
-                <div class={classes!("pm-field", matches!(*email_error, email_error_notice::Shown).then_some("has-error"))}>
-                    <label for="email" class="pm-label">{i18n.t("settings.email")}</label>
-                    <input oninput={on_email_change} value={email.to_string()} placeholder="user@pinepods.online" type="email" id="email" name="email" class="input" autocomplete="off" required=true />
-                    if matches!(*email_error, email_error_notice::Shown) {
-                        <p class="pm-error"><i class="ph ph-warning-circle"></i>{i18n.t("settings.invalid_email_address")}</p>
-                    }
-                </div>
-                <div class={classes!("pm-field", matches!(*password_error, password_error_notice::Shown).then_some("has-error"))}>
-                    <label for="password" class="pm-label">{i18n.t("settings.password")}</label>
-                    <input oninput={on_password_change.clone()} value={new_password.to_string()} placeholder="my_S3creT_P@$$" type="password" id="password" name="password" class="input" autocomplete="new-password" required=true />
-                    if matches!(*password_error, password_error_notice::Shown) {
-                        <p class="pm-error"><i class="ph ph-warning-circle"></i>{i18n.t("settings.password_min_length")}</p>
-                    }
-                </div>
-                <label class="toggle pm-card" style="display:flex;justify-content:space-between;">
-                    <span style="font-size:14px;color:var(--text-color);">{i18n.t("settings.admin_user_question")}</span>
-                    <input onchange={on_admin_change} checked={*admin_status} type="checkbox" id="admin" name="admin" />
-                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                </label>
-            </form>
-        </Modal>
+                </>
+            },
+        )
     };
-
     html! {
         <>
-        {
-            match *page_state {
-            PageState::Shown => create_user_modal,
-            PageState::Edit => edit_user_modal,
-            _ => html! {},
+            { dialog }
+            { toolbar(i18n.t("users.about"), add_button(i18n.t("users.add"), show(Open::New))) }
+            { match &*users {
+                None => loading(),
+                Some(users) if users.is_empty() => empty("ph-users", i18n.t("users.none")),
+                Some(users) => html! { <div class="st-list">{ for users.iter().map(entry) }</div> },
+            } }
+        </>
+    }
+}
+
+#[derive(Clone, PartialEq, Default)]
+struct Details {
+    username: String,
+    fullname: String,
+    email: String,
+    /// Blank keeps an existing user's password.
+    password: String,
+    admin: bool,
+}
+
+/// Creates the user, or sends an existing one's changes and stops at the first failure.
+async fn save(server: String, key: String, user: Option<SettingsUser>, was: Details, now: Details, last_admin: String) -> Result<(), Error> {
+    let connection = || (server.clone(), key.clone());
+    let hashed = |password: &str| encode_password(password).map_err(|e| Error::msg(e.to_string()));
+    let Some(user) = user else {
+        let request = AddSettingsUserRequest {
+            fullname: now.fullname.clone(),
+            username: now.username.clone(),
+            email: now.email.clone(),
+            hash_pw: hashed(&now.password)?,
+        };
+        call_add_user(server.clone(), key.clone(), &request).await?;
+        if now.admin {
+            let users = call_get_user_info(server.clone(), key.clone()).await?;
+            if let Some(added) = users.iter().find(|u| u.username.eq_ignore_ascii_case(&now.username)) {
+                call_set_isadmin(server.clone(), key.clone(), added.userid, true).await?;
             }
         }
-            <div class="settings-row">
-                <div><div class="settings-row-label">{i18n.t("settings.create_new_user")}</div></div>
-                <div class="settings-row-control">
-                    <button onclick={on_create_new_user} class="btn btn-secondary" style="padding:6px 12px;">
-                        <i class="ph ph-plus"></i>
-                        <span>{i18n.t("settings.create_new_user")}</span>
-                    </button>
-                </div>
-            </div>
-            <div class="relative overflow-x-auto">
-                {
-                    match *error_container {
-                        error_container_state::Hidden => html! {},
-                        error_container_state::Shown => html! {<p style="color:var(--error-color,#f87171);font-size:11px;">{&*error_message_container}</p>},
+        return Ok(());
+    };
+    let id = user.userid;
+    if was.admin && !now.admin {
+        let (server, key) = connection();
+        if call_check_admin(server, key, id).await?.final_admin {
+            return Err(Error::msg(last_admin));
+        }
+    }
+    let (server, key) = connection();
+    if now.username != was.username {
+        call_set_username(server.clone(), key.clone(), id, now.username).await?;
+    }
+    if now.fullname != was.fullname {
+        call_set_fullname(server.clone(), key.clone(), id, now.fullname).await?;
+    }
+    if now.email != was.email {
+        call_set_email(server.clone(), key.clone(), id, now.email).await?;
+    }
+    if !now.password.is_empty() {
+        call_set_password(server.clone(), key.clone(), id, hashed(&now.password)?).await?;
+    }
+    if now.admin != was.admin {
+        call_set_isadmin(server, key, id, now.admin).await?;
+    }
+    Ok(())
+}
+
+#[derive(Properties, PartialEq)]
+struct UserDialogProps {
+    /// None to add one.
+    user: Option<SettingsUser>,
+    on_saved: Callback<()>,
+    on_close: Callback<()>,
+}
+
+#[function_component(UserDialog)]
+fn user_dialog(props: &UserDialogProps) -> Html {
+    let (i18n, _) = use_translation();
+    let account = use_account();
+    let form: Form<Details> = use_form();
+    let tried = use_state(|| false);
+    let busy = use_state(|| false);
+    let is_new = props.user.is_none();
+
+    {
+        let form = form.clone();
+        use_effect_with(props.user.clone(), move |user| {
+            if let Some(user) = user.clone() {
+                form.load(Details {
+                    username: user.username,
+                    fullname: user.fullname,
+                    email: user.email,
+                    password: String::new(),
+                    admin: user.isadmin != 0,
+                });
+            }
+        });
+    }
+
+    let bad_username = !validate_username(&form.username).is_empty();
+    let bad_email = (is_new || form.email != form.saved().email) && !validate_email(form.email.trim()).is_empty();
+    let bad_password = (is_new || !form.password.is_empty()) && !validate_password(&form.password).is_empty();
+    let onsubmit = {
+        let (form, tried, busy) = (form.clone(), tried.clone(), busy.clone());
+        let (user, on_saved) = (props.user.clone(), props.on_saved.clone());
+        let done = i18n.t(if is_new { "users.added" } else { "users.saved" });
+        let failed = i18n.t(if is_new { "users.add_failed" } else { "users.save_failed" });
+        let last_admin = i18n.t("users.last_admin");
+        Callback::from(move |e: SubmitEvent| {
+            e.prevent_default();
+            tried.set(true);
+            let Some((server, key, _)) = account.clone() else { return };
+            if bad_username || bad_email || bad_password || *busy {
+                return;
+            }
+            let mut now = (*form).clone();
+            for text in [&mut now.username, &mut now.fullname, &mut now.email] {
+                *text = text.trim().to_string();
+            }
+            let sent = save(server, key, user.clone(), form.saved().clone(), now, last_admin.clone());
+            let (busy, on_saved, done, failed) = (busy.clone(), on_saved.clone(), done.clone(), failed.clone());
+            busy.set(true);
+            spawn_local(async move {
+                match sent.await {
+                    Ok(()) => {
+                        say(done);
+                        on_saved.emit(());
+                    }
+                    Err(e) => {
+                        say_failed(&failed, e);
+                        busy.set(false);
                     }
                 }
-                <table class="w-full text-sm text-left rtl:text-right text-gray-500 dark:text-gray-400">
-                    <thead class="text-xs uppercase table-header">
-                        <tr>
-                            <th scope="col" class="px-6 py-3">{i18n.t("settings.user_id")}</th>
-                            <th scope="col" class="px-6 py-3">{i18n.t("settings.fullname")}</th>
-                            <th scope="col" class="px-6 py-3">{i18n.t("settings.email")}</th>
-                            <th scope="col" class="px-6 py-3">{i18n.t("settings.username")}</th>
-                            <th scope="col" class="px-6 py-3">{i18n.t("settings.admin_status")}</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        { for users.borrow().iter().map(|user| {
-                            let user_row_copy = on_user_row_click.clone();
-                            let user_row_click = user_row_copy(user.userid, user.isadmin);
+            });
+        })
+    };
 
-                            {
-                                html! {
-                                    <tr class="table-row border-b cursor-pointer" onclick={user_row_click}> // Adjust this line accordingly
-                                        <td class="px-6 py-4">{ user.userid }</td>
-                                        <td class="px-6 py-4">{ &user.fullname }</td>
-                                        <td class="px-6 py-4">{ &user.email }</td>
-                                        <td class="px-6 py-4">{ &user.username }</td>
-                                        <td class="px-6 py-4">{ if user.isadmin == 1 { i18n.t("settings.yes") } else { i18n.t("settings.no") } }</td>
-                                    </tr>
-                                }
-                            }
-
-                        })}
-                    </tbody>
-                </table>
-            </div>
-        </>
+    let error = |bad: bool, key: &str| (*tried && bad).then(|| i18n.t(key));
+    let input = |kind: &'static str, value: &str, oninput: Callback<InputEvent>| {
+        let autocomplete = if kind == "password" { "new-password" } else { "off" };
+        html! { <input type={kind} class="input" {autocomplete} value={value.to_string()} {oninput} /> }
+    };
+    let title = match &props.user {
+        Some(user) => i18n.t("users.edit_title").replace("{name}", &user.username),
+        None => i18n.t("users.add"),
+    };
+    let password_hint = i18n.t(if is_new { "settings.password_min_length" } else { "users.password_keep" });
+    html! {
+        <Modal {title} icon={Some(AttrValue::Static(if is_new { "ph-user-plus" } else { "ph-user" }))}
+            on_close={props.on_close.clone()} dismissible={!*busy}
+            footer={html! {
+                <>
+                    <button type="button" class="pm-btn pm-btn--ghost" onclick={props.on_close.reform(|_: MouseEvent| ())}>{ i18n.t("common.cancel") }</button>
+                    <button type="submit" form="user-form" class="pm-btn pm-btn--primary" disabled={*busy || (!is_new && !form.changed())}>
+                        if *busy { <span class="pm-spinner"></span> }
+                        { if is_new { i18n.t("users.add") } else { i18n.t("settings.save_changes") } }
+                    </button>
+                </>
+            }}>
+            <form id="user-form" class="pm-form-grid" {onsubmit}>
+                { field(i18n.t("settings.username"), None, error(bad_username, "settings.username_min_length"),
+                    input("text", &form.username, form.typed(|f, v| f.username = v))) }
+                { field(i18n.t("settings.full_name"), None, None, input("text", &form.fullname, form.typed(|f, v| f.fullname = v))) }
+                { field(i18n.t("settings.email"), None, error(bad_email, "settings.please_enter_valid_email"),
+                    input("text", &form.email, form.typed(|f, v| f.email = v))) }
+                { field(i18n.t(if is_new { "settings.password" } else { "settings.new_password" }), Some(password_hint),
+                    error(bad_password, "settings.password_min_length"),
+                    input("password", &form.password, form.typed(|f, v| f.password = v))) }
+                <div class="pm-card pm-row pm-span-2">
+                    <div class="pm-setting-text">
+                        <span class="pm-setting-title">{ i18n.t("users.admin") }</span>
+                        <span class="pm-setting-desc">{ i18n.t("users.admin_about") }</span>
+                    </div>
+                    { switch(&i18n.t("users.admin"), form.admin, *busy, form.set(|f, on| f.admin = on)) }
+                </div>
+            </form>
+        </Modal>
     }
 }

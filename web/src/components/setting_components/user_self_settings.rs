@@ -1,779 +1,305 @@
-use crate::components::context::{AppState, NotificationState};
-use crate::components::gen_funcs::format_error_message;
-use crate::components::gen_funcs::{encode_password, validate_email, validate_username};
-use crate::requests::setting_reqs::{
-    call_get_available_languages, call_set_email, call_set_fullname, call_set_password,
-    call_set_username, call_update_date_format, call_update_time_format, call_update_timezone,
-    call_update_user_language, AvailableLanguage,
-};
-use crate::requests::setting_reqs::{call_get_my_user_info, MyUserInfo};
-use chrono_tz::{Tz, TZ_VARIANTS};
+//! Settings: the signed-in user's own details, password, and how dates and times are shown.
+
+use super::ui::{field, loading, options, save_bar, say, say_failed, use_account, use_form, row, Form};
+use crate::components::context::AppState;
+use crate::components::gen_funcs::{encode_password, validate_email, validate_password, validate_username};
 use crate::components::i18n::use_translation;
-use web_sys::HtmlInputElement;
+use crate::components::modal::{Modal, ModalSize};
+use crate::requests::setting_reqs::{
+    call_get_available_languages, call_get_my_user_info, call_set_email, call_set_fullname, call_set_password,
+    call_set_username, call_update_date_format, call_update_time_format, call_update_timezone,
+    call_update_user_language, MyUserInfo,
+};
+use anyhow::Error;
+use chrono_tz::TZ_VARIANTS;
+use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 use yewdux::prelude::*;
+
+const DATE_FORMATS: &[(&str, &str)] = &[
+    ("MDY", "MM-DD-YYYY"),
+    ("DMY", "DD-MM-YYYY"),
+    ("YMD", "YYYY-MM-DD"),
+    ("JUL", "YY/DDD (Julian)"),
+    ("ISO", "ISO 8601"),
+    ("USA", "MM/DD/YYYY"),
+    ("EUR", "DD.MM.YYYY"),
+    ("JIS", "YYYY-MM-DD (JIS)"),
+];
+
+#[derive(Clone, PartialEq, Default)]
+struct Account {
+    username: String,
+    fullname: String,
+    email: String,
+    language: String,
+    timezone: String,
+    date_format: String,
+    /// "12" or "24".
+    time_format: String,
+}
+
+impl From<MyUserInfo> for Account {
+    fn from(info: MyUserInfo) -> Self {
+        Account {
+            username: info.username,
+            fullname: info.fullname,
+            email: info.email,
+            language: info.language,
+            timezone: info.timezone,
+            date_format: info.dateformat,
+            time_format: info.timeformat.to_string(),
+        }
+    }
+}
+
+/// Sends what changed, one after the other, and stops at the first failure.
+async fn save(server: &str, key: &str, user_id: i32, was: &Account, now: &Account) -> Result<(), Error> {
+    let (server, key) = (|| server.to_string(), || key.to_string());
+    if now.username != was.username {
+        call_set_username(server(), key(), user_id, now.username.trim().to_string()).await?;
+    }
+    if now.fullname != was.fullname {
+        call_set_fullname(server(), key(), user_id, now.fullname.trim().to_string()).await?;
+    }
+    if now.email != was.email {
+        call_set_email(server(), key(), user_id, now.email.trim().to_string()).await?;
+    }
+    if now.timezone != was.timezone {
+        call_update_timezone(server(), key(), user_id, now.timezone.clone()).await?;
+    }
+    if now.date_format != was.date_format {
+        call_update_date_format(server(), key(), user_id, now.date_format.clone()).await?;
+    }
+    if now.time_format != was.time_format {
+        call_update_time_format(server(), key(), user_id, now.time_format.parse()?).await?;
+    }
+    if now.language != was.language {
+        call_update_user_language(server(), key(), user_id, now.language.clone()).await?;
+    }
+    Ok(())
+}
 
 #[function_component(UserSelfSettings)]
 pub fn user_self_settings() -> Html {
     let (i18n, set_language) = use_translation();
-    let (state, _dispatch) = use_store::<AppState>();
-    let server_name = state.auth_details.as_ref().map(|ud| ud.server_name.clone());
-    let api_key = state.auth_details.as_ref().map(|ud| ud.api_key.clone());
-    let user_id = state.user_details.as_ref().map(|ud| ud.UserID);
+    let account = use_account();
+    let form: Form<Account> = use_form();
+    let languages = use_state(Vec::<(String, String)>::new);
+    let saving = use_state(|| false);
+    // Bumped to read the account again.
+    let reload = use_state(|| 0u32);
+    let changing_password = use_state(|| false);
 
-    // In the component
-    let updated_fields = use_state(Vec::new);
-
-    // UI States for messages and status
-    let update_trigger = use_state(|| false);
-
-    // Form and main states
-    let username = use_state(|| "".to_string());
-    let new_password = use_state(|| "".to_string());
-    let confirm_password = use_state(String::new);
-    let email = use_state(|| "".to_string());
-    let fullname = use_state(|| "".to_string());
-
-    // Time zone and format states
-    let timezone = use_state(|| "".to_string());
-    let date_format = use_state(|| "".to_string());
-    let time_format = use_state(|| "".to_string()); // Default to empty string
-
-    // Language state
-    let user_language = use_state(|| "en".to_string());
-    let available_languages: UseStateHandle<Vec<AvailableLanguage>> = use_state(Vec::new);
-
-    // Main user info state
-    let user_info: UseStateHandle<Option<MyUserInfo>> = use_state(|| None);
-
-    // Error states for validation
-    let show_username_error = use_state(|| false);
-    let show_email_error = use_state(|| false);
-    let show_password_error = use_state(|| false);
-    let show_password_match_error = use_state(|| false);
-
-    // Success states match *error_container { match *error_container {
-    let show_success = use_state(|| false);
-    let success_message = use_state(|| "".to_string());
-
-    // Single effect to fetch user info
     {
-        let user_info = user_info.clone();
-        let update_trigger = update_trigger.clone();
-        let _dispatch = _dispatch.clone();
-
-        use_effect_with(
-            (api_key.clone(), server_name.clone(), *update_trigger), // Include update_trigger in dependencies
-            {
-                let user_language = user_language.clone();
-                let available_languages = available_languages.clone();
-                let timezone = timezone.clone();
-                let time_format = time_format.clone();
-                let date_format = date_format.clone();
-                move |(api_key, server_name, _)| {
-                    if let (Some(api_key), Some(server_name), Some(user_id)) =
-                        (api_key.clone(), server_name.clone(), user_id)
-                    {
-                        let server_name = server_name.clone();
-                        let api_key = api_key.unwrap().clone();
-
-                        wasm_bindgen_futures::spawn_local(async move {
-                            match call_get_my_user_info(&server_name, api_key.clone(), user_id)
-                                .await
-                            {
-                                Ok(info) => {
-                                    // Set all the preference fields from the user info
-                                    timezone.set(info.timezone.clone());
-                                    time_format.set(info.timeformat.to_string());
-                                    date_format.set(info.dateformat.clone());
-                                    user_language.set(info.language.clone());
-                                    user_info.set(Some(info));
-                                }
-                                Err(e) => {
-                                    let formatted_error = format_error_message(&e.to_string());
-                                    Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                        state.error_message = Some(format!(
-                                            "Failed to fetch user info: {}",
-                                            formatted_error
-                                        ));
-                                    });
-                                }
-                            }
-
-                            // Load available languages
-                            let available_languages_clone = available_languages.clone();
-                            match call_get_available_languages(server_name).await {
-                                Ok(languages) => {
-                                    available_languages_clone.set(languages);
-                                }
-                                Err(e) => {
-                                    web_sys::console::log_1(
-                                        &format!("Failed to fetch available languages: {}", e)
-                                            .into(),
-                                    );
-                                }
-                            }
-                        });
+        let (form, failed) = (form.clone(), i18n.t("settings.load_account_failed"));
+        use_effect_with((account.clone(), *reload), move |(account, _)| {
+            if let Some((server, key, user_id)) = account.clone() {
+                spawn_local(async move {
+                    match call_get_my_user_info(&server, key, user_id).await {
+                        Ok(info) => form.load(info.into()),
+                        Err(e) => say_failed(&failed, e),
                     }
-                    || ()
-                }
-            },
-        );
+                });
+            }
+        });
+    }
+    {
+        let languages = languages.clone();
+        use_effect_with(account.clone(), move |account| {
+            if let Some((server, ..)) = account.clone() {
+                spawn_local(async move {
+                    if let Ok(found) = call_get_available_languages(server).await {
+                        languages.set(found.into_iter().map(|l| (l.code, l.name)).collect());
+                    }
+                });
+            }
+        });
     }
 
-    // Input handlers
-    let on_username_change = {
-        let username = username.clone();
-        Callback::from(move |e: InputEvent| {
-            let target = e.target_unchecked_into::<HtmlInputElement>();
-            username.set(target.value());
-        })
-    };
-
-    let on_fullname_change = {
-        let fullname = fullname.clone();
-        Callback::from(move |e: InputEvent| {
-            let target = e.target_unchecked_into::<HtmlInputElement>();
-            fullname.set(target.value());
-        })
-    };
-
-    let on_email_change = {
-        let email = email.clone();
-        Callback::from(move |e: InputEvent| {
-            let target = e.target_unchecked_into::<HtmlInputElement>();
-            email.set(target.value());
-        })
-    };
-
-    let on_password_change = {
-        let new_password = new_password.clone();
-        Callback::from(move |e: InputEvent| {
-            let target = e.target_unchecked_into::<HtmlInputElement>();
-            new_password.set(target.value());
-        })
-    };
-
-    let on_confirm_password_change = {
-        let confirm_password = confirm_password.clone();
-        Callback::from(move |e: InputEvent| {
-            let target = e.target_unchecked_into::<HtmlInputElement>();
-            confirm_password.set(target.value());
-        })
-    };
-
-    let on_timezone_change = {
-        let timezone = timezone.clone();
-        Callback::from(move |e: Event| {
-            let target = e.target_unchecked_into::<web_sys::HtmlSelectElement>();
-            timezone.set(target.value());
-        })
-    };
-
-    let on_date_format_change = {
-        let date_format = date_format.clone();
-        Callback::from(move |e: Event| {
-            let target = e.target_unchecked_into::<web_sys::HtmlSelectElement>();
-            date_format.set(target.value());
-        })
-    };
-
-    let on_time_format_change = {
-        let time_format = time_format.clone();
-        Callback::from(move |e: Event| {
-            let target = e.target_unchecked_into::<web_sys::HtmlSelectElement>();
-            time_format.set(target.value());
-        })
-    };
-
-    let on_language_change = {
-        let user_language = user_language.clone();
-        Callback::from(move |e: Event| {
-            let target = e.target_unchecked_into::<web_sys::HtmlSelectElement>();
-            user_language.set(target.value());
-        })
-    };
-
-    // Helper function to render timezone options
-    fn render_time_zone_option(tz: Tz, selected_timezone: &str) -> Html {
-        html! {
-            <option value={tz.name()} selected={tz.name() == selected_timezone}>{tz.name()}</option>
-        }
+    if !form.loaded() {
+        return loading();
     }
 
-    // Submit handler
-    let on_submit = {
-        let username = username.clone();
-        let fullname = fullname.clone();
-        let email = email.clone();
-        let new_password = new_password.clone();
-        let confirm_password = confirm_password.clone();
-        let timezone = timezone.clone();
-        let date_format = date_format.clone();
-        let time_format = time_format.clone();
-        let user_language = user_language.clone();
-        let show_username_error = show_username_error.clone();
-        let show_email_error = show_email_error.clone();
-        let show_password_error = show_password_error.clone();
-        let show_password_match_error = show_password_match_error.clone();
-        let show_success = show_success.clone();
-        let success_message = success_message.clone();
-        let _dispatch = _dispatch.clone();
-        let updated_fields_call = updated_fields.clone();
-        // Capture translated message before move
-        let success_message_text = i18n
-            .t("settings.successfully_updated_user_values")
-            .to_string();
+    let username_error = (!validate_username(&form.username).is_empty()).then(|| i18n.t("settings.username_min_length"));
+    let email_error = (form.email != form.saved().email && !validate_email(form.email.trim()).is_empty())
+        .then(|| i18n.t("settings.please_enter_valid_email"));
 
-        Callback::from(move |e: SubmitEvent| {
-            e.prevent_default();
-            // let audio_dispatch_clone = audio_dispatch.clone();
-            // let show_success_clone = show_success.clone();
-            // let success_message_clone = success_message.clone();
-
-            // Create separate copies of the success message for each async block
-            let success_msg_1 = success_message_text.clone();
-            let success_msg_2 = success_message_text.clone();
-            let success_msg_3 = success_message_text.clone();
-            let success_msg_4 = success_message_text.clone();
-            let success_msg_5 = success_message_text.clone();
-            let success_msg_6 = success_message_text.clone();
-            let success_msg_7 = success_message_text.clone();
-            let success_msg_8 = success_message_text.clone();
-
-            let server_name = state
-                .auth_details
-                .as_ref()
-                .map(|ud| ud.server_name.clone())
-                .unwrap_or_default();
-            let api_key = state
-                .auth_details
-                .as_ref()
-                .and_then(|ud| ud.api_key.clone())
-                .unwrap_or_default();
-            let user_id = state
-                .user_details
-                .as_ref()
-                .map(|ud| ud.UserID)
-                .unwrap_or_default();
-
-            // Reset error states
-            show_username_error.set(false);
-            show_email_error.set(false);
-            show_password_error.set(false);
-            show_password_match_error.set(false);
-            show_success.set(false);
-            updated_fields_call.set(Vec::new());
-
-            if !username.is_empty() {
-                let errors = validate_username(&username);
-                if !errors.is_empty() {
-                    web_sys::console::log_1(&"Username validation failed".into());
-                    show_username_error.set(true);
-                    return;
-                }
-
-                let server_name = server_name.clone();
-                let api_key = api_key.clone();
-                let show_success = show_success.clone();
-                let success_message = success_message.clone();
-                let _dispatch = _dispatch.clone();
-                let updated_user = updated_fields_call.clone();
-                let updated_trigger_call = update_trigger.clone();
-
-                // Update username
-                let username_clone = (*username).clone();
-                wasm_bindgen_futures::spawn_local(async move {
-                    match call_set_username(server_name, api_key, user_id, username_clone).await {
-                        Ok(_) => {
-                            let mut fields = (*updated_user).clone();
-                            fields.push("username");
-                            updated_user.set(fields.clone());
-                            show_success.set(true);
-                            updated_trigger_call.set(!*updated_trigger_call);
-
-                            success_message.set(success_msg_1);
+    let on_save = {
+        let (form, saving, reload, account) = (form.clone(), saving.clone(), reload.clone(), account.clone());
+        let valid = username_error.is_none() && email_error.is_none();
+        let (saved, failed) = (i18n.t("settings.account_saved"), i18n.t("settings.account_save_failed"));
+        Callback::from(move |_: ()| {
+            let Some((server, key, user_id)) = account.clone().filter(|_| valid && !*saving) else { return };
+            let (was, now) = (form.saved().clone(), (*form).clone());
+            let (saving, reload, set_language) = (saving.clone(), reload.clone(), set_language.clone());
+            let (saved, failed) = (saved.clone(), failed.clone());
+            saving.set(true);
+            spawn_local(async move {
+                match save(&server, &key, user_id, &was, &now).await {
+                    Ok(()) => {
+                        if now.language != was.language {
+                            set_language.emit(now.language.clone());
                         }
-                        Err(e) => {
-                            web_sys::console::log_1(
-                                &format!("Username update failed: {}", e).into(),
-                            );
-                            let formatted_error = format_error_message(&e.to_string());
-                            Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                state.error_message =
-                                    Some(format!("Failed to update username: {}", formatted_error));
-                            });
-                        }
-                    }
-                });
-            }
-
-            // Validate email only if something was entered in the field
-            if !email.is_empty() {
-                let errors = validate_email(&email);
-                if !errors.is_empty() {
-                    show_email_error.set(true);
-                    return;
-                }
-
-                let server_name = server_name.clone();
-                let api_key = api_key.clone();
-                let show_success = show_success.clone();
-                let success_message = success_message.clone();
-                let _dispatch = _dispatch.clone();
-                let updated_user = updated_fields_call.clone();
-                let updated_trigger_call = update_trigger.clone();
-
-                let email_clone = (*email).clone();
-                wasm_bindgen_futures::spawn_local(async move {
-                    match call_set_email(server_name, api_key, user_id, email_clone).await {
-                        Ok(_) => {
-                            let mut fields = (*updated_user).clone();
-                            fields.push("email");
-                            updated_user.set(fields.clone());
-                            show_success.set(true);
-                            updated_trigger_call.set(!*updated_trigger_call);
-
-                            success_message.set(success_msg_2);
-                        }
-                        Err(e) => {
-                            let formatted_error = format_error_message(&e.to_string());
-                            Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                state.error_message =
-                                    Some(format!("Failed to update email: {}", formatted_error));
-                            });
-                        }
-                    }
-                });
-            }
-
-            // Update fullname only if something was entered in the field
-            if !fullname.is_empty() {
-                let server_name = server_name.clone();
-                let api_key = api_key.clone();
-                let show_success = show_success.clone();
-                let success_message = success_message.clone();
-                let _dispatch = _dispatch.clone();
-                let updated_user = updated_fields_call.clone();
-                let updated_trigger_call = update_trigger.clone();
-
-                let fullname_clone = (*fullname).clone();
-                wasm_bindgen_futures::spawn_local(async move {
-                    match call_set_fullname(server_name, api_key, user_id, fullname_clone).await {
-                        Ok(_) => {
-                            let mut fields = (*updated_user).clone();
-                            fields.push("fullname");
-                            updated_user.set(fields.clone());
-                            show_success.set(true);
-                            updated_trigger_call.set(!*updated_trigger_call);
-
-                            success_message.set(success_msg_3);
-                        }
-                        Err(e) => {
-                            let formatted_error = format_error_message(&e.to_string());
-                            Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                state.error_message = Some(format!(
-                                    "Failed to update full name: {}",
-                                    formatted_error
-                                ));
-                            });
-                        }
-                    }
-                });
-            }
-
-            // Handle password update if either password field has input
-            if !new_password.is_empty() || !confirm_password.is_empty() {
-                // Check if both fields are filled
-                if new_password.is_empty() || confirm_password.is_empty() {
-                    show_password_match_error.set(true);
-                    return;
-                }
-
-                // Check if passwords match
-                if *new_password != *confirm_password {
-                    show_password_match_error.set(true);
-                    return;
-                }
-
-                // Validate password length
-                if new_password.len() < 6 {
-                    show_password_error.set(true);
-                    return;
-                }
-
-                // Only proceed if validation passed
-                match encode_password(&new_password) {
-                    Ok(hashed_password) => {
-                        let server_name = server_name.clone();
-                        let api_key = api_key.clone();
-                        let show_success = show_success.clone();
-                        let success_message = success_message.clone();
-                        let _dispatch = _dispatch.clone();
-                        let updated_trigger_call = update_trigger.clone();
-                        let success_msg_password = success_msg_7;
-
-                        wasm_bindgen_futures::spawn_local(async move {
-                            match call_set_password(server_name, api_key, user_id, hashed_password)
-                                .await
-                            {
-                                Ok(_) => {
-                                    show_success.set(true);
-                                    updated_trigger_call.set(!*updated_trigger_call);
-                                    success_message.set(success_msg_password);
-                                }
-                                Err(e) => {
-                                    let formatted_error = format_error_message(&e.to_string());
-                                    Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                        state.error_message = Some(format!(
-                                            "Failed to update password: {}",
-                                            formatted_error
-                                        ));
-                                    });
-                                }
+                        // The rest of the app shows these too.
+                        Dispatch::<AppState>::global().reduce_mut(|state| {
+                            if let Some(details) = state.user_details.as_mut() {
+                                details.Username = Some(now.username.trim().to_string());
+                                details.Fullname = Some(now.fullname.trim().to_string());
+                                details.Email = Some(now.email.trim().to_string());
                             }
+                            state.store_app_state();
                         });
+                        say(saved);
                     }
-                    Err(e) => {
-                        let formatted_error = format_error_message(&e.to_string());
-                        Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                            state.error_message =
-                                Some(format!("Error encoding password: {}", formatted_error));
-                        });
-                    }
+                    Err(e) => say_failed(&failed, e),
                 }
-            }
-
-            // Update timezone if entered
-            if !timezone.is_empty() {
-                let server_name = server_name.clone();
-                let api_key = api_key.clone();
-                let show_success = show_success.clone();
-                let success_message = success_message.clone();
-                let _dispatch = _dispatch.clone();
-                let updated_user = updated_fields_call.clone();
-                let updated_trigger_call = update_trigger.clone();
-
-                let timezone_clone = (*timezone).clone();
-                wasm_bindgen_futures::spawn_local(async move {
-                    match call_update_timezone(server_name, api_key, user_id, timezone_clone).await
-                    {
-                        Ok(_) => {
-                            let mut fields = (*updated_user).clone();
-                            fields.push("timezone");
-                            updated_user.set(fields.clone());
-                            show_success.set(true);
-                            updated_trigger_call.set(!*updated_trigger_call);
-                            success_message.set(success_msg_4);
-                        }
-                        Err(e) => {
-                            let formatted_error = format_error_message(&e.to_string());
-                            Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                state.error_message =
-                                    Some(format!("Failed to update timezone: {}", formatted_error));
-                            });
-                        }
-                    }
-                });
-            }
-
-            // Update date format if entered
-            if !date_format.is_empty() {
-                let server_name = server_name.clone();
-                let api_key = api_key.clone();
-                let show_success = show_success.clone();
-                let success_message = success_message.clone();
-                let _dispatch = _dispatch.clone();
-                let updated_user = updated_fields_call.clone();
-                let updated_trigger_call = update_trigger.clone();
-
-                let date_format_clone = (*date_format).clone();
-                wasm_bindgen_futures::spawn_local(async move {
-                    match call_update_date_format(server_name, api_key, user_id, date_format_clone)
-                        .await
-                    {
-                        Ok(_) => {
-                            let mut fields = (*updated_user).clone();
-                            fields.push("date_format");
-                            updated_user.set(fields.clone());
-                            show_success.set(true);
-                            updated_trigger_call.set(!*updated_trigger_call);
-                            success_message.set(success_msg_5);
-                        }
-                        Err(e) => {
-                            let formatted_error = format_error_message(&e.to_string());
-                            Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                state.error_message = Some(format!(
-                                    "Failed to update date format: {}",
-                                    formatted_error
-                                ));
-                            });
-                        }
-                    }
-                });
-            }
-
-            // Update time format if entered
-            if !time_format.is_empty() {
-                let server_name = server_name.clone();
-                let api_key = api_key.clone();
-                let show_success = show_success.clone();
-                let success_message = success_message.clone();
-                let _dispatch = _dispatch.clone();
-                let updated_user = updated_fields_call.clone();
-                let updated_trigger_call = update_trigger.clone();
-
-                // Parse string to integer for API call
-                if let Ok(time_format_int) = time_format.parse::<i32>() {
-                    wasm_bindgen_futures::spawn_local(async move {
-                        match call_update_time_format(
-                            server_name,
-                            api_key,
-                            user_id,
-                            time_format_int,
-                        )
-                        .await
-                        {
-                            Ok(_) => {
-                                let mut fields = (*updated_user).clone();
-                                fields.push("time_format");
-                                updated_user.set(fields.clone());
-                                show_success.set(true);
-                                updated_trigger_call.set(!*updated_trigger_call);
-                                success_message.set(success_msg_6.clone());
-                            }
-                            Err(e) => {
-                                let formatted_error = format_error_message(&e.to_string());
-                                Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                    state.error_message = Some(format!(
-                                        "Failed to update time format: {}",
-                                        formatted_error
-                                    ));
-                                });
-                            }
-                        }
-                    });
-                }
-            }
-
-            // Update user language if changed
-            if !user_language.is_empty() {
-                let server_name = server_name.clone();
-                let api_key = api_key.clone();
-                let show_success = show_success.clone();
-                let success_message = success_message.clone();
-                let _dispatch = _dispatch.clone();
-                let updated_user = updated_fields_call.clone();
-                let updated_trigger_call = update_trigger.clone();
-                let language_clone = (*user_language).clone();
-                let set_language_clone = set_language.clone();
-                wasm_bindgen_futures::spawn_local(async move {
-                    match call_update_user_language(
-                        server_name,
-                        api_key,
-                        user_id,
-                        language_clone.clone(),
-                    )
-                    .await
-                    {
-                        Ok(_) => {
-                            let mut fields = (*updated_user).clone();
-                            fields.push("language");
-                            updated_user.set(fields.clone());
-                            show_success.set(true);
-                            updated_trigger_call.set(!*updated_trigger_call);
-                            success_message.set(success_msg_8);
-                            // Immediately update the UI language
-                            set_language_clone.emit(language_clone);
-                        }
-                        Err(e) => {
-                            let formatted_error = format_error_message(&e.to_string());
-                            Dispatch::<NotificationState>::global().reduce_mut(|state| {
-                                state.error_message =
-                                    Some(format!("Failed to update language: {}", formatted_error));
-                            });
-                        }
-                    }
-                });
-            }
+                saving.set(false);
+                reload.set(*reload + 1);
+            });
         })
     };
+    let on_submit = on_save.reform(|e: SubmitEvent| e.prevent_default());
 
-    let available_languages_clone = available_languages.clone();
+    // A language the server no longer lists stays selectable while it's the chosen one.
+    let mut language_choices = (*languages).clone();
+    if !language_choices.iter().any(|(code, _)| *code == form.language) {
+        language_choices.push((form.language.clone(), form.language.clone()));
+    }
+    let input = |kind: &'static str, autocomplete: &'static str, value: &str, oninput: Callback<InputEvent>| {
+        html! { <input type={kind} class="input" {autocomplete} value={value.to_string()} {oninput} /> }
+    };
+    // Without it, a select with nothing chosen would show its first option as if it were.
+    let unset = |value: &str| (value.is_empty()).then(|| html! { <option value="" selected=true>{ "—" }</option> });
+    let dialog = *changing_password;
+    let show_dialog = |show: bool| {
+        let changing_password = changing_password.clone();
+        Callback::from(move |_: ()| changing_password.set(show))
+    };
 
     html! {
-        <form onsubmit={on_submit}>
-            <div class="settings-row">
-                <div>
-                    <div class="settings-row-label">{i18n.t("settings.username")}</div>
-                    if let Some(info) = &*user_info {
-                        <div class="settings-row-desc">{&info.username}</div>
+        <>
+            <form class="st-form" onsubmit={on_submit}>
+                <div class="pm-form-grid">
+                    { field(i18n.t("settings.username"), None, username_error,
+                        input("text", "username", &form.username, form.typed(|f, v| f.username = v))) }
+                    { field(i18n.t("settings.full_name"), None, None,
+                        input("text", "name", &form.fullname, form.typed(|f, v| f.fullname = v))) }
+                    <div class="pm-span-2">
+                        { field(i18n.t("settings.email"), Some(i18n.t("settings.email_hint")), email_error,
+                            input("email", "email", &form.email, form.typed(|f, v| f.email = v))) }
+                    </div>
+                    { field(i18n.t("settings.language"), None, None, html! {
+                        <select class="select" onchange={form.picked(|f, v| f.language = v)}>
+                            { options(language_choices.iter().map(|(code, name)| (code.as_str(), name.clone())), &form.language) }
+                        </select>
+                    }) }
+                    { field(i18n.t("settings.timezone"), None, None, html! {
+                        <select class="select" onchange={form.picked(|f, v| f.timezone = v)}>
+                            { unset(&form.timezone) }
+                            { options(TZ_VARIANTS.iter().map(|tz| (tz.name(), tz.name().replace('_', " "))), &form.timezone) }
+                        </select>
+                    }) }
+                    { field(i18n.t("settings.date_format"), None, None, html! {
+                        <select class="select" onchange={form.picked(|f, v| f.date_format = v)}>
+                            { unset(&form.date_format) }
+                            { options(DATE_FORMATS.iter().map(|(value, label)| (*value, label.to_string())), &form.date_format) }
+                        </select>
+                    }) }
+                    { field(i18n.t("settings.time_format"), None, None, html! {
+                        <select class="select" onchange={form.picked(|f, v| f.time_format = v)}>
+                            { options([("12", i18n.t("settings.12_hour")), ("24", i18n.t("settings.24_hour"))], &form.time_format) }
+                        </select>
+                    }) }
+                </div>
+                // Lets Enter save.
+                <button type="submit" hidden=true></button>
+            </form>
+            { save_bar(&i18n, &form, *saving, on_save) }
+            { row(i18n.t("settings.password"), Some(i18n.t("settings.password_about")), html! {
+                <button type="button" class="pm-btn pm-btn--sm" onclick={show_dialog(true).reform(|_: MouseEvent| ())}>
+                    { i18n.t("settings.change_password") }
+                </button>
+            }) }
+            if dialog { <PasswordDialog on_close={show_dialog(false)} /> }
+        </>
+    }
+}
+
+#[derive(Clone, PartialEq, Default)]
+struct Passwords {
+    new: String,
+    again: String,
+}
+
+#[derive(Properties, PartialEq)]
+struct PasswordDialogProps {
+    on_close: Callback<()>,
+}
+
+#[function_component(PasswordDialog)]
+fn password_dialog(props: &PasswordDialogProps) -> Html {
+    let (i18n, _) = use_translation();
+    let account = use_account();
+    let form: Form<Passwords> = use_form();
+    let tried = use_state(|| false);
+    let busy = use_state(|| false);
+
+    let too_short = !validate_password(&form.new).is_empty();
+    let differ = form.new != form.again;
+    let on_submit = {
+        let (form, tried, busy, on_close) = (form.clone(), tried.clone(), busy.clone(), props.on_close.clone());
+        let (saved, failed) = (i18n.t("settings.password_changed"), i18n.t("settings.password_change_failed"));
+        Callback::from(move |e: SubmitEvent| {
+            e.prevent_default();
+            tried.set(true);
+            let Some((server, key, user_id)) = account.clone() else { return };
+            if too_short || differ || *busy {
+                return;
+            }
+            let hashed = match encode_password(&form.new) {
+                Ok(hashed) => hashed,
+                Err(e) => return say_failed(&failed, e),
+            };
+            busy.set(true);
+            let (busy, on_close, saved, failed) = (busy.clone(), on_close.clone(), saved.clone(), failed.clone());
+            spawn_local(async move {
+                match call_set_password(server, key, user_id, hashed).await {
+                    Ok(_) => {
+                        say(saved);
+                        on_close.emit(());
                     }
-                </div>
-                <div class="settings-row-control">
-                    <input
-                        type="text"
-                        value={(*username).clone()}
-                        oninput={on_username_change}
-                        class="input"
-                        placeholder={i18n.t("settings.enter_username")}
-                    />
-                    if *show_username_error {
-                        <p class="error-text">{i18n.t("settings.username_min_length")}</p>
+                    Err(e) => {
+                        say_failed(&failed, e);
+                        busy.set(false);
                     }
-                </div>
-            </div>
-
-            <div class="settings-row">
-                <div>
-                    <div class="settings-row-label">{i18n.t("settings.full_name")}</div>
-                    if let Some(info) = &*user_info {
-                        <div class="settings-row-desc">{&info.fullname}</div>
-                    }
-                </div>
-                <div class="settings-row-control">
-                    <input
-                        type="text"
-                        value={(*fullname).clone()}
-                        oninput={on_fullname_change}
-                        class="input"
-                        placeholder={i18n.t("settings.enter_full_name")}
-                    />
-                </div>
-            </div>
-
-            <div class="settings-row">
-                <div>
-                    <div class="settings-row-label">{i18n.t("settings.email")}</div>
-                    if let Some(info) = &*user_info {
-                        <div class="settings-row-desc">{&info.email}</div>
-                    }
-                </div>
-                <div class="settings-row-control">
-                    <input
-                        type="email"
-                        value={(*email).clone()}
-                        oninput={on_email_change}
-                        class="input"
-                        placeholder={i18n.t("settings.enter_email")}
-                    />
-                    if *show_email_error {
-                        <p class="error-text">{i18n.t("settings.please_enter_valid_email")}</p>
-                    }
-                </div>
-            </div>
-
-            <div class="settings-subsection-title">{i18n.t("settings.change_password")}</div>
-
-            <div class="settings-row">
-                <div><div class="settings-row-label">{i18n.t("settings.new_password")}</div></div>
-                <div class="settings-row-control">
-                    <input
-                        type="password"
-                        value={(*new_password).clone()}
-                        oninput={on_password_change}
-                        class="input"
-                        placeholder={i18n.t("settings.enter_new_password")}
-                    />
-                    if *show_password_error {
-                        <p class="error-text">{i18n.t("settings.password_min_length")}</p>
-                    }
-                </div>
-            </div>
-
-            <div class="settings-row">
-                <div><div class="settings-row-label">{i18n.t("settings.confirm_password")}</div></div>
-                <div class="settings-row-control">
-                    <input
-                        type="password"
-                        value={(*confirm_password).clone()}
-                        oninput={on_confirm_password_change}
-                        class="input"
-                        placeholder={i18n.t("settings.confirm_new_password")}
-                    />
-                    if *show_password_match_error {
-                        <p class="error-text">{i18n.t("settings.passwords_do_not_match")}</p>
-                    }
-                </div>
-            </div>
-
-            <div class="settings-subsection-title">{i18n.t("settings.regional_settings")}</div>
-
-            <div class="settings-row">
-                <div><div class="settings-row-label">{i18n.t("settings.language")}</div></div>
-                <div class="settings-row-control">
-                    <select
-                        class="select"
-                        onchange={on_language_change}
-                    >
-                        { for available_languages_clone.iter().map(|lang| {
-                            html! {
-                                <option value={lang.code.clone()} selected={*user_language == lang.code}>{&lang.name}</option>
-                            }
-                        })}
-                    </select>
-                </div>
-            </div>
-
-            <div class="settings-row">
-                <div><div class="settings-row-label">{i18n.t("settings.timezone")}</div></div>
-                <div class="settings-row-control">
-                    <select
-                        class="select"
-                        onchange={on_timezone_change}
-                    >
-                        <option value="" selected={timezone.is_empty()}>{"Select timezone..."}</option>
-                        { for TZ_VARIANTS.iter().map(|tz| render_time_zone_option(*tz, &timezone)) }
-                    </select>
-                </div>
-            </div>
-
-            <div class="settings-row">
-                <div><div class="settings-row-label">{i18n.t("settings.date_format")}</div></div>
-                <div class="settings-row-control">
-                    <select
-                        class="select"
-                        onchange={on_date_format_change}
-                    >
-                        <option value="" selected={date_format.is_empty()}>{"Select date format..."}</option>
-                        <option value="MDY" selected={*date_format == "MDY"}>{"MM-DD-YYYY"}</option>
-                        <option value="DMY" selected={*date_format == "DMY"}>{"DD-MM-YYYY"}</option>
-                        <option value="YMD" selected={*date_format == "YMD"}>{"YYYY-MM-DD"}</option>
-                        <option value="JUL" selected={*date_format == "JUL"}>{"YY/DDD (Julian)"}</option>
-                        <option value="ISO" selected={*date_format == "ISO"}>{"ISO 8601"}</option>
-                        <option value="USA" selected={*date_format == "USA"}>{"MM/DD/YYYY"}</option>
-                        <option value="EUR" selected={*date_format == "EUR"}>{"DD.MM.YYYY"}</option>
-                        <option value="JIS" selected={*date_format == "JIS"}>{"YYYY-MM-DD"}</option>
-                    </select>
-                </div>
-            </div>
-
-            <div class="settings-row">
-                <div><div class="settings-row-label">{i18n.t("settings.time_format")}</div></div>
-                <div class="settings-row-control">
-                    <select
-                        class="select"
-                        onchange={on_time_format_change}
-                    >
-                        <option value="12" selected={*time_format == "12"}>{"12 Hour"}</option>
-                        <option value="24" selected={*time_format == "24"}>{"24 Hour"}</option>
-                    </select>
-                </div>
-            </div>
-
-            <div class="settings-row">
-                <div>
-                    if *show_success {
-                        <div class="success-message">{(*success_message).clone()}</div>
-                    }
-                </div>
-                <div class="settings-row-control">
-                    <button type="submit" class="btn btn-secondary" style="padding:6px 12px;">
-                        <i class="ph ph-floppy-disk"></i>
-                        {i18n.t("settings.save_changes")}
+                }
+            });
+        })
+    };
+    let input = |oninput: Callback<InputEvent>, value: &str| {
+        html! { <input type="password" class="input" autocomplete="new-password" value={value.to_string()} {oninput} /> }
+    };
+    html! {
+        <Modal title={i18n.t("settings.change_password")} icon={Some(AttrValue::Static("ph-key"))} size={ModalSize::Sm}
+            on_close={props.on_close.clone()} dismissible={!*busy}
+            footer={html! {
+                <>
+                    <button type="button" class="pm-btn pm-btn--ghost" onclick={props.on_close.reform(|_: MouseEvent| ())}>{ i18n.t("common.cancel") }</button>
+                    <button type="submit" form="change-password" class="pm-btn pm-btn--primary" disabled={*busy}>
+                        if *busy { <span class="pm-spinner"></span> }
+                        { i18n.t("settings.change_password") }
                     </button>
-                </div>
-            </div>
-        </form>
+                </>
+            }}>
+            <form id="change-password" class="pm-body-form" onsubmit={on_submit}>
+                { field(i18n.t("settings.new_password"), Some(i18n.t("settings.password_min_length")),
+                    (*tried && too_short).then(|| i18n.t("settings.password_min_length")),
+                    input(form.typed(|f, v| f.new = v), &form.new)) }
+                { field(i18n.t("settings.confirm_new_password"), None,
+                    (*tried && !too_short && differ).then(|| i18n.t("settings.passwords_do_not_match")),
+                    input(form.typed(|f, v| f.again = v), &form.again)) }
+            </form>
+        </Modal>
     }
 }

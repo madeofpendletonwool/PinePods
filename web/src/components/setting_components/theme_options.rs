@@ -1,3 +1,4 @@
+use super::ui::switch_row;
 use crate::components::context::{AppState, NotificationState};
 use crate::components::gen_funcs::format_error_message;
 use crate::components::i18n::use_translation;
@@ -126,8 +127,7 @@ pub fn theme(props: &ThemeOptionsProps) -> Html {
         let settings = settings.clone();
         let save = save.clone();
         let fixed = fixed.clone();
-        Callback::from(move |e: Event| {
-            let on = e.target_unchecked_into::<web_sys::HtmlInputElement>().checked();
+        Callback::from(move |on: bool| {
             let mut next = (*settings).clone();
             next.match_system = Some(on);
             if on {
@@ -187,9 +187,7 @@ pub fn theme(props: &ThemeOptionsProps) -> Html {
 
     if *loading {
         return html! {
-            <div class="p-6 flex justify-center">
-                <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-500"></div>
-            </div>
+            { super::ui::loading() }
         };
     }
 
@@ -209,25 +207,8 @@ pub fn theme(props: &ThemeOptionsProps) -> Html {
 
     html! {
         <>
-            <div class="px-6 pt-2">
-            <div class="settings-row">
-                <div>
-                    <div class="settings-row-label">{ i18n.t("theme_options.match_system") }</div>
-                    <div class="settings-row-desc">{ i18n.t("theme_options.match_system_description") }</div>
-                </div>
-                <div class="settings-row-control">
-                    <label class="toggle">
-                        <input
-                            type="checkbox"
-                            checked={match_system}
-                            aria-label={i18n.t("theme_options.match_system")}
-                            onchange={on_match_system}
-                        />
-                        <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                    </label>
-                </div>
-            </div>
-            </div>
+            { switch_row(i18n.t("theme_options.match_system"), Some(i18n.t("theme_options.match_system_description")), match_system,
+                false, on_match_system) }
             if match_system {
                 <div class="theme-mode-label"><i class="ph ph-sun"></i>{ i18n.t("theme_options.light_theme") }</div>
                 { picker(Slot::Light, settings.light_or_default(&fixed)) }
@@ -289,9 +270,9 @@ fn theme_picker(props: &ThemePickerProps) -> Html {
     };
 
     html! {
-        <div class="p-6 space-y-4">
+        <div class="st-form">
             <div class="theme-card-grid">{ cards(&ordered) }</div>
-            <button class="btn btn-secondary" style="width:100%; padding:6px 12px;" onclick={on_toggle_expand}>
+            <button class="btn btn-secondary" onclick={on_toggle_expand}>
                 if *expanded {
                     <i class="ph ph-caret-up"></i>
                     { i18n.t("theme_options.show_fewer") }

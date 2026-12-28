@@ -1,7 +1,9 @@
 // Feed problems: the user's podcasts whose refresh keeps failing, and podcasts a sync app
 // subscribed to that couldn't be added, with what can be done about each.
 
+use super::ui::{cover, empty, heading, icon_button, item, lead_icon, loading, use_account};
 use crate::components::context::{AppState, NotificationState};
+use crate::components::modal::ConfirmModal;
 use crate::requests::pod_req::{call_remove_podcasts, call_set_auto_refresh, RemovePodcastValues};
 use crate::requests::setting_reqs::{
     call_dismiss_import, call_get_feed_problems, call_refresh_failing_feed, call_remove_import,
@@ -28,10 +30,6 @@ fn fmt_time(secs: i64) -> String {
         .unwrap_or_default()
 }
 
-fn confirm(message: &str) -> bool {
-    web_sys::window().and_then(|w| w.confirm_with_message(message).ok()).unwrap_or(false)
-}
-
 /// The translation key describing an error kind from the API.
 pub fn kind_key(kind: &str) -> &'static str {
     match kind {
@@ -46,11 +44,11 @@ pub fn kind_key(kind: &str) -> &'static str {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Action {
     Refresh(i32),
     Pause(i32),
-    Unsubscribe(i32, i32),
+    Unsubscribe(i32),
     Retry(i32),
     Remove(i32),
     Dismiss(i32),
@@ -60,7 +58,7 @@ impl Action {
     /// The row it's for, to show it as busy.
     fn row(self) -> String {
         match self {
-            Action::Refresh(id) | Action::Pause(id) | Action::Unsubscribe(id, _) => format!("feed-{id}"),
+            Action::Refresh(id) | Action::Pause(id) | Action::Unsubscribe(id) => format!("feed-{id}"),
             Action::Retry(id) | Action::Remove(id) | Action::Dismiss(id) => format!("import-{id}"),
         }
     }
@@ -69,20 +67,17 @@ impl Action {
 #[function_component(FeedProblemsSection)]
 pub fn feed_problems_section() -> Html {
     let (i18n, _) = use_translation();
-    let (state, _) = use_store::<AppState>();
-    let auth = state
-        .auth_details
-        .as_ref()
-        .and_then(|a| a.api_key.clone().map(|k| (a.server_name.clone(), k)));
-    let user_id = state.user_details.as_ref().map(|u| u.UserID);
+    let account = use_account();
     let problems = use_state(|| None::<FeedProblems>);
     let busy = use_state(|| None::<String>);
+    // What to ask before doing, and the question.
+    let asking = use_state(|| None::<(Action, String)>);
     let reload = use_state(|| 0u32);
 
     {
-        let (problems, auth) = (problems.clone(), auth.clone());
-        use_effect_with((auth.clone(), *reload), move |_| {
-            if let Some((server, key)) = auth {
+        let problems = problems.clone();
+        use_effect_with((account.clone(), *reload), move |(account, _)| {
+            if let Some((server, key, _)) = account.clone() {
                 spawn_local(async move {
                     match call_get_feed_problems(&server, &key).await {
                         Ok(p) => problems.set(Some(p)),
@@ -90,22 +85,22 @@ pub fn feed_problems_section() -> Html {
                     }
                 });
             }
-            || ()
         });
     }
 
     // Runs an action for one row, then reloads the list.
     let run = {
-        let (auth, busy, reload) = (auth.clone(), busy.clone(), reload.clone());
+        let (account, busy, asking, reload) = (account.clone(), busy.clone(), asking.clone(), reload.clone());
         Callback::from(move |(action, done): (Action, Option<String>)| {
-            let Some((server, key)) = auth.clone() else { return };
+            let Some((server, key, user_id)) = account.clone() else { return };
             let (busy, reload) = (busy.clone(), reload.clone());
+            asking.set(None);
             busy.set(Some(action.row()));
             spawn_local(async move {
                 let result = match action {
                     Action::Refresh(id) => call_refresh_failing_feed(&server, &key, id).await.map(|_| ()),
                     Action::Pause(id) => call_set_auto_refresh(&server, &key, id, false).await,
-                    Action::Unsubscribe(podcast_id, user_id) => {
+                    Action::Unsubscribe(podcast_id) => {
                         let values = RemovePodcastValues { podcast_id, user_id, is_youtube: false };
                         call_remove_podcasts(&server, &Some(key), &values).await.map(|_| ())
                     }
@@ -127,104 +122,88 @@ pub fn feed_problems_section() -> Html {
         })
     };
 
-    let Some(p) = (*problems).clone() else {
-        return html! { <div class="settings-row"><div class="settings-row-desc"><i class="ph ph-spinner animate-spin"></i></div></div> };
-    };
+    let Some(p) = (*problems).clone() else { return loading() };
     if p.feeds.is_empty() && p.imports.is_empty() {
-        return html! { <div class="settings-row"><div class="settings-row-desc">{ i18n.t("feed_problems.none") }</div></div> };
+        return empty("ph-check-circle", i18n.t("feed_problems.none"));
     }
 
-    let feed_row = |f: &FailingFeed| -> Html {
-        let working = busy.as_deref() == Some(Action::Refresh(f.podcast_id).row().as_str());
-        let (id, name) = (f.podcast_id, f.name.clone());
-        let refresh = run.reform(move |_: MouseEvent| (Action::Refresh(id), None));
-        let paused = i18n.t("feed_problems.stopped_refreshing").replace("{name}", &name);
-        let pause = run.reform(move |_: MouseEvent| (Action::Pause(id), Some(paused.clone())));
-        let unsubscribe = {
-            let run = run.clone();
-            let question = i18n.t("feed_problems.unsubscribe_confirm").replace("{name}", &name);
-            Callback::from(move |_: MouseEvent| {
-                if let Some(user_id) = user_id.filter(|_| confirm(&question)) {
-                    run.emit((Action::Unsubscribe(id, user_id), None));
-                }
-            })
-        };
-        let since = f.failing_since.map(fmt_time).unwrap_or_default();
-        html! {
-            <div class="settings-row">
-                <div>
-                    <div class="settings-row-label">{ &f.name }</div>
-                    <div class="settings-row-desc">{ i18n.t(kind_key(&f.kind)) }</div>
-                    <div class="settings-row-desc">
-                        { i18n.t("feed_problems.failing_since").replace("{time}", &since).replace("{count}", &f.failures.to_string()) }
-                    </div>
-                    if let Some(error) = &f.error {
-                        <div class="settings-row-desc"><code class="sync-code">{ error }</code></div>
-                    }
-                </div>
-                <div class="settings-row-control">
-                    <button class="btn btn-ghost" disabled={working} onclick={refresh}>
-                        <i class={classes!("ph", if working { "ph-spinner animate-spin" } else { "ph-arrows-clockwise" })}></i>{ i18n.t("feed_problems.refresh_now") }
-                    </button>
-                    <button class="btn btn-ghost" disabled={working} onclick={pause} title={i18n.t("feed_problems.stop_refreshing_hint")}>
-                        <i class="ph ph-pause"></i>{ i18n.t("feed_problems.stop_refreshing") }
-                    </button>
-                    <button class="btn btn-ghost" disabled={working} onclick={unsubscribe}>
-                        <i class="ph ph-trash"></i>{ i18n.t("feed_problems.unsubscribe") }
-                    </button>
-                </div>
-            </div>
-        }
+    let ask = |action: Action, question: String| {
+        let asking = asking.clone();
+        Callback::from(move |_: MouseEvent| asking.set(Some((action, question.clone()))))
     };
-
-    let import_row = |f: &ImportFailure| -> Html {
+    let feed_entry = |f: &FailingFeed| -> Html {
+        let working = busy.as_deref() == Some(Action::Refresh(f.podcast_id).row().as_str());
+        let id = f.podcast_id;
+        let paused = i18n.t("feed_problems.stopped_refreshing").replace("{name}", &f.name);
+        let question = i18n.t("feed_problems.unsubscribe_confirm").replace("{name}", &f.name);
+        let since = f.failing_since.map(fmt_time).unwrap_or_default();
+        item(
+            cover(f.artwork.as_deref()),
+            html! { { &f.name } },
+            html! {
+                <>
+                    <div>{ i18n.t(kind_key(&f.kind)) }</div>
+                    <div>{ i18n.t("feed_problems.failing_since").replace("{time}", &since).replace("{count}", &f.failures.to_string()) }</div>
+                    if let Some(error) = &f.error { <div class="st-mono">{ error }</div> }
+                </>
+            },
+            html! {
+                <>
+                    { icon_button(if working { "ph-spinner animate-spin" } else { "ph-arrows-clockwise" }, i18n.t("feed_problems.refresh_now"),
+                        working, run.reform(move |_: MouseEvent| (Action::Refresh(id), None))) }
+                    { icon_button("ph-pause", i18n.t("feed_problems.stop_refreshing"), working,
+                        run.reform(move |_: MouseEvent| (Action::Pause(id), Some(paused.clone())))) }
+                    { icon_button("ph-trash", i18n.t("feed_problems.unsubscribe"), working, ask(Action::Unsubscribe(id), question)) }
+                </>
+            },
+        )
+    };
+    let import_entry = |f: &ImportFailure| -> Html {
         let working = busy.as_deref() == Some(Action::Retry(f.id).row().as_str());
         let id = f.id;
-        let done = i18n.t("feed_problems.retry_started").to_string();
-        let retry = run.reform(move |_: MouseEvent| (Action::Retry(id), Some(done.clone())));
-        let remove = {
-            let run = run.clone();
-            let question = i18n.t("feed_problems.remove_import_confirm").to_string();
-            Callback::from(move |_: MouseEvent| {
-                if confirm(&question) {
-                    run.emit((Action::Remove(id), None));
-                }
-            })
-        };
-        let dismiss = run.reform(move |_: MouseEvent| (Action::Dismiss(id), None));
-        let source = if f.source == "target" { i18n.t("feed_problems.from_external") } else { i18n.t("feed_problems.from_app") };
+        let done = i18n.t("feed_problems.retry_started");
+        let source = i18n.t(if f.source == "target" { "feed_problems.from_external" } else { "feed_problems.from_app" });
         let next = match f.next_attempt_at {
             Some(t) => i18n.t("feed_problems.next_retry").replace("{time}", &fmt_time(t)),
-            None => i18n.t("feed_problems.gave_up").to_string(),
+            None => i18n.t("feed_problems.gave_up"),
         };
-        html! {
-            <div class="settings-row">
-                <div style="min-width:0">
-                    <div class="settings-row-label" style="overflow-wrap:anywhere">{ &f.feed_url }</div>
-                    <div class="settings-row-desc">{ format!("{} · {}", source, i18n.t(kind_key(&f.kind))) }</div>
-                    <div class="settings-row-desc">{ next }</div>
-                </div>
-                <div class="settings-row-control">
-                    <button class="btn btn-ghost" disabled={working} onclick={retry}>
-                        <i class={classes!("ph", if working { "ph-spinner animate-spin" } else { "ph-arrows-clockwise" })}></i>{ i18n.t("feed_problems.retry") }
-                    </button>
-                    <button class="btn btn-ghost" disabled={working} onclick={remove}><i class="ph ph-trash"></i>{ i18n.t("feed_problems.unsubscribe") }</button>
-                    <button class="btn btn-ghost" disabled={working} onclick={dismiss}><i class="ph ph-x"></i>{ i18n.t("feed_problems.dismiss") }</button>
-                </div>
-            </div>
-        }
+        item(
+            lead_icon("ph-rss"),
+            html! { <span class="st-any-break">{ &f.feed_url }</span> },
+            html! {
+                <>
+                    <div>{ format!("{source} · {}", i18n.t(kind_key(&f.kind))) }</div>
+                    <div>{ next }</div>
+                </>
+            },
+            html! {
+                <>
+                    { icon_button(if working { "ph-spinner animate-spin" } else { "ph-arrows-clockwise" }, i18n.t("feed_problems.retry"),
+                        working, run.reform(move |_: MouseEvent| (Action::Retry(id), Some(done.clone())))) }
+                    { icon_button("ph-x", i18n.t("feed_problems.dismiss"), working, run.reform(move |_: MouseEvent| (Action::Dismiss(id), None))) }
+                    { icon_button("ph-trash", i18n.t("feed_problems.unsubscribe"), working,
+                        ask(Action::Remove(id), i18n.t("feed_problems.remove_import_confirm"))) }
+                </>
+            },
+        )
     };
 
     html! {
         <>
+            if let Some((action, question)) = (*asking).clone() {
+                <ConfirmModal title={i18n.t("feed_problems.unsubscribe")} message={Some(AttrValue::from(question))}
+                    confirm_label={i18n.t("feed_problems.unsubscribe")} cancel_label={Some(AttrValue::from(i18n.t("common.cancel")))}
+                    icon={Some(AttrValue::Static("ph-trash"))} danger=true
+                    on_confirm={run.reform(move |_| (action, None))}
+                    on_close={let asking = asking.clone(); Callback::from(move |_: ()| asking.set(None))} />
+            }
             if !p.feeds.is_empty() {
-                <div class="settings-subsection-title">{ i18n.t("feed_problems.feeds_title") }</div>
-                { for p.feeds.iter().map(feed_row) }
+                { heading(i18n.t("feed_problems.feeds_title"), Some(i18n.t("feed_problems.stop_refreshing_hint")), html! {}) }
+                <div class="st-list">{ for p.feeds.iter().map(feed_entry) }</div>
             }
             if !p.imports.is_empty() {
-                <div class="settings-subsection-title">{ i18n.t("feed_problems.imports_title") }</div>
-                <div class="settings-row"><div class="settings-row-desc">{ i18n.t("feed_problems.imports_desc") }</div></div>
-                { for p.imports.iter().map(import_row) }
+                { heading(i18n.t("feed_problems.imports_title"), Some(i18n.t("feed_problems.imports_desc")), html! {}) }
+                <div class="st-list">{ for p.imports.iter().map(import_entry) }</div>
             }
         </>
     }

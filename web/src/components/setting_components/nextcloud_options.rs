@@ -1,6 +1,7 @@
 // Podcast sync settings: the PinePods gpodder server (on/off, the URL and login for apps, app
 // passwords, devices) and the external sync server (gpodder or Nextcloud) with its status.
 
+use super::ui::{use_question, Question};
 use crate::components::context::{AppState, NotificationState};
 use crate::pages::routes::Route;
 use crate::requests::setting_reqs::{
@@ -41,10 +42,6 @@ fn fmt_time(secs: Option<i64>, never: &str) -> String {
             .unwrap_or_default(),
         None => never.to_string(),
     }
-}
-
-fn confirm(message: &str) -> bool {
-    web_sys::window().and_then(|w| w.confirm_with_message(message).ok()).unwrap_or(false)
 }
 
 fn copy_text(text: &str) {
@@ -354,21 +351,23 @@ fn app_passwords() -> Html {
         })
     };
 
+    let (ask, question_dialog) = use_question();
     let revoke = {
         let (auth, reload) = (auth.clone(), reload.clone());
-        let question = i18n.t("sync_settings.revoke_confirm").to_string();
+        let (question, action) = (i18n.t("sync_settings.revoke_confirm"), i18n.t("sync_settings.revoke"));
         Callback::from(move |id: i32| {
-            if !confirm(&question) {
-                return;
-            }
-            let Some((server_name, api_key)) = auth.clone() else { return };
-            let reload = reload.clone();
-            spawn_local(async move {
-                if let Err(e) = call_revoke_app_password(&server_name, &api_key, id).await {
-                    notify_error(e.to_string());
-                }
-                reload.set(*reload + 1);
+            let (auth, reload) = (auth.clone(), reload.clone());
+            let run = Callback::from(move |_: ()| {
+                let Some((server_name, api_key)) = auth.clone() else { return };
+                let reload = reload.clone();
+                spawn_local(async move {
+                    if let Err(e) = call_revoke_app_password(&server_name, &api_key, id).await {
+                        notify_error(e.to_string());
+                    }
+                    reload.set(*reload + 1);
+                });
             });
+            ask.emit(Question { message: question.clone(), action: action.clone(), run });
         })
     };
 
@@ -380,6 +379,7 @@ fn app_passwords() -> Html {
 
     html! {
         <>
+            { question_dialog }
             if let Some(p) = (*created).clone() {
                 <Modal
                     title={i18n.t("sync_settings.app_password_created")}
@@ -483,21 +483,23 @@ fn server_devices() -> Html {
         let editing = editing.clone();
         Callback::from(move |_: MouseEvent| editing.set(None))
     };
+    let (ask, question_dialog) = use_question();
     let remove = {
         let (auth, reload) = (auth.clone(), reload.clone());
-        let question = i18n.t("sync_settings.remove_device_confirm").to_string();
+        let (question, action) = (i18n.t("sync_settings.remove_device_confirm"), i18n.t("sync_settings.remove"));
         Callback::from(move |id: i32| {
-            if !confirm(&question) {
-                return;
-            }
-            let Some((server_name, api_key)) = auth.clone() else { return };
-            let reload = reload.clone();
-            spawn_local(async move {
-                if let Err(e) = call_remove_sync_device(&server_name, &api_key, id).await {
-                    notify_error(e.to_string());
-                }
-                reload.set(*reload + 1);
+            let (auth, reload) = (auth.clone(), reload.clone());
+            let run = Callback::from(move |_: ()| {
+                let Some((server_name, api_key)) = auth.clone() else { return };
+                let reload = reload.clone();
+                spawn_local(async move {
+                    if let Err(e) = call_remove_sync_device(&server_name, &api_key, id).await {
+                        notify_error(e.to_string());
+                    }
+                    reload.set(*reload + 1);
+                });
             });
+            ask.emit(Question { message: question.clone(), action: action.clone(), run });
         })
     };
     let never = i18n.t("sync_settings.never").to_string();
@@ -505,6 +507,7 @@ fn server_devices() -> Html {
 
     html! {
         <>
+            { question_dialog }
             <div class="settings-section-subhead">{ i18n.t("sync_settings.devices") }</div>
             <div class="settings-row"><div><div class="settings-row-desc">
                 { if apps == 0 { i18n.t("sync_settings.no_devices") } else { i18n.t("sync_settings.devices_desc") } }
@@ -643,21 +646,23 @@ fn external_section(props: &ExternalProps) -> Html {
         })
     };
 
+    let (ask, question_dialog) = use_question();
     let on_remove = {
         let (auth, on_change) = (auth.clone(), props.on_change.clone());
-        let question = i18n.t("sync_settings.remove_external_confirm").to_string();
+        let (question, action) = (i18n.t("sync_settings.remove_external_confirm"), i18n.t("sync_settings.remove"));
         Callback::from(move |_: MouseEvent| {
-            if !confirm(&question) {
-                return;
-            }
-            let Some((server_name, api_key)) = auth.clone() else { return };
-            let on_change = on_change.clone();
-            spawn_local(async move {
-                if let Err(e) = call_delete_sync_target(&server_name, &api_key).await {
-                    notify_error(e.to_string());
-                }
-                on_change.emit(());
+            let (auth, on_change) = (auth.clone(), on_change.clone());
+            let run = Callback::from(move |_: ()| {
+                let Some((server_name, api_key)) = auth.clone() else { return };
+                let on_change = on_change.clone();
+                spawn_local(async move {
+                    if let Err(e) = call_delete_sync_target(&server_name, &api_key).await {
+                        notify_error(e.to_string());
+                    }
+                    on_change.emit(());
+                });
             });
+            ask.emit(Question { message: question.clone(), action: action.clone(), run });
         })
     };
 
@@ -739,6 +744,7 @@ fn external_section(props: &ExternalProps) -> Html {
 
     html! {
         <>
+            { question_dialog }
             <div class="settings-subsection-title">{ i18n.t("sync_settings.external_title") }</div>
             <div class="settings-row">
                 <div>

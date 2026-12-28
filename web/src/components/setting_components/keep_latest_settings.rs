@@ -3,6 +3,7 @@
 // How many automatic downloads the server keeps per podcast (#655): the user's default, and a
 // podcast's own number. 0 keeps all of them.
 
+use super::ui::NumberInput;
 use crate::components::context::{AppState, NotificationState};
 use crate::components::gen_funcs::format_error_message;
 use crate::components::i18n::use_translation;
@@ -92,6 +93,21 @@ pub fn keep_latest_downloads(props: &KeepLatestProps) -> Html {
         })
     };
     let count = parse_keep_latest(&input);
+    if podcast_id.is_none() {
+        return html! {
+            <div class="settings-row">
+                <div>
+                    <div class="settings-row-label">{ label_text(&i18n.t("keep_latest.label")) }</div>
+                    <div class="settings-row-desc">{ i18n.t("keep_latest.description") }</div>
+                </div>
+                <div class="settings-row-control">
+                    <NumberInput id="keep-latest-default" label={i18n.t("keep_latest.label")} value={count.unwrap_or(0) as f64}
+                        min=0.0 max={MAX_KEEP_LATEST as f64} unit={i18n.t("keep_latest.unit")} disabled={*loading}
+                        on_save={save.reform(|n: f64| Some(n as i32))} />
+                </div>
+            </div>
+        };
+    }
     let on_save = {
         let save = save.clone();
         Callback::from(move |e: MouseEvent| {
@@ -108,25 +124,6 @@ pub fn keep_latest_downloads(props: &KeepLatestProps) -> Html {
     let disabled = *loading || count.is_none();
     let max = MAX_KEEP_LATEST.to_string();
 
-    if podcast_id.is_none() {
-        return html! {
-            <div class="settings-row">
-                <div>
-                    <div class="settings-row-label">{ i18n.t("keep_latest.label") }</div>
-                    <div class="settings-row-desc">{ i18n.t("keep_latest.description") }</div>
-                </div>
-                <div class="settings-row-control" style="display:flex;align-items:center;gap:6px;">
-                    <input type="number" id="keep-latest-default" value={(*input).clone()} {oninput} class="input"
-                        style="width:72px;" min="0" {max} step="1" disabled={*loading} />
-                    <span style="font-size:12px;color:var(--text-secondary-color);">{ i18n.t("keep_latest.unit") }</span>
-                    <button class="btn btn-secondary" style="padding:6px 12px;" onclick={on_save} {disabled}>
-                        <i class="ph ph-floppy-disk"></i>
-                        <span>{ i18n.t("common.save") }</span>
-                    </button>
-                </div>
-            </div>
-        };
-    }
     html! {
         <div class="pm-setting pm-setting--stack">
             <div class="pm-setting-text">
