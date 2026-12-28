@@ -1,4 +1,5 @@
 use crate::components::plugin_ui::PluginMenuButton;
+use crate::components::in_inbox::InboxButton;
 use crate::components::triage::HideEpisodeButton;
 use crate::requests::plugin_req::ActionTarget;
 use crate::components::app_drawer::App_drawer;
@@ -2389,6 +2390,7 @@ fn episode_page() -> Html {
                                                                 html! { <i class="ph ph-check-fat"></i> }
                                                             }}
                                                         </button>
+                                                        <InboxButton episode={episode.clone()} class="ep-mobile-action-btn" active_class="ep-mobile-active" compact={true} status={[*queue_status, *save_status, *download_status, *completion_status]} on_added={let completion_status = completion_status.clone(); Callback::from(move |_: ()| completion_status.set(false))} />
                                                         <HideEpisodeButton episode={episode.clone()} class="ep-mobile-action-btn" active_class="ep-mobile-active" compact={true} />
                                                         <PluginMenuButton target={plugin_target} class="ep-mobile-action-btn" />
                                                         </>
@@ -2490,6 +2492,7 @@ fn episode_page() -> Html {
                                                                     { if *completion_status { html! { <i class="ph ph-x-circle"></i> } } else { html! { <i class="ph ph-check-fat"></i> } } }
                                                                     <span>{ if *completion_status { &i18n_mark_episode_incomplete } else { &i18n_mark_episode_complete } }</span>
                                                                 </button>
+                                                                <InboxButton episode={episode.clone()} class="ep-action" active_class="is-active" status={[*queue_status, *save_status, *download_status, *completion_status]} on_added={let completion_status = completion_status.clone(); Callback::from(move |_: ()| completion_status.set(false))} />
                                                                 <HideEpisodeButton episode={episode.clone()} class="ep-action" active_class="is-active" />
                                                                 <PluginMenuButton target={plugin_target} class="ep-action" labelled={true} />
                                                                 </>

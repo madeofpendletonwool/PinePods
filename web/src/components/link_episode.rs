@@ -13,6 +13,9 @@ use crate::components::gen_funcs::format_time;
 use crate::components::i18n::use_translation;
 use crate::components::modal::Modal;
 use crate::requests::link_req::{call_find_linked_episode, keep_linked_episode, LinkResult, LinkedEpisode, OldServer};
+use crate::components::in_inbox::{self, InboxState};
+use crate::components::labels::refresh_inbox_count;
+use crate::requests::inbox_req::{call_add_inbox, EpisodeRef};
 use crate::requests::pod_req::{call_queue_episode, call_save_episode, QueuePodcastRequest, SavePodcastRequest};
 
 #[derive(Clone, PartialEq)]
@@ -87,6 +90,8 @@ pub struct LinkEpisodeModalProps {
 pub fn link_episode_modal(props: &LinkEpisodeModalProps) -> Html {
     let (i18n, _) = use_translation();
     let link = use_state(String::new);
+    let inbox_on = use_selector(|s: &InboxState| s.supported);
+    use_effect_with((), |_| in_inbox::look_up(Vec::new()));
     let view = use_state(|| View::Asking);
     let found = use_state(LinkResult::default);
     let busy = use_state(|| false);
@@ -165,6 +170,10 @@ pub fn link_episode_modal(props: &LinkEpisodeModalProps) -> Html {
                         "save" => {
                             let request = SavePodcastRequest { episode_id: kept.episodeid, user_id: uid, is_youtube: false };
                             call_save_episode(&server, &api_key, &request).await?;
+                        }
+                        "inbox" => {
+                            call_add_inbox(&server, &key, &[EpisodeRef::from(&kept)]).await?;
+                            refresh_inbox_count();
                         }
                         "queue" => {
                             let request = QueuePodcastRequest {
@@ -285,6 +294,7 @@ pub fn link_episode_modal(props: &LinkEpisodeModalProps) -> Html {
 
     let footer = matches!(&*view, View::Episode(_)).then(|| {
         let (saved, queued) = (done.contains(&"save"), done.contains(&"queue"));
+        let in_inbox = done.contains(&"inbox");
         html! {
             <>
                 <button type="button" class="pm-btn" onclick={act("play")} disabled={*busy}>
@@ -294,6 +304,12 @@ pub fn link_episode_modal(props: &LinkEpisodeModalProps) -> Html {
                     <i class={if queued { "ph ph-check" } else { "ph ph-queue" }}></i>
                     { i18n.t(if queued { "link_episode.queued" } else { "link_episode.queue" }) }
                 </button>
+                if *inbox_on {
+                    <button type="button" class="pm-btn" onclick={act("inbox")} disabled={*busy || in_inbox}>
+                        <i class={if in_inbox { "ph ph-check" } else { "ph ph-tray" }}></i>
+                        { i18n.t(if in_inbox { "inbox.added" } else { "inbox.title" }) }
+                    </button>
+                }
                 <button type="button" class="pm-btn pm-btn--primary" onclick={act("save")} disabled={*busy || saved}>
                     <i class={if saved { "ph ph-check" } else { "ph ph-star" }}></i>
                     { i18n.t(if saved { "link_episode.saved" } else { "link_episode.save" }) }

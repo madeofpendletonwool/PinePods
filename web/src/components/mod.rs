@@ -60,3 +60,5 @@ pub mod playlist_overview;
 pub mod setting_components;
 pub mod theme;
 pub mod theme_palettes;
+pub mod app_badge;
+pub mod in_inbox;
