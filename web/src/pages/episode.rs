@@ -1372,12 +1372,12 @@ fn episode_page() -> Html {
         }
         _ => None,
     });
-    // Opened from a transcript search hit: start on the transcript.
+    // Opened from a transcript search hit or a finished AI job: start on the transcript.
     {
         let active_tab = active_tab.clone();
-        let from_search = transcript_link.0.is_some() || transcript_link.1.is_some();
+        let to_transcript = transcript_link.0.is_some() || transcript_link.1.is_some() || transcript_link.2.is_some();
         use_effect_with(ep_query_key.clone(), move |_| {
-            if from_search {
+            if to_transcript {
                 active_tab.set(EpisodeTab::Transcript);
             }
             || ()
