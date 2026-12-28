@@ -4,6 +4,7 @@ pub mod custom_theme_creator;
 pub mod backup_server;
 pub mod custom_feed;
 pub mod local_podcast;
+pub mod download_naming;
 pub mod download_settings;
 pub mod email_settings;
 pub mod export_settings;

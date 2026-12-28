@@ -563,6 +563,7 @@ pub async fn download_episode_file(
         duration: episode_duration,
         episode_artwork: episode_artwork.clone(),
         podcast_artwork: artwork_url.clone(),
+        track: state.db_pool.track_to_embed(episode_id).await?,
     };
     if let Err(e) = crate::services::download_metadata::add_podcast_metadata(
         &temp_path,

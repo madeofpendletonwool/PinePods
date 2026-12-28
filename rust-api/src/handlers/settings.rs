@@ -819,6 +819,10 @@ pub struct DownloadMetadataSettings {
     pub metadata_sidecar: bool,
     pub metadata_format: String,
     pub metadata_subfolder: bool,
+    /// Embed each episode's place in its podcast, counting from the oldest, as the track number.
+    /// Leave it out to keep the setting as it is.
+    #[serde(default)]
+    pub track_numbers: Option<bool>,
 }
 
 impl From<crate::services::download_metadata::DownloadSettings> for DownloadMetadataSettings {
@@ -829,18 +833,7 @@ impl From<crate::services::download_metadata::DownloadSettings> for DownloadMeta
             metadata_sidecar: s.metadata_sidecar,
             metadata_format: s.metadata_format,
             metadata_subfolder: s.metadata_subfolder,
-        }
-    }
-}
-
-impl From<DownloadMetadataSettings> for crate::services::download_metadata::DownloadSettings {
-    fn from(s: DownloadMetadataSettings) -> Self {
-        Self {
-            folder_cover: s.folder_cover,
-            episode_cover: s.episode_cover,
-            metadata_sidecar: s.metadata_sidecar,
-            metadata_format: s.metadata_format,
-            metadata_subfolder: s.metadata_subfolder,
+            track_numbers: Some(s.track_numbers),
         }
     }
 }
@@ -895,7 +888,18 @@ pub async fn set_download_metadata_settings(
         return Err(AppError::forbidden("Admin access required"));
     }
 
-    state.db_pool.set_download_settings(&payload.into()).await?;
+    let current = state.db_pool.get_download_settings().await?;
+    state
+        .db_pool
+        .set_download_settings(&crate::services::download_metadata::DownloadSettings {
+            folder_cover: payload.folder_cover,
+            episode_cover: payload.episode_cover,
+            metadata_sidecar: payload.metadata_sidecar,
+            metadata_format: payload.metadata_format,
+            metadata_subfolder: payload.metadata_subfolder,
+            track_numbers: payload.track_numbers.unwrap_or(current.track_numbers),
+        })
+        .await?;
     Ok(Json(serde_json::json!({ "success": true })))
 }
 

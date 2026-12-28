@@ -24,6 +24,12 @@ pub const ADMIN_ONLY: &[&str] = &[
     // (GET /api/data/admin_self_service_status is any-user: same data as the public
     //  self_service_status.)
     "POST /api/data/download_metadata_settings",
+    "GET /api/data/download_naming",
+    "POST /api/data/download_naming",
+    "POST /api/data/download_naming/podcast",
+    "POST /api/data/download_naming/preview",
+    "GET /api/data/download_naming/renames",
+    "POST /api/data/download_naming/renames",
     "GET /api/data/get_email_settings",
     "POST /api/data/save_email_settings",
     "POST /api/data/send_test_email",

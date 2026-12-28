@@ -108,7 +108,7 @@ impl DatabasePool {
         
         // Extract raw iTunes durations before feed_rs processes them
         let raw_durations = Self::extract_raw_itunes_durations(content);
-        let item_images = crate::services::feed_metadata::item_images(content);
+        let item_details = crate::services::feed_metadata::item_details(content);
         
         // Use a custom id_generator that returns empty for guid-less entries. feed-rs's default
         // synthesizes an id (link+title hash, or a RANDOM uuid when there's no link) which would
@@ -139,6 +139,7 @@ impl DatabasePool {
                 duration: 0,
                 is_video: false,
                 player_url: None,
+                numbers: Default::default(),
                 // Real <guid> only (empty id_generator above); None when the feed has no guid.
                 guid: if entry.id.trim().is_empty() {
                     None
@@ -240,14 +241,20 @@ impl DatabasePool {
                 }
             }
 
-            if let Some(image) = item_images.find(
+            if let Some(image) = item_details.image(
                 episode.guid.as_deref(),
                 episode_data.get("enclosure_url").map(String::as_str),
                 entry.title.as_ref().map(|t| t.content.as_str()),
             ) {
                 episode_data.insert("episode_artwork_href".to_string(), image.to_string());
             }
-            episode.player_url = entry.title.as_ref().and_then(|t| item_images.player(&t.content)).map(str::to_string);
+            episode.player_url = entry.title.as_ref().and_then(|t| item_details.player(&t.content)).map(str::to_string);
+
+            episode.numbers = item_details.numbers(
+                episode.guid.as_deref(),
+                episode_data.get("enclosure_url").map(String::as_str),
+                entry.title.as_ref().map(|t| t.content.as_str()),
+            );
 
             // Apply all the Python-style parsing logic with ALL fallbacks
             self.apply_python_style_parsing(&mut episode, &episode_data, artwork_url, estimate_missing_durations);

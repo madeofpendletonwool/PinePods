@@ -22,6 +22,7 @@ mod recap;
 mod clips;
 mod cross_user;
 mod demo;
+mod download_naming;
 mod download_retention;
 mod downloads;
 mod email;

@@ -45,6 +45,8 @@ mod notifications;
 mod in_app_notifications;
 pub use in_app_notifications::StoredInAppNotification;
 mod downloads;
+mod download_naming;
+pub use download_naming::{NamingRow, NamingScope, PodcastTemplate, SamplePick, StartedRename};
 mod transcripts;
 pub mod ask;
 pub use transcripts::{TranscriptMatch, TranscriptSearchEpisode};

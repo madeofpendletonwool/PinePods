@@ -19,6 +19,7 @@ pub mod refresh;
 pub mod feed_problems;
 pub mod podcast_refresh;
 pub mod trusted_networks;
+pub mod download_naming;
 pub mod update_services;
 pub mod proxy;
 pub mod settings;
