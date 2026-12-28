@@ -189,6 +189,9 @@ pub fn chat_reply(system: &str, user: &str) -> String {
     } else if system.contains("shorten the table of contents") {
         let kept: Vec<Value> = numbered.iter().take(3).map(|(n, _)| json!({ "title": format!("Kept {n}"), "line": n })).collect();
         json!({ "chapters": kept })
+    } else if system.contains("stopped in the middle of a podcast episode") {
+        let (n, text) = numbered.last().copied().unwrap_or((1, "nothing"));
+        json!({ "earlier": "It began.", "recent": format!("Last: {text}"), "moments": [{ "text": "Go back", "line": n }, { "text": "made up", "line": 9999 }] })
     } else if system.contains("may be shown") {
         // Whatever is said about rye is off.
         let matches: Vec<&str> =

@@ -119,14 +119,21 @@ pub fn stage_text(i18n: &I18n, stage: Option<&str>) -> String {
     })
 }
 
+#[derive(Properties, PartialEq)]
+pub struct RemoteNoticeProps {
+    /// What is sent, as a translation key.
+    #[prop_or("ask.remote_notice")]
+    pub text: &'static str,
+}
+
 /// Said wherever something can be asked while the model runs elsewhere.
 #[function_component(RemoteNotice)]
-pub fn remote_notice() -> Html {
+pub fn remote_notice(props: &RemoteNoticeProps) -> Html {
     let (i18n, _) = use_translation();
     let remote = use_selector(|s: &AskState| s.remote);
     html! {
         if *remote {
-            <p class="ask-notice"><i class="ph ph-cloud-arrow-up"></i><span>{ i18n.t("ask.remote_notice") }</span></p>
+            <p class="ask-notice"><i class="ph ph-cloud-arrow-up"></i><span>{ i18n.t(props.text) }</span></p>
         }
     }
 }
@@ -194,7 +201,7 @@ pub fn ask_search_entry(props: &AskSearchEntryProps) -> Html {
 
 /// Call `f` in a while, dropping the call before it.
 #[hook]
-fn use_poll(again: bool, f: Callback<()>, round: u32) {
+pub fn use_poll(again: bool, f: Callback<()>, round: u32) {
     use_effect_with((again, round), move |(again, _)| {
         let timer = again.then(|| Timeout::new(1500, move || f.emit(())));
         move || drop(timer)
@@ -234,7 +241,7 @@ fn summary_text(props: &PointsProps) -> Html {
     }
 }
 
-fn progress(i18n: &I18n, stage: Option<&str>, progress: f64) -> Html {
+pub fn progress(i18n: &I18n, stage: Option<&str>, progress: f64) -> Html {
     html! {
         <div class="ask-working" role="status">
             <i class="ph ph-circle-notch ts-spin"></i>
@@ -246,10 +253,23 @@ fn progress(i18n: &I18n, stage: Option<&str>, progress: f64) -> Html {
     }
 }
 
+/// Tell the page whether a section has anything to show, and that it hasn't once it is gone.
+#[hook]
+fn use_offer(offer: bool, on_offer: &Callback<bool>) {
+    use_effect_with((offer, on_offer.clone()), |(offer, on_offer)| {
+        on_offer.emit(*offer);
+        let on_offer = on_offer.clone();
+        move || on_offer.emit(false)
+    });
+}
+
 #[derive(Properties, PartialEq)]
 pub struct EpisodeSummaryProps {
     pub episode_id: i32,
     pub on_seek: Callback<(f64, MouseEvent)>,
+    /// Told whether there is anything to show.
+    #[prop_or_default]
+    pub on_offer: Callback<bool>,
 }
 
 /// On the episode page: its summary, or a way to get one, and a way to ask about it. Only for
@@ -285,7 +305,9 @@ pub fn episode_summary(props: &EpisodeSummaryProps) -> Html {
     }
     use_poll(ready && summary.as_ref().is_some_and(|s| s.status == "running"), load, *round);
 
-    let Some(s) = (*summary).clone().filter(|s| ready && s.episode_id == id && s.status != "no_transcript") else {
+    let shown = (*summary).clone().filter(|s| ready && s.episode_id == id && s.status != "no_transcript");
+    use_offer(shown.is_some(), &props.on_offer);
+    let Some(s) = shown else {
         return html! {};
     };
     let start = {
@@ -362,6 +384,9 @@ pub struct EpisodeChaptersProps {
     /// Their times may be off.
     #[prop_or_default]
     pub approximate: bool,
+    /// Told whether there is anything to show.
+    #[prop_or_default]
+    pub on_offer: Callback<bool>,
 }
 
 /// On the episode page: a way to get chapters for an episode without, or what to know about the
@@ -419,6 +444,7 @@ pub fn episode_chapters(props: &EpisodeChaptersProps) -> Html {
         })
     };
     let now = (*chapters).clone().filter(|c| ready && c.status != "no_transcript");
+    use_offer(now.is_some(), &props.on_offer);
     let running = now.as_ref().filter(|c| c.status == "running").map(|c| progress(&i18n, c.stage.as_deref(), c.progress));
     let failed = now.as_ref().filter(|c| c.status == "failed").map(|c| failure_text(&i18n, c.error.as_deref()));
     let button = |label: String| html! {

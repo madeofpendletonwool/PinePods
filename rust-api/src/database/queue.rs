@@ -249,6 +249,16 @@ impl DatabasePool {
         self.queue_episode(episode_id, user_id, is_youtube, placement).await
     }
 
+    /// An episode was started outside a playlist: it goes to the top of the queue, so the queue
+    /// goes on after it. Not when its podcast plays on by itself.
+    pub async fn queue_started_episode(&self, episode_id: i32, podcast_id: i32, user_id: i32, is_youtube: bool) -> AppResult<()> {
+        let plays_on = !is_youtube && self.get_auto_play_next_status(podcast_id, user_id).await? == Some(true);
+        if !plays_on {
+            self.move_queue_episode_to_top(episode_id, user_id, is_youtube).await?;
+        }
+        Ok(())
+    }
+
     /// Move an episode to the top of a user's queue (position 1), or insert it there
     /// if it isn't queued yet. Used when a device starts playing an episode so the
     /// currently-playing item is always the queue anchor. Rows above the episode's

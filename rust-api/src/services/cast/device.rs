@@ -21,6 +21,7 @@ use crate::handlers::nowplaying::{publish_speaker, withdraw_speaker, SpeakerComm
 use crate::models::{NowPlayingSnapshot, SleepTimer};
 use crate::services::episode_aliases::current_ids;
 use crate::services::sync::SyncOrigin;
+use crate::services::up_next::{Id, Place, Source, PASS_OVER};
 use crate::AppState;
 
 /// How often a playing position goes out to the apps, like their own players do.
@@ -37,9 +38,6 @@ const NEAR_END: f64 = 120.0;
 
 /// A device that says it plays but hasn't moved for this long is waiting for data.
 const WAITING: Duration = Duration::from_secs(5);
-
-/// How many episodes that can't be played are passed over before giving up.
-const PASS_OVER: usize = 5;
 
 /// How long a device may go on reporting the place it was moved from.
 const SETTLE: Duration = Duration::from_secs(3);
@@ -216,48 +214,6 @@ fn sleep_timer(args: &Value, now: i64) -> Result<Option<SleepTimer>, &'static st
         })),
         _ => Err("invalid"),
     }
-}
-
-struct Next {
-    episode_id: i32,
-    is_youtube: bool,
-    playlist_id: Option<i32>,
-    /// From the queue: it becomes the queue's first episode.
-    from_queue: bool,
-    /// The queue after skipping to it.
-    order: Vec<(i32, Option<bool>)>,
-}
-
-/// What follows an episode, in the order every app uses: the playlist it was started from, the
-/// next episode of a podcast that plays on, the queue. With `skip` someone asked for it: it goes
-/// on from the episode's place in the queue, and what was passed goes to the end. Nothing in
-/// `passed`, the episode itself included, comes again.
-async fn next_after(state: &AppState, s: &Session, podcast_id: i32, skip: bool, passed: &[(i32, bool)]) -> AppResult<Option<Next>> {
-    let db = &state.db_pool;
-    if let Some(playlist) = s.playlist_id {
-        if let Some(e) = db.get_next_playlist_episode(s.episode_id, playlist, s.user_id).await?.filter(|e| !passed.contains(&(e.episodeid, e.is_youtube))) {
-            return Ok(Some(Next { episode_id: e.episodeid, is_youtube: e.is_youtube, playlist_id: Some(playlist), from_queue: false, order: Vec::new() }));
-        }
-    }
-    if !s.is_youtube && db.get_auto_play_next_status(podcast_id, s.user_id).await? == Some(true) {
-        if let Some(e) = db.get_next_podcast_episode(s.episode_id, s.user_id).await?.filter(|e| !passed.contains(&(e.episodeid, e.is_youtube))) {
-            return Ok(Some(Next { episode_id: e.episodeid, is_youtube: e.is_youtube, playlist_id: None, from_queue: false, order: Vec::new() }));
-        }
-    }
-    if !skip && !db.get_auto_play_queue(s.user_id).await? {
-        return Ok(None);
-    }
-    let mut queue = db.get_queued_episodes(s.user_id).await?;
-    queue.sort_by_key(|e| e.queueposition.unwrap_or(i32::MAX));
-    let current = queue.iter().position(|e| (e.episodeid, e.is_youtube) == (s.episode_id, s.is_youtube));
-    let from = if skip { current.map_or(0, |at| at + 1) } else { 0 };
-    let next = (0..queue.len()).map(|i| (from + i) % queue.len()).find(|i| !passed.contains(&(queue[*i].episodeid, queue[*i].is_youtube)) && !queue[*i].completed);
-    Ok(next.map(|at| {
-        let (episode_id, is_youtube) = (queue[at].episodeid, queue[at].is_youtube);
-        queue.rotate_left(at);
-        let order = if skip { queue.iter().map(|e| (e.episodeid, Some(e.is_youtube))).collect() } else { Vec::new() };
-        Next { episode_id, is_youtube, playlist_id: None, from_queue: true, order }
-    }))
 }
 
 /// Whether the user's phone or browser is playing the same episode.
@@ -608,6 +564,7 @@ impl Actor {
                 let sleep = session.sleep;
                 let order = self.start_next(session, podcast_id, sleep, true).await?;
                 if !order.is_empty() {
+                    let order = order.into_iter().map(|(id, is_youtube)| (id, Some(is_youtube))).collect();
                     if let Err(e) = self.state.db_pool.reorder_queue(user_id, order).await {
                         warn!("Moving the skipped episode failed: {e}");
                     }
@@ -662,9 +619,8 @@ impl Actor {
         let db = &self.state.db_pool;
         let follow_up = async {
             db.increment_played(start.user_id).await?;
-            let plays_on = !start.is_youtube && db.get_auto_play_next_status(item.podcast_id, start.user_id).await? == Some(true);
-            if start.anchor && !plays_on {
-                db.move_queue_episode_to_top(start.episode_id, start.user_id, start.is_youtube).await?;
+            if start.anchor {
+                db.queue_started_episode(start.episode_id, item.podcast_id, start.user_id, start.is_youtube).await?;
             }
             AppResult::Ok(())
         };
@@ -676,34 +632,25 @@ impl Actor {
 
     /// Start what follows the episode of `session`, passing over what can't be played. Returns
     /// the queue as it is after a skip.
-    async fn start_next(&mut self, mut session: Session, mut podcast_id: i32, sleep: Option<SleepTimer>, skip: bool) -> Result<Vec<(i32, Option<bool>)>, &'static str> {
+    async fn start_next(&mut self, session: Session, podcast_id: i32, sleep: Option<SleepTimer>, skip: bool) -> Result<Vec<Id>, &'static str> {
         let user_id = session.user_id;
-        let mut passed = vec![(session.episode_id, session.is_youtube)];
+        let mut place = Place::after(user_id, (session.episode_id, session.is_youtube), podcast_id, session.playlist_id, skip);
         let mut failure = "nothing_next";
-        while passed.len() <= PASS_OVER {
-            let next = next_after(&self.state, &session, podcast_id, skip, &passed).await.unwrap_or_else(|e| {
+        while place.passed.len() <= PASS_OVER {
+            let next = place.next(&self.state.db_pool).await.unwrap_or_else(|e| {
                 warn!("Finding the next episode failed: {e}");
                 None
             });
             let Some(next) = next else { break };
-            let start = Start {
-                user_id,
-                episode_id: next.episode_id,
-                is_youtube: next.is_youtube,
-                position: None,
-                playlist_id: next.playlist_id,
-                sleep,
-                anchor: next.from_queue,
-            };
+            let (episode_id, is_youtube) = next.episode;
+            let start = Start { user_id, episode_id, is_youtube, position: None, playlist_id: next.playlist_id, sleep, anchor: next.source == Source::Queue };
             match self.start(start).await {
                 Ok(()) => return Ok(next.order),
                 // The episode's fault, not the device's or the server's.
                 Err(code @ ("unplayable" | "not_found" | "not_downloaded")) => failure = code,
                 Err(code) => return Err(code),
             }
-            passed.push((next.episode_id, next.is_youtube));
-            (session.episode_id, session.is_youtube, session.playlist_id) = (next.episode_id, next.is_youtube, next.playlist_id);
-            podcast_id = self.state.db_pool.get_podcast_id_from_episode(next.episode_id, user_id, next.is_youtube).await.ok().flatten().unwrap_or(0);
+            place.pass_over(&self.state.db_pool, &next).await;
         }
         Err(failure)
     }

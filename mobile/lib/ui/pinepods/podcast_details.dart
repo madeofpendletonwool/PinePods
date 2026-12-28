@@ -27,6 +27,8 @@ import 'package:pinepods_mobile/ui/widgets/podcast_priority_picker.dart';
 import 'package:pinepods_mobile/ui/widgets/pinepods_episode_card.dart';
 import 'package:pinepods_mobile/ui/widgets/platform_progress_indicator.dart';
 import 'package:pinepods_mobile/ui/widgets/episode_context_menu.dart';
+import 'package:pinepods_mobile/entities/plugin.dart';
+import 'package:pinepods_mobile/ui/widgets/plugin_actions.dart';
 import 'package:pinepods_mobile/ui/pinepods/episode_details.dart';
 import 'package:pinepods_mobile/ui/pinepods/people/add_people_sheet.dart';
 import 'package:pinepods_mobile/ui/pinepods/people/people_widgets.dart';
@@ -2891,6 +2893,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
                 : (_isFollowing ? L.of(context)!.unfollow : L.of(context)!.follow)),
           ),
         ),
+        if (_isFollowing && _podcast.id > 0) PluginPopupMenuEntry(target: PluginTarget.podcast(_podcast.id)),
       ],
       child: CircleAction(
         tooltip: null,

@@ -75,7 +75,7 @@ const PAGES: &[PageDef] = &[
         title: "settings.page_playback",
         group: Group::Personal,
         sections: &[
-            sec("playback", "ph-play-circle", "settings.playback_settings", Some("playback_settings.playback_preferences_description"), "speed volume skip forward back seek queue autoplay silence trim sponsorblock youtube sponsor intro"),
+            sec("playback", "ph-play-circle", "settings.playback_settings", Some("playback_settings.playback_preferences_description"), "speed volume skip forward back seek queue autoplay silence trim sponsorblock youtube sponsor intro recap resume"),
             sec("auto_delete", "ph-trash", "settings.auto_delete_settings", Some("auto_delete_settings.description"), "downloads cleanup storage finished remove keep latest newest"),
             sec("new_podcasts", "ph-plus-circle", "settings.new_podcast_settings", Some("new_podcast_settings.description"), "defaults new podcasts subscribe auto download notifications silence"),
         ],
@@ -145,6 +145,15 @@ const PAGES: &[PageDef] = &[
         ],
     },
     PageDef {
+        id: "plugins",
+        icon: "ph-plugs-connected",
+        title: "plugins.title",
+        group: Group::Personal,
+        sections: &[
+            sec("plugins", "ph-plugs-connected", "plugins.title", Some("plugins.description"), "plugin token integration external program music assistant scope"),
+        ],
+    },
+    PageDef {
         id: "ai",
         icon: "ph-sparkle",
         title: "settings.ai",
@@ -202,6 +211,15 @@ const PAGES: &[PageDef] = &[
         ],
     },
     PageDef {
+        id: "plugin_access",
+        icon: "ph-plugs",
+        title: "plugins.admin_title",
+        group: Group::Server,
+        sections: &[
+            sec("plugin_access", "ph-plugs", "plugins.admin_title", Some("plugins.description"), "plugin token integration external program music assistant allow revoke"),
+        ],
+    },
+    PageDef {
         id: "email",
         icon: "ph-envelope",
         title: "settings.email_settings",
@@ -231,11 +249,12 @@ fn page_group(page: &PageDef, is_admin: bool) -> Group {
     }
 }
 
-fn page_visible(page: &PageDef, is_admin: bool, ai_available: bool) -> bool {
+fn page_visible(page: &PageDef, is_admin: bool, ai_available: bool, plugins_on: bool) -> bool {
     match (page.group, page.id) {
         (Group::Server, _) => is_admin,
         // Users only see AI when an admin has it on and the AI container is connected.
         (_, "ai") => is_admin || ai_available,
+        (_, "plugins") => plugins_on,
         // Settings of the desktop app itself.
         (_, "desktop") => crate::desktop::is_desktop(),
         _ => true,
@@ -305,6 +324,8 @@ fn section_body(id: &str, themes_trigger: &UseStateHandle<u32>) -> Html {
         "feed_problems" => html! { <feed_problems::FeedProblemsSection /> },
         "trusted_networks" => html! { <trusted_networks::TrustedNetworksSection /> },
         "cast" => html! { <cast::CastSection /> },
+        "plugins" => html! { <plugins::PluginsSection /> },
+        "plugin_access" => html! { <plugins::PluginAdminSection /> },
         "podcast_index" => html! { <PodcastIndexSection /> },
         "podcast_sync" => html! { <nextcloud_options::SyncOptions /> },
         "import" => html! { <import_options::ImportOptions /> },
@@ -397,9 +418,10 @@ pub fn settings() -> Html {
         });
     }
 
+    let plugins_on = crate::components::context::use_server_features().plugins;
     let visible: Vec<&'static PageDef> = PAGES
         .iter()
-        .filter(|p| page_visible(p, *is_admin, *ai_available))
+        .filter(|p| page_visible(p, *is_admin, *ai_available, plugins_on))
         .collect();
     let requested = page_param
         .as_deref()

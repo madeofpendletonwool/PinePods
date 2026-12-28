@@ -29,6 +29,7 @@ pub mod openapi;
 pub mod paths;
 pub mod redis_client;
 pub mod redis_manager;
+pub mod server;
 pub mod services;
 
 use utoipa::OpenApi;
@@ -72,6 +73,7 @@ pub struct AppState {
     pub merged_episodes: crate::services::episode_aliases::MergedEpisodes,
     /// The speakers and TVs this process runs.
     pub cast: crate::services::cast::CastHub,
+    pub plugins: crate::services::plugins::PluginHub,
 }
 
 impl AppState {
@@ -109,6 +111,7 @@ pub fn openapi_router() -> OpenApiRouter<AppState> {
         .nest("/api/sync", create_sync_routes())
         .nest("/api/feed", create_feed_routes())
         .nest("/api/auth", create_auth_routes())
+        .nest("/api/plugin/v1", create_plugin_routes())
         .nest("/ws", OpenApiRouter::from(create_websocket_routes()))
 }
 
@@ -204,8 +207,35 @@ mod tests {
     fn credentials_are_redacted_from_logged_uris() {
         let uri = "/ws/api/tasks/2?api_key=secret123&device_name=Web&Token=x".parse().unwrap();
         assert_eq!(super::redacted_uri(&uri), "/ws/api/tasks/2?api_key=<redacted>&device_name=Web&Token=<redacted>");
+        let link = "/api/plugin/v1/media/3-1.mp3?token=5f0c".parse().unwrap();
+        assert_eq!(super::redacted_uri(&link), "/api/plugin/v1/media/3-1.mp3?token=<redacted>");
         assert_eq!(super::redacted_uri(&"/api/health".parse().unwrap()), "/api/health");
     }
+}
+
+/// What plugins use. Handlers start with `services::plugins::authorize`; an API key opens none of it.
+/// Only `plugin_media` takes a key of its own instead.
+fn create_plugin_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(handlers::plugins::plugin_me))
+        .routes(routes!(handlers::plugin_next::plugin_next))
+        .routes(routes!(handlers::plugin_playback::plugin_playback))
+        .routes(routes!(handlers::plugin_playback::plugin_media))
+        .routes(routes!(handlers::plugin_playback::plugin_progress))
+        .routes(routes!(handlers::plugin_interface::put_plugin_interface))
+        .routes(routes!(handlers::plugin_interface::put_plugin_status))
+        .routes(routes!(handlers::plugin_interface::get_plugin_setting_values))
+        .layer(axum::extract::DefaultBodyLimit::max(64 * 1024))
+}
+
+/// Plugins' settings and actions in the apps.
+fn create_plugin_interface_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(handlers::plugin_interface::list_plugin_interfaces))
+        .routes(routes!(handlers::plugin_interface::get_plugin_settings, handlers::plugin_interface::update_plugin_settings))
+        .routes(routes!(handlers::plugin_interface::run_plugin_action))
+        // Room for every setting at its longest.
+        .layer(axum::extract::DefaultBodyLimit::max(512 * 1024))
 }
 
 fn create_data_routes() -> OpenApiRouter<AppState> {
@@ -229,6 +259,11 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::cast::update_cast_device, handlers::cast::remove_cast_device))
         .routes(routes!(handlers::cast::update_cast_user))
         .routes(routes!(handlers::cast::cast_media))
+        // Plugins: people's own, and the admin's switch
+        .routes(routes!(handlers::plugins::list_plugins, handlers::plugins::create_plugin))
+        .routes(routes!(handlers::plugins::get_plugin_admin, handlers::plugins::set_plugin_admin))
+        .routes(routes!(handlers::plugins::revoke_plugin))
+        .merge(create_plugin_interface_routes())
         // Durable in-app notifications (Activity center messages)
         .routes(routes!(handlers::notifications::list_notifications))
         .routes(routes!(handlers::notifications::mark_notification_read))
@@ -526,6 +561,9 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::ask::get_thread, handlers::ask::delete_thread))
         .routes(routes!(handlers::ask::get_summary, handlers::ask::start_summary))
         .routes(routes!(handlers::ask::get_chapters, handlers::ask::start_chapters))
+        .routes(routes!(handlers::ask::get_recap, handlers::ask::start_recap))
+        .routes(routes!(handlers::ask::get_recap_offer))
+        .routes(routes!(handlers::ask::get_recap_settings, handlers::ask::update_recap_settings))
         .routes(routes!(handlers::ask::get_catch_up, handlers::ask::start_catch_up))
         .routes(routes!(handlers::settings::transcribe_episode))
         .routes(routes!(handlers::settings::bulk_transcribe_episodes))
@@ -672,6 +710,7 @@ fn create_websocket_routes() -> Router<AppState> {
         .route("/api/tasks/{user_id}", get(handlers::websocket::task_progress_websocket))
         .route("/api/data/episodes/{user_id}", get(handlers::refresh::websocket_refresh_episodes))
         .route("/api/nowplaying/{user_id}", get(handlers::nowplaying::now_playing_websocket))
+        .route("/api/plugin/connect", get(handlers::plugin_devices::plugin_websocket))
 }
 
 fn create_auth_routes() -> OpenApiRouter<AppState> {

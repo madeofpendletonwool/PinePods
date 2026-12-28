@@ -105,7 +105,7 @@ fn whole_seconds(value: f64) -> i32 {
 }
 
 /// Seconds between an update's observation and the request being sent.
-fn age_secs(sent_at: Option<i64>, at: Option<i64>) -> i64 {
+pub(super) fn age_secs(sent_at: Option<i64>, at: Option<i64>) -> i64 {
     match (sent_at, at) {
         (Some(sent), Some(at)) => (sent.saturating_sub(at) / 1000).clamp(0, MAX_AGE_SECS),
         _ => 0,
@@ -135,6 +135,12 @@ pub async fn record_progress(
 ) -> Result<Json<ProgressResponse>, AppError> {
     let api_key = extract_api_key(&headers)?;
     let user_id = state.db_pool.get_user_id_from_api_key(&api_key).await?;
+    let client = request.client.as_deref().map_or(ListenClient::Unknown, ListenClient::parse);
+    Ok(Json(ProgressResponse { results: record_updates(&state, user_id, client, &request).await? }))
+}
+
+/// Store the updates of a request for `user_id`, as listening on `client`.
+pub(super) async fn record_updates(state: &AppState, user_id: i32, client: ListenClient, request: &ProgressRequest) -> AppResult<Vec<ProgressResult>> {
     if request.updates.len() > MAX_UPDATES {
         return Err(AppError::bad_request(&format!("At most {MAX_UPDATES} updates per request")));
     }
@@ -143,7 +149,6 @@ pub async fn record_progress(
     let mut updates: Vec<(i64, &ProgressUpdate)> = request.updates.iter().map(|u| (age_secs(request.sent_at, u.at), u)).collect();
     updates.sort_by_key(|(age, _)| std::cmp::Reverse(*age));
 
-    let client = request.client.as_deref().map_or(ListenClient::Unknown, ListenClient::parse);
     let mut results = Vec::with_capacity(updates.len());
     let mut listened_total = 0i64;
     for (age, update) in updates {
@@ -180,7 +185,7 @@ pub async fn record_progress(
         });
     }
     state.db_pool.add_listen_seconds(user_id, listened_total.min(i64::from(i32::MAX)) as i32).await?;
-    Ok(Json(ProgressResponse { results }))
+    Ok(results)
 }
 
 // ---------------------------------------------------------------------------------------------

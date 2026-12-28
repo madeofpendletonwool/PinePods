@@ -516,6 +516,7 @@ pub async fn delete_user(
     }
 
     state.db_pool.delete_user(user_id).await?;
+    crate::services::plugins::recheck(&state).await;
     Ok(Json(serde_json::json!({ "status": "User deleted" })))
 }
 
@@ -2091,6 +2092,7 @@ pub async fn restore_server(
     // The guard is moved into the task and released (via Drop) when it finishes.
     let db_pool = state.db_pool.clone();
     let merged = state.merged_episodes.clone();
+    let plugin_state = state.clone();
     let task_id = state.task_spawner.spawn_progress_task(
         "restore_server".to_string(),
         user_id,
@@ -2098,6 +2100,7 @@ pub async fn restore_server(
             let db_pool = db_pool.clone();
             let tmp_path = tmp_path.clone();
             let merged = merged.clone();
+            let plugin_state = plugin_state.clone();
             async move {
                 // Must live inside the future: it's only captured if used here, and it has
                 // to stay held until the restore ends.
@@ -2107,6 +2110,7 @@ pub async fn restore_server(
 
                 let result = db_pool.restore_server_data_from_path(&tmp_path).await;
                 merged.reset();
+                crate::services::plugins::recheck(&plugin_state).await;
 
                 // Always clean up the temp upload, success or failure.
                 if let Err(e) = tokio::fs::remove_file(&tmp_path).await {
@@ -5741,6 +5745,7 @@ pub async fn restore_from_backup_file(
     let backup_filename_for_closure = backup_filename.clone();
     let db_pool = state.db_pool.clone();
     let merged = state.merged_episodes.clone();
+    let plugin_state = state.clone();
 
     // Spawn restoration task
     let task_id = state.task_spawner.spawn_progress_task(
@@ -5751,6 +5756,7 @@ pub async fn restore_from_backup_file(
             let backup_filename = backup_filename_for_closure;
             let db_pool = db_pool.clone();
             let merged = merged.clone();
+            let plugin_state = plugin_state.clone();
             async move {
                 // Must live inside the future: it's only captured if used here, and it has
                 // to stay held until the restore ends.
@@ -5761,6 +5767,7 @@ pub async fn restore_from_backup_file(
                 // Clears existing data, then streams the dump into psql/mysql.
                 let result = db_pool.restore_server_data_from_path(std::path::Path::new(&backup_path)).await;
                 merged.reset();
+                crate::services::plugins::recheck(&plugin_state).await;
                 result?;
 
                 reporter.update_progress(100.0, Some("Restoration completed successfully".to_string())).await?;

@@ -2132,7 +2132,9 @@ fn play_episode(
                         .await
                         {
                             Ok((playback_speed, start_skip, end_skip, _playback_speed_customized)) => {
-                                let start = match crate::components::progress::take_start(episode.episodeid, episode.is_youtube) {
+                                let asked = crate::components::progress::take_start(episode.episodeid, episode.is_youtube);
+                                let left_off = asked.is_none();
+                                let start = match asked {
                                     Some(asked) => asked,
                                     // Where the user left off, on whichever device that was.
                                     None => crate::components::progress::resume_position(
@@ -2148,6 +2150,7 @@ fn play_episode(
                                     .max(start_skip as f64),
                                 };
                                 let start_pos_sec = if hls::is_live(&src) { 0.0 } else { start };
+                                crate::components::recap::started(episode.episodeid, episode.is_youtube, start_pos_sec, left_off);
                                 let end_pos_sec = end_skip as f64;
 
                                 let dispatch_for_media = audio_dispatch_for_duration.clone();
@@ -2312,6 +2315,7 @@ pub fn on_play_click_offline(
             episode_info_for_closure.episodeduration as f64,
         );
         let episode_is_youtube_for_wasm = episode.is_youtube.clone();
+        crate::components::recap::started(episode_info_for_closure.episodeid, episode.is_youtube, listen_duration_for_closure, true);
 
         let episode = episode.clone();
         wasm_bindgen_futures::spawn_local(async move {

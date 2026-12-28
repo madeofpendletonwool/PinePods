@@ -12,6 +12,8 @@ pub struct Operation {
     /// Path template as in the spec, e.g. `/api/data/user_details_id/{id}`.
     pub template: String,
     pub secured: bool,
+    /// For plugins: it takes a plugin token and no API key.
+    pub plugin: bool,
     pub op: Value,
 }
 
@@ -50,7 +52,19 @@ impl Spec {
                     .get("security")
                     .and_then(Value::as_array)
                     .is_some_and(|s| !s.is_empty());
-                out.push(Operation { method, template: path.clone(), secured, op: op.clone() });
+                let schemes: Vec<&str> = op
+                    .get("security")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_object)
+                    .flat_map(|s| s.keys().map(String::as_str))
+                    .collect();
+                let plugin = schemes.contains(&"plugin_token");
+                // One route never takes both, and where it lives says which.
+                assert!(!plugin || schemes == ["plugin_token"], "{method} {path}: {schemes:?}");
+                assert_eq!(plugin, secured && path.starts_with("/api/plugin/"), "{method} {path}: {schemes:?}");
+                out.push(Operation { method, template: path.clone(), secured, plugin, op: op.clone() });
             }
         }
         out.sort_by_key(|o| o.label());

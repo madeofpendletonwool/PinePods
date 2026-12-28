@@ -1,5 +1,5 @@
-//! Asking about the transcripts of one's podcasts, episode summaries and chapters, and catching up
-//! on a podcast. Every call acts for the user the API key belongs to. While there is no language model
+//! Asking about the transcripts of one's podcasts, episode summaries, chapters and recaps, and
+//! catching up on a podcast. Every call acts for the user the API key belongs to. While there is no language model
 //! to answer (AI off, its container down, none set up) all of it answers 503.
 
 use axum::{
@@ -14,7 +14,7 @@ use crate::{
     error::{AppError, AppResult},
     handlers::{extract_api_key, require_episode_owner, require_podcast_owner, require_valid_api_key},
     services::chapters,
-    services::ask::{self, prompts::Claim, ChaptersView, NothingFound, Stage, StoredAnswer, SummaryView},
+    services::ask::{self, prompts::Claim, recap::{self, RecapMode, RecapOffer, RecapView}, ChaptersView, NothingFound, Stage, StoredAnswer, SummaryView},
     AppState,
 };
 
@@ -460,6 +460,145 @@ pub async fn start_chapters(State(state): State<AppState>, headers: HeaderMap, J
     }
     ask::start_chapters(&state, user_id, request.episode_id, request.again).await?;
     Ok(Json(ask::chapters_view(&state, user_id, request.episode_id).await?))
+}
+
+#[derive(Deserialize, utoipa::IntoParams, utoipa::ToSchema)]
+pub struct RecapRequest {
+    pub episode_id: i32,
+    /// Where the user goes on, in whole seconds.
+    pub position: i32,
+}
+
+#[utoipa::path(
+    get,
+    path = "/ask/recap_offer",
+    tag = "ask",
+    summary = "Whether to offer a recap to a user who goes on with an episode",
+    description = "By their settings, how long ago they last played it, and whether there's a transcript to make one from. Ask before reporting progress: that ends the break.",
+    params(RecapRequest),
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = RecapOffer),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 404, description = "Not one of your episodes"),
+        (status = 503, description = "AI is off or has no language model"),
+    ),
+)]
+pub async fn get_recap_offer(State(state): State<AppState>, headers: HeaderMap, Query(request): Query<RecapRequest>) -> Result<Json<RecapOffer>, AppError> {
+    let user_id = caller(&state, &headers).await?;
+    require_episode_owner(&state, user_id, request.episode_id, false).await?;
+    Ok(Json(recap::offer(&state, user_id, request.episode_id, request.position).await?))
+}
+
+#[utoipa::path(
+    get,
+    path = "/ask/recap",
+    tag = "ask",
+    summary = "The recap of an episode up to where the user left it, or how far it is",
+    description = "Recaps are kept for a day.",
+    params(RecapRequest),
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = RecapView),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 404, description = "Not one of your episodes"),
+        (status = 503, description = "AI is off or has no language model"),
+    ),
+)]
+pub async fn get_recap(State(state): State<AppState>, headers: HeaderMap, Query(request): Query<RecapRequest>) -> Result<Json<RecapView>, AppError> {
+    let user_id = caller(&state, &headers).await?;
+    require_episode_owner(&state, user_id, request.episode_id, false).await?;
+    Ok(Json(recap::view(&state, user_id, request.episode_id, request.position).await?))
+}
+
+#[utoipa::path(
+    post,
+    path = "/ask/recap",
+    tag = "ask",
+    summary = "Make a recap of an episode up to where the user left it",
+    description = "Only the part of the transcript before `position` is used.",
+    request_body = RecapRequest,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Being made, or already there", body = RecapView),
+        (status = 400, description = "No transcript, or none with times that covers what came before"),
+        (status = 401, description = "Invalid or missing API key"),
+        (status = 404, description = "Not one of your episodes"),
+        (status = 429, description = "Too many in the last hour, or the server is busy"),
+        (status = 503, description = "AI is off or has no language model"),
+    ),
+)]
+pub async fn start_recap(State(state): State<AppState>, headers: HeaderMap, Json(request): Json<RecapRequest>) -> Result<Json<RecapView>, AppError> {
+    let user_id = caller(&state, &headers).await?;
+    require_episode_owner(&state, user_id, request.episode_id, false).await?;
+    recap::start(&state, user_id, request.episode_id, request.position).await?;
+    Ok(Json(recap::view(&state, user_id, request.episode_id, request.position).await?))
+}
+
+/// When a user is offered recaps.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct RecapSettings {
+    pub mode: RecapMode,
+    /// Only when they haven't played the episode for this many days.
+    pub after_days: i32,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct UpdateRecapSettings {
+    /// Left out, it stays as it is.
+    #[serde(default)]
+    pub mode: Option<RecapMode>,
+    /// 1, 3, 7 or 14. Left out, it stays as it is.
+    #[serde(default)]
+    pub after_days: Option<i32>,
+}
+
+/// The settings are there whether or not the feature is.
+async fn settings_user(state: &AppState, headers: &HeaderMap) -> AppResult<i32> {
+    let api_key = extract_api_key(headers)?;
+    require_valid_api_key(state, &api_key).await?;
+    state.db_pool.get_user_id_from_api_key(&api_key).await
+}
+
+#[utoipa::path(
+    get,
+    path = "/ask/recap_settings",
+    tag = "ask",
+    summary = "When you're offered recaps of episodes you go on with",
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "Success", body = RecapSettings),
+        (status = 401, description = "Invalid or missing API key"),
+    ),
+)]
+pub async fn get_recap_settings(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<RecapSettings>, AppError> {
+    let user_id = settings_user(&state, &headers).await?;
+    let (mode, after_days) = state.db_pool.recap_settings(user_id).await?;
+    Ok(Json(RecapSettings { mode, after_days }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/ask/recap_settings",
+    tag = "ask",
+    summary = "Change when you're offered recaps",
+    request_body = UpdateRecapSettings,
+    security(("api_key" = [])),
+    responses(
+        (status = 200, description = "The settings as stored", body = RecapSettings),
+        (status = 400, description = "Not one of the numbers of days to choose from"),
+        (status = 401, description = "Invalid or missing API key"),
+    ),
+)]
+pub async fn update_recap_settings(State(state): State<AppState>, headers: HeaderMap, Json(request): Json<UpdateRecapSettings>) -> Result<Json<RecapSettings>, AppError> {
+    let user_id = settings_user(&state, &headers).await?;
+    if request.after_days.is_some_and(|d| !recap::AFTER_DAYS.contains(&d)) {
+        return Err(AppError::bad_request("Choose 1, 3, 7 or 14 days."));
+    }
+    let (mode, after_days) = state.db_pool.recap_settings(user_id).await?;
+    let (mode, after_days) = (request.mode.unwrap_or(mode), request.after_days.unwrap_or(after_days));
+    state.db_pool.set_recap_settings(user_id, mode, after_days).await?;
+    Ok(Json(RecapSettings { mode, after_days }))
 }
 
 async fn catch_up_view(state: &AppState, user_id: i32, podcast_id: i32) -> AppResult<Json<CatchUp>> {
