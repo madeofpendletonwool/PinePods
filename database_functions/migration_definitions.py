@@ -10431,3 +10431,35 @@ def migration_169_navigation(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "170",
+    "startup_scan_indexes",
+    "Partial indexes for the startup checks: unfinished transcripts, and episodes and videos without search text",
+    requires=["005", "051", "097"],
+    sqlite=True,
+)
+def migration_170_startup_scan_indexes(conn, db_type: str) -> None:
+    """`fail_interrupted` looks for transcripts still running or pending, and the description
+    text backfill for rows whose descriptiontext is NULL. Without indexes both scan their whole
+    table: EpisodeTranscripts is mostly transcript text, so that UPDATE takes minutes and, on
+    SQLite, holds the only write lock. The partial indexes cover just the rows they are about.
+    MySQL has no partial indexes, so it gets one on Status only."""
+    cursor = conn.cursor()
+    try:
+        if db_type in ("postgresql", "sqlite"):
+            for sql in (
+                'CREATE INDEX IF NOT EXISTS idx_episode_transcripts_unfinished ON "EpisodeTranscripts"(status) WHERE status IN (\'running\', \'pending\')',
+                'CREATE INDEX IF NOT EXISTS idx_episodes_no_descriptiontext ON "Episodes"(episodeid) WHERE descriptiontext IS NULL',
+                'CREATE INDEX IF NOT EXISTS idx_youtubevideos_no_descriptiontext ON "YouTubeVideos"(videoid) WHERE descriptiontext IS NULL',
+            ):
+                cursor.execute(sql)
+        elif not check_index_exists(cursor, db_type, "idx_episode_transcripts_unfinished"):
+            cursor.execute("CREATE INDEX idx_episode_transcripts_unfinished ON EpisodeTranscripts(Status)")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
