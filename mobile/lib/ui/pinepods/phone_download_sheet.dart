@@ -27,6 +27,7 @@ class DownloadConditions {
     this.onPhone = const {},
     this.waiting = const {},
     this.waitingBytes = 0,
+    this.paused = false,
     this.space,
     this.network = NetworkKind.wifi,
     this.rate,
@@ -39,6 +40,9 @@ class DownloadConditions {
 
   /// Space the episodes already on their way still need.
   final int waitingBytes;
+
+  /// The user paused all downloads earlier.
+  final bool paused;
   final StorageSpace? space;
   final NetworkKind network;
   final double? rate;
@@ -68,6 +72,7 @@ Future<bool> showPhoneDownloadSheet(
       onPhone: await LocalDownloadUtils.idsOnPhone(repository),
       waiting: queue.pendingIds,
       waitingBytes: queue.remainingBytes,
+      paused: queue.paused,
       space: await DownloadDevice.space(await getStorageDirectory()),
       network: await DownloadDevice.network(),
       rate: episodes.isEmpty ? null : await queue.learnedRate(episodes.first),
@@ -556,8 +561,8 @@ class _DownloadSummary extends StatelessWidget {
               if (plan.fits)
                 Text(
                   plan.count == 0
-                      ? l.space_free_now(formatBytes(free < 0 ? 0 : free))
-                      : l.space_after(formatBytes(free), formatBytes(free - plan.bytes)),
+                      ? l.space_free_now(formatBytes(space.free))
+                      : l.space_after(formatBytes(space.free), formatBytes(free - plan.bytes)),
                   style: small,
                 )
               else
@@ -566,7 +571,10 @@ class _DownloadSummary extends StatelessWidget {
                   l.space_short(formatBytes(plan.shortBy), formatBytes(spareBytes)),
                   color: theme.colorScheme.error,
                 ),
+              if (conditions.waitingBytes > 0)
+                line(PhosphorIconsRegular.clock, l.space_promised(formatBytes(conditions.waitingBytes))),
             ],
+            if (conditions.paused) line(PhosphorIconsRegular.pause, l.batch_while_paused),
             if (conditions.deleteAfterDays > 0)
               line(PhosphorIconsRegular.trashSimple, l.deleted_after_days_note(conditions.deleteAfterDays)),
             const Divider(height: 28),

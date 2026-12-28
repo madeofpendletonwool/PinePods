@@ -197,7 +197,9 @@ class PhoneDownloads extends ChangeNotifier {
 
   /// Whether there is something to tell the user about. Automatic downloads waiting for
   /// Wi-Fi are nobody's worry.
-  bool get isBusy => pendingCount > 0 && !paused && (hold == null || waiting.any((i) => !i.automatic));
+  bool get isBusy => pendingCount > 0 && !paused && (hold == null || _pending.any((i) => !i.automatic));
+
+  Iterable<PhoneDownload> get _pending => _items.values.where((i) => i.state != PhoneDownloadState.failed);
 
   /// What keeps everything from moving, if anything does.
   WaitReason? get hold {
@@ -205,8 +207,8 @@ class PhoneDownloads extends ChangeNotifier {
     if (paused) return WaitReason.paused;
     if (_network == NetworkKind.none) return WaitReason.offline;
     if (_lowSpace && active.isEmpty) return WaitReason.space;
-    if (active.isNotEmpty) return null;
-    final reasons = {for (final i in waiting) waitReason(i)};
+    if (active.any((i) => i.started || _mayUseNetwork(i))) return null;
+    final reasons = {for (final i in _pending) waitReason(i)};
     return reasons.length == 1 && reasons.single != WaitReason.turn ? reasons.single : null;
   }
 
@@ -225,6 +227,12 @@ class PhoneDownloads extends ChangeNotifier {
 
   bool _isLater(DateTime? time) => time != null && time.isAfter(DateTime.now());
   bool _hostHeld(PhoneDownload item) => _isLater(_hostHolds[item.group]?.until);
+
+  /// Whether the system can hold on to [item] until there's Wi-Fi: in the background the app
+  /// may be asleep by then. Copies from the server can need the app's own downloader.
+  bool _leftToSystem(PhoneDownload item) =>
+      !_foreground && _network != NetworkKind.none && (item.skipServerCopy || serverUrl(item.episode) == null);
+
   bool _mayUseNetwork(PhoneDownload item) =>
       _network == NetworkKind.wifi || (_network != NetworkKind.none && item.allowMobileData);
 
@@ -405,6 +413,11 @@ class PhoneDownloads extends ChangeNotifier {
       await _stop(item);
       onPhoneChanged?.call(item.guid, false);
     }
+    // Nothing left to resume, and the next download shouldn't wait for it.
+    if (_status.paused && pendingCount == 0) {
+      _status.paused = false;
+      await store.saveStatus(_status);
+    }
   }
 
   Future<void> setPaused(bool value) => _serial(() async {
@@ -517,7 +530,11 @@ class PhoneDownloads extends ChangeNotifier {
 
     if (!paused) {
       // Moved off Wi-Fi: whatever isn't allowed to follow waits.
-      await _sendBack(active.where((i) => _network != NetworkKind.none && !_mayUseNetwork(i)).toList());
+      await _sendBack(
+        active
+            .where((i) => _network != NetworkKind.none && !_mayUseNetwork(i) && (i.started || !_leftToSystem(i)))
+            .toList(),
+      );
       await _startMore();
     }
     if (before != (_network, _lowSpace)) _changed();
@@ -532,7 +549,7 @@ class PhoneDownloads extends ChangeNotifier {
     var asked = false;
     for (final item in waiting.toList()) {
       if (active.length >= limit) return;
-      if (!_mayUseNetwork(item) || _hostHeld(item) || _isLater(item.retryAt)) continue;
+      if (!(_mayUseNetwork(item) || _leftToSystem(item)) || _hostHeld(item) || _isLater(item.retryAt)) continue;
       if (_beginning.contains(item.episodeId)) continue;
       if (!asked) {
         free = await freeSpace();
@@ -894,7 +911,7 @@ class PhoneDownloads extends ChangeNotifier {
   }
 
   void _updateTick() {
-    final running = active.isNotEmpty;
+    final running = active.any((i) => i.started || _mayUseNetwork(i));
     if (running == (_tick != null)) return;
     _tick?.cancel();
     _tick = running ? Timer.periodic(const Duration(seconds: 1), (_) => unawaited(_measure())) : null;

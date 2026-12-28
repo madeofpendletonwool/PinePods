@@ -223,8 +223,14 @@ void main() {
   testWidgets('space other downloads still need is not offered again', (tester) async {
     await openSheet(
       tester,
-      conditions: const DownloadConditions(waitingBytes: 99 * gb, space: (free: 100 * gb, total: 128 * gb)),
+      conditions: const DownloadConditions(
+        waitingBytes: 99 * gb,
+        paused: true,
+        space: (free: 100 * gb, total: 128 * gb),
+      ),
     );
+    expect(find.text('Waiting downloads still need 99 GB.'), findsOneWidget);
+    expect(find.text('Downloads are paused. These wait until you resume.'), findsOneWidget);
     expect(tester.widget<ButtonStyleButton>(find.byKey(const Key('startdownload'))).enabled, isFalse);
   });
 

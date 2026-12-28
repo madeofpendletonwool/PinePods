@@ -75,7 +75,7 @@ class _DownloadCentreState extends State<DownloadCentre> {
         children: [
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
             child: Row(
               children: [
                 for (final server in const [false, true])
@@ -273,7 +273,7 @@ class _Overview extends StatelessWidget {
                       borderRadius: BorderRadius.circular(5),
                       color: hold == null ? accent : muted,
                       backgroundColor: softFill(theme),
-                      semanticsLabel: l.downloads_downloading,
+                      semanticsLabel: l.on_this_phone,
                     ),
                     const SizedBox(height: 8),
                     Text(

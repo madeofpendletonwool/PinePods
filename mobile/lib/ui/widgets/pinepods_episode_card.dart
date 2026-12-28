@@ -240,9 +240,22 @@ class _PinepodsEpisodeCardState extends State<PinepodsEpisodeCard> {
     final muted = theme.hintColor;
 
     final statusIcons = <Widget>[
-      if (widget.isLocalDownload) Icon(PhosphorIconsFill.checkCircle, size: 14, color: completedColor(theme)),
+      if (widget.isLocalDownload)
+        Icon(
+          PhosphorIconsFill.deviceMobile,
+          size: 14,
+          color: completedColor(theme),
+          semanticLabel: L.of(context)!.on_this_phone,
+        ),
       if (widget.episode.saved) Icon(PhosphorIconsFill.bookmarkSimple, size: 14, color: Colors.orange[600]),
-      if (widget.episode.downloaded) Icon(PhosphorIconsRegular.checkCircle, size: 14, color: completedColor(theme)),
+      // Rows from the phone's own list don't know about the server.
+      if (widget.episode.downloaded && !widget.isLocalDownload)
+        Icon(
+          PhosphorIconsRegular.cloudCheck,
+          size: 14,
+          color: completedColor(theme),
+          semanticLabel: L.of(context)!.on_the_server,
+        ),
       if (widget.episode.queued) Icon(PhosphorIconsRegular.queue, size: 14, color: Colors.blue[400]),
     ];
 

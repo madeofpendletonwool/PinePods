@@ -265,6 +265,18 @@ void main() {
     expect(q.failed, isEmpty);
   });
 
+  test('a pause ends once there is nothing left to pause', () async {
+    final q = await open();
+    await add(q, [1, 2, 3]);
+    await q.setPaused(true);
+    await q.cancel(1);
+    expect(q.paused, isTrue);
+    await q.cancelAll();
+    expect(q.paused, isFalse);
+    await add(q, [4]);
+    await until(() => active(q).contains(4), 'the next one started');
+  });
+
   test('undo takes back the whole batch, also what has arrived', () async {
     final q = await open();
     await add(q, [1]);
@@ -292,6 +304,35 @@ void main() {
     expect(q.items, isEmpty);
     await settle();
     expect(phone.service.running, isEmpty);
+  });
+
+  test('in the background the system holds on to a few until there is Wi-Fi', () async {
+    phone.network = NetworkKind.mobile;
+    final q = await open();
+    await add(q, [for (var i = 1; i <= 30; i++) i]);
+    await settle();
+    expect(phone.service.started, isEmpty);
+
+    q.setForeground(false);
+    await until(() => active(q).length == PhoneDownloads.maxHandedOver, 'handed over');
+    expect(phone.service.mobileData.values, everyElement(isFalse));
+    expect(q.hold, WaitReason.wifi);
+
+    phone.network = NetworkKind.wifi;
+    phone.service.progress(1, 10, 100);
+    await until(() => q.hold == null || q.active.any((i) => i.started), 'one is moving');
+    await phone.service.finish(1);
+    await until(() => !q.contains(1), 'it arrived');
+  });
+
+  test("copies from the server aren't left to the system without Wi-Fi", () async {
+    phone.network = NetworkKind.mobile;
+    phone.serverUrl = (e) => 'https://pods.test/${e.episodeId}';
+    final q = await open();
+    await add(q, [1, 2]);
+    q.setForeground(false);
+    await settle();
+    expect(phone.service.started, isEmpty);
   });
 
   test('automatic downloads the user cancelled are not fetched again', () async {

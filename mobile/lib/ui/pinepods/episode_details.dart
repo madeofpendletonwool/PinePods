@@ -1120,7 +1120,7 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
           onTap: busy ? null : () => _runGuarded(_toggleQueue),
         ),
         _EpisodeAction(
-          icon: _isDownloadedLocally ? PhosphorIconsFill.checkCircle : PhosphorIconsRegular.downloadSimple,
+          icon: _isDownloadedLocally ? PhosphorIconsFill.deviceMobile : PhosphorIconsRegular.downloadSimple,
           label: _isDownloadedLocally ? L.of(context)!.on_device : L.of(context)!.to_phone_label,
           tooltip: _isDownloadedLocally ? L.of(context)!.delete_local_download : L.of(context)!.download_to_phone,
           active: _isDownloadedLocally,
