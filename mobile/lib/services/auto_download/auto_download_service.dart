@@ -88,7 +88,7 @@ class AutoDownloadService {
 
     for (final episode in newEpisodes) {
       if (!context.mounted) break;
-      await LocalDownloadUtils.localDownloadEpisode(context, episode);
+      await LocalDownloadUtils.localDownloadEpisode(context, episode, automatic: true);
     }
   }
 }

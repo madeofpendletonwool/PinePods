@@ -21,6 +21,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             AudioPlayerPlugin.register(with: registrar)
         }
 
+        if let registrar = controller.engine.registrar(forPlugin: "DownloadsChannel") {
+            DownloadsChannel.register(with: registrar)
+        }
+
         // Register CarPlay Now Playing channel on this engine (critical - must be same engine as Flutter code)
         if let registrar = controller.engine.registrar(forPlugin: "CarPlayNowPlayingChannel") {
             CarPlayNowPlayingChannel.register(with: registrar)
@@ -29,5 +33,28 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
         window?.rootViewController = controller
         window?.makeKeyAndVisible()
+    }
+}
+
+/// What the download queue needs from iOS: how much room there is.
+enum DownloadsChannel {
+    static func register(with registrar: FlutterPluginRegistrar) {
+        let channel = FlutterMethodChannel(name: "com.pinepods/downloads", binaryMessenger: registrar.messenger())
+        channel.setMethodCallHandler { call, result in
+            guard call.method == "space" else {
+                result(FlutterMethodNotImplemented)
+                return
+            }
+            let home = URL(fileURLWithPath: NSHomeDirectory())
+            // Counts what iOS would clear out to make room for something the user asked for.
+            let keys: Set<URLResourceKey> = [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey]
+            guard let values = try? home.resourceValues(forKeys: keys),
+                  let free = values.volumeAvailableCapacityForImportantUsage,
+                  let total = values.volumeTotalCapacity else {
+                result(nil)
+                return
+            }
+            result(["free": NSNumber(value: free), "total": NSNumber(value: Int64(total))])
+        }
     }
 }

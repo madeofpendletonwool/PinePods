@@ -330,12 +330,19 @@ class SoftSectionHeader extends StatelessWidget {
       padding: padding,
       child: Row(
         children: [
-          Text(title, style: theme.textTheme.titleLarge!.copyWith(fontWeight: FontWeight.bold)),
-          if (count != null) ...[
-            const SizedBox(width: 8),
-            Text('$count', style: theme.textTheme.titleMedium!.copyWith(color: theme.hintColor)),
-          ],
-          const Spacer(),
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(title, style: theme.textTheme.titleLarge!.copyWith(fontWeight: FontWeight.bold)),
+                ),
+                if (count != null) ...[
+                  const SizedBox(width: 8),
+                  Text('$count', style: theme.textTheme.titleMedium!.copyWith(color: theme.hintColor)),
+                ],
+              ],
+            ),
+          ),
           ...trailing,
         ],
       ),

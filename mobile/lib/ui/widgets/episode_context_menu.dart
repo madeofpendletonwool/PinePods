@@ -6,6 +6,7 @@ import 'package:pinepods_mobile/services/nowplaying/nowplaying_service.dart';
 import 'package:pinepods_mobile/ui/podcast/remote_devices_button.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
+import 'package:pinepods_mobile/services/pinepods/server_features.dart';
 import 'package:pinepods_mobile/ui/pinepods/collection_sheets.dart';
 import 'package:pinepods_mobile/ui/pinepods/labels.dart';
 import 'package:pinepods_mobile/ui/pinepods/hidden_episodes.dart';
@@ -195,17 +196,18 @@ class _EpisodeContextMenuState extends State<EpisodeContextMenu> {
                     
                     _buildMenuOption(
                       context,
-                      icon: episode.downloaded ? PhosphorIconsRegular.trash : PhosphorIconsRegular.cloudArrowDown,
-                      text: episode.downloaded ? L.of(context)!.delete_from_server : L.of(context)!.download_to_server_title,
-                      onTap: onDownload,
-                    ),
-                    
-                    _buildMenuOption(
-                      context,
-                      icon: isDownloadedLocally ? PhosphorIconsRegular.trashSimple : PhosphorIconsRegular.fileArrowDown,
-                      text: isDownloadedLocally ? L.of(context)!.delete_local_download : L.of(context)!.download_locally,
+                      icon: isDownloadedLocally ? PhosphorIconsRegular.trashSimple : PhosphorIconsRegular.downloadSimple,
+                      text: isDownloadedLocally ? L.of(context)!.delete_local_download : L.of(context)!.download_to_phone,
                       onTap: isDownloadedLocally ? onDeleteLocalDownload : onLocalDownload,
                     ),
+
+                    if (episode.downloaded || ServerFeatures.current.value.serverDownloads)
+                      _buildMenuOption(
+                        context,
+                        icon: episode.downloaded ? PhosphorIconsRegular.cloudSlash : PhosphorIconsRegular.cloudArrowDown,
+                        text: episode.downloaded ? L.of(context)!.delete_from_server : L.of(context)!.download_to_server,
+                        onTap: onDownload,
+                      ),
                     
                     _buildMenuOption(
                       context,

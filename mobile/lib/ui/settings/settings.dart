@@ -312,7 +312,7 @@ class _SettingsState extends State<Settings> {
               ),
               MergeSemantics(
                 child: ListTile(
-                  leading: const Icon(PhosphorIconsFill.cloudArrowDown),
+                  leading: const Icon(PhosphorIconsRegular.cloud),
                   title: Text(L.of(context)!.prefer_server_download_source),
                   subtitle: Text(
                       L.of(context)!.prefer_server_download_source_description),
@@ -377,7 +377,7 @@ class _SettingsState extends State<Settings> {
                   ),
                 ),
               ),
-              SettingsDividerLabel(label: L.of(context)!.server_downloads_title),
+              SettingsDividerLabel(label: L.of(context)!.server_downloads),
               const Divider(),
               const ServerDownloadDefaults(),
               SettingsDividerLabel(label: L.of(context)!.settings_debug),

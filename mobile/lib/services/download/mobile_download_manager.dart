@@ -21,8 +21,10 @@ class MobileDownloaderManager implements DownloadManager {
   final log = Logger('MobileDownloaderManager');
   final ReceivePort _port = ReceivePort();
   final downloadController = StreamController<DownloadProgress>();
-  var _lastUpdateTime = 0;
+  final Map<String, int> _lastUpdateTime = {};
   static ServerFileDownloader? _serverDownloads;
+  late final Future<void> _ready;
+  final Set<String> _systemTasks = {};
 
   @override
   Stream<DownloadProgress> get downloadProgress => downloadController.stream;
@@ -31,8 +33,9 @@ class MobileDownloaderManager implements DownloadManager {
     _serverDownloads = ServerFileDownloader((progress) {
       if (!downloadController.isClosed) downloadController.add(progress);
     });
-    unawaited(_serverDownloads!.resume());
-    _init();
+    _ready = Future.wait([_serverDownloads!.resume(), _init()]).then((_) {}, onError: (Object e) {
+      log.warning('Could not pick up earlier downloads: ${e.runtimeType}');
+    });
   }
 
   Future _init() async {
@@ -49,6 +52,9 @@ class MobileDownloaderManager implements DownloadManager {
     // Pinepods was close or in the background.
     if (tasks != null && tasks.isNotEmpty) {
       for (var t in tasks) {
+        if (t.status == DownloadTaskStatus.enqueued || t.status == DownloadTaskStatus.running) {
+          _systemTasks.add(t.taskId);
+        }
         _updateDownloadState(id: t.taskId, progress: t.progress, status: t.status);
 
         /// If we are not queued or running we can safely clean up this event
@@ -66,11 +72,17 @@ class MobileDownloaderManager implements DownloadManager {
       _updateDownloadState(id: id, progress: progress, status: status);
     });
 
-    FlutterDownloader.registerCallback(downloadCallback);
+    FlutterDownloader.registerCallback(downloadCallback, step: 5);
   }
 
   @override
-  Future<String?> enqueueTask(String url, String downloadPath, String fileName) async {
+  Future<Set<String>> runningTasks() async {
+    await _ready;
+    return {..._systemTasks, ..._serverDownloads!.running};
+  }
+
+  @override
+  Future<String?> enqueueTask(String url, String downloadPath, String fileName, {bool allowMobileData = true}) async {
     final connection = ServerConnection.instance;
     if (connection.isRouted && connection.isServerAddress(url)) {
       // The system downloader also works in the background, but it can't keep custom
@@ -82,12 +94,16 @@ class MobileDownloaderManager implements DownloadManager {
       url = route.url.toString();
     }
 
+    await _ready;
     return await FlutterDownloader.enqueue(
       url: url,
       savedDir: downloadPath,
       fileName: fileName,
-      showNotification: true,
+      // The queue shows one notification for everything, and checks the free space.
+      showNotification: false,
       openFileFromNotification: false,
+      requiresStorageNotLow: false,
+      allowCellular: allowMobileData,
       headers: {
         'User-Agent': Environment.userAgent(),
       },
@@ -95,9 +111,12 @@ class MobileDownloaderManager implements DownloadManager {
   }
 
   /// Stop the download with [taskId], whichever downloader has it.
-  static Future<void> cancelTask(String taskId) async {
+  @override
+  Future<void> cancelTask(String taskId, {bool keepPartial = false}) => stopTask(taskId, keepPartial: keepPartial);
+
+  static Future<void> stopTask(String taskId, {bool keepPartial = false}) async {
     if (taskId.startsWith(ServerFileDownloader.idPrefix)) {
-      await _serverDownloads?.cancel(taskId);
+      await _serverDownloads?.cancel(taskId, keepPartial: keepPartial);
     } else {
       await FlutterDownloader.cancel(taskId: taskId);
     }
@@ -127,15 +146,20 @@ class MobileDownloaderManager implements DownloadManager {
       state = DownloadState.paused;
     }
 
-    /// If we are running, we want to limit notifications to 1 per second. Otherwise,
+    /// If we are running, we want to limit updates to 1 per second each. Otherwise,
     /// small downloads can cause a flood of events. Any other status we always want
     /// to push through.
     if (status != DownloadTaskStatus.running ||
         progress == 0 ||
         progress == 100 ||
-        updateTime > _lastUpdateTime + 1000) {
+        updateTime > (_lastUpdateTime[id] ?? 0) + 1000) {
       downloadController.add(DownloadProgress(id, progress, state));
-      _lastUpdateTime = updateTime;
+      if (status == DownloadTaskStatus.running) {
+        _lastUpdateTime[id] = updateTime;
+      } else if (status != DownloadTaskStatus.enqueued) {
+        _lastUpdateTime.remove(id);
+        _systemTasks.remove(id);
+      }
     }
   }
 

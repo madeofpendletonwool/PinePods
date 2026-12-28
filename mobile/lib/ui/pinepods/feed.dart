@@ -6,7 +6,6 @@ import 'package:pinepods_mobile/bloc/podcast/podcast_bloc.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_audio_service.dart';
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
-import 'package:pinepods_mobile/services/download/download_service.dart';
 import 'package:pinepods_mobile/services/logging/app_logger.dart';
 import 'package:pinepods_mobile/entities/pinepods_episode.dart';
 import 'package:pinepods_mobile/entities/episode.dart';
@@ -658,51 +657,13 @@ class _PinepodsFeedState extends State<PinepodsFeed> with HidesEpisodes {
   Future<void> _localDownloadEpisode(int episodeIndex) async {
     final episode = _episodes[episodeIndex];
     
-    try {
-      // Convert PinepodsEpisode to Episode for local download
-      final localEpisode = Episode(
-        guid: _generateEpisodeGuid(episode),
-        pguid: 'pinepods_${episode.podcastName.replaceAll(' ', '_').toLowerCase()}',
-        podcast: episode.podcastName,
-        title: episode.episodeTitle,
-        description: episode.episodeDescription,
-        imageUrl: episode.episodeArtwork,
-        contentUrl: episode.episodeUrl,
-        duration: episode.episodeDuration,
-        publicationDate: DateTime.tryParse(episode.episodePubDate),
-        author: episode.podcastName,
-        season: 0,
-        episode: 0,
-        position: episode.listenDuration ?? 0,
-        played: episode.completed,
-        chapters: [],
-        transcriptUrls: [],
-      );
-      final logger = AppLogger();
-      logger.debug(L.of(context)!.feed, 'Created local episode with GUID: ${localEpisode.guid}');
-      logger.debug(L.of(context)!.feed, 'Episode title: ${localEpisode.title}');
-      logger.debug(L.of(context)!.feed, 'Episode URL: ${localEpisode.contentUrl}');
-      
-      final podcastBloc = Provider.of<PodcastBloc>(context, listen: false);
-      
-      // First save the episode to the repository so it can be tracked
-      await podcastBloc.podcastService.saveEpisode(localEpisode);
-      logger.debug(L.current.feed, 'Episode saved to repository');
-      
-      // Use the download service from podcast bloc
-      final success = await podcastBloc.downloadService.downloadEpisode(localEpisode);
-      logger.debug(L.current.feed, 'Download service result: $success');
-      
-      if (success) {
-        _updateLocalDownloadStatus(episode, true);
-        _showSnackBar(L.current.episode_download_started, Colors.green);
-      } else {
-        _showSnackBar(L.current.failed_to_start_download, Colors.red);
-      }
-    } catch (e) {
-      final logger = AppLogger();
-      logger.error(L.current.feed, 'Error in local download for episode: ${episode.episodeTitle}', e.toString());
-      _showSnackBar(L.current.error_starting_local_download(e.toString()), Colors.red);
+    final success = await LocalDownloadUtils.localDownloadEpisode(context, episode);
+    if (!mounted) return;
+    if (success) {
+      _updateLocalDownloadStatus(episode, true);
+      _showSnackBar(L.current.episode_download_started, Colors.green);
+    } else {
+      _showSnackBar(L.current.failed_to_start_download, Colors.red);
     }
 
     _hideContextMenu();

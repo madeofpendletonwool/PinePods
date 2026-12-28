@@ -5,6 +5,7 @@ import 'package:pinepods_mobile/bloc/podcast/podcast_bloc.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/entities/pinepods_episode.dart';
 import 'package:pinepods_mobile/services/auto_download/download_cleanup_service.dart';
+import 'package:pinepods_mobile/services/download/phone_downloads.dart';
 import 'package:pinepods_mobile/services/network/network_status.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/ui/utils/local_download_utils.dart';
@@ -16,7 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// longer has are pruned. Manual, user-initiated downloads are never pruned.
 class MirrorDownloadService {
   /// SharedPreferences key holding the guids of downloads this service manages.
-  static const String _managedGuidsKey = 'mirror_managed_download_guids';
+  static const String managedGuidsKey = 'mirror_managed_download_guids';
 
   static Future<void> syncMirror({
     required BuildContext context,
@@ -28,7 +29,7 @@ class MirrorDownloadService {
     final settings = Provider.of<SettingsBloc>(context, listen: false).currentSettings;
 
     final prefs = await SharedPreferences.getInstance();
-    final managed = (prefs.getStringList(_managedGuidsKey) ?? <String>[]).toSet();
+    final managed = (prefs.getStringList(managedGuidsKey) ?? <String>[]).toSet();
 
     // Disabled: prune everything we manage, then clear our tracking.
     if (!settings.mirrorServerDownloads) {
@@ -36,7 +37,7 @@ class MirrorDownloadService {
         if (!context.mounted) break;
         await LocalDownloadUtils.deleteLocalDownloadByGuid(context, guid);
       }
-      if (managed.isNotEmpty) await prefs.remove(_managedGuidsKey);
+      if (managed.isNotEmpty) await prefs.remove(managedGuidsKey);
       return;
     }
 
@@ -74,6 +75,7 @@ class MirrorDownloadService {
     } catch (_) {
       return;
     }
+    localGuids.addAll([for (final id in PhoneDownloads.instance?.pendingIds ?? const <int>{}) 'pinepods_$id']);
     if (!context.mounted) return;
 
     // Prune: managed downloads the server no longer has.
@@ -94,12 +96,15 @@ class MirrorDownloadService {
         // already finished and cleaned up.
         continue;
       }
-      final success = await LocalDownloadUtils.localDownloadEpisode(context, entry.value);
+      final success = await LocalDownloadUtils.localDownloadEpisode(context, entry.value, automatic: true);
       if (success) {
         newManaged.add(guid);
       }
     }
 
-    await prefs.setStringList(_managedGuidsKey, newManaged.toList());
+    // Ones the user has asked for themselves meanwhile are no longer ours.
+    final still = (prefs.getStringList(managedGuidsKey) ?? const <String>[]).toSet();
+    newManaged.removeWhere((guid) => managed.contains(guid) && !still.contains(guid));
+    await prefs.setStringList(managedGuidsKey, newManaged.toList());
   }
 }

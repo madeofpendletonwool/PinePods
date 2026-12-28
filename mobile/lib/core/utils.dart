@@ -4,6 +4,8 @@
 
 import 'dart:io';
 
+import 'package:pinepods_mobile/core/environment.dart';
+import 'package:pinepods_mobile/core/extensions.dart';
 import 'package:pinepods_mobile/entities/episode.dart';
 import 'package:pinepods_mobile/services/settings/mobile_settings_service.dart';
 import 'package:pinepods_mobile/services/settings/settings_service.dart';
@@ -111,20 +113,24 @@ String? safeFile(String? s) {
 /// first. A chain that still goes through plain http is resolved and upgraded
 /// to https instead, since the native downloaders refuse an https -> http
 /// redirect.
-Future<String> resolveDownloadUrl(String url) async {
+Future<String> resolveDownloadUrl(String url) async => (await resolveDownload(url)).url;
+
+/// [resolveDownloadUrl], with what the host answered.
+Future<({String url, int status, String? contentType})> resolveDownload(String url) async {
   final original = Uri.parse(url);
-  if (original.scheme == 'http') {
+  if (original.scheme == 'http' && !HttpsUpgrade.isLocalHost(original.host)) {
     try {
       final secure = await redirectChain(httpsVariant(original).toString());
       if (secure.status < 400 && secure.chain.every((uri) => uri.scheme == 'https')) {
-        return secure.chain.first.toString();
+        return (url: secure.chain.first.toString(), status: secure.status, contentType: secure.contentType);
       }
     } catch (_) {
       // No https version; fall back to the http chain.
     }
   }
 
-  return pickDownloadUrl((await redirectChain(url)).chain);
+  final found = await redirectChain(url);
+  return (url: pickDownloadUrl(found.chain), status: found.status, contentType: found.contentType);
 }
 
 /// [uri] over https. BBC media selector URLs also name the protocol of the
@@ -146,17 +152,23 @@ String pickDownloadUrl(List<Uri> chain) {
   }
 
   var last = chain.last;
-  if (last.scheme == 'http') {
+  // A host on the user's own network may only speak http.
+  if (last.scheme == 'http' && !HttpsUpgrade.isLocalHost(last.host)) {
     last = last.replace(scheme: 'https');
   }
 
   return last.toString();
 }
 
-/// [url] followed by each redirect target (up to 10), and the status code of
-/// the last response.
-Future<({List<Uri> chain, int status})> redirectChain(String url) async {
-  final client = HttpClient();
+/// How long a host may take to answer before it counts as unreachable.
+const _hostTimeout = Duration(seconds: 20);
+
+/// [url] followed by each redirect target (up to 10), and the status code and
+/// content type of the last response.
+Future<({List<Uri> chain, int status, String? contentType})> redirectChain(String url) async {
+  final client = HttpClient()
+    ..connectionTimeout = _hostTimeout
+    ..userAgent = Environment.userAgent();
 
   try {
     var uri = Uri.parse(url);
@@ -165,7 +177,7 @@ Future<({List<Uri> chain, int status})> redirectChain(String url) async {
 
     request.followRedirects = false;
 
-    var response = await request.close();
+    var response = await request.close().timeout(_hostTimeout);
 
     // Follow redirects manually up to a reasonable limit
     var redirectCount = 0;
@@ -184,11 +196,27 @@ Future<({List<Uri> chain, int status})> redirectChain(String url) async {
       chain.add(uri);
       request = await client.getUrl(uri);
       request.followRedirects = false;
-      response = await request.close();
+      response = await request.close().timeout(_hostTimeout);
       redirectCount++;
     }
 
-    return (chain: chain, status: response.statusCode);
+    return (chain: chain, status: response.statusCode, contentType: response.headers.contentType?.mimeType);
+  } finally {
+    client.close(force: true);
+  }
+}
+
+/// Whether [url]'s host sends the rest of a file when asked for part of it.
+Future<bool> supportsRange(String url) async {
+  final client = HttpClient()
+    ..connectionTimeout = _hostTimeout
+    ..userAgent = Environment.userAgent();
+  try {
+    final request = await client.getUrl(Uri.parse(url));
+    request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
+    return (await request.close().timeout(_hostTimeout)).statusCode == HttpStatus.partialContent;
+  } catch (_) {
+    return false;
   } finally {
     client.close(force: true);
   }

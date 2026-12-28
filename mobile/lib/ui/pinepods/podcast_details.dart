@@ -48,6 +48,8 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
+import 'package:pinepods_mobile/services/pinepods/server_features.dart';
+import 'package:pinepods_mobile/ui/pinepods/phone_download_sheet.dart';
 import 'package:pinepods_mobile/ui/utils/l10n_labels.dart';
 import 'package:pinepods_mobile/ui/pinepods/collection_sheets.dart';
 import 'package:pinepods_mobile/ui/utils/thumbnail.dart';
@@ -789,7 +791,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
                       onChanged: (v) => toggle('ad_skip_auto', v),
                     ),
                   // Queued episodes are downloaded to the server for this anyway.
-                  if (_autoAdDetect && _autoQueuedOnly != true)
+                  if (_autoAdDetect && _autoQueuedOnly != true && ServerFeatures.current.value.serverDownloads)
                     _AdDownloadNotice(
                       serverAutoDownload: _serverAutoDownload,
                       onEnable: () => toggle('server_download', true),
@@ -873,21 +875,27 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
                       style: theme.textTheme.bodySmall,
                     ),
                   ),
-                  SwitchListTile(
-                    title: Text(L.of(context)!.auto_download_to_server),
-                    subtitle: Text(
-                        L.of(context)!.auto_download_to_server_description),
-                    value: autoDownload,
-                    onChanged: (v) async {
-                      if (await _pinepodsService.setServerAutoDownload(
-                          userId, podcastId, v)) {
-                        autoDownload = v;
-                        _serverAutoDownload = v;
-                        setSheetState(() {});
-                        if (mounted) setState(() {});
-                      }
-                    },
-                  ),
+                  if (ServerFeatures.current.value.serverDownloads)
+                    SwitchListTile(
+                      title: Text(L.of(context)!.auto_download_to_server),
+                      subtitle: Text(
+                          L.of(context)!.auto_download_to_server_description),
+                      value: autoDownload,
+                      onChanged: (v) async {
+                        if (await _pinepodsService.setServerAutoDownload(
+                            userId, podcastId, v)) {
+                          autoDownload = v;
+                          _serverAutoDownload = v;
+                          setSheetState(() {});
+                          if (mounted) setState(() {});
+                        }
+                      },
+                    )
+                  else
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                      child: Text(L.of(context)!.server_downloads_off, style: theme.textTheme.bodyMedium),
+                    ),
                   ListTile(
                     title: Text(L.of(context)!.delete_when_finished),
                     subtitle: Text(
@@ -2310,6 +2318,28 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
         apply: apply,
       );
 
+  Future<void> _downloadToPhone({Set<int> selection = const {}}) async {
+    // The list may leave out what its page already says: which podcast it is.
+    final episodes = [
+      for (final e in _episodes)
+        PinepodsEpisode.fromJson({
+          ...e.toJson(),
+          'podcastid': e.podcastId ?? _podcast.id,
+          if (e.podcastName.isEmpty) 'podcastname': _podcast.title,
+          if (e.episodeArtwork.isEmpty) 'episodeartwork': _podcast.artwork,
+        }),
+    ];
+    final queued = await showPhoneDownloadSheet(
+      context,
+      podcastName: _podcast.title,
+      artwork: _podcast.artwork,
+      episodes: episodes,
+      podcastId: _podcast.id,
+      selection: selection,
+    );
+    if (queued && mounted && _selecting) _setSelecting(false);
+  }
+
   Widget _buildSelectionBar(ThemeData theme, Color accent) {
     final allIds = {for (final e in _filteredEpisodes) if (e.episodeId > 0) e.episodeId};
     final allSelected = allIds.isNotEmpty && _selected.containsAll(allIds);
@@ -2365,6 +2395,8 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
                 child: ListView(
                   scrollDirection: Axis.horizontal,
                   children: [
+                    action(PhosphorIconsRegular.downloadSimple, L.of(context)!.download_to_phone,
+                        () => _downloadToPhone(selection: {..._selected})),
                     action(PhosphorIconsRegular.folderPlus, L.of(context)!.collection_action, () {
                       showAddToCollectionSheet(context,
                           episodes: [for (final id in _selectedIds) (id, _isYoutube)]);
@@ -2390,8 +2422,13 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
                     action(PhosphorIconsRegular.circle, L.of(context)!.mark_unplayed_label,
                         () => _bulkAction('mark_episodes_uncompleted',
                             apply: (e) => _updateEpisodeProperty(e, completed: false))),
-                    action(PhosphorIconsRegular.cloudArrowDown, L.of(context)!.download,
-                        () => _bulkAction('download_episodes')),
+                    if (ServerFeatures.current.value.serverDownloads)
+                      action(PhosphorIconsRegular.cloudArrowDown, L.of(context)!.download_to_server, () async {
+                        final chosen = _episodes.where((e) => _selected.contains(e.episodeId)).toList();
+                        if (await confirmServerDownload(context, chosen) && mounted) {
+                          _bulkAction('download_episodes');
+                        }
+                      }),
                   ],
                 ),
               ),
@@ -2721,6 +2758,9 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
       tooltip: L.of(context)!.podcast_options,
       onSelected: (value) {
         switch (value) {
+          case 'download_to_phone':
+            _downloadToPhone();
+            break;
           case 'device_downloads':
             _showDeviceDownloadsSheet();
             break;
@@ -2771,11 +2811,20 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
       itemBuilder: (context) => [
         if (_isFollowing && _podcast.id > 0) ...[
           PopupMenuItem<String>(
+            value: 'download_to_phone',
+            enabled: _episodes.any((e) => e.episodeId > 0),
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(PhosphorIconsRegular.downloadSimple),
+              title: Text(L.of(context)!.download_to_phone),
+            ),
+          ),
+          PopupMenuItem<String>(
             value: 'device_downloads',
             child: ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(PhosphorIconsRegular.deviceMobile),
-              title: Text(L.of(context)!.device_downloads),
+              title: Text(L.of(context)!.phone_download_settings),
             ),
           ),
           PopupMenuItem<String>(
@@ -2783,7 +2832,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
             child: ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(PhosphorIconsRegular.hardDrives),
-              title: Text(L.of(context)!.server_downloads),
+              title: Text(L.of(context)!.server_download_settings),
             ),
           ),
           CheckedPopupMenuItem<String>(

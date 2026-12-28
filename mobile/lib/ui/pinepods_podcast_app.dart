@@ -34,6 +34,12 @@ import 'package:pinepods_mobile/services/audio/native_audio_player_service.dart'
 import 'package:pinepods_mobile/services/download/download_service.dart';
 import 'package:pinepods_mobile/services/download/mobile_download_manager.dart';
 import 'package:pinepods_mobile/services/download/mobile_download_service.dart';
+import 'package:pinepods_mobile/services/download/download_device.dart';
+import 'package:pinepods_mobile/services/download/phone_downloads.dart';
+import 'package:pinepods_mobile/ui/pinepods/download_centre.dart';
+import 'package:pinepods_mobile/ui/utils/download_text.dart';
+import 'package:pinepods_mobile/ui/utils/local_download_utils.dart';
+import 'package:pinepods_mobile/ui/widgets/download_status_bar.dart';
 import 'package:pinepods_mobile/services/podcast/mobile_podcast_service.dart';
 import 'package:pinepods_mobile/services/podcast/podcast_service.dart';
 import 'package:pinepods_mobile/services/network/connectivity_service.dart';
@@ -124,6 +130,8 @@ class PinepodsPodcastApp extends StatefulWidget {
       podcastService: podcastService!,
     );
 
+    PhoneDownloads.instance = _phoneDownloads();
+
     // Use the native audio player on all platforms (ExoPlayer on Android,
     // AVPlayer on iOS).
     audioPlayerService = NativeAudioPlayerService(repository: repository, settingsService: mobileSettingsService);
@@ -180,6 +188,26 @@ class PinepodsPodcastApp extends StatefulWidget {
     podcastApi.addClientAuthorityBytes(certificateAuthorityBytes);
   }
 
+  PhoneDownloads _phoneDownloads() => PhoneDownloads(
+        repository: repository,
+        service: downloadService,
+        settings: () => settingsBloc!.currentSettings,
+        networkChanges: DownloadDevice.networkChanges,
+        serverReachable: () => !ConnectivityService.instance.isOffline,
+        serverUrl: (episode) => ConnectivityService.instance.isOffline && !episode.isYoutube
+            ? null
+            : LocalDownloadUtils.resolveServerDownloadUrl(settingsBloc!.currentSettings, episode),
+        refreshEpisode: (episode) async {
+          final userId = settingsBloc!.currentSettings.pinepodsUserId;
+          return userId == null
+              ? null
+              : await pinepodsService.getEpisodeMetadata(episode.episodeId, userId, isYoutube: episode.isYoutube);
+        },
+        onPhoneChanged: LocalDownloadUtils.setLocalDownloadStatus,
+        onArrived: DownloadCleanupService.recordDownload,
+        onUnwanted: DownloadCleanupService.dontFetchAgain,
+      )..describe = describeDownloads;
+
   @override
   PinepodsPodcastAppState createState() => PinepodsPodcastAppState();
 }
@@ -205,6 +233,7 @@ class PinepodsPodcastAppState extends State<PinepodsPodcastApp> {
       });
       _syncAccountLanguage(event);
       _syncServerFeatures(event);
+      _syncPhoneDownloads(event);
 
       // Keep the now-playing socket in step with auth state. connect() is
       // idempotent (a no-op when already connected to the same session), so
@@ -221,9 +250,20 @@ class PinepodsPodcastAppState extends State<PinepodsPodcastApp> {
     _syncAccountLanguage(widget.settingsBloc!.currentSettings);
     _syncServerFeatures(widget.settingsBloc!.currentSettings);
 
+    unawaited(PhoneDownloads.instance?.start());
+
     // Cover the already-authenticated cold-start case (the settings stream may
     // not re-emit before the user starts playing).
     _syncNowPlayingConnection(widget.settingsBloc!.currentSettings);
+  }
+
+  String? _downloadsAccount;
+
+  void _syncPhoneDownloads(AppSettings settings) {
+    final account = '${settings.pinepodsServer}|${settings.pinepodsUserId}';
+    if (_downloadsAccount == account) return;
+    _downloadsAccount = account;
+    unawaited(PhoneDownloads.instance?.accountChanged());
   }
 
   String? _featuresSyncedFor;
@@ -408,6 +448,13 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
     _initConnectivityAndOfflineLanding();
     ServerConnection.instance.addListener(_onServerConnectionChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _onServerConnectionChanged());
+    unawaited(_openDownloadsFromNotification());
+  }
+
+  Future<void> _openDownloadsFromNotification() async {
+    void open() => openDownloadCentre(tabNavigatorKey.currentContext);
+    DownloadDevice.onNotificationTapped(open);
+    if (await DownloadDevice.openedFromNotification() && mounted) open();
   }
 
   bool _askedToConfirmServer = false;
@@ -695,6 +742,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
         print('Deep Link: App resumed - checking for pending deep links...');
         audioBloc.transitionLifecycleState(LifecycleState.resume);
         GlobalServices.nowPlayingService?.setVisible(true);
+        PhoneDownloads.instance?.setForeground(true);
 
         // A suspended app can miss the connectivity event that normally drains
         // the outbox, so retry whenever we come back to the foreground.
@@ -727,6 +775,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
         print('Deep Link: App paused');
         audioBloc.transitionLifecycleState(LifecycleState.pause);
         GlobalServices.nowPlayingService?.setVisible(false);
+        PhoneDownloads.instance?.setForeground(false);
         break;
       default:
         break;
@@ -896,6 +945,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
         bottomNavigationBar: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            const DownloadStatusBar(),
             const MiniPlayer(),
             // Slides away under the mini player on pushed pages.
             ValueListenableBuilder<bool>(

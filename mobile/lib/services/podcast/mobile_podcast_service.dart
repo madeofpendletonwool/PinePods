@@ -516,7 +516,7 @@ class MobilePodcastService extends PodcastService {
         episode.played = true;
       }
     } else if (episode.downloadState == DownloadState.downloading && episode.downloadPercentage! < 100) {
-      await MobileDownloaderManager.cancelTask(episode.downloadTaskId!);
+      await MobileDownloaderManager.stopTask(episode.downloadTaskId!);
     }
 
     episode.downloadTaskId = null;

@@ -1,23 +1,21 @@
 // lib/ui/pinepods/download_activity.dart
 import 'package:flutter/material.dart';
-import 'package:pinepods_mobile/bloc/podcast/podcast_bloc.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
-import 'package:pinepods_mobile/entities/downloadable.dart';
-import 'package:pinepods_mobile/entities/episode.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
-import 'package:pinepods_mobile/ui/utils/local_download_utils.dart';
+import 'package:pinepods_mobile/ui/widgets/soft_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
 
-class DownloadActivity extends StatefulWidget {
-  const DownloadActivity({super.key});
+/// Recent downloads and other work on the server.
+class ServerActivityList extends StatefulWidget {
+  const ServerActivityList({super.key});
 
   @override
-  State<DownloadActivity> createState() => _DownloadActivityState();
+  State<ServerActivityList> createState() => ServerActivityListState();
 }
 
-class _DownloadActivityState extends State<DownloadActivity> {
+class ServerActivityListState extends State<ServerActivityList> {
   final PinepodsService _pinepodsService = PinepodsService();
   List<DownloadTask> _tasks = [];
   bool _isLoading = true;
@@ -26,10 +24,10 @@ class _DownloadActivityState extends State<DownloadActivity> {
   @override
   void initState() {
     super.initState();
-    _loadActivity();
+    load();
   }
 
-  Future<void> _loadActivity() async {
+  Future<void> load() async {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -37,17 +35,6 @@ class _DownloadActivityState extends State<DownloadActivity> {
 
     final settingsBloc = Provider.of<SettingsBloc>(context, listen: false);
     final settings = settingsBloc.currentSettings;
-
-    // Local download activity from the on-device repository. Always available,
-    // even offline, and includes auto-downloads, in-progress, and failures.
-    List<DownloadTask> localTasks = [];
-    try {
-      final podcastBloc = Provider.of<PodcastBloc>(context, listen: false);
-      final episodes = await podcastBloc.podcastService.repository.findAllEpisodes();
-      localTasks = _localTasksFromEpisodes(episodes);
-    } catch (e) {
-      // Non-fatal; just show whatever else we have.
-    }
 
     // Server-side download activity (best effort — may be offline / logged out).
     List<DownloadTask> serverTasks = [];
@@ -63,7 +50,7 @@ class _DownloadActivityState extends State<DownloadActivity> {
       }
     }
 
-    final all = [...serverTasks, ...localTasks]
+    final all = [...serverTasks]
       ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
 
     if (!mounted) return;
@@ -75,86 +62,7 @@ class _DownloadActivityState extends State<DownloadActivity> {
     });
   }
 
-  /// Build activity entries for local downloads from the on-device episode
-  /// store. Local downloads persist their state on the [Episode] record
-  /// (downloadState / downloadPercentage / lastUpdated), so recent activity —
-  /// including failures and auto-downloads — can be derived directly.
-  List<DownloadTask> _localTasksFromEpisodes(List<Episode> episodes) {
-    final cutoff = DateTime.now().subtract(const Duration(days: 7));
-    final tasks = <DownloadTask>[];
-
-    for (final e in episodes) {
-      // Local downloads are always keyed by a 'pinepods_<id>' guid; anything
-      // else (streaming/playback records) is not a local download.
-      if (!e.guid.startsWith('pinepods_')) continue;
-      if (e.downloadState == DownloadState.none) continue;
-
-      final updated = e.lastUpdated ?? DateTime.now();
-      if (updated.isBefore(cutoff)) continue;
-
-      tasks.add(DownloadTask(
-        id: e.guid,
-        taskType: 'local',
-        status: _statusForState(e.downloadState),
-        progress: (e.downloadPercentage ?? 0).toDouble(),
-        message: e.downloadState == DownloadState.failed
-            ? L.of(context)!.local_download_failed
-            : e.downloadState == DownloadState.cancelled
-                ? L.of(context)!.download_cancelled
-                : null,
-        createdAt: updated,
-        updatedAt: updated,
-        result: {'episode_id': LocalDownloadUtils.episodeIdFromGuid(e.guid)},
-        episodeTitle: e.title,
-        podcastName: e.podcast,
-      ));
-    }
-
-    return tasks;
-  }
-
-  String _statusForState(DownloadState state) {
-    switch (state) {
-      case DownloadState.downloaded:
-        return 'SUCCESS';
-      case DownloadState.failed:
-      case DownloadState.cancelled:
-        return 'FAILED';
-      case DownloadState.downloading:
-      case DownloadState.paused:
-        return 'DOWNLOADING';
-      case DownloadState.queued:
-      case DownloadState.none:
-        return 'PENDING';
-    }
-  }
-
   Future<void> _retryDownload(DownloadTask task) async {
-    // Local downloads retry through the on-device download service rather than
-    // the server.
-    if (task.taskType == 'local') {
-      final podcastBloc = Provider.of<PodcastBloc>(context, listen: false);
-      final episode = await podcastBloc.podcastService.repository.findEpisodeByGuid(task.id);
-      if (episode == null) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(L.of(context)!.episode_no_longer_available), duration: const Duration(seconds: 2)),
-        );
-        return;
-      }
-      final success = await podcastBloc.downloadService.downloadEpisode(episode);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(success ? L.of(context)!.local_download_restarted : L.of(context)!.failed_to_restart_download),
-          backgroundColor: success ? Colors.green : Colors.red,
-          duration: const Duration(seconds: 2),
-        ),
-      );
-      if (success) _loadActivity();
-      return;
-    }
-
     final episodeId = task.episodeId;
     if (episodeId == null) return;
 
@@ -172,20 +80,19 @@ class _DownloadActivityState extends State<DownloadActivity> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(success ? 'Download queued' : L.of(context)!.failed_to_queue_download),
+        content: Text(success ? L.of(context)!.episode_download_queued : L.of(context)!.failed_to_queue_download),
         backgroundColor: success ? Colors.green : Colors.red,
         duration: const Duration(seconds: 2),
       ),
     );
 
-    if (success) _loadActivity();
+    if (success) load();
   }
 
-  /// A finished task the server keeps in the activity list (local entries come from the
-  /// episode records and go when the download does).
-  bool _isServerFinished(DownloadTask t) => t.taskType != 'local' && (t.isCompleted || t.isFailed);
+  /// A finished task the server keeps in the list.
+  bool _isServerFinished(DownloadTask t) => t.isCompleted || t.isFailed;
 
-  Future<void> _clearFinished() async {
+  Future<void> clearFinished() async {
     final ok = await _pinepodsService.clearFinishedTasks();
     if (!mounted) return;
     if (ok) {
@@ -208,7 +115,7 @@ class _DownloadActivityState extends State<DownloadActivity> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(ok ? L.of(context)!.transcription_cancelled : L.of(context)!.could_not_cancel_task)),
     );
-    _loadActivity();
+    load();
   }
 
   String _relativeTime(DateTime dt) {
@@ -223,25 +130,7 @@ class _DownloadActivityState extends State<DownloadActivity> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(L.of(context)!.download_activity_title),
-        actions: [
-          if (_tasks.any(_isServerFinished))
-            IconButton(
-              icon: const Icon(PhosphorIconsRegular.broom),
-              onPressed: _clearFinished,
-              tooltip: L.of(context)!.clear_finished_tasks,
-            ),
-          IconButton(
-            icon: const Icon(PhosphorIconsRegular.arrowClockwise),
-            onPressed: _loadActivity,
-            tooltip: L.of(context)!.refresh,
-          ),
-        ],
-      ),
-      body: _buildBody(theme),
-    );
+    return _buildBody(theme);
   }
 
   Widget _buildBody(ThemeData theme) {
@@ -258,7 +147,7 @@ class _DownloadActivityState extends State<DownloadActivity> {
             const SizedBox(height: 16),
             Text(_errorMessage!, textAlign: TextAlign.center),
             const SizedBox(height: 16),
-            ElevatedButton(onPressed: _loadActivity, child: Text(L.of(context)!.retry)),
+            ElevatedButton(onPressed: load, child: Text(L.of(context)!.retry)),
           ],
         ),
       );
@@ -266,25 +155,18 @@ class _DownloadActivityState extends State<DownloadActivity> {
 
     if (_tasks.isEmpty) {
       return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(PhosphorIconsRegular.downloadSimple, size: 64, color: Colors.grey[400]),
-            const SizedBox(height: 16),
-            Text(L.of(context)!.no_recent_download_activity, style: theme.textTheme.titleMedium),
-            const SizedBox(height: 8),
-            Text(
-              L.of(context)!.download_activity_empty_body,
-              style: theme.textTheme.bodyMedium?.copyWith(color: theme.hintColor),
-              textAlign: TextAlign.center,
-            ),
-          ],
+        child: SingleChildScrollView(
+          child: SoftEmptyState(
+            icon: PhosphorIconsRegular.cloud,
+            title: L.of(context)!.no_recent_download_activity,
+            body: L.of(context)!.download_activity_empty_body,
+          ),
         ),
       );
     }
 
     return RefreshIndicator(
-      onRefresh: _loadActivity,
+      onRefresh: load,
       child: ListView.separated(
         padding: const EdgeInsets.symmetric(vertical: 8),
         itemCount: _tasks.length,
@@ -361,8 +243,6 @@ class _DownloadActivityState extends State<DownloadActivity> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    _sourceChip(task, theme),
-                    const SizedBox(width: 8),
                     Text(
                       timeLabel,
                       style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor),
@@ -422,30 +302,6 @@ class _DownloadActivityState extends State<DownloadActivity> {
                 ],
               ],
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Small chip distinguishing on-device (local) downloads from server-side ones.
-  Widget _sourceChip(DownloadTask task, ThemeData theme) {
-    final isLocal = task.taskType == 'local';
-    final color = isLocal ? Colors.green[600]! : Colors.blue[600]!;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.12),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(isLocal ? PhosphorIconsRegular.deviceMobile : PhosphorIconsRegular.cloud, size: 11, color: color),
-          const SizedBox(width: 3),
-          Text(
-            isLocal ? 'Local' : L.of(context)!.server,
-            style: TextStyle(fontSize: 10, color: color, fontWeight: FontWeight.w600),
           ),
         ],
       ),

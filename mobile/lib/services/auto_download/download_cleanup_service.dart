@@ -62,7 +62,7 @@ class DownloadCleanupService {
         : await prefs.setInt('$_daysOverridePrefix$podcastId', days);
   }
 
-  /// Remember when a download started and which podcast it belongs to.
+  /// Remember when a download arrived and which podcast it belongs to.
   static Future<void> recordDownload(PinepodsEpisode episode) async {
     final prefs = await SharedPreferences.getInstance();
     final info = _readMap(prefs, _infoKey);
@@ -79,6 +79,14 @@ class DownloadCleanupService {
   /// Guids cleaned up for being finished; automatic downloaders skip them.
   static Future<Set<String>> cleanedGuids() async =>
       ((await SharedPreferences.getInstance()).getStringList(_cleanedKey) ?? const <String>[]).toSet();
+
+  /// Automatic downloads the user cancelled, which shouldn't come straight back either.
+  static Future<void> dontFetchAgain(Iterable<String> guids) async {
+    final prefs = await SharedPreferences.getInstance();
+    final cleaned = {...?prefs.getStringList(_cleanedKey), ...guids}.toList();
+    if (cleaned.length > _maxCleaned) cleaned.removeRange(0, cleaned.length - _maxCleaned);
+    await prefs.setStringList(_cleanedKey, cleaned);
+  }
 
   static Future<void> run({
     required BuildContext context,
@@ -126,6 +134,10 @@ class DownloadCleanupService {
     final anyFinishedRule = defaults.deleteWhenFinished || finishedOverrides.values.any((v) => v);
     final anyRule = anyFinishedRule || defaults.deleteAfterDays > 0 || daysOverrides.values.any((d) => d > 0);
 
+    // Read before the downloads: what arrives from here on isn't among them, but isn't gone.
+    final info = _readMap(prefs, _infoKey);
+    final known = info.keys.toSet();
+
     final podcastBloc = Provider.of<PodcastBloc>(context, listen: false);
     final downloads = await podcastBloc.podcastService.repository.findDownloads();
     if (!context.mounted) return;
@@ -137,13 +149,34 @@ class DownloadCleanupService {
       byGuid.putIfAbsent(_canonicalGuid(ep.guid), () => ep);
     }
 
-    final info = _readMap(prefs, _infoKey);
     final finishedSeen = _readMap(prefs, _finishedSeenKey);
     final cleaned = (prefs.getStringList(_cleanedKey) ?? <String>[]).toList();
 
     // Forget downloads that are gone (deleted by hand, or by another path).
     info.removeWhere((guid, _) => !byGuid.containsKey(guid));
     finishedSeen.removeWhere((guid, _) => !byGuid.containsKey(guid));
+
+    // One request for a podcast with many downloads, rather than one for each.
+    final fromPodcast = <int, PinepodsEpisode>{};
+    if (anyFinishedRule && service != null && userId != null) {
+      final counts = <int, int>{};
+      for (final guid in byGuid.keys) {
+        final record = info[guid];
+        final podcastId = record is Map && record['y'] != true ? record['p'] : null;
+        if (podcastId is int) counts[podcastId] = (counts[podcastId] ?? 0) + 1;
+      }
+      for (final MapEntry(key: podcastId, value: count) in counts.entries) {
+        if (count < 5) continue;
+        try {
+          for (final e in await service.getPodcastEpisodes(userId, podcastId)) {
+            fromPodcast[e.episodeId] = e;
+          }
+        } catch (_) {
+          // Looked up one by one below, if the server answers at all.
+          break;
+        }
+      }
+    }
 
     final playingId = GlobalServices.pinepodsAudioService?.currentEpisodeId;
     var serverReachable = anyFinishedRule;
@@ -165,8 +198,9 @@ class DownloadCleanupService {
       if (serverReachable && service != null && userId != null && episodeId > 0) {
         PinepodsEpisode? meta;
         try {
-          meta = await service.getEpisodeMetadata(episodeId, userId,
-              isYoutube: record['y'] == true || (ep.pguid?.contains('youtube') ?? false));
+          meta = fromPodcast[episodeId] ??
+              await service.getEpisodeMetadata(episodeId, userId,
+                  isYoutube: record['y'] == true || (ep.pguid?.contains('youtube') ?? false));
         } catch (_) {}
         if (meta != null) {
           serverAnswered = true;
@@ -209,6 +243,9 @@ class DownloadCleanupService {
     }
 
     if (cleaned.length > _maxCleaned) cleaned.removeRange(0, cleaned.length - _maxCleaned);
+    for (final MapEntry(:key, :value) in _readMap(prefs, _infoKey).entries) {
+      if (!known.contains(key)) info[key] = value;
+    }
     await prefs.setString(_infoKey, jsonEncode(info));
     await prefs.setString(_finishedSeenKey, jsonEncode(finishedSeen));
     await prefs.setStringList(_cleanedKey, cleaned);
