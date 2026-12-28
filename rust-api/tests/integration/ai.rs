@@ -581,8 +581,10 @@ async fn a_detection_that_waits_for_another_ai_job_says_so_on_its_transcription_
     use_llm(&s.app, &format!("llm-{}", s.app.tag)).await;
     let (texts, _) = watch_detection(&s).await;
     let at = |text: &str| texts.iter().position(|t| t == text).unwrap_or_else(|| panic!("no {text:?} in {texts:?}"));
-    assert!(at("Step 1 of 2: Waiting for another AI job…") < at("Step 1 of 2: Transcribing…"), "{texts:?}");
-    assert!(at("Step 1 of 2: Transcribing…") < at("Step 2 of 2: Detecting ads…"), "{texts:?}");
+    let waiting = at("Step 1 of 2: Waiting for another AI job…");
+    assert!(at("Step 1 of 2: Transcribing…") < waiting, "named before the AI container answers: {texts:?}");
+    assert!(texts[waiting..].iter().any(|t| t == "Step 1 of 2: Transcribing…"), "{texts:?}");
+    assert!(waiting < at("Step 2 of 2: Detecting ads…"), "{texts:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

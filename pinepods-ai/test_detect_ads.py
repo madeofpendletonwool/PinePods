@@ -65,3 +65,31 @@ class PathTests(TestCase):
                     with self.assertRaises(HTTPException) as refused:
                         main._resolve_media_path(path)
                     self.assertEqual(refused.exception.status_code, 400, path)
+
+
+class WaitingTests(TestCase):
+    """The card shows a job as waiting until a line without the `queued` status comes."""
+
+    def statuses(self, lines):
+        return [json.loads(line).get("status") for line in lines]
+
+    def test_a_detection_that_waited_says_when_it_runs(self):
+        running = []
+        with patch.object(main, "_llm_lock") as lock, patch.object(main, "_detect_window", lambda *a: running.append(1) or []):
+            lock.acquire.side_effect = [False, True]
+            request = main.DetectAdsRequest(segments=[], llm=main.LlmSpec(model="m.gguf"))
+            stream = main._detect(request, [{"start": 0.0, "end": 5.0, "text": "hello"}])
+            self.assertEqual(self.statuses([next(stream), next(stream)]), ["queued", None])
+            self.assertEqual(running, [], "said before the first window is done")
+            stream.close()
+            lock.release.assert_called_once()
+
+    def test_a_transcription_that_waited_says_when_it_runs(self):
+        with patch.object(main, "_transcribe_slots") as slots, patch.object(main, "_resolve_media_path", lambda p: p), \
+                patch.object(main, "_JobStream", lambda stream: stream), patch.object(main, "_whisper_models") as models:
+            slots.acquire.side_effect = [False, True]
+            stream = main.transcribe(main.TranscribeRequest(file_path="a.mp3"), x_ai_token=main.AUTH_TOKEN)
+            self.assertEqual(self.statuses([next(stream), next(stream)]), ["queued", None])
+            models.use.assert_not_called()
+            stream.close()
+            slots.release.assert_called_once()

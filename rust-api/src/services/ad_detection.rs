@@ -205,7 +205,7 @@ async fn ensure_transcript_segments(
     db_pool: &DatabasePool,
     media: MediaRef,
     user_id: Option<i32>,
-    on_transcribe: impl FnMut(JobProgress),
+    mut on_transcribe: impl FnMut(JobProgress),
 ) -> Result<Vec<AiSegment>, String> {
     let mut retranscribe = false;
     if let (Some(uid), MediaRef::Episode(id), Some(copy)) =
@@ -238,6 +238,8 @@ async fn ensure_transcript_segments(
         }
         debug!("Ad detection: {} has no transcript; transcribing first", media);
     }
+    // The audio may have to be fetched first, which reports nothing.
+    on_transcribe(JobProgress { fraction: 0.0, waiting: false });
     transcription::transcribe_episode(db_pool, media, retranscribe, user_id, on_transcribe).await?;
     let t = transcription::get_episode_transcript(db_pool, media)
         .await?
