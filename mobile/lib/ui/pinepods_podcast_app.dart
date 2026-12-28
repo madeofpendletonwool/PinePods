@@ -44,6 +44,7 @@ import 'package:pinepods_mobile/services/pinepods/pinepods_audio_service.dart';
 import 'package:pinepods_mobile/services/pinepods/oidc_service.dart';
 import 'package:pinepods_mobile/services/pinepods/login_service.dart';
 import 'package:pinepods_mobile/services/ask/ask_service.dart';
+import 'package:pinepods_mobile/services/plugins/plugin_service.dart';
 import 'package:pinepods_mobile/services/pinepods/server_features.dart';
 import 'package:pinepods_mobile/services/auth_notifier.dart';
 import 'package:pinepods_mobile/services/carplay/carplay_service.dart';
@@ -244,6 +245,7 @@ class PinepodsPodcastAppState extends State<PinepodsPodcastApp> {
     _featuresSyncedFor = account;
     ServerFeatures.refresh(settings.pinepodsServer, settings.pinepodsApiKey);
     unawaited(AskService.instance.signIn(settings.pinepodsServer, settings.pinepodsApiKey));
+    PluginService.instance.signIn(settings.pinepodsServer, settings.pinepodsApiKey);
   }
 
   /// Adopt the account's language, as the web app does, when the user chose

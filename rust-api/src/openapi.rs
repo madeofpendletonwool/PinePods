@@ -5,7 +5,7 @@
 //! (see `openapi_router()` in `main.rs`). This module only seeds the static
 //! pieces: API info, tags, and the `Api-Key` security scheme.
 
-use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 
 #[derive(OpenApi)]
@@ -32,7 +32,7 @@ use utoipa::{Modify, OpenApi};
         (name = "playlists", description = "Smart and manual playlists"),
         (name = "inbox", description = "The inbox of new episodes not dealt with yet, and episode labels"),
         (name = "notes", description = "Private listening notes: marks, highlights and notes on episodes and podcasts"),
-        (name = "ask", description = "Questions about podcast transcripts, and episode summaries and chapters. Only there while AI is on and a language model is set up"),
+        (name = "ask", description = "Questions about podcast transcripts, and episode summaries, chapters and recaps. Only there while AI is on and a language model is set up"),
         (name = "settings", description = "User and server settings"),
         (name = "sync", description = "gpodder / Nextcloud synchronization"),
         (name = "tasks", description = "Background tasks and progress"),
@@ -40,12 +40,13 @@ use utoipa::{Modify, OpenApi};
         (name = "feed", description = "Public RSS feed generation"),
         (name = "proxy", description = "Media and image proxying"),
         (name = "local", description = "Local podcasts and media"),
+        (name = "plugins", description = "Plugins: outside programs that act for one user with a token of their own. Routes under `/api/plugin/v1` take that token as `Authorization: Bearer`, never an API key"),
         (name = "youtube", description = "YouTube channel integration"),
     ),
 )]
 pub struct ApiDoc;
 
-/// Registers the `Api-Key` header security scheme used across the API.
+/// Registers the `Api-Key` header used across the API, and the token plugins use instead.
 struct SecurityAddon;
 
 impl Modify for SecurityAddon {
@@ -54,6 +55,15 @@ impl Modify for SecurityAddon {
         components.add_security_scheme(
             "api_key",
             SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::new("Api-Key"))),
+        );
+        components.add_security_scheme(
+            "plugin_token",
+            SecurityScheme::Http(
+                HttpBuilder::new()
+                    .scheme(HttpAuthScheme::Bearer)
+                    .description(Some("A plugin's token (`ppl_...`), for `/api/plugin/v1` only"))
+                    .build(),
+            ),
         );
     }
 }

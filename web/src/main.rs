@@ -177,10 +177,12 @@ fn language_manager() -> Html {
             <crate::components::demo_banner::DemoBanner />
             <DesktopBridge />
             <crate::components::ask::AskWatcher />
+            <crate::components::recap::RecapCard />
             <CollectionPickerModal />
             <LabelPickerModal />
             <crate::components::listening_notes::NoteEditorOverlay />
             <crate::components::clips::ClipOverlays />
+            <crate::components::plugin_ui::PluginConfirm />
         </BrowserRouter>
     }
 }

@@ -1,5 +1,5 @@
-//! Asking questions about the transcripts of a user's podcasts, and summaries and chapters of
-//! episodes.
+//! Asking questions about the transcripts of a user's podcasts, and summaries, chapters and recaps
+//! of episodes.
 //!
 //! Exists only while there is a language model to answer with ([`available`]); without one the
 //! endpoints refuse and running work stops. What a user may ask about is what they may read (see
@@ -10,6 +10,7 @@ mod chapters;
 mod jobs;
 pub mod passages;
 pub mod prompts;
+pub mod recap;
 mod summary;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -47,9 +48,9 @@ const SHOWN_MATCHES: (usize, usize) = (5, 2);
 /// For one chat, from its turn on. Waiting for others doesn't count.
 const CHAT_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const HOUR: Duration = Duration::from_secs(3600);
-/// Questions, summaries and chapters one user can start in an hour (`ASK_LIMIT_PER_HOUR`, 0 for no limit).
+/// Questions, summaries, chapters and recaps one user can start in an hour (`ASK_LIMIT_PER_HOUR`, 0 for no limit).
 const DEFAULT_PER_HOUR: usize = 40;
-/// Questions, summaries and chapters running or waiting on the whole server.
+/// Questions, summaries, chapters and recaps running or waiting on the whole server.
 const MAX_WAITING: usize = 25;
 
 /// A question being answered.
@@ -66,6 +67,9 @@ pub struct AskJobs {
     questions: Mutex<HashMap<i32, Running>>,
     summaries: jobs::Jobs,
     chapters: jobs::Jobs,
+    recaps: jobs::Jobs,
+    /// Finished recaps, one per user and episode.
+    recaps_kept: Mutex<HashMap<jobs::JobKey, recap::Kept>>,
     /// Versions of transcripts that were divided into chapters without being asked, or couldn't be.
     chapters_tried: Mutex<HashSet<String>>,
     started: Mutex<HashMap<i32, VecDeque<Instant>>>,
@@ -81,6 +85,8 @@ impl Default for AskJobs {
             questions: Mutex::default(),
             summaries: jobs::Jobs::default(),
             chapters: jobs::Jobs::default(),
+            recaps: jobs::Jobs::default(),
+            recaps_kept: Mutex::default(),
             chapters_tried: Mutex::default(),
             started: Mutex::default(),
             local: Semaphore::new(1),
@@ -119,7 +125,7 @@ impl Stage {
     }
 }
 
-/// Why a question, a summary or chapters failed; clients translate the code.
+/// Why a question, a summary, chapters or a recap failed; clients translate the code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
     /// AI was turned off, or the question was deleted.
@@ -187,7 +193,7 @@ impl AskJobs {
     }
 
     fn waiting(&self) -> usize {
-        lock(&self.questions).len() + self.summaries.running() + self.chapters.running()
+        lock(&self.questions).len() + self.summaries.running() + self.chapters.running() + self.recaps.running()
     }
 
     fn admit(&self, user: i32, n: usize) -> AppResult<()> {

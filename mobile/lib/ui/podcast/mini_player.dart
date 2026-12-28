@@ -9,6 +9,7 @@ import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:pinepods_mobile/services/nowplaying/nowplaying_service.dart';
+import 'package:pinepods_mobile/ui/pinepods/ask.dart';
 import 'package:pinepods_mobile/ui/podcast/now_playing.dart';
 import 'package:pinepods_mobile/ui/podcast/remote_devices_button.dart';
 import 'package:pinepods_mobile/ui/podcast/skip_interval_icon.dart';
@@ -48,7 +49,10 @@ class MiniPlayer extends StatelessWidget {
             duration: const Duration(milliseconds: 250),
             curve: Curves.easeOut,
             child: active
-                ? const Material(type: MaterialType.transparency, child: _MiniPlayerBody())
+                ? const Material(
+                    type: MaterialType.transparency,
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [RecapCard(), _MiniPlayerBody()]),
+                  )
                 : const _SpeakerMiniPlayer(),
           );
         });

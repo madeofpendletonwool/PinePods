@@ -2352,6 +2352,10 @@
   "device_error_nothing_next": "Nothing comes next.",
   "device_error_failed": "{name} didn't do that.",
   "@device_error_failed": {"placeholders": {"name": {"type": "String"}}},
+  "device_error_invalid": "{name} can't be set to that.",
+  "@device_error_invalid": {"placeholders": {"name": {"type": "String"}}},
+  "device_error_unsupported": "{name} can't do that.",
+  "@device_error_unsupported": {"placeholders": {"name": {"type": "String"}}},
   "device_idle": "Idle",
   "device_playing": "Playing",
   "device_paused": "Paused",
@@ -3454,5 +3458,116 @@
         "type": "int"
       }
     }
-  }
+  },
+  "recap_title": "Where was I?",
+  "recap_days": "{count, plural, =1{You last played this yesterday.} other{You last played this {count} days ago.}}",
+  "@recap_days": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "recap_offer": "Want a short recap of what you've heard so far?",
+  "recap_make": "Recap",
+  "recap_recent": "Just before you stopped:",
+  "recap_back": "Back to {time}",
+  "@recap_back": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "recap_note": "Written by AI from the transcript up to {time}, which can be wrong.",
+  "@recap_note": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "recap_remote_notice": "The transcript up to where you stopped is sent to the external AI service your admin set up.",
+  "recap_dismiss": "Dismiss",
+  "recap_turn_off": "Don't offer recaps",
+  "recap_turned_off": "Recaps won't be offered anymore. You can turn them on again in Settings.",
+  "recap_setting_description": "When you go on with an episode after a break, get a recap of what you've already heard. It never gives away what's next. Only for episodes with a transcript.",
+  "recap_mode_off": "Off",
+  "recap_mode_ask": "Ask me",
+  "recap_mode_auto": "Show automatically",
+  "recap_after": "Offer a recap after",
+  "recap_after_description": "How long you haven't played the episode.",
+  "recap_after_1": "1 day",
+  "recap_after_3": "3 days",
+  "recap_after_7": "1 week",
+  "recap_after_14": "2 weeks",
+  "plugins_title": "Plugins",
+  "plugins_description": "Programs you connected to your account.",
+  "plugins_intro": "Plugins are programs outside PinePods, such as a bridge to your speakers. Each one can only do what you allowed when you created it.",
+  "plugins_none": "No plugins yet",
+  "plugins_none_description": "Create a plugin in the web app, under Settings, Plugins. It shows up here afterwards.",
+  "plugins_create_on_web": "To add a plugin, use the web app, under Settings, Plugins.",
+  "plugins_browse": "Browse plugins",
+  "plugins_browse_failed": "Couldn't open {address}",
+  "@plugins_browse_failed": {"placeholders": {"address": {"type": "String"}}},
+  "plugins_off": "Plugins are turned off on this server",
+  "plugins_load_failed": "Couldn't load your plugins.",
+  "plugin_connected": "Connected",
+  "plugin_not_connected": "Not connected",
+  "plugin_last_used": "Last used {date}",
+  "@plugin_last_used": {"placeholders": {"date": {"type": "String"}}},
+  "plugin_never_used": "Never used",
+  "plugin_no_settings": "This plugin has nothing to set up here.",
+  "plugin_state_warning": "Warning",
+  "plugin_state_error": "Error",
+  "plugin_settings_notice": "What you enter here goes to {plugin}, a program outside PinePods. Only enter what you trust it with.",
+  "@plugin_settings_notice": {"placeholders": {"plugin": {"type": "String"}}},
+  "plugin_settings_saved": "Settings saved",
+  "plugin_settings_failed": "Couldn't save the settings.",
+  "plugin_settings_check": "Check the marked settings.",
+  "plugin_settings_load_failed": "Couldn't load this plugin's settings.",
+  "plugin_save_first": "Save your changes first.",
+  "plugin_field_required": "This is needed.",
+  "plugin_field_invalid": "This isn't valid.",
+  "plugin_field_out_of_range": "This is out of range.",
+  "plugin_field_between": "Between {min} and {max}",
+  "@plugin_field_between": {"placeholders": {"min": {"type": "String"}, "max": {"type": "String"}}},
+  "plugin_field_at_least": "At least {min}",
+  "@plugin_field_at_least": {"placeholders": {"min": {"type": "String"}}},
+  "plugin_field_at_most": "At most {max}",
+  "@plugin_field_at_most": {"placeholders": {"max": {"type": "String"}}},
+  "plugin_field_too_long": "This is too long.",
+  "plugin_choose": "Choose",
+  "plugin_choose_nothing": "None",
+  "plugin_required_label": "{label} (required)",
+  "@plugin_required_label": {"placeholders": {"label": {"type": "String"}}},
+  "plugin_secret_set": "A value is stored. It is never shown.",
+  "plugin_secret_cleared": "Removed when you save.",
+  "plugin_secret_replace": "Replace",
+  "plugin_secret_clear": "Clear",
+  "plugin_secret_keep": "Keep the stored one",
+  "plugin_secret_show": "Show what you typed",
+  "plugin_secret_hide": "Hide what you typed",
+  "plugin_actions": "Actions",
+  "plugin_revoke": "Revoke",
+  "plugin_revoke_title": "Revoke {plugin}?",
+  "@plugin_revoke_title": {"placeholders": {"plugin": {"type": "String"}}},
+  "plugin_revoke_confirm": "It is disconnected right away and its token stops working. This can't be undone.",
+  "plugin_revoked": "{plugin} was revoked.",
+  "@plugin_revoked": {"placeholders": {"plugin": {"type": "String"}}},
+  "plugin_revoke_failed": "Couldn't revoke {plugin}.",
+  "@plugin_revoke_failed": {"placeholders": {"plugin": {"type": "String"}}},
+  "plugin_error_offline": "{plugin} isn't connected.",
+  "@plugin_error_offline": {"placeholders": {"plugin": {"type": "String"}}},
+  "plugin_error_timeout": "{plugin} didn't answer in time.",
+  "@plugin_error_timeout": {"placeholders": {"plugin": {"type": "String"}}},
+  "plugin_error_refused": "{plugin} couldn't do that.",
+  "@plugin_error_refused": {"placeholders": {"plugin": {"type": "String"}}},
+  "plugin_error_not_found": "{plugin} can't do that here.",
+  "@plugin_error_not_found": {"placeholders": {"plugin": {"type": "String"}}},
+  "plugin_error_too_many": "That was too often. Try again in a moment.",
+  "plugin_error_no_connection": "Couldn't reach the server.",
+  "device_controls_more": "{count, plural, =1{1 more control} other{{count} more controls}}",
+  "@device_controls_more": {"placeholders": {"count": {"type": "int"}}},
+  "device_controls_less": "Fewer controls"
 }

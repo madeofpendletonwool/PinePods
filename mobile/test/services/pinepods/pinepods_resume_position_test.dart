@@ -3,12 +3,19 @@
 // server is asked; progress made on this device that the server doesn't have
 // yet comes before both. Starting an episode never reports a position.
 
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/entities/app_settings.dart';
 import 'package:pinepods_mobile/entities/episode.dart';
 import 'package:pinepods_mobile/repository/sembast/sembast_repository.dart';
+import 'package:pinepods_mobile/entities/pinepods_episode.dart';
+import 'package:pinepods_mobile/services/ask/ask_service.dart';
+import 'package:pinepods_mobile/services/ask/recap_service.dart';
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
 import 'package:pinepods_mobile/services/offline/offline_action_queue.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_audio_service.dart';
@@ -170,5 +177,64 @@ void main() {
 
     expect(await queue.pendingPosition(101, false), isNull);
     expect(await queue.pendingPosition(101, true), 50);
+  });
+
+  group('a recap', () {
+    final asked = <Uri>[];
+
+    Future<void> play(PinepodsEpisode episode, {double? startAt}) => http.runWithClient(() async {
+          AskService.instance.feature.value = const AskFeature();
+          await AskService.instance.signIn('https://pods.test', 'key');
+          asked.clear();
+          await service.playPinepodsEpisode(pinepodsEpisode: episode, startAt: startAt);
+          await pumpEventQueue();
+        }, () => MockClient((r) async {
+              asked.add(r.url);
+              return http.Response(
+                  jsonEncode(r.url.path.endsWith('ai_status')
+                      ? {'ask_ready': true}
+                      : {'offer': true, 'mode': 'ask', 'days': 5}),
+                  200);
+            }));
+
+    tearDown(() async {
+      RecapService.instance.dismiss();
+      await AskService.instance.signIn(null, null);
+    });
+
+    test('is asked about with the place playing goes on from', () async {
+      serverPosition(300);
+      await play(buildPinepodsEpisode(listenDuration: 100));
+      expect(asked.single.path, '/api/data/ask/recap_offer');
+      expect(asked.single.queryParameters, {'episode_id': '101', 'position': '300'});
+      expect(RecapService.instance.offer.value?.days, 5);
+    });
+
+    test('is not for a moment that was picked', () async {
+      serverPosition(300);
+      await play(buildPinepodsEpisode(listenDuration: 300), startAt: 500);
+      expect(asked, isEmpty);
+    });
+
+    test('is not for a video', () async {
+      when(() => api.getStreamUrl(any(), any(), isYoutube: any(named: 'isYoutube'), isLocal: any(named: 'isLocal')))
+          .thenReturn('https://pods.test/video.mp3');
+      serverPosition(300);
+      await play(buildPinepodsEpisode(listenDuration: 300, isYoutube: true));
+      expect(asked, isEmpty);
+    });
+
+    test('is not for what was heard here and never sent', () async {
+      serverPosition(300);
+      await queue.enqueueProgress(ProgressUpdate(
+        episodeId: 101,
+        userId: 42,
+        isYoutube: false,
+        position: 700,
+        at: DateTime.now(),
+      ));
+      await play(buildPinepodsEpisode(listenDuration: 300));
+      expect(asked, isEmpty);
+    });
   });
 }

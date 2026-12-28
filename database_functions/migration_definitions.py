@@ -10296,6 +10296,34 @@ def migration_162_episode_chapters(conn, db_type: str) -> None:
 
 
 @register_migration(
+    "163",
+    "resume_recap",
+    "UserSettings.RecapMode and RecapAfterDays: a recap when an episode is resumed after a break",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_163_resume_recap(conn, db_type: str) -> None:
+    """RecapMode is 'off', 'ask' or 'auto'."""
+    cursor = conn.cursor()
+    columns = [("RecapMode", "VARCHAR(8)", "TEXT", "'ask'"), ("RecapAfterDays", "INT", "INTEGER", "3")]
+    try:
+        for name, kind, lite_kind, default in columns:
+            if db_type == "sqlite":
+                cursor.execute('PRAGMA table_info("UserSettings")')
+                if name.lower() not in {row[1].lower() for row in cursor.fetchall()}:
+                    cursor.execute(f'ALTER TABLE "UserSettings" ADD COLUMN {name.lower()} {lite_kind} NOT NULL DEFAULT {default}')
+            elif not _column_exists(cursor, db_type, "UserSettings", name):
+                table = '"UserSettings"' if db_type == "postgresql" else "UserSettings"
+                cursor.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind} NOT NULL DEFAULT {default}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
     "164",
     "transcript_vectors",
     "TranscriptVectors: the index for searching transcripts by meaning; AISettings.SemanticSearch",
@@ -10389,6 +10417,90 @@ def migration_165_semantic_search_choices(conn, db_type: str) -> None:
                     cursor.execute(f"ALTER TABLE {quoted} ADD COLUMN {column.lower()} {kind}")
             elif not _column_exists(cursor, db_type, table, column):
                 cursor.execute(f"ALTER TABLE {quoted} ADD COLUMN {column} {kind}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "167",
+    "plugins",
+    "Plugins: tokens for outside programs, each for one user with some scopes, and what they show in the apps; AppSettings.PluginsEnabled",
+    requires=["001"],
+    sqlite=True,
+)
+def migration_167_plugins(conn, db_type: str) -> None:
+    """Only the SHA-256 of a token is stored. Scopes are comma-separated. SettingValues is
+    encrypted with the server's key."""
+    cursor = conn.cursor()
+    try:
+        if db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "Plugins" (
+                    PluginID SERIAL PRIMARY KEY,
+                    UserID INT NOT NULL REFERENCES "Users"(UserID) ON DELETE CASCADE,
+                    Name VARCHAR(255) NOT NULL,
+                    TokenHash VARCHAR(64) NOT NULL UNIQUE,
+                    Scopes VARCHAR(255) NOT NULL,
+                    CreatedAt TIMESTAMP NOT NULL,
+                    LastSeen TIMESTAMP,
+                    Interface TEXT,
+                    SettingValues TEXT,
+                    StatusState VARCHAR(16),
+                    StatusText TEXT,
+                    UIRevision INT NOT NULL DEFAULT 0
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_plugins_userid ON "Plugins"(UserID)')
+        elif db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "Plugins" (
+                    pluginid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    userid INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    tokenhash TEXT NOT NULL,
+                    scopes TEXT NOT NULL,
+                    createdat TIMESTAMP NOT NULL,
+                    lastseen TIMESTAMP,
+                    interface TEXT,
+                    settingvalues TEXT,
+                    statusstate TEXT,
+                    statustext TEXT,
+                    uirevision INTEGER NOT NULL DEFAULT 0,
+                    UNIQUE (tokenhash),
+                    FOREIGN KEY (userid) REFERENCES "Users"(userid) ON DELETE CASCADE
+                )
+            """)
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_plugins_userid ON "Plugins"(userid)')
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS Plugins (
+                    PluginID INT AUTO_INCREMENT PRIMARY KEY,
+                    UserID INT NOT NULL,
+                    Name VARCHAR(255) NOT NULL,
+                    TokenHash VARCHAR(64) NOT NULL UNIQUE,
+                    Scopes VARCHAR(255) NOT NULL,
+                    CreatedAt DATETIME NOT NULL,
+                    LastSeen DATETIME,
+                    Interface MEDIUMTEXT,
+                    SettingValues MEDIUMTEXT,
+                    StatusState VARCHAR(16),
+                    StatusText TEXT,
+                    UIRevision INT NOT NULL DEFAULT 0,
+                    INDEX idx_plugins_userid (UserID),
+                    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE
+                )
+            """)
+        if db_type == "sqlite":
+            cursor.execute('PRAGMA table_info("AppSettings")')
+            if "pluginsenabled" not in {row[1].lower() for row in cursor.fetchall()}:
+                cursor.execute('ALTER TABLE "AppSettings" ADD COLUMN pluginsenabled BOOLEAN NOT NULL DEFAULT 0')
+        elif not _column_exists(cursor, db_type, "AppSettings", "PluginsEnabled"):
+            table = '"AppSettings"' if db_type == "postgresql" else "AppSettings"
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN PluginsEnabled BOOLEAN NOT NULL DEFAULT FALSE")
         conn.commit()
     except Exception:
         conn.rollback()

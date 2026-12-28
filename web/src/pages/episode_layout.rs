@@ -1,3 +1,5 @@
+use crate::components::plugin_ui::PluginMenuButton;
+use crate::requests::plugin_req::ActionTarget;
 use crate::components::app_drawer::App_drawer;
 use crate::components::audio_player_bar::AudioPlayerBar;
 use crate::components::click_events::create_on_title_click;
@@ -4986,6 +4988,9 @@ pub fn episode_layout() -> Html {
                                                                 <button onclick={toggle_settings} title="Podcast settings" class="ep-mobile-action-btn">
                                                                     { setting_content }
                                                                 </button>
+                                                                if *podcast_id > 0 {
+                                                                    <PluginMenuButton target={ActionTarget::Podcast { podcast_id: *podcast_id }} class="ep-mobile-action-btn" />
+                                                                }
                                                                 </>
                                                             }
                                                         } else { html! {} }}
@@ -5161,6 +5166,9 @@ pub fn episode_layout() -> Html {
                                                                             </button>
                                                                         }
                                                                     } else { html! {} } }
+                                                                    if subscribed && *podcast_id > 0 {
+                                                                        <PluginMenuButton target={ActionTarget::Podcast { podcast_id: *podcast_id }} class="pd-icon-btn" />
+                                                                    }
                                                                     { if let Some(funding_list) = &state.podcast_funding {
                                                                         if !funding_list.is_empty() {
                                                                             let funding_list_clone = funding_list.clone();

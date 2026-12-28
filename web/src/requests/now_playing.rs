@@ -16,6 +16,7 @@ use web_sys::console;
 use yewdux::prelude::*;
 
 use crate::components::context::UIState;
+use crate::requests::plugin_req::{readable, Choice};
 
 /// Close code the server sends when a newer connection took over our device_id
 /// (see rust-api handlers/nowplaying.rs `CLOSE_REPLACED`).
@@ -62,9 +63,34 @@ pub struct NowPlayingDevice {
     pub volume_muted: Option<bool>,
     #[serde(default)]
     pub sleep_timer: Option<SleepTimer>,
+    /// What else it can be told, from devices a plugin brought.
+    #[serde(default, deserialize_with = "readable", skip_serializing_if = "Vec::is_empty")]
+    pub controls: Vec<DeviceControl>,
     /// When this position was heard (`Date.now()`).
     #[serde(skip)]
     pub received_at: f64,
+}
+
+/// One of a device's own controls, with what it's at. Which kinds there are is up to the app.
+#[derive(Deserialize, Serialize, Clone, PartialEq, Debug)]
+pub struct DeviceControl {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub label: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default, deserialize_with = "readable")]
+    pub options: Vec<Choice>,
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub step: Option<f64>,
+    /// Absent when it isn't known, and for buttons.
+    #[serde(default)]
+    pub value: Option<Value>,
 }
 
 /// When a device stops by itself.
@@ -141,6 +167,8 @@ pub struct NowPlayingState {
     pub panel_open: bool,
     /// A command that failed, for the panel to report: what the device is called, and why.
     pub failed_command: Option<(String, Option<String>)>,
+    /// Its id, so that a control that sent it goes back to what it was.
+    pub failed_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -274,7 +302,8 @@ pub fn connect_now_playing_ws(server_name: String, user_id: i32, api_key: String
         *c.borrow_mut() = true;
         was
     });
-    if already_running {
+    // Tests have no server, and losing the connection clears the device list.
+    if already_running || cfg!(test) {
         return;
     }
 
@@ -366,7 +395,15 @@ pub fn connect_now_playing_ws(server_name: String, user_id: i32, api_key: String
     });
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What would have gone out, for tests to look at.
+    pub(crate) static SENT: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
 fn send_raw(json: String) {
+    #[cfg(test)]
+    SENT.with(|s| s.borrow_mut().push(json.clone()));
     NP_TX.with(|c| {
         if let Some(tx) = c.borrow().as_ref() {
             let _ = tx.unbounded_send(json);
@@ -580,7 +617,10 @@ pub(crate) fn handle_inbound(text: &str) {
                 .find(|d| d.device_id == target_device_id)
                 .map(|d| d.device_name.clone())
                 .unwrap_or_default();
-            Dispatch::<NowPlayingState>::global().reduce_mut(|s| s.failed_command = Some((name, reason)));
+            Dispatch::<NowPlayingState>::global().reduce_mut(|s| {
+                s.failed_command = Some((name, reason));
+                s.failed_id = cmd_id;
+            });
         }
         Ok(ServerMsg::Ack {
             ok: true, cmd_id, target_device_id, ..

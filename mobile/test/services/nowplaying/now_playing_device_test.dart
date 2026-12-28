@@ -31,4 +31,10 @@ void main() {
     });
     expect(d.capabilities, ['seek']);
   });
+
+  test('a refused control says why', () {
+    expect(commandErrorText('Kitchen', 'invalid'), "Kitchen can't be set to that.");
+    expect(commandErrorText('Kitchen', 'unsupported'), "Kitchen can't do that.");
+    expect(commandErrorText('Kitchen', 'something_new'), "Kitchen didn't do that.");
+  });
 }

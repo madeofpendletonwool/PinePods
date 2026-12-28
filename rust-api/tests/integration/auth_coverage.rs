@@ -5,7 +5,8 @@
 //! same one the server builds at startup — so a new route is covered the moment it's added:
 //!
 //! * a secured route must answer 401/403 to a missing key and to a bogus key (never 2xx, and
-//!   never 5xx — a crash on bad credentials is its own bug);
+//!   never 5xx — a crash on bad credentials is its own bug). Plugin routes (`/api/plugin`) get
+//!   the same with a bearer token; plugins.rs checks that neither credential works for the other;
 //! * a route that isn't marked secured must be listed in [`PUBLIC`] with a reason, so making
 //!   something public is a reviewed decision rather than an accident.
 
@@ -47,6 +48,7 @@ const PUBLIC: &[(&str, Public)] = &[
     ("POST /api/data/verify_and_reset_password", Public::Gated("emailed reset code")),
     ("GET /api/data/episode_by_url/{url_key}", Public::Gated("share link key")),
     ("GET /api/data/cast/media/{name}", Public::Gated("random key of one device's playback in ?token")),
+    ("GET /api/plugin/v1/media/{name}", Public::Gated("random key of one episode's link in ?token")),
     ("GET /api/feed/{user_id}", Public::Gated("per-user RSS key in ?api_key")),
     ("POST /api/init/startup_tasks", Public::Gated("background-tasks user's key in body")),
 ];
@@ -60,6 +62,8 @@ const UNSPEC_SECURED: &[(&str, &str)] = &[
 ];
 
 const BOGUS_KEY: &str = "not-a-real-key-0000000000000000000000000000000000000000000000000000";
+/// Shaped like a plugin's token.
+const BOGUS_TOKEN: &str = "ppl_0000000000000000000000000000000000000000000000000000000000000000";
 
 fn send(app: &TestApp, spec: &Spec, op: &Operation, key: Option<&str>) -> crate::harness::http::RequestBuilder {
     let none = |_: &str| None;
@@ -89,8 +93,13 @@ async fn every_secured_endpoint_rejects_missing_and_bogus_keys() {
     let mut checked = 0;
     for op in spec.operations().iter().filter(|o| o.secured) {
         checked += 1;
-        for (label, key) in [("no key", None), ("bogus key", Some(BOGUS_KEY))] {
-            let resp = send(&app, &spec, op, key).send().await;
+        for (label, key) in [("no key", None), ("bogus key", Some(BOGUS_KEY)), ("bogus token", Some(BOGUS_TOKEN))] {
+            // Plugin routes take their token from another header.
+            let req = match key {
+                Some(key) if op.plugin => send(&app, &spec, op, None).bearer(key),
+                key => send(&app, &spec, op, key),
+            };
+            let resp = req.send().await;
             if !rejected(resp.status.as_u16()) {
                 let body: String = resp.text().chars().take(160).collect();
                 failures.insert(format!("{} [{label}]", op.label()), format!("{} {body}", resp.status));

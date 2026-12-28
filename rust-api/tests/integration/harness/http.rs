@@ -41,6 +41,11 @@ impl RequestBuilder {
         self.header("Api-Key", key)
     }
 
+    /// Authenticate as a plugin.
+    pub fn bearer(self, token: &str) -> Self {
+        self.header("Authorization", &format!("Bearer {token}"))
+    }
+
     pub fn basic_auth(self, username: &str, password: &str) -> Self {
         self.header("Authorization", &basic(username, password))
     }

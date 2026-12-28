@@ -264,6 +264,17 @@ async fn a_socket_needs_the_users_own_key() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_client_cannot_take_the_id_of_a_speaker_or_a_plugins_device() {
+    let app = TestApp::new().await;
+    let port = app.listen().await;
+    let alice = app.user("alice").await;
+    for id in ["cast:1", "plugin:1:kitchen"] {
+        let error = tokio_tungstenite::connect_async(url(port, &alice, id)).await.expect_err("refused");
+        assert!(error.to_string().contains("403"), "{id}: {error}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn adding_to_the_queue_lands_under_what_another_device_is_playing() {
     let app = TestApp::new().await;
     let port = app.listen().await;

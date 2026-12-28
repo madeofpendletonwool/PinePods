@@ -11,7 +11,9 @@ import 'package:http/testing.dart';
 import 'package:pinepods_mobile/entities/listening_note.dart';
 import 'package:pinepods_mobile/l10n/app_localizations.dart';
 import 'package:pinepods_mobile/services/ask/ask_service.dart';
+import 'package:pinepods_mobile/services/ask/recap_service.dart';
 import 'package:pinepods_mobile/ui/pinepods/ask.dart';
+import 'package:pinepods_mobile/ui/settings/recap_setting.dart';
 import 'package:pinepods_mobile/ui/widgets/transcript_hit_card.dart';
 
 final _ask = AskService.instance;
@@ -63,6 +65,9 @@ class _Server {
   Object? thread;
   Object summary = {'status': 'none'};
   Object chapters = {'status': 'none'};
+  Map<String, Object?> recapOffer = {'offer': true, 'mode': 'ask', 'days': 4};
+  Map<String, Object?> recap = {'status': 'running', 'stage': 'reading'};
+  Map<String, Object?> recapSettings = {'mode': 'ask', 'after_days': 3};
   Map<String, Object?> answer = _answered('');
   final seen = <http.Request>[];
 
@@ -79,6 +84,12 @@ class _Server {
     if (path.endsWith('/ask/threads')) return ok({'threads': [if (thread != null) thread]});
     if (path.endsWith('/ask/summary')) return ok(summary);
     if (path.endsWith('/ask/chapters')) return ok(chapters);
+    if (path.endsWith('/ask/recap_offer')) return ok(recapOffer);
+    if (path.endsWith('/ask/recap')) return ok(recap);
+    if (path.endsWith('/ask/recap_settings')) {
+      if (r.method == 'POST') recapSettings = {...recapSettings, ...jsonDecode(r.body) as Map<String, Object?>};
+      return ok(recapSettings);
+    }
     if (path.endsWith('/ask/catch_up')) {
       return ok({
         'episodes': [
@@ -97,6 +108,7 @@ void main() {
   setUp(() {
     server = _Server();
     _ask.feature.value = const AskFeature();
+    RecapService.instance.dismiss();
   });
 
   void testAsk(String name, Future<void> Function(WidgetTester tester) body) => testWidgets(
@@ -126,6 +138,8 @@ void main() {
       EpisodeChaptersSection(episodeId: 7, onPlayFrom: (_) {}, onMade: () {}),
       const PodcastAskActions(podcastId: 3, title: 'Kitchen Talk'),
       const AskRemoteNotice(),
+      const RecapCard(),
+      const RecapSetting(),
     ]),
   );
 
@@ -441,5 +455,85 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('How to bake bread.'), findsOneWidget);
     expect(find.text('Summarise 1 episode'), findsNothing);
+  });
+
+  Iterable<http.Request> madeRecaps() => server.seen.where((r) => r.url.path.endsWith('/ask/recap'));
+  const recapDone = {
+    'status': 'ready',
+    'earlier': 'It was about bread.',
+    'recent': 'They compared ovens.',
+    'moments': [
+      {'text': 'Rye takes longer', 'start': 700.0}
+    ],
+  };
+
+  testAsk('a recap is made only when asked for', (tester) async {
+    server.aiStatus = {..._on, 'ask_remote': true};
+    await show(tester, const RecapCard());
+    expect(find.byType(Text), findsNothing);
+
+    await RecapService.instance.resumed(7, 754.6);
+    await tester.pump();
+    expect(server.seen.last.url.query, 'episode_id=7&position=754');
+    expect(find.textContaining('4 days ago'), findsOneWidget);
+    expect(find.textContaining('external AI service'), findsOneWidget);
+    expect(madeRecaps(), isEmpty);
+
+    await tester.tap(find.text('Recap'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('Reading what was said'), findsOneWidget);
+    server.recap = recapDone;
+    await tester.pump(RecapService.pollEvery);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.textContaining('They compared ovens.'), findsOneWidget);
+    expect(find.text('Rye takes longer'), findsOneWidget);
+    expect(find.textContaining('12:34'), findsNWidgets(2));
+
+    await tester.tap(find.text("Don't offer recaps"));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.textContaining('They compared ovens.'), findsNothing);
+    expect(server.recapSettings['mode'], 'off');
+  });
+
+  testAsk('a recap can come by itself, and stays away once dismissed', (tester) async {
+    server.recapOffer = {'offer': true, 'mode': 'auto', 'days': 1};
+    await show(tester, const RecapCard());
+    await RecapService.instance.resumed(7, 754);
+    await tester.pump();
+    expect(find.text('Reading what was said'), findsOneWidget);
+    await tester.tap(find.byTooltip('Dismiss'));
+    server.recap = recapDone;
+    final before = server.seen.length;
+    await tester.pump(RecapService.pollEvery * 2);
+    expect(find.byType(Text), findsNothing);
+    expect(server.seen, hasLength(before), reason: 'nobody is waiting for it');
+  });
+
+  testAsk('no recap is offered when the server says so', (tester) async {
+    server.recapOffer = {'offer': false, 'mode': 'ask', 'days': 0};
+    await show(tester, const RecapCard());
+    await RecapService.instance.resumed(7, 754);
+    await tester.pump();
+    expect(find.byType(Text), findsNothing);
+  });
+
+  testAsk('when recaps are offered can be chosen', (tester) async {
+    server.aiStatus = {..._on, 'ask_remote': true};
+    await show(tester, const SingleChildScrollView(child: RecapSetting()));
+    await tester.pump();
+    expect(find.textContaining('external AI service'), findsOneWidget);
+    await tester.tap(find.text('3 days'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1 week').last);
+    await tester.pumpAndSettle();
+    expect(server.recapSettings, {'mode': 'ask', 'after_days': 7});
+    await tester.tap(find.text('Ask me'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Off').last);
+    await tester.pumpAndSettle();
+    expect(server.recapSettings['mode'], 'off');
+    expect(find.text('Offer a recap after'), findsNothing);
   });
 }
