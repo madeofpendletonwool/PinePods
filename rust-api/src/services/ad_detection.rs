@@ -311,8 +311,8 @@ pub async fn detect_episode_ads(
     let podcast = podcast_ad_prompt(db_pool, media).await;
     let prompts = ad_detection_llm::AdPrompts::new(system.as_deref(), instruction.as_deref(), podcast.as_deref());
     on_progress(AdStage::Detecting, JobProgress { fraction: 0.0, waiting: false });
-    let result = ad_detection_llm::detect_ads(&model, &segments, &prompts, |fraction| {
-        on_progress(AdStage::Detecting, JobProgress { fraction, waiting: false })
+    let result = ad_detection_llm::detect_ads(&model, &segments, &prompts, |fraction, waiting| {
+        on_progress(AdStage::Detecting, JobProgress { fraction, waiting })
     })
     .await?;
     let spans: Vec<(f64, f64)> = result
@@ -435,7 +435,7 @@ async fn media_feed_url(db_pool: &DatabasePool, media: MediaRef) -> Option<Strin
     dialect_match!(db_pool, {
         pg(pool) => {
             let sql = format!(
-                r#"SELECT p.feedurl AS feed FROM "Podcasts" p JOIN "{}" m ON m.podcastid = p.podcastid WHERE m.{} = $1"#,
+                r#"SELECT p.feedurl AS feed FROM "Podcasts" p JOIN {} m ON m.podcastid = p.podcastid WHERE m.{} = $1"#,
                 pg_table, pg_id
             );
             q::query(sqlx::AssertSqlSafe(sql))

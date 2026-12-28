@@ -240,7 +240,7 @@ async fn a_remote_llm_detects_ads_without_the_sidecar() {
         assert_eq!(chat.path, "/v1/chat/completions");
         assert_eq!(chat.headers.get("authorization").unwrap(), "Bearer llm-secret");
         assert_eq!(chat.body["model"], "qwen3.8-flash-next");
-        assert_eq!(chat.body["max_tokens"], 1024);
+        assert_eq!(chat.body["max_tokens"], 4096, "a reply's token budget");
         assert_eq!(chat.body["messages"][0]["role"], "system");
         assert!(chat.body["messages"][0]["content"].as_str().unwrap().contains("sponsor reads"));
         let prompt = chat.body["messages"][1]["content"].as_str().unwrap();

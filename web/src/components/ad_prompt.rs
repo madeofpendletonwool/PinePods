@@ -1,7 +1,6 @@
 //! Admin-only editor for a podcast's extra ad detection rules. They follow the podcast's feed, so
 //! every subscriber's copy gets them.
 
-use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
@@ -28,10 +27,11 @@ pub fn podcast_ad_prompt(props: &PodcastAdPromptProps) -> Html {
 
     {
         let (admin, prompt) = (admin.clone(), prompt.clone());
+        let account_for_effect = account.clone();
         let ready = account.is_some();
         use_effect_with((podcast_id, ready), move |&(podcast_id, _)| {
             admin.set(false);
-            if let Some((server, key, _)) = account {
+            if let Some((server, key, _)) = account_for_effect {
                 spawn_local(async move {
                     if let Ok(Some(text)) = call_get_podcast_ad_prompt(&server, &Some(key), podcast_id).await {
                         prompt.set(text);

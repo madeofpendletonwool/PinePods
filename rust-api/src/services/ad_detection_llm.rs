@@ -92,7 +92,7 @@ pub async fn detect_ads(
     model: &LanguageModel,
     segments: &[AiSegment],
     prompts: &AdPrompts,
-    mut on_progress: impl FnMut(f64),
+    mut on_progress: impl FnMut(f64, bool),
 ) -> Result<AdDetectResult, String> {
     if segments.is_empty() {
         return Ok(AdDetectResult { segments: Vec::new() });
@@ -106,7 +106,11 @@ pub async fn detect_ads(
     let mut parsed = 0usize;
     for (i, &(lo, hi)) in windows.iter().enumerate() {
         let user = window_prompt(segments, lo, hi, &prompts.instruction);
-        let raw = model.chat(None, &prompts.system, &user, &schema, |_| {}).await.map_err(|e| match e {
+        let done = i as f64 / windows.len() as f64;
+        let raw = model
+            .chat(None, &prompts.system, &user, &schema, |status| on_progress(done, status == "queued"))
+            .await
+            .map_err(|e| match e {
             ModelError::Unreachable => "The language model could not be reached.".to_string(),
             ModelError::Timeout => "The language model did not answer in time.".to_string(),
             ModelError::TooLong => "The transcript does not fit the language model's context.".to_string(),
@@ -120,7 +124,7 @@ pub async fn detect_ads(
             }
             None => warn!("Ad detection: the reply was not JSON (window {}/{})", i + 1, windows.len()),
         }
-        on_progress((i + 1) as f64 / windows.len() as f64);
+        on_progress((i + 1) as f64 / windows.len() as f64, false);
     }
     if parsed == 0 {
         return Err("The language model's reply was not the expected JSON - check the ad prompt.".to_string());

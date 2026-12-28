@@ -36,6 +36,8 @@ pub const ADMIN_ONLY: &[&str] = &[
     "GET /api/data/ai_settings",
     "POST /api/data/ai_settings",
     "POST /api/data/ai_enabled",
+    "GET /api/data/podcast_ad_prompt",
+    "POST /api/data/podcast_ad_prompt",
     "GET /api/data/ai_models",
     "POST /api/data/ai_pull_model",
     "GET /api/data/ytdlp_settings",

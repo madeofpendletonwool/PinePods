@@ -321,7 +321,8 @@ async fn detecting_ads_transcribes_first_and_stores_the_ad_times() {
     let request = asked.iter().find(|r| r.body["llm"]["model"] == model.as_str()).expect("asked the LLM");
     assert_eq!(request.body["llm"]["backend"], "local");
     let prompt = request.body["messages"][1]["content"].as_str().unwrap();
-    assert_eq!(prompt.lines().filter(|l| l.contains(": [")).count(), 3, "{prompt}");
+    let numbered = prompt.lines().filter(|l| l.split_once(':').is_some_and(|(n, _)| n.parse::<usize>().is_ok()));
+    assert_eq!(numbered.count(), 3, "{prompt}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
