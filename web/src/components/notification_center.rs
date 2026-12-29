@@ -177,6 +177,7 @@ fn task_icon(task_type: &str) -> &'static str {
         "restore_from_backup_file" => "ph-clock-counter-clockwise",
         "cleanup_tasks" => "ph-broom",
         "refresh_hosts" => "ph-users",
+        "rename_downloads" => "ph-textbox",
         _ => "ph-circle",
     }
 }
@@ -318,6 +319,7 @@ pub fn notification_center() -> Html {
     let l_nextcloud_auth = i18n.t("notification_center.task_nextcloud_auth").to_string();
     let l_playlist_update = i18n.t("notification_center.task_playlist_update").to_string();
     let l_cleanup = i18n.t("notification_center.task_cleanup").to_string();
+    let l_rename = i18n.t("download_naming.task").to_string();
     let l_refresh_hosts = i18n.t("notification_center.task_refresh_hosts").to_string();
 
     let s_queued = i18n.t("notification_center.status_queued").to_string();
@@ -351,6 +353,7 @@ pub fn notification_center() -> Html {
                 "nextcloud_auth" => l_nextcloud_auth.clone(),
                 "cleanup_tasks" => l_cleanup.clone(),
                 "refresh_hosts" => l_refresh_hosts.clone(),
+                "rename_downloads" => l_rename.clone(),
                 other => other.to_string(),
             }
         }

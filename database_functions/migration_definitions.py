@@ -353,6 +353,8 @@ def migration_002_app_settings(conn, db_type: str):
                     DownloadMetadataSidecar BOOLEAN DEFAULT false,
                     DownloadMetadataFormat VARCHAR(20) DEFAULT 'both',
                     DownloadMetadataSubfolder BOOLEAN DEFAULT true,
+                    DownloadPathTemplate TEXT,
+                    DownloadTrackNumbers BOOLEAN NOT NULL DEFAULT true,
                     PodpingEnabled BOOLEAN NOT NULL DEFAULT false
                 )
             """)
@@ -395,6 +397,8 @@ def migration_002_app_settings(conn, db_type: str):
                     DownloadMetadataSidecar TINYINT(1) DEFAULT 0,
                     DownloadMetadataFormat VARCHAR(20) DEFAULT 'both',
                     DownloadMetadataSubfolder TINYINT(1) DEFAULT 1,
+                    DownloadPathTemplate TEXT,
+                    DownloadTrackNumbers TINYINT(1) NOT NULL DEFAULT 1,
                     PodpingEnabled TINYINT(1) NOT NULL DEFAULT 0
                 )
             """)
@@ -676,6 +680,9 @@ def migration_005_podcast_episode_tables(conn, db_type: str):
                     EpisodePubDate TIMESTAMP,
                     EpisodeDuration INT,
                     Completed BOOLEAN DEFAULT FALSE,
+                    SeasonNumber INT,
+                    EpisodeNumber INT,
+                    EpisodeType VARCHAR(16),
                     FOREIGN KEY (PodcastID) REFERENCES "Podcasts"(PodcastID)
                 )
             """)
@@ -754,6 +761,9 @@ def migration_005_podcast_episode_tables(conn, db_type: str):
                     EpisodePubDate DATETIME,
                     EpisodeDuration INT,
                     Completed TINYINT(1) DEFAULT 0,
+                    SeasonNumber INT,
+                    EpisodeNumber INT,
+                    EpisodeType VARCHAR(16),
                     FOREIGN KEY (PodcastID) REFERENCES Podcasts(PodcastID)
                 )
             """)
@@ -7283,6 +7293,7 @@ def migration_080_create_feeds(conn, db_type: str) -> None:
                     FailingSince TIMESTAMP,
                     LastErrorKind VARCHAR(32),
                     CreatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    DownloadPathTemplate TEXT,
                     CONSTRAINT uq_feeds_url_credentials UNIQUE (FeedURLHash, CredentialKey)
                 )
             """)
@@ -7307,6 +7318,7 @@ def migration_080_create_feeds(conn, db_type: str) -> None:
                     FailingSince DATETIME NULL DEFAULT NULL,
                     LastErrorKind VARCHAR(32),
                     CreatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    DownloadPathTemplate TEXT,
                     UNIQUE KEY uq_feeds_url_credentials (FeedURLHash, CredentialKey)
                 )
             """)
@@ -10457,6 +10469,98 @@ def migration_170_startup_scan_indexes(conn, db_type: str) -> None:
                 cursor.execute(sql)
         elif not check_index_exists(cursor, db_type, "idx_episode_transcripts_unfinished"):
             cursor.execute("CREATE INDEX idx_episode_transcripts_unfinished ON EpisodeTranscripts(Status)")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+def _add_column(cursor, db_type: str, table: str, column: str, kind: str) -> None:
+    """Adds a column unless the table has it. SQLite's schema is all lowercase."""
+    if db_type == "sqlite":
+        cursor.execute(f'PRAGMA table_info("{table}")')
+        if column.lower() not in {row[1].lower() for row in cursor.fetchall()}:
+            cursor.execute(f'ALTER TABLE "{table}" ADD COLUMN {column.lower()} {kind}')
+    elif not _column_exists(cursor, db_type, table, column):
+        name = f'"{table}"' if db_type == "postgresql" else table
+        cursor.execute(f"ALTER TABLE {name} ADD COLUMN {column} {kind}")
+
+
+@register_migration(
+    "173",
+    "episode_numbers",
+    "Episodes.SeasonNumber, EpisodeNumber and EpisodeType, from the feed",
+    requires=["001", "082"],
+    sqlite=True,
+)
+def migration_173_episode_numbers(conn, db_type: str) -> None:
+    """Refreshes skip feeds that haven't changed, so what is remembered of each feed's last
+    response is cleared: the next refresh reads it in full once and fills in the numbers."""
+    cursor = conn.cursor()
+    try:
+        integer, text = ("INTEGER", "TEXT") if db_type == "sqlite" else ("INT", "VARCHAR(16)")
+        _add_column(cursor, db_type, "Episodes", "SeasonNumber", integer)
+        _add_column(cursor, db_type, "Episodes", "EpisodeNumber", integer)
+        _add_column(cursor, db_type, "Episodes", "EpisodeType", text)
+        for name in ("Feeds", "Podcasts"):
+            table = name if db_type not in ("postgresql", "sqlite") else f'"{name}"'
+            cursor.execute(
+                f"UPDATE {table} SET FeedETag = NULL, FeedLastModified = NULL, FeedContentHash = NULL "
+                "WHERE COALESCE(IsYouTubeChannel, FALSE) = FALSE"
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()
+
+
+@register_migration(
+    "174",
+    "download_naming",
+    "AppSettings.DownloadPathTemplate and DownloadTrackNumbers, Feeds.DownloadPathTemplate, and DownloadRenames: files being renamed",
+    requires=["002", "082"],
+    sqlite=True,
+)
+def migration_174_download_naming(conn, db_type: str) -> None:
+    """A NULL template is the default on AppSettings, and the server's own on Feeds. DownloadRenames
+    has a row for each file from before it is renamed until its old name is gone, so a rename cut
+    short can be finished or taken back."""
+    cursor = conn.cursor()
+    try:
+        _add_column(cursor, db_type, "AppSettings", "DownloadPathTemplate", "TEXT")
+        flag = {"postgresql": "BOOLEAN NOT NULL DEFAULT TRUE", "sqlite": "BOOLEAN NOT NULL DEFAULT 1"}.get(
+            db_type, "TINYINT(1) NOT NULL DEFAULT 1"
+        )
+        _add_column(cursor, db_type, "AppSettings", "DownloadTrackNumbers", flag)
+        _add_column(cursor, db_type, "Feeds", "DownloadPathTemplate", "TEXT")
+        if db_type == "sqlite":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "DownloadRenames" (
+                    renameid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    oldpath TEXT NOT NULL,
+                    newpath TEXT NOT NULL
+                )
+            """)
+        elif db_type == "postgresql":
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS "DownloadRenames" (
+                    RenameID SERIAL PRIMARY KEY,
+                    OldPath TEXT NOT NULL,
+                    NewPath TEXT NOT NULL
+                )
+            """)
+        else:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS DownloadRenames (
+                    RenameID INT AUTO_INCREMENT PRIMARY KEY,
+                    OldPath TEXT NOT NULL,
+                    NewPath TEXT NOT NULL
+                )
+            """)
         conn.commit()
     except Exception:
         conn.rollback()

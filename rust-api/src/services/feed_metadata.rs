@@ -127,17 +127,55 @@ pub fn strip_media_player(body: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(out)
 }
 
-/// Each episode's own `<itunes:image>`. feed-rs drops an item's iTunes tags unless it also has an
-/// iTunes title or summary, so these are read from the XML directly.
+/// What a feed says about each episode that feed-rs doesn't pass on: it drops an item's iTunes tags
+/// unless the item also has an iTunes title or summary, so these are read from the XML directly.
 #[derive(Debug, Default)]
-pub struct ItemImages {
-    by_guid: std::collections::HashMap<String, String>,
-    by_enclosure: std::collections::HashMap<String, String>,
-    by_title: std::collections::HashMap<String, String>,
+pub struct ItemDetails {
+    images: PerItem<String>,
+    numbers: PerItem<EpisodeNumbers>,
     player_by_title: std::collections::HashMap<String, String>,
 }
 
-impl ItemImages {
+/// An episode's place in its show (`itunes:season`, `itunes:episode`, `itunes:episodeType`, or
+/// their Podcasting 2.0 namesakes).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EpisodeNumbers {
+    pub season: Option<i32>,
+    pub episode: Option<i32>,
+    /// `full`, `bonus` or `trailer`.
+    pub kind: Option<String>,
+}
+
+#[derive(Debug)]
+struct PerItem<T> {
+    by_guid: std::collections::HashMap<String, T>,
+    by_enclosure: std::collections::HashMap<String, T>,
+    by_title: std::collections::HashMap<String, T>,
+}
+
+impl<T> Default for PerItem<T> {
+    fn default() -> Self {
+        Self { by_guid: Default::default(), by_enclosure: Default::default(), by_title: Default::default() }
+    }
+}
+
+impl<T: Clone> PerItem<T> {
+    fn insert(&mut self, item: &Item, value: T) {
+        for (map, key) in [(&mut self.by_guid, &item.guid), (&mut self.by_enclosure, &item.enclosure), (&mut self.by_title, &item.title)] {
+            if let Some(key) = key {
+                map.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+    }
+
+    fn find(&self, guid: Option<&str>, enclosure: Option<&str>, title: Option<&str>) -> Option<&T> {
+        guid.and_then(|g| self.by_guid.get(g.trim()))
+            .or_else(|| enclosure.and_then(|e| self.by_enclosure.get(e.trim())))
+            .or_else(|| title.and_then(|t| self.by_title.get(t.trim())))
+    }
+}
+
+impl ItemDetails {
     /// The `<media:player>` URL of the episode with this title. 0.9.1 stored it as the episode URL,
     /// so it identifies those rows when the feed has no GUIDs.
     pub fn player(&self, title: &str) -> Option<&str> {
@@ -145,11 +183,13 @@ impl ItemImages {
     }
 
     /// The image of the episode with this GUID, else this enclosure URL, else this title.
-    pub fn find(&self, guid: Option<&str>, enclosure: Option<&str>, title: Option<&str>) -> Option<&str> {
-        guid.and_then(|g| self.by_guid.get(g.trim()))
-            .or_else(|| enclosure.and_then(|e| self.by_enclosure.get(e.trim())))
-            .or_else(|| title.and_then(|t| self.by_title.get(t.trim())))
-            .map(String::as_str)
+    pub fn image(&self, guid: Option<&str>, enclosure: Option<&str>, title: Option<&str>) -> Option<&str> {
+        self.images.find(guid, enclosure, title).map(String::as_str)
+    }
+
+    /// The numbers of the episode with this GUID, else this enclosure URL, else this title.
+    pub fn numbers(&self, guid: Option<&str>, enclosure: Option<&str>, title: Option<&str>) -> EpisodeNumbers {
+        self.numbers.find(guid, enclosure, title).cloned().unwrap_or_default()
     }
 }
 
@@ -160,6 +200,21 @@ struct Item {
     title: Option<String>,
     image: Option<String>,
     player: Option<String>,
+    /// From the iTunes tags, and from the Podcasting 2.0 ones for what those leave out.
+    numbers: EpisodeNumbers,
+    numbers_p20: EpisodeNumbers,
+}
+
+/// A season or episode number. Podcasting 2.0 allows parts (`12.5`), of which the whole counts.
+fn whole_number(text: &str) -> Option<i32> {
+    let text = text.trim();
+    let whole = text.split_once('.').map_or(text, |(whole, _)| whole);
+    whole.parse::<i32>().ok().filter(|n| (0..=9_999_999).contains(n))
+}
+
+fn episode_kind(text: &str) -> Option<String> {
+    let kind = text.trim().to_ascii_lowercase();
+    matches!(kind.as_str(), "full" | "bonus" | "trailer").then_some(kind)
 }
 
 fn attr(e: &BytesStart, key: &str) -> Option<String> {
@@ -187,13 +242,13 @@ fn read_item_tag(e: &BytesStart, depth: usize, item: &mut Item) {
     }
 }
 
-pub fn item_images(body: &str) -> ItemImages {
-    let mut images = ItemImages::default();
+pub fn item_details(body: &str) -> ItemDetails {
+    let mut details = ItemDetails::default();
     let mut reader = quick_xml::Reader::from_str(body);
     let mut item: Option<Item> = None;
     // Depth inside the current <item>: 1 for its direct children.
     let mut depth = 0usize;
-    // The direct child whose text is being read (title or guid).
+    // The direct child whose text is being read.
     let mut capture: Option<&'static str> = None;
     let mut text = String::new();
     loop {
@@ -212,10 +267,15 @@ pub fn item_images(body: &str) -> ItemImages {
                     continue;
                 }
                 depth += 1;
-                if depth == 1 && name.prefix().is_none() {
+                if depth == 1 {
                     capture = match name.as_ref() {
                         "title" => Some("title"),
                         "guid" => Some("guid"),
+                        "itunes:season" => Some("season"),
+                        "itunes:episode" => Some("episode"),
+                        "itunes:episodeType" => Some("kind"),
+                        "podcast:season" => Some("p20 season"),
+                        "podcast:episode" => Some("p20 episode"),
                         _ => None,
                     };
                     text.clear();
@@ -239,20 +299,19 @@ pub fn item_images(body: &str) -> ItemImages {
                 if depth == 0 {
                     if e.name().as_ref() == "item" {
                         let it = item.take().unwrap();
-                        if let (Some(p), Some(t)) = (it.player, it.title.as_ref()) {
-                            images.player_by_title.entry(t.clone()).or_insert(p);
+                        if let (Some(p), Some(t)) = (&it.player, &it.title) {
+                            details.player_by_title.entry(t.clone()).or_insert_with(|| p.clone());
                         }
-                        if let Some(image) = it.image {
-                            if let Some(g) = it.guid {
-                                images.by_guid.entry(g).or_insert_with(|| image.clone());
-                            }
-                            if let Some(u) = it.enclosure {
-                                images.by_enclosure.entry(u).or_insert_with(|| image.clone());
-                            }
-                            if let Some(t) = it.title {
-                                images.by_title.entry(t).or_insert(image);
-                            }
+                        if let Some(image) = &it.image {
+                            details.images.insert(&it, image.clone());
                         }
+                        let numbers = EpisodeNumbers {
+                            season: it.numbers.season.or(it.numbers_p20.season),
+                            episode: it.numbers.episode.or(it.numbers_p20.episode),
+                            kind: it.numbers.kind.clone(),
+                        };
+                        // Also when it has none, so another episode with its title isn't found instead.
+                        details.numbers.insert(&it, numbers);
                     }
                     continue;
                 }
@@ -263,6 +322,11 @@ pub fn item_images(body: &str) -> ItemImages {
                         if !v.is_empty() {
                             match field {
                                 "title" => it.title = Some(v),
+                                "season" => it.numbers.season = whole_number(&v),
+                                "episode" => it.numbers.episode = whole_number(&v),
+                                "kind" => it.numbers.kind = episode_kind(&v),
+                                "p20 season" => it.numbers_p20.season = whole_number(&v),
+                                "p20 episode" => it.numbers_p20.episode = whole_number(&v),
                                 _ => it.guid = Some(v),
                             }
                         }
@@ -273,7 +337,7 @@ pub fn item_images(body: &str) -> ItemImages {
             _ => {}
         }
     }
-    images
+    details
 }
 
 /// Add `fields` to an `EditedMetadata` list, keeping known fields only.
@@ -591,13 +655,32 @@ mod tests {
   <itunes:image href="https://img.example/2.jpg"/></item>
 <item><title>No Image</title><guid>g-3</guid></item>
 </channel></rss>"#;
-        let images = item_images(feed);
-        assert_eq!(images.find(Some("g-1"), None, None), Some("https://img.example/abc123"));
-        assert_eq!(images.find(None, Some("https://cdn.example/1.mp3"), None), Some("https://img.example/abc123"));
-        assert_eq!(images.find(None, None, Some("Tom & Jerry")), Some("https://img.example/abc123"));
-        assert_eq!(images.find(None, Some("https://cdn.example/2.mp3"), None), Some("https://img.example/2.jpg"));
-        assert_eq!(images.find(None, None, Some("Bits & Bobs")), Some("https://img.example/2.jpg"));
-        assert_eq!(images.find(Some("g-3"), None, Some("No Image")), None);
+        let images = item_details(feed);
+        assert_eq!(images.image(Some("g-1"), None, None), Some("https://img.example/abc123"));
+        assert_eq!(images.image(None, Some("https://cdn.example/1.mp3"), None), Some("https://img.example/abc123"));
+        assert_eq!(images.image(None, None, Some("Tom & Jerry")), Some("https://img.example/abc123"));
+        assert_eq!(images.image(None, Some("https://cdn.example/2.mp3"), None), Some("https://img.example/2.jpg"));
+        assert_eq!(images.image(None, None, Some("Bits & Bobs")), Some("https://img.example/2.jpg"));
+        assert_eq!(images.image(Some("g-3"), None, Some("No Image")), None);
+    }
+
+    #[test]
+    fn reads_each_episodes_numbers() {
+        let feed = r#"<rss xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel>
+<title>Show</title>
+<item><title>Interview</title><guid>g-1</guid><itunes:season>2</itunes:season><itunes:episode> 05 </itunes:episode><itunes:episodeType>Full</itunes:episodeType>
+  <podcast:season name="Two">9</podcast:season></item>
+<item><title>Interview</title><guid>g-2</guid></item>
+<item><title>Part</title><guid>g-3</guid><podcast:season>3</podcast:season><podcast:episode display="Ch.4">4.5</podcast:episode><itunes:episode>soon</itunes:episode></item>
+<item><title>Odd</title><guid>g-4</guid><itunes:season>-1</itunes:season><itunes:episode>99999999999</itunes:episode><itunes:episodeType>other</itunes:episodeType></item>
+</channel></rss>"#;
+        let details = item_details(feed);
+        let numbers = |guid| details.numbers(Some(guid), None, Some("Interview"));
+        let of = |season, episode, kind: Option<&str>| EpisodeNumbers { season, episode, kind: kind.map(str::to_string) };
+        assert_eq!(numbers("g-1"), of(Some(2), Some(5), Some("full")));
+        assert_eq!(numbers("g-2"), of(None, None, None));
+        assert_eq!(numbers("g-3"), of(Some(3), Some(4), None));
+        assert_eq!(numbers("g-4"), of(None, None, None));
     }
 
     #[test]

@@ -78,7 +78,7 @@ impl DatabasePool {
             pg(pool) => {
                 let row = q::query(r#"
                     SELECT downloadfoldercover, downloadepisodecover, downloadmetadatasidecar,
-                           downloadmetadataformat, downloadmetadatasubfolder
+                           downloadmetadataformat, downloadmetadatasubfolder, downloadtracknumbers
                     FROM "AppSettings"
                     LIMIT 1
                 "#)
@@ -92,6 +92,7 @@ impl DatabasePool {
                         metadata_sidecar: row.try_get::<Option<bool>, _>("downloadmetadatasidecar")?.unwrap_or(false),
                         metadata_format: row.try_get::<Option<String>, _>("downloadmetadataformat")?.unwrap_or_else(|| "both".to_string()),
                         metadata_subfolder: row.try_get::<Option<bool>, _>("downloadmetadatasubfolder")?.unwrap_or(true),
+                        track_numbers: row.try_get("downloadtracknumbers")?,
                     },
                     None => DownloadSettings::disabled(),
                 })
@@ -99,7 +100,7 @@ impl DatabasePool {
             mysql(pool) => {
                 let row = sqlx::query("
                     SELECT DownloadFolderCover, DownloadEpisodeCover, DownloadMetadataSidecar,
-                           DownloadMetadataFormat, DownloadMetadataSubfolder
+                           DownloadMetadataFormat, DownloadMetadataSubfolder, DownloadTrackNumbers
                     FROM AppSettings
                     LIMIT 1
                 ")
@@ -113,6 +114,7 @@ impl DatabasePool {
                         metadata_sidecar: row.try_get::<Option<i32>, _>("DownloadMetadataSidecar")?.unwrap_or(0) == 1,
                         metadata_format: row.try_get::<Option<String>, _>("DownloadMetadataFormat")?.unwrap_or_else(|| "both".to_string()),
                         metadata_subfolder: row.try_get::<Option<i32>, _>("DownloadMetadataSubfolder")?.unwrap_or(1) == 1,
+                        track_numbers: row.try_get::<i8, _>("DownloadTrackNumbers")? == 1,
                     },
                     None => DownloadSettings::disabled(),
                 })
@@ -138,13 +140,15 @@ impl DatabasePool {
                         downloadepisodecover = $2,
                         downloadmetadatasidecar = $3,
                         downloadmetadataformat = $4,
-                        downloadmetadatasubfolder = $5
+                        downloadmetadatasubfolder = $5,
+                        downloadtracknumbers = $6
                 "#)
                 .bind(settings.folder_cover)
                 .bind(settings.episode_cover)
                 .bind(settings.metadata_sidecar)
                 .bind(format)
                 .bind(settings.metadata_subfolder)
+                .bind(settings.track_numbers)
                 .execute(pool)
                 .await?;
             },
@@ -155,13 +159,15 @@ impl DatabasePool {
                         DownloadEpisodeCover = ?,
                         DownloadMetadataSidecar = ?,
                         DownloadMetadataFormat = ?,
-                        DownloadMetadataSubfolder = ?
+                        DownloadMetadataSubfolder = ?,
+                        DownloadTrackNumbers = ?
                 ")
                 .bind(settings.folder_cover as i32)
                 .bind(settings.episode_cover as i32)
                 .bind(settings.metadata_sidecar as i32)
                 .bind(format)
                 .bind(settings.metadata_subfolder as i32)
+                .bind(settings.track_numbers as i32)
                 .execute(pool)
                 .await?;
             },

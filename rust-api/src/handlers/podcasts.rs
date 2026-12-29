@@ -1557,19 +1557,11 @@ pub(crate) async fn delete_download(state: &AppState, user_id: i32, episode_id: 
         }
     }
 
-    // Capture the file path before removing the DB record. A video's audio is the shared copy
-    // every subscriber streams from, so only its row goes.
-    let file_path = if is_youtube {
-        None
-    } else {
-        state.db_pool.get_download_location(episode_id, user_id).await.ok().flatten()
-    };
-
-    let deleted = state.db_pool.delete_episode(user_id, episode_id, is_youtube).await?;
-
-    state.db_pool.remove_download_file(file_path.as_deref()).await;
-
-    Ok(deleted)
+    // A video's audio is the shared copy every subscriber streams from, so only its row goes.
+    if is_youtube {
+        return Ok(state.db_pool.delete_episode(user_id, episode_id, true).await?);
+    }
+    state.db_pool.remove_episode_download(user_id, episode_id).await
 }
 
 // Download all episodes of a podcast - matches Python download_all_podcast endpoint
@@ -3628,10 +3620,18 @@ pub async fn stream_episode(
         info!("Looking up regular episode file path");
         state.db_pool.get_download_location(episode_id, query.user_id).await?
     };
+    let is_there = async |path: &str| tokio::fs::metadata(path).await.is_ok_and(|m| m.is_file());
     if let Some(path) = &file_path {
-        if !tokio::fs::metadata(path).await.is_ok_and(|m| m.is_file()) {
-            warn!("Downloaded file {} is missing. Is the downloads folder mounted?", path);
-            file_path = None;
+        if !is_there(path).await {
+            // It may have been renamed since the lookup.
+            let now = if is_youtube { None } else { state.db_pool.get_download_location(episode_id, query.user_id).await? };
+            file_path = match now {
+                Some(now) if now != *path && is_there(&now).await => Some(now),
+                _ => {
+                    warn!("Downloaded file {} is missing. Is the downloads folder mounted?", path);
+                    None
+                }
+            };
         }
     }
 

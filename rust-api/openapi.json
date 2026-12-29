@@ -4235,6 +4235,280 @@
         ]
       }
     },
+    "/api/data/download_naming": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Get how downloads are named",
+        "description": "Admin only. The template server downloads are named with, and what a template can use.",
+        "operationId": "get_download_naming",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadNaming"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not an admin"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Set how downloads are named",
+        "description": "Admin only. Applies to new downloads; existing ones keep their names until they are renamed.",
+        "operationId": "set_download_naming",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetDownloadNaming"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadNaming"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The template has a mistake"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not an admin"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/download_naming/podcast": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Set how one podcast's downloads are named",
+        "description": "Admin only. Give `podcast_id` or `feed_id`.",
+        "operationId": "set_podcast_download_naming",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPodcastDownloadNaming"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadNaming"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The template has a mistake"
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not an admin"
+          },
+          "404": {
+            "description": "No such podcast"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/download_naming/preview": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Preview a naming template",
+        "description": "Admin only. Checks a template and shows what it makes of episodes from your own podcasts, awkward ones included. Changes nothing.",
+        "operationId": "preview_download_naming",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewDownloadNaming"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadNamingPreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not an admin"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/download_naming/renames": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Preview renaming existing downloads",
+        "description": "Admin only. What renaming every download to the naming in use would do. Changes nothing. Downloaded videos from YouTube and local podcasts keep their names and aren't counted.",
+        "operationId": "preview_download_renames",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many files to skip.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many files to list; 100 when left out, 500 at most.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenamePreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not an admin"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Rename existing downloads",
+        "description": "Admin only. Starts a background task that renames every download to the naming in use. No file is ever overwritten.",
+        "operationId": "start_download_renames",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartRenames"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenamesStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "403": {
+            "description": "Not an admin"
+          },
+          "409": {
+            "description": "The naming changed since the preview, or a rename is running already"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/download_podcast": {
       "post": {
         "tags": [
@@ -22884,6 +23158,89 @@
           },
           "metadata_subfolder": {
             "type": "boolean"
+          },
+          "track_numbers": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Embed each episode's place in its podcast, counting from the oldest, as the track number.\nLeave it out to keep the setting as it is."
+          }
+        }
+      },
+      "DownloadNaming": {
+        "type": "object",
+        "required": [
+          "template",
+          "default_template",
+          "podcasts",
+          "presets",
+          "variables",
+          "renaming"
+        ],
+        "properties": {
+          "template": {
+            "type": "string",
+            "description": "The template in use."
+          },
+          "default_template": {
+            "type": "string"
+          },
+          "podcasts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PodcastTemplate"
+            },
+            "description": "Podcasts with a template of their own."
+          },
+          "presets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NamingPreset"
+            }
+          },
+          "variables": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NamingVariable"
+            }
+          },
+          "renaming": {
+            "type": "boolean",
+            "description": "Whether existing downloads are being renamed now."
+          }
+        }
+      },
+      "DownloadNamingPreview": {
+        "type": "object",
+        "required": [
+          "warnings",
+          "samples"
+        ],
+        "properties": {
+          "error": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NamingError",
+                "description": "What is wrong with the template, if anything."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`same_names`: most episodes of a podcast would have the same name, so they get their ID."
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NamingSample"
+            }
           }
         }
       },
@@ -24965,6 +25322,95 @@
           "seconds": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "NamingError": {
+        "type": "object",
+        "required": [
+          "code",
+          "text",
+          "position",
+          "length",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Which mistake it is, such as `unknown_variable`."
+          },
+          "text": {
+            "type": "string",
+            "description": "The part of the template it's about."
+          },
+          "position": {
+            "type": "integer",
+            "description": "The character it starts at, counted from 0.",
+            "minimum": 0
+          },
+          "length": {
+            "type": "integer",
+            "description": "How many characters it covers; 0 when something is missing there.",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string",
+            "description": "The mistake in plain English."
+          }
+        }
+      },
+      "NamingPreset": {
+        "type": "object",
+        "required": [
+          "id",
+          "template"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "template": {
+            "type": "string"
+          }
+        }
+      },
+      "NamingSample": {
+        "type": "object",
+        "required": [
+          "path",
+          "podcast",
+          "title",
+          "reason"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "podcast": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why it was picked: recent, numbered, unnumbered, special, unusual, long or example."
+          }
+        }
+      },
+      "NamingVariable": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "text, number, date or duration: what can follow the variable's name."
           }
         }
       },
@@ -27223,6 +27669,33 @@
           }
         }
       },
+      "PodcastTemplate": {
+        "type": "object",
+        "description": "A podcast named differently from the rest.",
+        "required": [
+          "feed_id",
+          "podcast",
+          "template"
+        ],
+        "properties": {
+          "feed_id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "podcast": {
+            "type": "string"
+          },
+          "artwork": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "template": {
+            "type": "string"
+          }
+        }
+      },
       "PodcastValues": {
         "type": "object",
         "required": [
@@ -27309,6 +27782,25 @@
           },
           "client": {
             "$ref": "#/components/schemas/ClientStatus"
+          }
+        }
+      },
+      "PreviewDownloadNaming": {
+        "type": "object",
+        "required": [
+          "template"
+        ],
+        "properties": {
+          "template": {
+            "type": "string"
+          },
+          "podcast_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Show this podcast's episodes only."
           }
         }
       },
@@ -28167,6 +28659,113 @@
         ],
         "properties": {
           "caption": {
+            "type": "string"
+          }
+        }
+      },
+      "RenameItem": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "outcome",
+          "numbered",
+          "shared"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Below the downloads folder."
+          },
+          "to": {
+            "type": "string",
+            "description": "Where it goes; the same as `from` when it can't be renamed."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/RenameOutcome"
+          },
+          "numbered": {
+            "type": "boolean",
+            "description": "Its name was taken, so the episode's ID is added."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "It becomes one file with another user's download of the same episode."
+          }
+        }
+      },
+      "RenameOutcome": {
+        "type": "string",
+        "enum": [
+          "rename",
+          "unchanged",
+          "missing",
+          "outside"
+        ]
+      },
+      "RenamePreview": {
+        "type": "object",
+        "required": [
+          "token",
+          "total",
+          "renamed",
+          "unchanged",
+          "numbered",
+          "missing",
+          "outside",
+          "items",
+          "renaming"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Send it back to start the rename. It changes when the naming does."
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "renamed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unchanged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "numbered": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "missing": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outside": {
+            "type": "integer",
+            "description": "Files outside the downloads folder.",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RenameItem"
+            },
+            "description": "Those that are renamed or can't be, in order."
+          },
+          "renaming": {
+            "type": "boolean",
+            "description": "Whether a rename is running now."
+          }
+        }
+      },
+      "RenamesStarted": {
+        "type": "object",
+        "required": [
+          "task_id"
+        ],
+        "properties": {
+          "task_id": {
             "type": "string"
           }
         }
@@ -29182,6 +29781,18 @@
           }
         }
       },
+      "SetDownloadNaming": {
+        "type": "object",
+        "required": [
+          "template"
+        ],
+        "properties": {
+          "template": {
+            "type": "string",
+            "description": "Empty for the default."
+          }
+        }
+      },
       "SetEmailRequest": {
         "type": "object",
         "required": [
@@ -29348,6 +29959,34 @@
           },
           "use_podcast_covers": {
             "type": "boolean"
+          }
+        }
+      },
+      "SetPodcastDownloadNaming": {
+        "type": "object",
+        "properties": {
+          "podcast_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "A podcast you follow. The template applies to everyone who follows its feed."
+          },
+          "feed_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Or the feed, as listed in `podcasts`."
+          },
+          "template": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty or left out to name it like the rest."
           }
         }
       },
@@ -29651,6 +30290,18 @@
           "writing",
           "checking"
         ]
+      },
+      "StartRenames": {
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "From the preview."
+          }
+        }
       },
       "StoreStateRequest": {
         "type": "object",

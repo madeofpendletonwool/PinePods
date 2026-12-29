@@ -109,6 +109,9 @@ impl DatabasePool {
         if current == Some(feed_id) {
             return Ok(Some(feed_id));
         }
+        if let Some(old) = current {
+            self.carry_download_template(old, feed_id).await?;
+        }
         // A subscription joining a feed that waits longer than it would have brings the refresh in.
         dialect_match!(self, {
             pg(pool) => {

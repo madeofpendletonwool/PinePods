@@ -780,6 +780,8 @@ impl DatabasePool {
     /// goes through here. Returns false if the podcast doesn't exist. Retried when it collides
     /// with a concurrent write to the same rows (e.g. a queued import of that feed).
     pub(super) async fn remove_podcast_cascade(&self, podcast_id: i32, user_id: i32, origin: crate::services::sync::SyncOrigin) -> AppResult<bool> {
+        // Downloads mustn't be renamed between reading where they are and removing them.
+        let _files = crate::services::download_files::lock().await;
         let mut attempt = 0;
         let files = loop {
             match self.remove_podcast_cascade_once(podcast_id, user_id, origin).await {
