@@ -16,6 +16,9 @@ mysql = [
     "mysql-connector-python>=26.10.0",
 ]
 
+[project.scripts]
+pinepods-db-setup = "database_functions.db_setup:main"
+
 [dependency-groups]
 build = [
     "pyinstaller>=6.22.3",
@@ -24,3 +27,11 @@ build = [
 uv = [
     "uv==0.13.17",
 ]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "database_functions"
+module-root = ""

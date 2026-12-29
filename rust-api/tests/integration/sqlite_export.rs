@@ -115,7 +115,7 @@ async fn a_server_moves_to_sqlite_and_back() {
     // A new SQLite server, set up the way the container sets one up.
     run(
         Command::new(python())
-            .arg("startup/setup_database_new.py")
+            .args(["-m", "database_functions.db_setup"])
             .env_remove("USERNAME")
             .env_remove("PASSWORD")
             .env_remove("FULLNAME")

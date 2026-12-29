@@ -29,7 +29,7 @@ Useful environment variables:
 | `PINEPODS_TEST_DB_TYPE` | `postgresql`, `mariadb` or `sqlite` (set by the script) |
 | `PINEPODS_TEST_DB_HOST` / `_PORT` / `_USER` / `_PASSWORD` | database server |
 | `PINEPODS_TEST_VALKEY_HOST` / `_PORT` | Valkey server |
-| `PINEPODS_TEST_PYTHON` | Python used to run `startup/setup_database_new.py` |
+| `PINEPODS_TEST_PYTHON` | Python used to run `database_functions/db_setup.py` |
 | `PINEPODS_TEST_KEEP_DB` | keep each test's database afterwards for inspection |
 | `PINEPODS_TEST_EXTERNAL_SERVICES` | don't start containers; use the ones above |
 | `PINEPODS_TEST_GPODDER` | gpodder server the protocol tests talk to: `rust` (default), `mock` |
@@ -37,7 +37,7 @@ Useful environment variables:
 
 ## How it works
 
-- **Schema.** On first use the harness runs the real migrations (`startup/setup_database_new.py`)
+- **Schema.** On first use the harness runs the real migrations (`database_functions/db_setup.py`)
   once into a template database named after a hash of the migration files, so a migration change
   rebuilds it automatically. Each test then clones the template (`CREATE DATABASE … TEMPLATE` on
   Postgres, a table copy on MariaDB, a file copy on SQLite) and drops its clone when the `TestApp`

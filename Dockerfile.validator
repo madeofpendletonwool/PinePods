@@ -19,7 +19,7 @@ RUN --mount=from=uv,source=/uv,target=/bin/uv uv python install
 # Install required packages
 COPY pyproject.toml uv.lock ./
 RUN --mount=from=uv,source=/uv,target=/bin/uv \
-    uv sync --locked --no-cache --extra mysql
+    uv sync --locked --no-install-project --no-cache --extra mysql
 ENV PATH="/app/.venv/bin:$PATH"
 
 # Copy validation scripts
