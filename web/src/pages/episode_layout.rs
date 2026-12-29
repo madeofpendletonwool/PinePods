@@ -7,6 +7,7 @@ use crate::components::click_events::create_on_title_click;
 use crate::components::ask::PodcastAsk;
 use crate::components::listening_notes::NotesSection;
 use crate::requests::notes_req::NoteTarget;
+use crate::components::in_inbox::InboxBulkButton;
 use crate::components::context::{AppState, CollectionModalState, EpisodeNavigationState, EpisodeStatusState, NotificationState, PageLoadState, PodcastFeedState, SearchState, UIState};
 use crate::requests::episode::Episode;
 use crate::components::gen_components::{FallbackImage, Search_nav, UseScrollToTop};
@@ -5839,6 +5840,11 @@ pub fn episode_layout() -> Html {
                                                             <i class="ph ph-list-plus"></i>
                                                             {&i18n_queue_episodes}
                                                         </button>
+
+                                                        <InboxBulkButton
+                                                            episodes={selected_ids.iter().map(|&episode_id| crate::requests::inbox_req::EpisodeRef { episode_id, is_youtube: is_youtube_feed }).collect::<Vec<_>>()}
+                                                            on_done={let selected_episodes = selected_episodes.clone(); Callback::from(move |_: ()| selected_episodes.set(HashSet::new()))}
+                                                        />
 
                                                         // Hide or unhide
                                                         <button

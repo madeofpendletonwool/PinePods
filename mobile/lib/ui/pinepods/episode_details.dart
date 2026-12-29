@@ -32,6 +32,8 @@ import 'package:pinepods_mobile/ui/widgets/lazy_network_image.dart';
 import 'package:pinepods_mobile/ui/widgets/soft_ui.dart';
 import 'package:pinepods_mobile/ui/widgets/pinepods_episode_card.dart' show humanDuration;
 import 'package:pinepods_mobile/services/global_services.dart';
+import 'package:pinepods_mobile/ui/pinepods/hidden_episodes.dart';
+import 'package:pinepods_mobile/ui/pinepods/in_inbox.dart';
 import 'package:provider/provider.dart';
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
@@ -652,6 +654,16 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
     }
   }
 
+  Future<void> _setInInbox(bool add) async {
+    final e = _episode!;
+    final done = await setInInbox(context, [(e.episodeId, e.isYoutube)], add,
+        wereHidden: HiddenEpisodes.instance.isHidden(e));
+    // Adding a finished episode makes it unfinished again.
+    if (done && add && mounted && _episode!.completed) {
+      setState(() => _episode = _updateEpisodeProperty(_episode!, completed: false));
+    }
+  }
+
   Future<void> _toggleComplete() async {
     final settingsBloc = Provider.of<SettingsBloc>(context, listen: false);
     final settings = settingsBloc.currentSettings;
@@ -1184,6 +1196,15 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
                   subtitle: Text(L.of(context)!.stored_on_server),
                   enabled: !_actionGuard.inProgress,
                   onTap: () => run(() => _runGuarded(_toggleDownload)),
+                ),
+              if (e.episodeId > 0)
+                InInboxBuilder(
+                  episodes: [(e.episodeId, e.isYoutube)],
+                  builder: (_, inInbox) => ListTile(
+                    leading: Icon(inInbox ? PhosphorIconsFill.tray : PhosphorIconsRegular.tray),
+                    title: Text(inInbox ? L.of(context)!.inbox_remove : L.of(context)!.inbox_add),
+                    onTap: () => run(() => _setInInbox(!inInbox)),
+                  ),
                 ),
               if (e.episodeId > 0)
                 ListTile(

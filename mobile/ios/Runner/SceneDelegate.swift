@@ -1,5 +1,6 @@
 import UIKit
 import Flutter
+import UserNotifications
 
 @available(iOS 13.0, *)
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
@@ -31,6 +32,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             NSLog("[SceneDelegate] CarPlayNowPlayingChannel registered with main Flutter engine")
         }
 
+        AppBadge.register(with: controller.binaryMessenger)
+
         window?.rootViewController = controller
         window?.makeKeyAndVisible()
     }
@@ -55,6 +58,34 @@ enum DownloadsChannel {
                 return
             }
             result(["free": NSNumber(value: free), "total": NSNumber(value: Int64(total))])
+        }
+    }
+}
+
+/// The number on the app icon, for lib/services/inbox_badge.dart. iOS only shows one with
+/// permission for badges, asked for when the user turns it on.
+enum AppBadge {
+    static func register(with messenger: FlutterBinaryMessenger) {
+        FlutterMethodChannel(name: "com.pinepods/app_badge", binaryMessenger: messenger).setMethodCallHandler { call, result in
+            switch call.method {
+            case "request":
+                UNUserNotificationCenter.current().requestAuthorization(options: [.badge]) { granted, _ in
+                    DispatchQueue.main.async { result(granted) }
+                }
+            case "set":
+                show(call.arguments as? Int ?? 0)
+                result(nil)
+            default:
+                result(FlutterMethodNotImplemented)
+            }
+        }
+    }
+
+    private static func show(_ count: Int) {
+        if #available(iOS 16.0, *) {
+            UNUserNotificationCenter.current().setBadgeCount(count)
+        } else {
+            UIApplication.shared.applicationIconBadgeNumber = count
         }
     }
 }

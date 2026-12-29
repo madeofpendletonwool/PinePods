@@ -21,6 +21,8 @@ use crate::components::listening_notes::{open_new, NoteEditorOverlay};
 use crate::requests::notes_req::NoteTarget;
 use crate::components::recap::{self, RecapCard, RecapSettings, RecapState};
 use crate::components::setting_components::sponsorblock_settings::SponsorBlockSettings;
+use crate::components::in_inbox::{InboxBulkButton, InboxButton, InboxState};
+use crate::requests::inbox_req::EpisodeRef;
 use crate::components::triage::{set_hidden, CompleteEpisodesModal, HiddenState};
 use crate::components::setting_components::shared_links::SharedLinks;
 use crate::components::setting_components::start_page_options::StartPageOptions;
@@ -385,7 +387,9 @@ async fn an_episode_can_be_added_from_a_link() {
             "audio_url": "https://audio.example/1.mp3", "duration": 1500, "pub_date": "2026-03-01T00:00:00+00:00", "is_video": false
         }] },
         "/api/data/add_single_episode": { "episode_id": 7, "podcast_id": 3 },
-        "/api/data/save_episode": { "detail": "Episode saved" }
+        "/api/data/save_episode": { "detail": "Episode saved" },
+        "/api/data/inbox/contains": { "episodes": [] },
+        "/api/data/inbox/add": { "changed": 1 }
     }));
     sign_in();
     let (root, app) = render(Page::Discover).await;
@@ -408,11 +412,79 @@ async fn an_episode_can_be_added_from_a_link() {
     button("Save").click();
     let shown = text_once_shown(&body, &["Saved"]).await;
     assert_shows(&shown, "Saved");
+    button("Inbox").click();
+    let shown = text_once_shown(&body, &["Added to Inbox"]).await;
+    assert_shows(&shown, "Added to Inbox");
     let calls = js_sys::eval("window.__apiCalls.join(' ')").unwrap().as_string().unwrap();
     assert!(calls.contains("/api/data/add_single_episode") && calls.contains("/api/data/save_episode"), "{calls}");
+    assert!(calls.contains("/api/data/inbox/add"), "{calls}");
 
     close(root, app);
     sign_out();
+    Dispatch::<InboxState>::global().set(InboxState::default());
+}
+
+#[function_component(InboxHarness)]
+fn inbox_harness() -> Html {
+    let episode = crate::requests::episode::Episode { episodeid: 7, ..Default::default() };
+    let selection = [7, 8].map(|episode_id| EpisodeRef { episode_id, is_youtube: false }).to_vec();
+    html! {
+        <TranslationProvider>
+            <InboxButton {episode} class="one" active_class="is-active" status={[false; 4]} />
+            <div class="several"><InboxBulkButton episodes={selection} on_done={Callback::noop()} /></div>
+        </TranslationProvider>
+    }
+}
+
+async fn inbox_buttons(routes: Value) -> (web_sys::Element, yew::AppHandle<InboxHarness>) {
+    Dispatch::<InboxState>::global().set(InboxState::default());
+    answer_api_with(routes);
+    sign_in();
+    let document = web_sys::window().unwrap().document().unwrap();
+    let root = document.create_element("div").unwrap();
+    document.body().unwrap().append_child(&root).unwrap();
+    let app = yew::Renderer::<InboxHarness>::with_root(root.clone()).render();
+    TimeoutFuture::new(300).await;
+    (root, app)
+}
+
+#[wasm_bindgen_test]
+async fn an_episode_can_be_put_in_the_inbox_and_taken_out() {
+    let (root, app) = inbox_buttons(json!({
+        "/api/data/inbox/contains": { "episodes": [{ "episode_id": 8, "is_youtube": false }] },
+        "/api/data/inbox/add": { "changed": 1 },
+        "/api/data/inbox/dismiss": { "changed": 1 },
+        "/api/data/inbox/count": { "count": 2 },
+    }))
+    .await;
+    let label = |selector: &str| text(&root.query_selector(selector).unwrap().expect(selector)).trim().to_string();
+    assert_eq!(label(".one"), "Add to Inbox");
+    assert_eq!(label(".several"), "Add to Inbox", "only one of the two is there");
+
+    root.query_selector(".one").unwrap().unwrap().unchecked_into::<web_sys::HtmlElement>().click();
+    TimeoutFuture::new(300).await;
+    let sent = js_sys::eval("window.__apiSent.find(c => c.path === '/api/data/inbox/add').body").unwrap().as_string().unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&sent).unwrap(), json!({ "episodes": [{ "episode_id": 7, "is_youtube": false }] }));
+    assert_eq!(label(".one"), "Remove from Inbox");
+    assert_eq!(label(".several"), "Remove from Inbox", "now both are");
+
+    root.query_selector(".one").unwrap().unwrap().unchecked_into::<web_sys::HtmlElement>().click();
+    TimeoutFuture::new(300).await;
+    assert_eq!(api_calls("/api/data/inbox/dismiss"), 1);
+    assert_eq!(label(".one"), "Add to Inbox");
+    app.destroy();
+    root.remove();
+    sign_out();
+}
+
+#[wasm_bindgen_test]
+async fn an_older_server_offers_no_adding_to_the_inbox() {
+    let (root, app) = inbox_buttons(json!({})).await;
+    let shown = text(&root);
+    app.destroy();
+    root.remove();
+    sign_out();
+    assert_eq!(shown.trim(), "");
 }
 
 #[wasm_bindgen_test]

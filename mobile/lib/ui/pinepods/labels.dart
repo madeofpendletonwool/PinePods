@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 import 'package:pinepods_mobile/entities/episode_label.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
+import 'package:pinepods_mobile/services/inbox_badge.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
 import 'package:pinepods_mobile/ui/pinepods/collection_sheets.dart' show collectionsClient;
@@ -372,6 +373,13 @@ class _InboxSettingsPageState extends State<InboxSettingsPage> {
     }
   }
 
+  Future<void> _setBadge(bool on) async {
+    final messenger = ScaffoldMessenger.of(context);
+    if (await InboxBadge.instance.setEnabled(on) != on) {
+      messenger.showSnackBar(SnackBar(content: Text(L.current.inbox_badge_refused)));
+    }
+  }
+
   Future<void> _edit({EpisodeLabel? label}) async {
     final service = _service;
     if (service == null) return;
@@ -469,6 +477,16 @@ class _InboxSettingsPageState extends State<InboxSettingsPage> {
                       ],
                     ),
             ),
+            if (InboxBadge.instance.available)
+              ValueListenableBuilder<bool>(
+                valueListenable: InboxBadge.instance.enabled,
+                builder: (context, on, _) => SwitchListTile(
+                  title: Text(L.of(context)!.inbox_badge),
+                  subtitle: Text(L.of(context)!.inbox_badge_description),
+                  value: on,
+                  onChanged: _setBadge,
+                ),
+              ),
             const Divider(),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),

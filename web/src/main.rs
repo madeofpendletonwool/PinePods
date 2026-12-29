@@ -183,6 +183,7 @@ fn language_manager() -> Html {
             <crate::components::listening_notes::NoteEditorOverlay />
             <crate::components::clips::ClipOverlays />
             <crate::components::plugin_ui::PluginConfirm />
+            <crate::components::app_badge::AppBadge />
         </BrowserRouter>
     }
 }

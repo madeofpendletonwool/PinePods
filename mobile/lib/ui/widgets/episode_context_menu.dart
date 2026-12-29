@@ -10,6 +10,7 @@ import 'package:pinepods_mobile/services/pinepods/server_features.dart';
 import 'package:pinepods_mobile/ui/pinepods/collection_sheets.dart';
 import 'package:pinepods_mobile/ui/pinepods/labels.dart';
 import 'package:pinepods_mobile/ui/pinepods/hidden_episodes.dart';
+import 'package:pinepods_mobile/ui/pinepods/in_inbox.dart';
 import 'package:pinepods_mobile/entities/plugin.dart';
 import 'package:pinepods_mobile/ui/widgets/plugin_actions.dart';
 
@@ -30,6 +31,8 @@ class EpisodeContextMenu extends StatefulWidget {
   final VoidCallback? onRemoveFromCollection;
   /// Shown on the inbox: takes the episode out of it.
   final VoidCallback? onRemoveFromInbox;
+  /// After it was put in the inbox: a finished episode no longer is.
+  final VoidCallback? onAddedToInbox;
   final bool isDownloadedLocally;
 
   const EpisodeContextMenu({
@@ -47,6 +50,7 @@ class EpisodeContextMenu extends StatefulWidget {
     this.onPodcastTap,
     this.onRemoveFromCollection,
     this.onRemoveFromInbox,
+    this.onAddedToInbox,
     this.isDownloadedLocally = false,
   }) : super(key: key);
 
@@ -245,6 +249,8 @@ class _EpisodeContextMenuState extends State<EpisodeContextMenu> {
                       ),
                     ],
                     
+                    if (widget.onRemoveFromInbox == null && episode.episodeId > 0) _buildInboxOption(),
+
                     _buildMenuOption(
                       context,
                       icon: episode.completed ? PhosphorIconsFill.checkCircle : PhosphorIconsRegular.checkCircle,
@@ -271,6 +277,25 @@ class _EpisodeContextMenuState extends State<EpisodeContextMenu> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildInboxOption() {
+    final key = (episode.episodeId, episode.isYoutube);
+    return InInboxBuilder(
+      episodes: [key],
+      builder: (context, inInbox) => _buildMenuOption(
+        context,
+        icon: inInbox ? PhosphorIconsFill.tray : PhosphorIconsRegular.tray,
+        text: inInbox ? L.of(context)!.inbox_remove : L.of(context)!.inbox_add,
+        onTap: () async {
+          final rootContext = Navigator.of(context, rootNavigator: true).context;
+          final onAdded = widget.onAddedToInbox;
+          widget.onDismiss?.call();
+          final done = await setInInbox(rootContext, [key], !inInbox, wereHidden: HiddenEpisodes.instance.isHidden(episode));
+          if (done && !inInbox) onAdded?.call();
+        },
       ),
     );
   }
