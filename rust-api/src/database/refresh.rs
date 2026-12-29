@@ -37,6 +37,7 @@ pub struct EpisodeData {
     /// The item's `<media:player>` URL, which 0.9.1 stored as the episode URL. Only used to find
     /// those rows.
     pub player_url: Option<String>,
+    pub numbers: crate::services::feed_metadata::EpisodeNumbers,
 }
 
 /// A parsed episode about to be inserted, with the artwork and duration it will be stored with.
@@ -102,6 +103,7 @@ pub(super) struct ExistingEp {
     artwork: String,
     duration: i32,
     is_video: bool,
+    numbers: crate::services::feed_metadata::EpisodeNumbers,
 }
 
 /// Lookup maps for existing episodes of a podcast, keyed by GUID / URL-base / title, plus the
@@ -124,6 +126,11 @@ dialect_fn!([pg_existing_from_row, lite_existing_from_row]
         artwork: row.try_get::<Option<String>, _>("episodeartwork").ok().flatten().unwrap_or_default(),
         duration: row.try_get::<Option<i32>, _>("episodeduration").ok().flatten().unwrap_or(0),
         is_video: row.try_get::<Option<bool>, _>("is_video").ok().flatten().unwrap_or(false),
+        numbers: crate::services::feed_metadata::EpisodeNumbers {
+            season: row.try_get("seasonnumber").ok().flatten(),
+            episode: row.try_get("episodenumber").ok().flatten(),
+            kind: row.try_get("episodetype").ok().flatten(),
+        },
     }
 });
 
@@ -136,6 +143,11 @@ pub(super) fn mysql_existing_from_row(row: &sqlx::mysql::MySqlRow) -> ExistingEp
         artwork: row.try_get::<Option<String>, _>("EpisodeArtwork").ok().flatten().unwrap_or_default(),
         duration: row.try_get::<Option<i32>, _>("EpisodeDuration").ok().flatten().unwrap_or(0),
         is_video: row.try_get::<Option<bool>, _>("IsVideo").ok().flatten().unwrap_or(false),
+        numbers: crate::services::feed_metadata::EpisodeNumbers {
+            season: row.try_get("SeasonNumber").ok().flatten(),
+            episode: row.try_get("EpisodeNumber").ok().flatten(),
+            kind: row.try_get("EpisodeType").ok().flatten(),
+        },
     }
 }
 
@@ -463,6 +475,7 @@ impl DatabasePool {
                             || cur.artwork != artwork
                             || cur.duration != ep.duration
                             || cur.is_video != ep.is_video
+                            || cur.numbers != ep.numbers
                             || (ep.guid.is_some() && cur.guid.as_deref() != ep.guid.as_deref())
                     }
                     None => true,
@@ -477,7 +490,8 @@ impl DatabasePool {
                                    SET episodetitle = $1, episodedescription = $2, episodeurl = $3,
                                        episodeartwork = $4, episodepubdate = $5, episodeduration = $6,
                                        is_video = $7, episodeguid = COALESCE($8, episodeguid),
-                                       descriptiontext = $10
+                                       descriptiontext = $10, seasonnumber = $11, episodenumber = $12,
+                                       episodetype = $13
                                    WHERE episodeid = $9"#,
                             )
                             .bind(&ep.title)
@@ -490,6 +504,9 @@ impl DatabasePool {
                             .bind(ep.guid.as_deref())
                             .bind(episode_id)
                             .bind(&text)
+                            .bind(ep.numbers.season)
+                            .bind(ep.numbers.episode)
+                            .bind(ep.numbers.kind.as_deref())
                             .execute(pool)
                             .await?;
                         },
@@ -499,7 +516,8 @@ impl DatabasePool {
                                  SET EpisodeTitle = ?, EpisodeDescription = ?, EpisodeURL = ?,
                                      EpisodeArtwork = ?, EpisodePubDate = ?, EpisodeDuration = ?,
                                      IsVideo = ?, EpisodeGUID = COALESCE(?, EpisodeGUID),
-                                     DescriptionText = ?
+                                     DescriptionText = ?, SeasonNumber = ?, EpisodeNumber = ?,
+                                     EpisodeType = ?
                                  WHERE EpisodeID = ?",
                             )
                             .bind(&ep.title)
@@ -511,6 +529,9 @@ impl DatabasePool {
                             .bind(ep.is_video)
                             .bind(ep.guid.as_deref())
                             .bind(&text)
+                            .bind(ep.numbers.season)
+                            .bind(ep.numbers.episode)
+                            .bind(ep.numbers.kind.as_deref())
                             .bind(episode_id)
                             .execute(pool)
                             .await?;
@@ -665,10 +686,11 @@ impl DatabasePool {
                     let returned = q::query(
                         r#"INSERT INTO "Episodes"
                            (podcastid, feedid, episodetitle, episodedescription, episodeurl, episodeartwork,
-                            episodepubdate, episodeduration, is_video, episodeguid, descriptiontext)
+                            episodepubdate, episodeduration, is_video, episodeguid, descriptiontext,
+                            seasonnumber, episodenumber, episodetype)
                            SELECT $1, $10, t.* FROM UNNEST($2::text[], $3::text[], $4::text[], $5::text[],
                                                       $6::timestamptz[], $7::int4[], $8::bool[], $9::text[],
-                                                      $11::text[]) AS t
+                                                      $11::text[], $12::int4[], $13::int4[], $14::text[]) AS t
                            ON CONFLICT DO NOTHING
                            RETURNING episodeid, episodeguid, episodeurl, episodetitle"#,
                     )
@@ -683,6 +705,9 @@ impl DatabasePool {
                     .bind(chunk.iter().map(|r| r.ep.guid.as_deref()).collect::<Vec<_>>())
                     .bind(feed_id)
                     .bind(chunk.iter().map(|r| r.text.as_str()).collect::<Vec<_>>())
+                    .bind(chunk.iter().map(|r| r.ep.numbers.season).collect::<Vec<_>>())
+                    .bind(chunk.iter().map(|r| r.ep.numbers.episode).collect::<Vec<_>>())
+                    .bind(chunk.iter().map(|r| r.ep.numbers.kind.as_deref()).collect::<Vec<_>>())
                     .fetch_all(&mut *tx)
                     .await?;
                     for row in returned {
@@ -712,8 +737,9 @@ impl DatabasePool {
                 for (i, r) in rows.iter().enumerate() {
                     let result = sqlx::query(
                         "INSERT IGNORE INTO Episodes
-                         (PodcastID, FeedID, EpisodeTitle, EpisodeDescription, EpisodeURL, EpisodeArtwork, EpisodePubDate, EpisodeDuration, IsVideo, EpisodeGUID, DescriptionText)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         (PodcastID, FeedID, EpisodeTitle, EpisodeDescription, EpisodeURL, EpisodeArtwork, EpisodePubDate, EpisodeDuration, IsVideo, EpisodeGUID, DescriptionText,
+                          SeasonNumber, EpisodeNumber, EpisodeType)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     )
                     .bind(podcast_id)
                     .bind(feed_id)
@@ -726,6 +752,9 @@ impl DatabasePool {
                     .bind(r.ep.is_video)
                     .bind(r.ep.guid.as_deref())
                     .bind(&r.text)
+                    .bind(r.ep.numbers.season)
+                    .bind(r.ep.numbers.episode)
+                    .bind(r.ep.numbers.kind.as_deref())
                     .execute(&mut *tx)
                     .await?;
                     if result.rows_affected() == 1 {
@@ -806,7 +835,7 @@ impl DatabasePool {
                 if !guids.is_empty() {
                     let rows = q::query(
                         r#"SELECT episodeid, episodeguid, episodetitle, episodedescription, episodeurl,
-                                  episodeartwork, episodeduration, is_video
+                                  episodeartwork, episodeduration, is_video, seasonnumber, episodenumber, episodetype
                            FROM "Episodes"
                            WHERE feedid = $1 AND episodeguid = ANY($2)"#,
                     )
@@ -825,7 +854,7 @@ impl DatabasePool {
                 if !url_bases.is_empty() {
                     let rows = q::query(
                         r#"SELECT episodeid, episodeguid, episodetitle, episodedescription, episodeurl,
-                                  episodeartwork, episodeduration, is_video,
+                                  episodeartwork, episodeduration, is_video, seasonnumber, episodenumber, episodetype,
                                   split_part(episodeurl, '?', 1) AS url_base
                            FROM "Episodes"
                            WHERE feedid = $1 AND split_part(episodeurl, '?', 1) = ANY($2)"#,
@@ -844,7 +873,7 @@ impl DatabasePool {
                 if !titles_no_url.is_empty() {
                     let rows = q::query(
                         r#"SELECT episodeid, episodeguid, episodetitle, episodedescription, episodeurl,
-                                  episodeartwork, episodeduration, is_video
+                                  episodeartwork, episodeduration, is_video, seasonnumber, episodenumber, episodetype
                            FROM "Episodes"
                            WHERE feedid = $1 AND episodetitle = ANY($2)"#,
                     )
@@ -865,7 +894,7 @@ impl DatabasePool {
                     let placeholders = guids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
                     let sql = format!(
                         "SELECT EpisodeID, EpisodeGUID, EpisodeTitle, EpisodeDescription, EpisodeURL, \
-                         EpisodeArtwork, EpisodeDuration, IsVideo \
+                         EpisodeArtwork, EpisodeDuration, IsVideo, SeasonNumber, EpisodeNumber, EpisodeType \
                          FROM Episodes WHERE FeedID = ? AND EpisodeGUID IN ({})",
                         placeholders
                     );
@@ -884,7 +913,7 @@ impl DatabasePool {
                     let placeholders = url_bases.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
                     let sql = format!(
                         "SELECT EpisodeID, EpisodeGUID, EpisodeTitle, EpisodeDescription, EpisodeURL, \
-                         EpisodeArtwork, EpisodeDuration, IsVideo, \
+                         EpisodeArtwork, EpisodeDuration, IsVideo, SeasonNumber, EpisodeNumber, EpisodeType, \
                          SUBSTRING_INDEX(EpisodeURL, '?', 1) AS url_base \
                          FROM Episodes WHERE FeedID = ? AND SUBSTRING_INDEX(EpisodeURL, '?', 1) IN ({})",
                         placeholders
@@ -903,7 +932,7 @@ impl DatabasePool {
                     let placeholders = titles_no_url.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
                     let sql = format!(
                         "SELECT EpisodeID, EpisodeGUID, EpisodeTitle, EpisodeDescription, EpisodeURL, \
-                         EpisodeArtwork, EpisodeDuration, IsVideo \
+                         EpisodeArtwork, EpisodeDuration, IsVideo, SeasonNumber, EpisodeNumber, EpisodeType \
                          FROM Episodes WHERE FeedID = ? AND EpisodeTitle IN ({})",
                         placeholders
                     );

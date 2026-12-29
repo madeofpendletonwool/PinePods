@@ -26,6 +26,8 @@ pub struct EpisodeMetadata {
     pub duration: Option<i32>,
     pub episode_artwork: Option<String>,
     pub podcast_artwork: Option<String>,
+    /// The episode's place in its podcast, counting from the oldest. `None` leaves the file's own.
+    pub track: Option<u32>,
 }
 
 impl EpisodeMetadata {
@@ -56,6 +58,8 @@ pub struct DownloadSettings {
     pub metadata_format: String,
     /// Write episode sidecars into a `metadata/` subfolder rather than alongside the mp3.
     pub metadata_subfolder: bool,
+    /// Embed each episode's place in its podcast as the track number.
+    pub track_numbers: bool,
 }
 
 impl DownloadSettings {
@@ -67,6 +71,7 @@ impl DownloadSettings {
             metadata_sidecar: false,
             metadata_format: "both".to_string(),
             metadata_subfolder: true,
+            track_numbers: true,
         }
     }
 
@@ -117,6 +122,14 @@ pub async fn add_podcast_metadata(
             minute: None,
             second: None,
         });
+    }
+
+    // Without a disc: players sort by disc first, and episodes that have no season would come first.
+    if let Some(track) = meta.track {
+        tag.remove_disc();
+        tag.remove_total_discs();
+        tag.remove_total_tracks();
+        tag.set_track(track);
     }
 
     tag.set_genre("Podcast");
@@ -267,10 +280,10 @@ fn image_extension(data: &[u8]) -> &'static str {
 /// returns an error: individual failures are logged and skipped so a sidecar
 /// problem can't fail the download (matching the tolerant tagging call site).
 ///
-/// * `download_dir` — the per-podcast folder (where `folder.jpg` lives).
-/// * `audio_path` — the written mp3; its file stem names the episode sidecars.
+/// * `podcast_folder` — where `folder.jpg` goes; `None` when the podcast has no folder of its own.
+/// * `audio_path` — the written mp3; the episode sidecars go beside it, named after its file stem.
 pub async fn write_sidecars(
-    download_dir: &Path,
+    podcast_folder: Option<&Path>,
     audio_path: &Path,
     meta: &EpisodeMetadata,
     settings: &DownloadSettings,
@@ -279,7 +292,7 @@ pub async fn write_sidecars(
     // metadata-subfolder setting). Written once — skipped if already present so we
     // don't re-download it on every episode of the same podcast.
     if settings.folder_cover {
-        if let Some(url) = meta.podcast_artwork.as_deref() {
+        if let (Some(download_dir), Some(url)) = (podcast_folder, meta.podcast_artwork.as_deref()) {
             if let Err(e) = write_folder_cover(download_dir, url).await {
                 tracing::warn!(
                     "Failed to write folder cover in {}: {}",
@@ -300,10 +313,11 @@ pub async fn write_sidecars(
         .unwrap_or("episode")
         .to_string();
 
+    let audio_dir = audio_path.parent().unwrap_or(Path::new(""));
     let sidecar_dir = if settings.metadata_subfolder {
-        download_dir.join("metadata")
+        audio_dir.join("metadata")
     } else {
-        download_dir.to_path_buf()
+        audio_dir.to_path_buf()
     };
 
     if settings.metadata_subfolder {
@@ -520,6 +534,7 @@ mod tests {
             duration: Some(3600),
             episode_artwork: Some("https://example.com/ep.jpg".to_string()),
             podcast_artwork: Some("https://example.com/pod.jpg".to_string()),
+            track: None,
         }
     }
 
@@ -661,6 +676,9 @@ mod tests {
             };
             let mut original = id3::Tag::new();
             original.set_title("Original episode title");
+            original.set_track(4);
+            original.set_total_tracks(9);
+            original.set_disc(2);
             original.add_frame(chapter.clone());
             original.add_frame(contents.clone());
             original.add_frame(publisher_tag.clone());
@@ -679,6 +697,13 @@ mod tests {
             assert!(tagged.extended_texts().any(|text| text == &publisher_tag));
             assert_eq!(tagged.title(), Some(meta.title.as_str()));
             assert_eq!(tagged.album(), Some("My Podcast #1"));
+            assert_eq!((tagged.track(), tagged.disc()), (Some(4), Some(2)));
+
+            meta.track = Some(112);
+            add_podcast_metadata(&path, &meta).await.unwrap();
+            let tagged = id3::Tag::read_from_path(&path).unwrap();
+            assert_eq!((tagged.track(), tagged.total_tracks(), tagged.disc()), (Some(112), None, None));
+            assert_eq!(tagged.chapters().count(), 1);
             let _ = std::fs::remove_dir_all(&dir);
         }
     }

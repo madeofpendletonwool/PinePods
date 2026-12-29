@@ -37,6 +37,9 @@ pub fn download_settings() -> Html {
     html! {
         <>
             { downloads.switch_row(i18n.t("download_settings.enable_server_downloads"), None) }
+            if files.value.as_ref().is_none_or(|f| f.track_numbers.is_some()) {
+                { file_switch("track_numbers", true, |f| f.track_numbers == Some(true), |f, on| f.track_numbers = Some(on)) }
+            }
             { file_switch("folder_cover", true, |f| f.folder_cover, |f, on| f.folder_cover = on) }
             { file_switch("episode_cover", true, |f| f.episode_cover, |f, on| f.episode_cover = on) }
             { file_switch("metadata_sidecar", true, |f| f.metadata_sidecar, |f, on| f.metadata_sidecar = on) }

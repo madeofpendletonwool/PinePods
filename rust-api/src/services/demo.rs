@@ -72,6 +72,7 @@ const BLOCKED_WRITES: &[&str] = &[
     "enable_auto_download",
     "enable_disable_downloads",
     "download_metadata_settings",
+    "download_naming",
     // Files on the server
     "add_local_podcast",
     "add_local_podcast_artwork",

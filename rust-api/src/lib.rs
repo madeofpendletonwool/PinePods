@@ -483,6 +483,10 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
             handlers::settings::get_download_metadata_settings,
             handlers::settings::set_download_metadata_settings
         ))
+        .routes(routes!(handlers::download_naming::get_download_naming, handlers::download_naming::set_download_naming))
+        .routes(routes!(handlers::download_naming::set_podcast_download_naming))
+        .routes(routes!(handlers::download_naming::preview_download_naming))
+        .routes(routes!(handlers::download_naming::preview_download_renames, handlers::download_naming::start_download_renames))
         .routes(routes!(handlers::settings::self_service_status))
         .routes(routes!(handlers::settings::save_email_settings))
         .routes(routes!(handlers::settings::get_email_settings))
