@@ -40,3 +40,12 @@ String? streamTypeAt(String? address, {required String? feedUrl, required bool i
 /// nothing about what it is. AVPlayer goes by the extension of a file.
 String? downloadExtension(Episode episode) =>
     _extensionOf(episode.contentUrl) ?? (episode.isVideo ? '.mp4' : null);
+
+/// The same from what the host says it is sending, for addresses that don't tell.
+String? extensionForContentType(String? type) => switch (type) {
+      'audio/mpeg' || 'audio/mp3' || 'audio/mpeg3' || 'audio/x-mpeg' => '.mp3',
+      'audio/mp4' || 'audio/x-m4a' || 'audio/m4a' || 'audio/aac' => '.m4a',
+      'video/mp4' || 'video/x-m4v' => '.mp4',
+      'video/quicktime' => '.mov',
+      _ => null,
+    };

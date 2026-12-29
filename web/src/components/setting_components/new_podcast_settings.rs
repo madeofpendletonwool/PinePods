@@ -31,6 +31,7 @@ fn notify(error: Option<String>, info: Option<String>) {
 #[function_component(NewPodcastSettings)]
 pub fn new_podcast_settings() -> Html {
     let (i18n, _) = use_translation();
+    let server_downloads = crate::components::server_downloads::use_server_downloads();
     let (state, _) = use_store::<AppState>();
     let auth = state.auth_details.as_ref().map(|ud| (ud.server_name.clone(), ud.api_key.clone()));
     let user_id = state.user_details.as_ref().map(|ud| ud.UserID);
@@ -121,7 +122,7 @@ pub fn new_podcast_settings() -> Html {
 
     html! {
         <>
-            { for OPTIONS.iter().map(|&option| {
+            { for OPTIONS.iter().filter(|o| **o != "auto_download" || server_downloads).map(|&option| {
                 let applying = applying.clone();
                 html! {
                     <div class="settings-row" key={option}>

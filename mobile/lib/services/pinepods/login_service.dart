@@ -240,6 +240,21 @@ class PinepodsLoginService {
     }
   }
 
+  /// Whether the admin allows downloads to the server, or null when it can't be told.
+  static Future<bool?> serverDownloadsEnabled(String serverUrl, String apiKey) async {
+    try {
+      final normalizedUrl = serverUrl.trim().replaceAll(RegExp(r'/$'), '');
+      final response = await http.get(
+        Uri.parse('$normalizedUrl/api/data/download_status'),
+        headers: {'Api-Key': apiKey, 'User-Agent': userAgent},
+      ).timeout(const Duration(seconds: 10));
+      final enabled = response.statusCode == 200 ? jsonDecode(response.body) : null;
+      return enabled is bool ? enabled : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Check if MFA is enabled for user
   static Future<bool> checkMfaEnabled(String serverUrl, String apiKey, int userId) async {
     try {

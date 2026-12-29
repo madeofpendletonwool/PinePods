@@ -60,7 +60,7 @@ pub const PAGES: &[NavPage] = &[
     page("playlists", "ph-list-checks", "navigation.playlists", Route::Playlists, Section::Listen),
     page("notes", "ph-note-pencil", "app_drawer.notes", Route::Notes, Section::Listen),
     page("history", "ph-clock-counter-clockwise", "navigation.history", Route::PodHistory, Section::Listen),
-    page("downloads", "ph-download-simple", "app_drawer.server_downloads", Route::Downloads, Section::Listen),
+    page("downloads", "ph-cloud-arrow-down", "app_drawer.server_downloads", Route::Downloads, Section::Listen),
     page("local_downloads", "ph-folder-open", "app_drawer.local_downloads", Route::LocalDownloads, Section::Listen),
     page("podcasts", "ph-microphone-stage", "navigation.podcasts", Route::Podcasts, Section::Library),
     page("people_subs", "ph-user", "app_drawer.subscribed_people", Route::SubscribedPeople, Section::Library),

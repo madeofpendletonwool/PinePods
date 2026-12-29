@@ -5,7 +5,9 @@ import 'package:pinepods_mobile/bloc/podcast/podcast_bloc.dart';
 import 'package:pinepods_mobile/entities/pinepods_episode.dart';
 import 'package:pinepods_mobile/entities/episode.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
-import 'package:pinepods_mobile/ui/pinepods/download_activity.dart';
+import 'package:pinepods_mobile/services/download/phone_downloads.dart';
+import 'package:pinepods_mobile/ui/pinepods/download_centre.dart';
+import 'package:pinepods_mobile/ui/widgets/phone_downloads_card.dart';
 import 'package:pinepods_mobile/ui/pinepods/action_queue.dart';
 import 'package:pinepods_mobile/bloc/podcast/episode_bloc.dart';
 import 'package:pinepods_mobile/state/bloc_state.dart';
@@ -343,13 +345,6 @@ class _PinepodsDownloadsState extends State<PinepodsDownloads> {
       final episodeBloc = Provider.of<EpisodeBloc>(context, listen: false);
       episodeBloc.fetchDownloads(false);
 
-      final podcastBloc = Provider.of<PodcastBloc>(context, listen: false);
-      final directDownloads = await podcastBloc.podcastService.loadDownloads();
-      print('DEBUG: Direct downloads from repository: ${directDownloads.length} episodes');
-      for (var episode in directDownloads) {
-        print('DEBUG: Episode: ${episode.title}, GUID: ${episode.guid}, Downloaded: ${episode.downloaded}, Percentage: ${episode.downloadPercentage}');
-      }
-
       setState(() {
         _isLoadingLocalDownloads = false;
       });
@@ -659,10 +654,10 @@ class _PinepodsDownloadsState extends State<PinepodsDownloads> {
                       width: 40,
                       height: 40,
                       fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => const Icon(PhosphorIconsFill.cloudArrowDown, color: Colors.blue),
+                      errorBuilder: (_, __, ___) => const Icon(PhosphorIconsRegular.cloud, color: Colors.blue),
                     ),
                   )
-                : const Icon(PhosphorIconsFill.cloudArrowDown, color: Colors.blue),
+                : const Icon(PhosphorIconsRegular.cloud, color: Colors.blue),
             title: Text(
               summary.podcastName,
               style: const TextStyle(fontWeight: FontWeight.bold),
@@ -1003,7 +998,16 @@ class _PinepodsDownloadsState extends State<PinepodsDownloads> {
     );
   }
 
+  bool get _phoneIsBusy => PhoneDownloads.instance?.items.isNotEmpty ?? false;
+
   Widget _buildSectionHeader() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [_buildTitleRow(), const PhoneDownloadsCard()],
+    );
+  }
+
+  Widget _buildTitleRow() {
     return SoftSectionHeader(
       title: L.of(context)!.downloads,
       trailing: [
@@ -1011,7 +1015,7 @@ class _PinepodsDownloadsState extends State<PinepodsDownloads> {
         IconButton(
           tooltip: L.of(context)!.download_activity,
           onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const DownloadActivity()),
+            MaterialPageRoute(builder: (_) => DownloadCentre(onServer: !_phoneIsBusy)),
           ),
           icon: const Icon(PhosphorIconsRegular.clockCounterClockwise),
         ),
@@ -1060,44 +1064,48 @@ class _PinepodsDownloadsState extends State<PinepodsDownloads> {
   }
 
   Widget _buildDownloadsList(List<PodcastDownloadSummary> serverSummaries, bool hasVisibleLocal) {
-    return SliverList(
-      delegate: SliverChildListDelegate([
+    final theme = Theme.of(context);
+    Widget heading(IconData icon, String title, Color color, double top) => SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(16, top, 16, 8),
+            child: Row(
+              children: [
+                Icon(icon, color: color),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold, color: color),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+
+    return MultiSliver(
+      children: [
         if (hasVisibleLocal) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Row(
-              children: [
-                Icon(PhosphorIconsRegular.deviceMobile, color: Colors.green[600]),
-                const SizedBox(width: 8),
-                Text(
-                  L.of(context)!.local_downloads,
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold, color: Colors.green[600]),
-                ),
-              ],
-            ),
-          ),
-          ..._flattenLocalDownloads(_filteredLocalDownloadsByPodcast).map(_buildLocalEpisodeCard),
+          heading(PhosphorIconsRegular.deviceMobile, L.of(context)!.local_downloads, Colors.green[600]!, 16),
+          _localList(_filteredLocalDownloadsByPodcast),
         ],
-
         if (serverSummaries.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-            child: Row(
-              children: [
-                Icon(PhosphorIconsFill.cloudArrowDown, color: Colors.blue[600]),
-                const SizedBox(width: 8),
-                Text(
-                  L.of(context)!.server_downloads_title,
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold, color: Colors.blue[600]),
-                ),
-              ],
-            ),
+          heading(PhosphorIconsRegular.cloud, L.of(context)!.server_downloads_title, Colors.blue[600]!, 24),
+          SliverList.builder(
+            itemCount: serverSummaries.length,
+            itemBuilder: (_, i) => _buildServerPodcastDropdown(serverSummaries[i]),
           ),
-          ...serverSummaries.map((summary) => _buildServerPodcastDropdown(summary)).toList(),
         ],
+        const SliverToBoxAdapter(child: SizedBox(height: 100)),
+      ],
+    );
+  }
 
-        const SizedBox(height: 100),
-      ]),
+  Widget _localList(Map<String, List<Episode>> byPodcast) {
+    final episodes = _flattenLocalDownloads(byPodcast);
+    return SliverList.builder(
+      itemCount: episodes.length,
+      itemBuilder: (_, i) => _buildLocalEpisodeCard(episodes[i]),
     );
   }
 
@@ -1214,12 +1222,10 @@ class _PinepodsDownloadsState extends State<PinepodsDownloads> {
             ),
           )
         else
-          SliverList(
-            delegate: SliverChildListDelegate([
-              ..._flattenLocalDownloads(localDownloadsByPodcast).map(_buildLocalEpisodeCard),
-              const SizedBox(height: 100),
-            ]),
-          ),
+          ...[
+            _localList(localDownloadsByPodcast),
+            const SliverToBoxAdapter(child: SizedBox(height: 100)),
+          ],
       ],
     );
   }

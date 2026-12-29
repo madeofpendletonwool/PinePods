@@ -620,7 +620,7 @@ fn episode_list_item_body(props: &EpisodeListItemProps) -> Html {
             <div class="ep-inbox-actions">
                 { button(InboxAction::PlayNext, "ph-skip-forward", i18n.t("inbox.play_next").to_string()) }
                 { button(InboxAction::Queue, "ph-queue", i18n.t("inbox.queue").to_string()) }
-                { button(InboxAction::Save, "ph-star", i18n.t("inbox.save").to_string()) }
+                { button(InboxAction::Save, "ph-bookmark-simple", i18n.t("inbox.save").to_string()) }
                 { button(InboxAction::MarkPlayed, "ph-check", i18n.t("inbox.mark_played").to_string()) }
                 <button class="ep-inbox-btn" title={label_text.clone()} aria-label={label_text.clone()} onclick={label_click}>
                     <i class="ph ph-tag"></i>
@@ -780,13 +780,13 @@ fn episode_list_item_body(props: &EpisodeListItemProps) -> Html {
                                 <i class="ph ph-eye-slash" title={i18n.t("triage.hidden").to_string()}></i>
                             }
                             if is_saved {
-                                <i class="ph ph-star" title={i18n.t("episode_list_item.saved").to_string()}></i>
+                                <i class="ph ph-bookmark-simple" title={i18n.t("episode_list_item.saved").to_string()}></i>
                             }
                             if is_queued {
                                 <i class="ph ph-queue" title={i18n.t("episode_list_item.queued").to_string()}></i>
                             }
                             if is_downloaded_server {
-                                <i class="ph ph-download-simple" title={i18n.t("episode_list_item.downloaded").to_string()}></i>
+                                <i class="ph ph-cloud-check" title={i18n.t("episode_list_item.downloaded").to_string()}></i>
                             }
                             if is_downloaded_local {
                                 <i class="ph ph-laptop" title={i18n.t("desktop.on_this_computer").to_string()}></i>

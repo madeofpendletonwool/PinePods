@@ -8,12 +8,15 @@ import 'package:pinepods_mobile/entities/pinepods_episode.dart';
 import 'package:pinepods_mobile/entities/episode.dart';
 import 'package:pinepods_mobile/entities/downloadable.dart';
 import 'package:pinepods_mobile/repository/repository.dart';
-import 'package:pinepods_mobile/services/auto_download/download_cleanup_service.dart';
+import 'package:pinepods_mobile/services/auto_download/mirror_download_service.dart';
+import 'package:pinepods_mobile/services/auto_download/queue_download_service.dart';
+import 'package:pinepods_mobile/services/download/phone_downloads.dart';
 import 'package:pinepods_mobile/services/logging/app_logger.dart';
 import 'package:pinepods_mobile/bloc/podcast/podcast_bloc.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/entities/app_settings.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Utility class for managing local downloads of PinePods episodes
 class LocalDownloadUtils {
@@ -59,8 +62,6 @@ class LocalDownloadUtils {
     );
   }
 
-  static final Set<String> _startedThisSession = {};
-
   /// Clear the local download status cache (call on refresh)
   static void clearCache() {
     _localDownloadStatusCache.clear();
@@ -75,6 +76,9 @@ class LocalDownloadUtils {
     final logger = AppLogger();
     logger.debug('LocalDownload', 'Checking download status for episode: ${episode.episodeTitle}, GUID: $guid');
     
+    // On its way counts too: it's what the user asked for, and it can be cancelled.
+    if (PhoneDownloads.instance?.pendingIds.contains(episode.episodeId) ?? false) return true;
+
     // Check cache first
     if (_localDownloadStatusCache.containsKey(guid)) {
       logger.debug('LocalDownload', 'Found cached status for $guid: ${_localDownloadStatusCache[guid]}');
@@ -110,8 +114,8 @@ class LocalDownloadUtils {
   /// of re-fetching from the original feed. Returns null to fall back to the
   /// episode's original content URL.
   static String? resolveServerDownloadUrl(AppSettings settings, PinepodsEpisode episode) {
-    if (!settings.preferServerDownloadSource) return null;
-    if (!episode.downloaded) return null;
+    // A video's sound only exists on the server.
+    if (!episode.isYoutube && (!settings.preferServerDownloadSource || !episode.downloaded)) return null;
     if (episode.episodeId <= 0) return null;
 
     final server = settings.pinepodsServer;
@@ -180,6 +184,8 @@ class LocalDownloadUtils {
     _localDownloadStatusCache[guid] = isDownloaded;
   }
 
+  static void setLocalDownloadStatus(String guid, bool isDownloaded) => _localDownloadStatusCache[guid] = isDownloaded;
+
   /// Locally stored PinePods rows grouped by server episode id, so a list can
   /// be matched against the store in one read instead of one per episode.
   static Future<Map<int, List<Episode>>> localEpisodesById(Repository repository) async {
@@ -220,87 +226,60 @@ class LocalDownloadUtils {
     }
   }
 
-  /// Download episode locally
-  static Future<bool> localDownloadEpisode(
-    BuildContext context, 
-    PinepodsEpisode episode
-  ) async {
+  /// Queue an episode for the phone. Returns whether it is on its way or there already,
+  /// or for an [automatic] download, whether this call is what put it in the queue.
+  static Future<bool> localDownloadEpisode(BuildContext context, PinepodsEpisode episode, {bool automatic = false}) async {
     final logger = AppLogger();
-    
+    final queue = PhoneDownloads.instance;
+    if (queue == null || episode.episodeId <= 0) return false;
+
     try {
-      // Convert PinepodsEpisode to Episode for local download
-      final localEpisode = Episode(
-        guid: generateEpisodeGuid(episode),
-        pguid: 'pinepods_${episode.podcastName.replaceAll(' ', '_').toLowerCase()}',
-        podcast: episode.podcastName,
-        title: episode.episodeTitle,
-        description: episode.episodeDescription,
-        imageUrl: episode.episodeArtwork,
-        contentUrl: episode.episodeUrl,
-        duration: episode.episodeDuration,
-        publicationDate: DateTime.tryParse(episode.episodePubDate),
-        author: episode.podcastName,
-        season: 0,
-        episode: 0,
-        // Episode.position is stored in milliseconds; listenDuration is seconds.
-        position: (episode.listenDuration ?? 0) * 1000,
-        played: episode.completed,
-        isVideo: episode.isVideo,
-        chapters: [],
-        transcriptUrls: [],
+      final settings = Provider.of<SettingsBloc>(context, listen: false).currentSettings;
+      final repository = Provider.of<PodcastBloc>(context, listen: false).podcastService.repository;
+
+      // Tapping download again once it's done must not start a second copy (#960);
+      // the queue leaves out what it already has.
+      final existing = await repository.findEpisodesByGuidOrLegacy(generateEpisodeGuid(episode));
+      if (await _resolvePresenceAndHeal(repository, existing, logger)) {
+        if (!automatic) await keepForUser([episode.episodeId]);
+        return !automatic;
+      }
+      if (automatic && queue.contains(episode.episodeId)) return false;
+      if (!automatic) await keepForUser([episode.episodeId]);
+
+      final batch = await queue.add(
+        [episode],
+        // Someone who taps download wants it now, whatever the network.
+        allowMobileData: !automatic || !settings.autoDownloadWifiOnly,
+        automatic: automatic,
+        first: !automatic,
       );
-      
-      logger.debug('LocalDownload', 'Created local episode with GUID: ${localEpisode.guid}');
-      logger.debug('LocalDownload', 'Episode title: ${localEpisode.title}');
-      logger.debug('LocalDownload', 'Episode URL: ${localEpisode.contentUrl}');
-
-      // Prefer the server's downloaded copy as the byte source when enabled and
-      // available. contentUrl stays the original feed URL (used for filename
-      // derivation, playback and now-playing matching); downloadUrl is a
-      // transient override consumed only by the download manager.
-      try {
-        final settings = Provider.of<SettingsBloc>(context, listen: false).currentSettings;
-        localEpisode.downloadUrl = resolveServerDownloadUrl(settings, episode);
-        if (localEpisode.downloadUrl != null) {
-          logger.debug('LocalDownload', 'Using server download source for ${localEpisode.guid}');
-        }
-      } catch (e) {
-        logger.debug('LocalDownload', 'Could not resolve server download URL: $e');
-      }
-
-      final podcastBloc = Provider.of<PodcastBloc>(context, listen: false);
-
-      // Tapping download again while it's downloading, or once it's done, must not
-      // start a second copy (#960).
-      // In-progress only counts for downloads started this session, so a row left
-      // "downloading" by a killed app doesn't block a retry.
-      final existing = await podcastBloc.podcastService.repository.findEpisodesByGuidOrLegacy(localEpisode.guid);
-      final inProgress = _startedThisSession.contains(localEpisode.guid) &&
-          existing.any((ep) => ep.downloadState == DownloadState.queued || ep.downloadState == DownloadState.downloading);
-      if (inProgress || await _resolvePresenceAndHeal(podcastBloc.podcastService.repository, existing, logger)) {
-        logger.debug('LocalDownload', 'Already downloaded or downloading: ${localEpisode.guid}');
-        return true;
-      }
-
-      // First save the episode to the repository so it can be tracked
-      await podcastBloc.podcastService.saveEpisode(localEpisode);
-      logger.debug('LocalDownload', 'Episode saved to repository');
-      
-      // Use the download service from podcast bloc
-      final success = await podcastBloc.downloadService.downloadEpisode(localEpisode);
-      logger.debug('LocalDownload', 'Download service result: $success');
-      
-      if (success) {
-        _startedThisSession.add(localEpisode.guid);
-        updateLocalDownloadStatus(episode, true);
-        await DownloadCleanupService.recordDownload(episode);
-      }
-      
-      return success;
+      return batch != null || (!automatic && queue.contains(episode.episodeId));
     } catch (e) {
       logger.error('LocalDownload', 'Error in local download for episode: ${episode.episodeTitle}', e.toString());
       return false;
     }
+  }
+
+  /// The user asked for these themselves, so the queue and mirror downloads, which delete
+  /// what they fetched once it's no longer wanted there, let go of them.
+  static Future<void> keepForUser(Iterable<int> episodeIds) async {
+    final guids = {for (final id in episodeIds) 'pinepods_$id'};
+    final prefs = await SharedPreferences.getInstance();
+    for (final key in const [QueueDownloadService.managedGuidsKey, MirrorDownloadService.managedGuidsKey]) {
+      final managed = prefs.getStringList(key);
+      if (managed == null || !managed.any(guids.contains)) continue;
+      await prefs.setStringList(key, managed.where((g) => !guids.contains(g)).toList());
+    }
+  }
+
+  /// Ids of the episodes that are on this phone, checked against the files in one go.
+  static Future<Set<int>> idsOnPhone(Repository repository) async {
+    final ids = <int>{};
+    for (final MapEntry(key: id, value: rows) in (await localEpisodesById(repository)).entries) {
+      if (await _resolvePresenceAndHeal(repository, rows, AppLogger())) ids.add(id);
+    }
+    return ids;
   }
 
   /// Delete local download(s) for episode
@@ -313,6 +292,7 @@ class LocalDownloadUtils {
     try {
       final podcastBloc = Provider.of<PodcastBloc>(context, listen: false);
       final guid = generateEpisodeGuid(episode);
+      final cancelled = await _cancelQueued(episode.episodeId);
       
       // Get all episodes and find matches with both new and old GUID formats
       final matchingEpisodes = await podcastBloc.podcastService.repository.findEpisodesByGuidOrLegacy(guid);
@@ -331,7 +311,7 @@ class LocalDownloadUtils {
         
         return matchingEpisodes.length;
       } else {
-        return 0;
+        return cancelled ? 1 : 0;
       }
     } catch (e) {
       logger.error('LocalDownload', 'Error deleting local download for episode: ${episode.episodeTitle}', e.toString());
@@ -352,6 +332,7 @@ class LocalDownloadUtils {
     try {
       final podcastBloc = Provider.of<PodcastBloc>(context, listen: false);
 
+      await _cancelQueued(episodeIdFromGuid(guid), byUser: false);
       final matchingEpisodes = await podcastBloc.podcastService.repository.findEpisodesByGuidOrLegacy(guid);
 
       if (matchingEpisodes.isEmpty) {
@@ -368,6 +349,13 @@ class LocalDownloadUtils {
       logger.error('LocalDownload', 'Error deleting local download for guid: $guid', e.toString());
       return 0;
     }
+  }
+
+  static Future<bool> _cancelQueued(int episodeId, {bool byUser = true}) async {
+    final queue = PhoneDownloads.instance;
+    if (queue == null || !queue.contains(episodeId)) return false;
+    await queue.cancel(episodeId, byUser: byUser);
+    return true;
   }
 
   /// Remove the downloaded file (cancelling an in-flight download), then the

@@ -1,3 +1,4 @@
+use crate::components::server_downloads::use_server_downloads;
 use crate::components::plugin_ui::PluginMenuButton;
 use crate::components::in_inbox::InboxButton;
 use crate::components::triage::HideEpisodeButton;
@@ -881,6 +882,7 @@ pub fn episode() -> Html {
 #[function_component(EpisodePage)]
 fn episode_page() -> Html {
     let (i18n, _) = use_translation();
+    let server_downloads = use_server_downloads();
     let (_state, dispatch) = use_store::<AppState>();
     let (prefs_state, _) = use_store::<UserPreferencesState>();
 
@@ -2360,13 +2362,10 @@ fn episode_page() -> Html {
                                                             class={classes!("ep-mobile-action-btn", (*save_status).then_some("ep-mobile-active"))}
                                                             title={if *save_status { i18n_unsave.clone() } else { i18n_save.clone() }}
                                                         >
-                                                            { if *save_status {
-                                                                html! { <i class="ph ph-heart-break"></i> }
-                                                            } else {
-                                                                html! { <i class="ph ph-heart"></i> }
-                                                            }}
+                                                            <i class="ph ph-bookmark-simple"></i>
                                                         </button>
-                                                        <button
+                                                        if *download_status || server_downloads {
+                                                                <button
                                                             onclick={toggle_download}
                                                             class={classes!("ep-mobile-action-btn", (*download_status).then_some("ep-mobile-active"))}
                                                             title={if *download_status { i18n_remove_download.clone() } else { i18n_download.clone() }}
@@ -2376,9 +2375,10 @@ fn episode_page() -> Html {
                                                             } else if *download_status {
                                                                 html! { <i class="ph ph-trash"></i> }
                                                             } else {
-                                                                html! { <i class="ph ph-download"></i> }
+                                                                html! { <i class="ph ph-cloud-arrow-down"></i> }
                                                             }}
                                                         </button>
+                                                            }
                                                         <button
                                                             onclick={toggle_completion}
                                                             class={classes!("ep-mobile-action-btn", (*completion_status).then_some("ep-mobile-active"))}
@@ -2481,13 +2481,15 @@ fn episode_page() -> Html {
                                                                     <span>{ if *queue_status { &i18n_remove_from_queue } else { &i18n_add_to_queue } }</span>
                                                                 </button>
                                                                 <button onclick={toggle_save} class={classes!("ep-action", (*save_status).then_some("is-active"))} title={if *save_status { i18n_unsave.clone() } else { i18n_save.clone() }}>
-                                                                    { if *save_status { html! { <i class="ph ph-heart-break"></i> } } else { html! { <i class="ph ph-heart"></i> } } }
+                                                                    <i class="ph ph-bookmark-simple"></i>
                                                                     <span>{ if *save_status { &i18n_unsave } else { &i18n_save } }</span>
                                                                 </button>
+                                                                if *download_status || server_downloads {
                                                                 <button onclick={toggle_download} class={classes!("ep-action", (*download_status).then_some("is-active"))} title={if *download_status { i18n_remove_download.clone() } else { i18n_download.clone() }}>
-                                                                    { if *download_status { html! { <i class="ph ph-trash"></i> } } else { html! { <i class="ph ph-download"></i> } } }
+                                                                    { if *download_status { html! { <i class="ph ph-trash"></i> } } else { html! { <i class="ph ph-cloud-arrow-down"></i> } } }
                                                                     <span>{ if *download_status { &i18n_remove_download } else { &i18n_download } }</span>
                                                                 </button>
+                                                            }
                                                                 <button onclick={toggle_completion} class={classes!("ep-action", (*completion_status).then_some("is-active"))} title={if *completion_status { i18n_mark_episode_incomplete.clone() } else { i18n_mark_episode_complete.clone() }}>
                                                                     { if *completion_status { html! { <i class="ph ph-x-circle"></i> } } else { html! { <i class="ph ph-check-fat"></i> } } }
                                                                     <span>{ if *completion_status { &i18n_mark_episode_incomplete } else { &i18n_mark_episode_complete } }</span>

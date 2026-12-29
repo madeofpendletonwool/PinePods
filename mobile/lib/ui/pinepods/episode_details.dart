@@ -38,6 +38,7 @@ import 'package:provider/provider.dart';
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
+import 'package:pinepods_mobile/services/pinepods/server_features.dart';
 import 'package:pinepods_mobile/ui/pinepods/collection_sheets.dart';
 
 class PinepodsEpisodeDetails extends StatefulWidget {
@@ -1131,8 +1132,9 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
           onTap: busy ? null : () => _runGuarded(_toggleQueue),
         ),
         _EpisodeAction(
-          icon: _isDownloadedLocally ? PhosphorIconsFill.checkCircle : PhosphorIconsRegular.downloadSimple,
-          label: _isDownloadedLocally ? L.of(context)!.on_device : L.of(context)!.download,
+          icon: _isDownloadedLocally ? PhosphorIconsFill.deviceMobile : PhosphorIconsRegular.downloadSimple,
+          label: _isDownloadedLocally ? L.of(context)!.on_device : L.of(context)!.to_phone_label,
+          tooltip: _isDownloadedLocally ? L.of(context)!.delete_local_download : L.of(context)!.download_to_phone,
           active: _isDownloadedLocally,
           accent: accent,
           onTap: busy ? null : () => _runGuarded(_isDownloadedLocally ? _confirmDeleteLocalDownload : _localDownloadEpisode),
@@ -1187,13 +1189,14 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
               child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              ListTile(
-                leading: Icon(e.downloaded ? PhosphorIconsRegular.cloudSlash : PhosphorIconsRegular.cloudArrowDown),
-                title: Text(e.downloaded ? L.of(context)!.remove_server_download : L.of(context)!.download_to_server),
-                subtitle: Text(L.of(context)!.stored_on_server),
-                enabled: !_actionGuard.inProgress,
-                onTap: () => run(() => _runGuarded(_toggleDownload)),
-              ),
+              if (e.downloaded || ServerFeatures.current.value.serverDownloads)
+                ListTile(
+                  leading: Icon(e.downloaded ? PhosphorIconsRegular.cloudSlash : PhosphorIconsRegular.cloudArrowDown),
+                  title: Text(e.downloaded ? L.of(context)!.delete_from_server : L.of(context)!.download_to_server),
+                  subtitle: Text(L.of(context)!.stored_on_server),
+                  enabled: !_actionGuard.inProgress,
+                  onTap: () => run(() => _runGuarded(_toggleDownload)),
+                ),
               if (e.episodeId > 0)
                 InInboxBuilder(
                   episodes: [(e.episodeId, e.isYoutube)],
@@ -1247,6 +1250,9 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
 class _EpisodeAction extends StatelessWidget {
   final IconData icon;
   final String label;
+
+  /// Said in full where there's only room for a short [label].
+  final String? tooltip;
   final bool active;
   final Color accent;
   final VoidCallback? onTap;
@@ -1257,6 +1263,7 @@ class _EpisodeAction extends StatelessWidget {
     required this.active,
     required this.accent,
     required this.onTap,
+    this.tooltip,
   });
 
   @override
@@ -1267,7 +1274,9 @@ class _EpisodeAction extends StatelessWidget {
     return Expanded(
       child: Semantics(
         button: true,
-        label: label,
+        label: tooltip ?? label,
+        excludeSemantics: tooltip != null,
+        onTap: tooltip == null ? null : onTap,
         child: InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(12),

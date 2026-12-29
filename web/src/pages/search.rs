@@ -1,3 +1,4 @@
+use crate::components::server_downloads::{BulkServerDownload, DownloadSize};
 use crate::components::app_drawer::App_drawer;
 use crate::components::ask::AskSearchEntry;
 use crate::components::audio::AudioPlayer;
@@ -8,7 +9,7 @@ use crate::components::transcript_hits::TranscriptHits;
 use crate::components::gen_components::{FallbackImage, Search_nav, UseScrollToTop};
 use crate::requests::episode::Episode;
 use crate::requests::pod_req::{
-    call_bulk_download_episodes, call_bulk_mark_episodes_completed, call_bulk_queue_episodes,
+    call_bulk_mark_episodes_completed, call_bulk_queue_episodes,
     call_bulk_save_episodes, call_get_home_overview, call_get_podcasts_extra,
     BulkEpisodeActionRequest, HomePodcast,
 };
@@ -711,8 +712,8 @@ pub fn search(_props: &SearchProps) -> Html {
         ("all",  "search.filter_all",         None,                              FilterChip::All),
         ("new",  "search.filter_unplayed",     Some("ph ph-circle"),              FilterChip::Unplayed),
         ("prog", "search.filter_in_progress",  Some("ph ph-hourglass-medium"),    FilterChip::InProgress),
-        ("save", "search.filter_saved",        Some("ph ph-star"),                FilterChip::Saved),
-        ("dl",   "search.filter_downloaded",   Some("ph ph-download-simple"),     FilterChip::Downloaded),
+        ("save", "search.filter_saved",        Some("ph ph-bookmark-simple"),     FilterChip::Saved),
+        ("dl",   "search.filter_downloaded",   Some("ph ph-cloud-arrow-down"),    FilterChip::Downloaded),
     ];
 
     let render_chips = |dispatch_chip: &Callback<FilterChip>| -> Html {
@@ -1155,7 +1156,7 @@ pub fn search(_props: &SearchProps) -> Html {
                                     }
                                     class="btn btn-secondary"
                                 >
-                                    <i class="ph ph-star"></i>
+                                    <i class="ph ph-bookmark-simple"></i>
                                     { i18n.t("search.save") }
                                 </button>
                                 <button
@@ -1197,45 +1198,22 @@ pub fn search(_props: &SearchProps) -> Html {
                                     <i class="ph ph-list-plus"></i>
                                     { i18n.t("search.queue") }
                                 </button>
-                                <button
-                                    onclick={
-                                        let sel_ids = sel_ids.clone();
-                                        let api_key = api_key.clone();
-                                        let server_name = server_name.clone();
+                                {
+                                    {
+                                        let size = DownloadSize::of(sel_ids.iter().filter_map(|id| {
+                                            match display_episodes_rc.iter().find(|e| e.episodeid == *id) {
+                                                Some(e) if e.downloaded => None,
+                                                Some(e) => Some(e.episodeduration),
+                                                None => Some(0),
+                                            }
+                                        }));
                                         let selected_episodes_set = selected_episodes_set.clone();
-                                        Callback::from(move |_| {
-                                            let sel_ids = sel_ids.clone();
-                                            let api_key = api_key.clone();
-                                            let server_name = server_name.clone();
-                                            let selected_episodes_set = selected_episodes_set.clone();
-                                            spawn_local(async move {
-                                                let request = BulkEpisodeActionRequest {
-                                                    episode_ids: sel_ids,
-                                                    user_id: sel_user_id,
-                                                    is_youtube: None,
-                                                    position: None,
-                                                };
-                                                match call_bulk_download_episodes(
-                                                    &server_name.unwrap_or_default(),
-                                                    &api_key.flatten(),
-                                                    &request,
-                                                ).await {
-                                                    Ok(msg) => {
-                                                        Dispatch::<NotificationState>::global().reduce_mut(|s| s.info_message = Some(msg));
-                                                        selected_episodes_set.set(HashSet::new());
-                                                    }
-                                                    Err(e) => {
-                                                        Dispatch::<NotificationState>::global().reduce_mut(|s| s.error_message = Some(format!("Error: {}", e)));
-                                                    }
-                                                }
-                                            });
-                                        })
+                                        html! {
+                                            <BulkServerDownload episode_ids={sel_ids.clone()} {size}
+                                                on_done={Callback::from(move |_: ()| selected_episodes_set.set(HashSet::new()))} />
+                                        }
                                     }
-                                    class="btn btn-secondary"
-                                >
-                                    <i class="ph ph-download-simple"></i>
-                                    { i18n.t("search.download") }
-                                </button>
+                                }
                             </div>
                         </div>
                     }

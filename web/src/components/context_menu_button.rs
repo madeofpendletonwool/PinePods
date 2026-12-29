@@ -1,3 +1,4 @@
+use crate::components::server_downloads::use_server_downloads;
 use crate::components::context::{AppState, CollectionModalState, ContextMenuState, EpisodeStatusState, NotificationState};
 use crate::components::context::current_playing_anchor;
 use crate::desktop::DeviceDownloadItem;
@@ -119,6 +120,7 @@ fn queue_flyout_style(e: &MouseEvent) -> Option<String> {
 #[function_component(ContextMenuButton)]
 pub fn context_button(props: &ContextButtonProps) -> Html {
     let (i18n, _) = use_translation();
+    let server_downloads = use_server_downloads();
     let i18n_remove_downloaded_episode = i18n.t("context_menu_button.remove_downloaded_episode").to_string();
     let i18n_download_episode = i18n.t("context_menu_button.download_episode").to_string();
     let i18n_remove_from_queue = i18n.t("context_menu_button.remove_from_queue").to_string();
@@ -967,11 +969,17 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
         <DeviceDownloadItem episode={props.episode.clone()} on_done={close_dropdown.clone()} />
     };
 
-    let download_button = html! {
-        <>
+    let server_download_item = html! {
+        if is_downloaded || server_downloads {
             <li class="dropdown-option" onclick={wrap_action(on_toggle_download.clone())}>
                 { if is_downloaded { &i18n_remove_downloaded_episode } else { &i18n_download_episode } }
             </li>
+        }
+    };
+
+    let download_button = html! {
+        <>
+            { server_download_item.clone() }
             { device_download_item.clone() }
         </>
     };
@@ -982,9 +990,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
             <li class="dropdown-option" onclick={wrap_action(on_toggle_save.clone())}>
                 { if is_saved { &i18n_remove_from_saved_episodes } else { &i18n_save_episode } }
             </li>
-            <li class="dropdown-option" onclick={wrap_action(on_toggle_download.clone())}>
-                { if is_downloaded { &i18n_remove_downloaded_episode } else { &i18n_download_episode } }
-            </li>
+            { server_download_item.clone() }
             { device_download_item.clone() }
             <li class="dropdown-option" onclick={wrap_action(on_toggle_complete.clone())}>{ if is_completed { &i18n_mark_episode_incomplete } else { &i18n_mark_episode_complete } }</li>
         </>

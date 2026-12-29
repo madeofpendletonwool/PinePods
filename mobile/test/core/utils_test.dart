@@ -61,6 +61,10 @@ void main() {
     test('upgrades an http URL without redirects', () {
       expect(pickDownloadUrl(chain(['http://feed.example/ep.mp3'])), 'https://feed.example/ep.mp3');
     });
+
+    test("leaves a host on the user's own network on http", () {
+      expect(pickDownloadUrl([Uri.parse('http://192.168.1.20:8080/a.mp3')]), 'http://192.168.1.20:8080/a.mp3');
+    });
   });
 
   group('redirectChain', () {

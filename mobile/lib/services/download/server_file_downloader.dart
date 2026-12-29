@@ -64,14 +64,17 @@ class ServerFileDownloader {
     return id;
   }
 
-  Future<void> cancel(String id) async {
+  Set<String> get running => {for (final t in _tasks) t.id};
+
+  Future<void> cancel(String id, {bool keepPartial = false}) async {
     final task = _tasks.where((t) => t.id == id).firstOrNull;
     if (task == null) return;
     task.cancelled = true;
+    task.keepPartial = keepPartial;
     task.request?.abort();
     _tasks.remove(task);
     await _save();
-    if (!task.running) await _delete(task.partial);
+    if (!task.running && !keepPartial) await _delete(task.partial);
     _onProgress(DownloadProgress(id, 0, DownloadState.cancelled));
   }
 
@@ -90,6 +93,7 @@ class ServerFileDownloader {
   Future<void> _run(_Task task) async {
     var attempt = 0;
     var done = false;
+    int? refusal;
     while (!task.cancelled) {
       final before = await _lengthOf(task.partial);
       try {
@@ -98,6 +102,7 @@ class ServerFileDownloader {
         break;
       } on _Refused catch (e) {
         _log.warning('Download refused: HTTP ${e.status}');
+        refusal = e.status;
         break;
       } catch (e) {
         if (task.cancelled) break;
@@ -108,13 +113,14 @@ class ServerFileDownloader {
       }
     }
     if (task.cancelled) {
-      await _delete(task.partial);
+      if (!task.keepPartial) await _delete(task.partial);
       return;
     }
     if (!done) await _delete(task.partial);
     _tasks.remove(task);
     await _save();
-    _onProgress(DownloadProgress(task.id, done ? 100 : 0, done ? DownloadState.downloaded : DownloadState.failed));
+    _onProgress(DownloadProgress(task.id, done ? 100 : 0, done ? DownloadState.downloaded : DownloadState.failed,
+        httpStatus: refusal));
   }
 
   Future<void> _transfer(_Task task) async {
@@ -158,7 +164,8 @@ class ServerFileDownloader {
         if (percent != reported && !task.cancelled && now.difference(reportedAt) > const Duration(seconds: 1)) {
           reported = percent;
           reportedAt = now;
-          _onProgress(DownloadProgress(task.id, percent, DownloadState.downloading));
+          _onProgress(DownloadProgress(task.id, percent, DownloadState.downloading,
+              receivedBytes: received, totalBytes: total > 0 ? total : null));
         }
         return chunk;
       }));
@@ -188,6 +195,8 @@ class ServerFileDownloader {
         _pendingKey, jsonEncode([for (final t in _tasks) {'id': t.id, 'url': t.url.toString(), 'path': t.path}]));
   }
 
+  static String partialOf(String path) => '$path.part';
+
   static Future<int> _lengthOf(String path) async {
     final file = File(path);
     return await file.exists() ? await file.length() : 0;
@@ -210,9 +219,10 @@ class _Task {
   final String path;
   bool running = false;
   bool cancelled = false;
+  bool keepPartial = false;
   HttpClientRequest? request;
 
-  String get partial => '$path.part';
+  String get partial => ServerFileDownloader.partialOf(path);
 }
 
 class _Refused implements Exception {

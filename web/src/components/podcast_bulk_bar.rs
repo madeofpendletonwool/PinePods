@@ -64,6 +64,7 @@ pub struct PodcastBulkBarProps {
 #[function_component(PodcastBulkBar)]
 pub fn podcast_bulk_bar(props: &PodcastBulkBarProps) -> Html {
     let (i18n, _) = use_translation();
+    let server_downloads = crate::components::server_downloads::use_server_downloads();
     let auth = use_selector(|s: &AppState| s.auth_details.clone());
     let known_categories = use_selector(|s: &FilterState| s.category_filter_list.clone().unwrap_or_default());
     let dialog = use_state(|| Dialog::None);
@@ -194,7 +195,7 @@ pub fn podcast_bulk_bar(props: &PodcastBulkBarProps) -> Html {
             }
         }
         Dialog::Settings => {
-            let rows = SETTINGS.iter().map(|(name, field)| {
+            let rows = SETTINGS.iter().filter(|(name, _)| *name != "auto_download" || server_downloads).map(|(name, field)| {
                 let mut current = (*settings).clone();
                 let value = *field(&mut current);
                 let onchange = {

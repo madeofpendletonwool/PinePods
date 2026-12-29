@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
+import 'package:pinepods_mobile/services/pinepods/server_features.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:provider/provider.dart';
 
@@ -88,7 +89,8 @@ class _NewPodcastSettingsPageState extends State<NewPodcastSettingsPage> {
     final l = L.of(context)!;
     final defaults = _defaults;
     final options = [
-      ('auto_download', l.new_podcast_auto_download, l.new_podcast_auto_download_description),
+      if (ServerFeatures.current.value.serverDownloads)
+        ('auto_download', l.new_podcast_auto_download, l.new_podcast_auto_download_description),
       ('notifications', l.new_podcast_notifications, l.new_podcast_notifications_description),
       ('auto_play_next', l.new_podcast_auto_play_next, l.new_podcast_auto_play_next_description),
       ('trim_silence', l.new_podcast_trim_silence, l.new_podcast_trim_silence_description),

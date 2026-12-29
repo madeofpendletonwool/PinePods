@@ -125,7 +125,9 @@ void main() {
     server.enabled = false;
     await _pump(tester, const PluginsPage());
     expect(find.text('Plugins are turned off on this server'), findsOneWidget);
-    expect(server.requests.single.url.path, '/api/data/config');
+    final paths = server.requests.map((r) => r.url.path);
+    expect(paths, contains('/api/data/config'));
+    expect(paths.where((p) => p.contains('plugin')), isEmpty);
   });
 
   testPlugins('the form has every kind of setting, and only changes are sent', (tester, server) async {

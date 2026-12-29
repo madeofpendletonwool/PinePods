@@ -311,7 +311,7 @@ pub fn link_episode_modal(props: &LinkEpisodeModalProps) -> Html {
                     </button>
                 }
                 <button type="button" class="pm-btn pm-btn--primary" onclick={act("save")} disabled={*busy || saved}>
-                    <i class={if saved { "ph ph-check" } else { "ph ph-star" }}></i>
+                    <i class={if saved { "ph ph-check" } else { "ph ph-bookmark-simple" }}></i>
                     { i18n.t(if saved { "link_episode.saved" } else { "link_episode.save" }) }
                 </button>
             </>
