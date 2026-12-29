@@ -1006,7 +1006,7 @@ class PhoneDownloads extends ChangeNotifier {
 
   static Future<int?> _freeSpace() async => (await DownloadDevice.space(await getStorageDirectory()))?.free;
 
-  /// 5 s, 20 s, 45 s ... up to half an hour.
+  /// 5 s, 40 s, 2 min ... up to half an hour.
   static Duration _retryDelay(int attempt) => Duration(seconds: math.min(5 * attempt * attempt * attempt, 1800));
 
   static DownloadProblem problemForStatus(int status) => switch (status) {
