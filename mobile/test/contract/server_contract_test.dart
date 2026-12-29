@@ -97,6 +97,15 @@ void main() {
       expect((await service.getRecentEpisodes(_userId)).total, 3);
     });
 
+    test('an episode can be taken out of the inbox and added again', () async {
+      final episode = (episodes.first, false);
+      await service.dismissInbox([episode]);
+      expect(await service.inInbox([episode]), isEmpty);
+      expect(await service.addToInbox([episode]), 1);
+      expect(await service.inInbox([episode]), {episode});
+      expect(await service.inInbox([(episodes.first, true)]), isEmpty);
+    });
+
     test('a podcast can be left out of the feed, and its episodes counted', () async {
       await service.setPodcastFeedEnabled(_podcastId, false);
       expect(await service.getPodcastFeedEnabled(_podcastId), isFalse);

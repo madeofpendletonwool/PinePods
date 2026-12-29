@@ -45,6 +45,8 @@
     "no_matches_message": "Try other words."
   },
   "inbox": {
+    "add_to_inbox": "Add to Inbox",
+    "added": "Added to Inbox",
     "all": "All",
     "all_podcasts": "All podcasts",
     "clear_all": "Clear inbox",
@@ -53,8 +55,10 @@
     "cleared": "Removed {count} episodes from the inbox",
     "dismiss": "Dismiss",
     "dismissed_count": "{count} removed from the inbox",
-    "empty_description": "New episodes from your podcasts show up here until you play, queue, save, mark played or dismiss them.",
+    "empty_description": "New episodes from your podcasts show up here until you play, queue, save, mark played or dismiss them. Any other episode can be added from its menu.",
     "empty_title": "Your inbox is clear",
+    "episodes_added": "{count} episodes added to Inbox",
+    "episodes_removed": "{count} episodes removed from Inbox",
     "label_all": "Label shown",
     "mark_played": "Played",
     "newest_first": "Newest first",
@@ -62,6 +66,7 @@
     "play_next": "Play next",
     "queue": "Queue",
     "remove_from_inbox": "Remove from Inbox",
+    "removed": "Removed from Inbox",
     "save": "Save",
     "settings": "Inbox settings",
     "sort": "Sort order",
@@ -70,11 +75,14 @@
     "unlabeled": "Unlabeled"
   },
   "inbox_settings": {
+    "badge": "Count on the app icon",
+    "badge_description": "Shows how many episodes are in the inbox, on this device. Updated while the app is open.",
+    "badge_refused": "Notifications aren't allowed, so the count can't be shown",
     "days_option": "{days} days",
     "description": "The inbox holds new episodes you haven't played, queued, saved, marked played or dismissed.",
     "saved": "Inbox setting saved",
     "window": "How far back the inbox goes",
-    "window_description": "Episodes released earlier than this don't show in the inbox. They're still in their podcasts."
+    "window_description": "Episodes released earlier than this don't show in the inbox, unless you add them yourself. They're still in their podcasts."
   },
   "labels": {
     "add": "Add",

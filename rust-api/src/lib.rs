@@ -315,6 +315,8 @@ fn create_data_routes() -> OpenApiRouter<AppState> {
         // Inbox and episode labels
         .routes(routes!(handlers::inbox::get_inbox))
         .routes(routes!(handlers::inbox::get_inbox_count))
+        .routes(routes!(handlers::inbox::add_inbox))
+        .routes(routes!(handlers::inbox::inbox_contains))
         .routes(routes!(handlers::inbox::dismiss_inbox))
         .routes(routes!(handlers::inbox::restore_inbox))
         .routes(routes!(handlers::inbox::clear_inbox))

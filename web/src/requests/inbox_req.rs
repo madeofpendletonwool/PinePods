@@ -118,6 +118,22 @@ pub async fn call_get_inbox_count(server: &str, api_key: &str) -> Result<i64, Er
     Ok(get::<Count>(&format!("{server}/api/data/inbox/count"), api_key).await?.count)
 }
 
+/// Put episodes in the inbox, whatever their age and whether or not their podcast is followed.
+pub async fn call_add_inbox(server: &str, api_key: &str, episodes: &[EpisodeRef]) -> Result<u64, Error> {
+    let body = serde_json::json!({ "episodes": episodes });
+    Ok(send::<_, Changed>("POST", &format!("{server}/api/data/inbox/add"), api_key, &body).await?.changed)
+}
+
+/// Which of these are in the inbox. Fails on a server without `inbox/add`.
+pub async fn call_inbox_contains(server: &str, api_key: &str, episodes: &[EpisodeRef]) -> Result<Vec<EpisodeRef>, Error> {
+    #[derive(Deserialize)]
+    struct Contains {
+        episodes: Vec<EpisodeRef>,
+    }
+    let body = serde_json::json!({ "episodes": episodes });
+    Ok(send::<_, Contains>("POST", &format!("{server}/api/data/inbox/contains"), api_key, &body).await?.episodes)
+}
+
 pub async fn call_dismiss_inbox(server: &str, api_key: &str, episodes: &[EpisodeRef]) -> Result<u64, Error> {
     let body = serde_json::json!({ "episodes": episodes });
     Ok(send::<_, Changed>("POST", &format!("{server}/api/data/inbox/dismiss"), api_key, &body).await?.changed)

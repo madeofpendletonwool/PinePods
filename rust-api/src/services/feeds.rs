@@ -264,7 +264,7 @@ impl DatabasePool {
     }
 
     /// Remove the rows of podcasts a user never subscribed to once nothing of theirs uses them:
-    /// no listen, played mark, save, queue entry, download, label, note, uploaded transcript or
+    /// no listen, played mark, save, queue entry, inbox entry added by hand, download, label, note, uploaded transcript or
     /// collection entry for any of its episodes, and no use in the last 30 days.
     pub async fn cleanup_unused_unsubscribed_podcasts(&self) -> AppResult<usize> {
         const UNUSED: &str = r#"SELECT p.podcastid, p.userid FROM "Podcasts" p
@@ -276,6 +276,7 @@ impl DatabasePool {
                  OR EXISTS (SELECT 1 FROM "UserEpisodeState" x WHERE x.episodeid = e.episodeid AND x.userid = p.userid)
                  OR EXISTS (SELECT 1 FROM "SavedEpisodes" x WHERE x.episodeid = e.episodeid AND x.userid = p.userid)
                  OR EXISTS (SELECT 1 FROM "EpisodeQueue" x WHERE x.episodeid = e.episodeid AND x.userid = p.userid AND x.is_youtube = FALSE)
+                 OR EXISTS (SELECT 1 FROM "InboxAdded" x WHERE x.episodeid = e.episodeid AND x.userid = p.userid AND x.isyoutube = FALSE)
                  OR EXISTS (SELECT 1 FROM "EpisodeTranscripts" x WHERE x.episodeid = e.episodeid AND x.userid = p.userid)
                  OR EXISTS (SELECT 1 FROM "ListeningNotes" x WHERE x.itemid = e.episodeid AND x.userid = p.userid AND x.itemkind = 0)
                  OR EXISTS (SELECT 1 FROM "DownloadedEpisodes" x WHERE x.episodeid = e.episodeid AND x.userid = p.userid)
@@ -291,6 +292,7 @@ impl DatabasePool {
                  OR EXISTS (SELECT 1 FROM UserEpisodeState x WHERE x.EpisodeID = e.EpisodeID AND x.UserID = p.UserID)
                  OR EXISTS (SELECT 1 FROM SavedEpisodes x WHERE x.EpisodeID = e.EpisodeID AND x.UserID = p.UserID)
                  OR EXISTS (SELECT 1 FROM EpisodeQueue x WHERE x.EpisodeID = e.EpisodeID AND x.UserID = p.UserID AND x.is_youtube = 0)
+                 OR EXISTS (SELECT 1 FROM InboxAdded x WHERE x.EpisodeID = e.EpisodeID AND x.UserID = p.UserID AND x.IsYoutube = 0)
                  OR EXISTS (SELECT 1 FROM EpisodeTranscripts x WHERE x.EpisodeID = e.EpisodeID AND x.UserID = p.UserID)
                  OR EXISTS (SELECT 1 FROM ListeningNotes x WHERE x.ItemID = e.EpisodeID AND x.UserID = p.UserID AND x.ItemKind = 0)
                  OR EXISTS (SELECT 1 FROM DownloadedEpisodes x WHERE x.EpisodeID = e.EpisodeID AND x.UserID = p.UserID)

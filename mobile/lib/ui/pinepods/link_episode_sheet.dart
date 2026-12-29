@@ -11,6 +11,7 @@ import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
 import 'package:pinepods_mobile/ui/pinepods/collection_sheets.dart' show collectionsClient;
+import 'package:pinepods_mobile/ui/pinepods/labels.dart';
 import 'package:pinepods_mobile/ui/utils/player_utils.dart';
 import 'package:pinepods_mobile/ui/widgets/podcast_image.dart';
 
@@ -41,7 +42,7 @@ class LinkEpisodeSheet extends StatefulWidget {
   State<LinkEpisodeSheet> createState() => _LinkEpisodeSheetState();
 }
 
-enum _Action { play, queue, save }
+enum _Action { play, queue, save, inbox }
 
 class _LinkEpisodeSheetState extends State<LinkEpisodeSheet> {
   final _link = TextEditingController();
@@ -51,6 +52,8 @@ class _LinkEpisodeSheetState extends State<LinkEpisodeSheet> {
   bool _busy = false;
   bool _actionFailed = false;
   final _done = <_Action>{};
+  // An older server can't have episodes added to the inbox.
+  bool _inboxOn = false;
 
   @override
   void dispose() {
@@ -74,6 +77,11 @@ class _LinkEpisodeSheetState extends State<LinkEpisodeSheet> {
       _result = result;
       if (!result.isPodcast && result.episodes.isNotEmpty) _choose(result.episodes.first);
     });
+    if (result.episodes.isEmpty || _inboxOn) return;
+    try {
+      await widget.service.inInbox(const []);
+      if (mounted) setState(() => _inboxOn = true);
+    } catch (_) {}
   }
 
   void _choose(LinkedEpisode? episode) {
@@ -101,6 +109,10 @@ class _LinkEpisodeSheetState extends State<LinkEpisodeSheet> {
             ok = await widget.service.queueEpisode(kept.episodeId, widget.userId, false);
           case _Action.save:
             ok = await widget.service.saveEpisode(kept.episodeId, widget.userId, false);
+          case _Action.inbox:
+            await widget.service.addToInbox([(kept.episodeId, false)]);
+            LabelStore.instance.refreshInboxCount(widget.service);
+            ok = true;
         }
       }
     } catch (_) {
@@ -253,6 +265,7 @@ class _LinkEpisodeSheetState extends State<LinkEpisodeSheet> {
         children: [
           _button(_Action.save, PhosphorIconsRegular.bookmarkSimple, l.save, l.link_episode_saved),
           _button(_Action.queue, PhosphorIconsRegular.queue, l.queue, l.link_episode_queued),
+          if (_inboxOn) _button(_Action.inbox, PhosphorIconsRegular.tray, l.inbox, l.inbox_added(1)),
           _button(_Action.play, PhosphorIconsRegular.play, l.play, l.play),
         ],
       ),

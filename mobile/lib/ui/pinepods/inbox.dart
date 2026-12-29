@@ -11,6 +11,7 @@ import 'package:pinepods_mobile/services/global_services.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
 import 'package:pinepods_mobile/ui/pinepods/episode_details.dart';
+import 'package:pinepods_mobile/ui/pinepods/in_inbox.dart';
 import 'package:pinepods_mobile/ui/pinepods/labels.dart';
 import 'package:pinepods_mobile/ui/pinepods/podcast_nav.dart';
 import 'package:pinepods_mobile/ui/utils/player_utils.dart';
@@ -45,7 +46,14 @@ class _PinepodsInboxState extends State<PinepodsInbox> with HidesEpisodes {
   @override
   void initState() {
     super.initState();
+    InboxChanges.instance.addListener(_load);
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  @override
+  void dispose() {
+    InboxChanges.instance.removeListener(_load);
+    super.dispose();
   }
 
   @override
@@ -218,6 +226,20 @@ class _PinepodsInboxState extends State<PinepodsInbox> with HidesEpisodes {
     }
   }
 
+  /// Undo what was already so when an episode was added by hand; it stays in the inbox.
+  Future<void> _undoStatus(Future<bool> Function(int userId) action, String done, String failed) async {
+    final userId = _userId;
+    if (userId == null) return;
+    try {
+      final ok = await action(userId);
+      if (!mounted) return;
+      _snack(ok ? done : failed, error: !ok);
+      if (ok) await _load();
+    } catch (e) {
+      if (mounted) _snack('$e', error: true);
+    }
+  }
+
   Future<void> _play(PinepodsEpisode ep) async {
     final audio = GlobalServices.pinepodsAudioService;
     if (audio == null) return;
@@ -280,12 +302,27 @@ class _PinepodsInboxState extends State<PinepodsInbox> with HidesEpisodes {
           Navigator.of(context).pop();
           _handled(ep, (uid) => _service.saveEpisode(ep.episodeId, uid, ep.isYoutube), L.current.episode_saved);
         },
+        onRemoveSaved: () {
+          Navigator.of(context).pop();
+          _undoStatus((uid) => _service.removeSavedEpisode(ep.episodeId, uid, ep.isYoutube),
+              L.current.removed_from_saved_episodes, L.current.failed_to_remove_saved_episode);
+        },
         onDownload: () {
           Navigator.of(context).pop();
+          if (ep.downloaded) {
+            _undoStatus((uid) => _service.deleteEpisode(ep.episodeId, uid, ep.isYoutube),
+                L.current.episode_deleted_from_server, L.current.failed_to_delete_episode);
+            return;
+          }
           _handled(ep, (uid) => _service.downloadEpisode(ep.episodeId, uid, ep.isYoutube), L.current.episode_download_queued);
         },
         onQueue: () {
           Navigator.of(context).pop();
+          if (ep.queued) {
+            _undoStatus((uid) => _service.removeQueuedEpisode(ep.episodeId, uid, ep.isYoutube),
+                L.current.removed_from_queue, L.current.failed_to_remove_from_queue);
+            return;
+          }
           _queue(ep);
         },
         onQueueAt: (position) {
@@ -440,7 +477,8 @@ class _PinepodsInboxState extends State<PinepodsInbox> with HidesEpisodes {
                   secondaryBackground: _swipeBackground(context, start: false),
                   onDismissed: (direction) {
                     if (direction == DismissDirection.startToEnd) {
-                      _queue(ep);
+                      // One added while it was queued has nothing left to do but leave.
+                      ep.queued ? _dismiss(ep) : _queue(ep);
                     } else {
                       _dismiss(ep);
                     }

@@ -1,8 +1,10 @@
 //! Settings: how far back the inbox reaches, and the user's episode labels.
 
+use crate::components::app_badge;
 use crate::components::context::NotificationState;
 use crate::components::i18n::use_translation;
 use crate::components::labels::{creds, refresh_inbox_count, use_signed_in, LabelManager};
+use crate::components::setting_components::ui;
 use crate::requests::inbox_req;
 use crate::requests::notify::{toast_error, toast_info};
 use wasm_bindgen_futures::spawn_local;
@@ -53,6 +55,21 @@ pub fn inbox_settings() -> Html {
         })
     };
 
+    let badge = use_state(app_badge::enabled);
+    let set_badge = {
+        let badge = badge.clone();
+        let refused = i18n.t("inbox_settings.badge_refused").to_string();
+        Callback::from(move |on: bool| {
+            let (badge, refused) = (badge.clone(), refused.clone());
+            app_badge::set_enabled(on, Callback::from(move |now: bool| {
+                badge.set(now);
+                if on && !now {
+                    toast_error(&Dispatch::<NotificationState>::global(), refused.clone());
+                }
+            }));
+        })
+    };
+
     let current = (*days).unwrap_or(30);
     let mut choices = DAY_CHOICES.to_vec();
     if !choices.contains(&current) {
@@ -62,6 +79,7 @@ pub fn inbox_settings() -> Html {
     let day_label = i18n.t("inbox_settings.days_option").to_string();
 
     html! {
+        <>
         <div class="settings-row">
             <div>
                 <div class="settings-row-label">{ i18n.t("inbox_settings.window") }</div>
@@ -75,6 +93,14 @@ pub fn inbox_settings() -> Html {
                 </select>
             </div>
         </div>
+        if app_badge::available() {
+            { ui::switch_row(
+                i18n.t("inbox_settings.badge").to_string(),
+                Some(i18n.t("inbox_settings.badge_description").to_string()),
+                *badge, false, set_badge,
+            ) }
+        }
+        </>
     }
 }
 

@@ -139,6 +139,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
             episode,
         )
     };
+    let in_inbox = crate::components::in_inbox::use_in_inbox(&props.episode);
     // Other devices that can start an episode, as (id, label, type). Selecting just
     // these keeps the many context-menu instances on a page from re-rendering on
     // every position report.
@@ -224,6 +225,13 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
         });
     }
 
+    // Whether it's in the inbox can have changed since the menu was last open.
+    use_effect_with((dropdown_open, crate::requests::inbox_req::EpisodeRef::from(&props.episode)), |(open, episode)| {
+        if *open && episode.episode_id > 0 {
+            crate::components::in_inbox::look_up(vec![*episode]);
+        }
+    });
+
     // Whether AI transcription / ad detection can run, fetched when a menu opens.
     let ai_caps = use_state(|| (false, false));
     {
@@ -295,7 +303,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
         let dropdown_state = dropdown_state.clone();
         let dropdown_ref = dropdown_ref.clone();
         let button_ref = button_ref.clone();
-        use_effect_with((dropdown_open, *plugin_items), move |(open, _)| {
+        use_effect_with((dropdown_open, *plugin_items, in_inbox.is_some()), move |(open, _, _)| {
             let mut listeners: Vec<EventListener> = Vec::new();
             if *open {
                 let reposition = {
@@ -1218,6 +1226,17 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
             }))}>{ label }</li>
         }
     };
+    // Nothing until the server has said whether it's there, and never on a server that can't.
+    let inbox_item = in_inbox.map(|in_inbox| {
+        let episode = crate::requests::inbox_req::EpisodeRef::from(&props.episode);
+        let label = i18n.t(if in_inbox { "inbox.remove_from_inbox" } else { "inbox.add_to_inbox" }).to_string();
+        let toast = i18n.t(if in_inbox { "inbox.removed" } else { "inbox.added" }).to_string();
+        html! {
+            <li class="dropdown-option" onclick={wrap_action(Callback::from(move |_: MouseEvent| {
+                crate::components::in_inbox::set_in_inbox(vec![episode], !in_inbox, toast.clone(), || ());
+            }))}>{ label }</li>
+        }
+    }).unwrap_or_default();
     let dismiss_item = {
         let episode = props.episode.clone();
         let on_episode_removed = props.on_episode_removed.clone();
@@ -1287,6 +1306,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
                     { &i18n_remove_from_saved_episodes }
                 </li>
                 { add_to_collection_section.clone() }
+                { inbox_item.clone() }
                 { labels_item.clone() }
                 { ai_items.clone() }
                 {
@@ -1307,6 +1327,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
                 <li class="dropdown-option" onclick={wrap_action(on_remove_queued_episode.clone())}>
                     { &i18n_remove_from_queue }
                 </li>
+                { inbox_item.clone() }
                 { labels_item.clone() }
                 { ai_items.clone() }
                 {
@@ -1324,6 +1345,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
                     { if is_saved { &i18n_remove_from_saved_episodes } else { &i18n_save_episode } }
                 </li>
                 { add_to_collection_section.clone() }
+                { inbox_item.clone() }
                 { labels_item.clone() }
                 { ai_items.clone() }
                 {
@@ -1337,6 +1359,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
             <>
                 { local_download_options }
                 { add_to_collection_section.clone() }
+                { inbox_item.clone() }
                 { labels_item.clone() }
                 { hide_item.clone() }
             </>
@@ -1367,6 +1390,7 @@ pub fn context_button(props: &ContextButtonProps) -> Html {
                     { if is_saved { &i18n_remove_from_saved_episodes } else { &i18n_save_episode } }
                 </li>
                 { add_to_collection_section.clone() }
+                { inbox_item.clone() }
                 { labels_item.clone() }
                 { ai_items.clone() }
                 {

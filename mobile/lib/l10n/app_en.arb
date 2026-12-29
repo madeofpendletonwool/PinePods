@@ -2775,7 +2775,7 @@
   "could_not_cancel_task": "Couldn't cancel. It may have already started.",
   "inbox": "Inbox",
   "inbox_empty_title": "Your inbox is clear",
-  "inbox_empty_body": "New episodes from your podcasts show up here until you play, queue, save, mark played or dismiss them.",
+  "inbox_empty_body": "New episodes from your podcasts show up here until you play, queue, save, mark played or dismiss them. Any other episode can be added from its menu.",
   "inbox_unavailable": "Inbox unavailable",
   "inbox_failed_to_load": "Couldn't load the inbox",
   "inbox_unlabeled": "Unlabeled",
@@ -2803,11 +2803,31 @@
   "inbox_queued": "Added to the queue",
   "inbox_undo": "Undo",
   "inbox_remove": "Remove from inbox",
+  "inbox_add": "Add to inbox",
+  "inbox_added": "{count, plural, =1{Added to the inbox} other{Added {count} episodes to the inbox}}",
+  "@inbox_added": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "inbox_removed": "{count, plural, =1{Removed from the inbox} other{Removed {count} episodes from the inbox}}",
+  "@inbox_removed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "inbox_badge": "Count on the app icon",
+  "inbox_badge_description": "Shows how many episodes are in the inbox. Updated when you use the app, so it can be behind.",
+  "inbox_badge_refused": "Badges are turned off for PinePods in the iPhone's notification settings",
   "inbox_settings": "Inbox settings",
   "inbox_label_shown": "Label shown",
   "inbox_all_podcasts": "All podcasts",
   "inbox_window": "How far back the inbox goes",
-  "inbox_window_description": "Episodes released earlier than this don't show in the inbox. They're still in their podcasts.",
+  "inbox_window_description": "Episodes released earlier than this don't show in the inbox, unless you add them yourself. They're still in their podcasts.",
   "inbox_days": "{count, plural, =1{1 day} other{{count} days}}",
   "@inbox_days": {
     "placeholders": {

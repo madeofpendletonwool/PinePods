@@ -8073,7 +8073,7 @@
           "inbox"
         ],
         "summary": "List the inbox",
-        "description": "Episodes of subscribed podcasts released in the last `days` days (see the inbox settings) that the user hasn't played, finished, hidden, queued, saved, downloaded or dismissed. Podcasts with their inbox turned off are left out. Newest first unless `sort=oldest`.",
+        "description": "Episodes of subscribed podcasts released in the last `days` days (see the inbox settings) that the user hasn't played, finished, hidden, queued, saved, downloaded or dismissed. Podcasts with their inbox turned off are left out. Episodes added with `/inbox/add` are here whatever their age and podcast, and sort by when they were added. Newest first unless `sort=oldest`.",
         "operationId": "get_inbox",
         "parameters": [
           {
@@ -8170,6 +8170,49 @@
         ]
       }
     },
+    "/api/data/inbox/add": {
+      "post": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Put episodes in the inbox",
+        "description": "Any episode the user has, also an old one or one of a podcast they don't follow (see `/resolve_feed_episode`). It stays until it is dismissed, played, finished, hidden, queued, saved or downloaded; what was already so when it was added doesn't count. A finished one is marked as not finished, a hidden or dismissed one is brought back. Adding an episode again while it is there changes nothing. Episodes that aren't the user's are skipped.",
+        "operationId": "add_inbox",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InboxEpisodesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboxChanged"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          },
+          "404": {
+            "description": "None of the episodes are the user's"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/data/inbox/clear": {
       "post": {
         "tags": [
@@ -8195,6 +8238,45 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/InboxChanged"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing API key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/api/data/inbox/contains": {
+      "post": {
+        "tags": [
+          "inbox"
+        ],
+        "summary": "Which of these episodes are in the inbox",
+        "operationId": "inbox_contains",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InboxEpisodesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboxContains"
                 }
               }
             }
@@ -24424,6 +24506,20 @@
             "format": "int64",
             "description": "How many episodes changed.",
             "minimum": 0
+          }
+        }
+      },
+      "InboxContains": {
+        "type": "object",
+        "required": [
+          "episodes"
+        ],
+        "properties": {
+          "episodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EpisodeRef"
+            }
           }
         }
       },
