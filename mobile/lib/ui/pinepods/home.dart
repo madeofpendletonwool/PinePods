@@ -983,6 +983,7 @@ class _PinepodsHomeState extends State<PinepodsHome> with HidesEpisodes {
                 value: '${_homeData!.savedCount}',
                 icon: PhosphorIconsFill.bookmarkSimple,
                 color: Colors.orange,
+                onTap: () => _openCollection(null),
               ),
             ),
             const SizedBox(width: 12),
@@ -992,6 +993,7 @@ class _PinepodsHomeState extends State<PinepodsHome> with HidesEpisodes {
                 value: '${_homeData!.downloadedCount}',
                 icon: PhosphorIconsRegular.downloadSimple,
                 color: Colors.green,
+                onTap: () => _openLibraryPage('Downloads'), // i18n-ignore
               ),
             ),
             const SizedBox(width: 12),
@@ -1001,12 +1003,17 @@ class _PinepodsHomeState extends State<PinepodsHome> with HidesEpisodes {
                 value: '${_homeData!.queueCount}',
                 icon: PhosphorIconsRegular.queue,
                 color: Colors.blue,
+                onTap: () => _openLibraryPage('Queue'), // i18n-ignore
               ),
             ),
           ],
         ),
       ],
     );
+  }
+
+  void _openLibraryPage(String page) {
+    pushAppPage(context, page).then((_) => _refreshHomeContentSilently());
   }
 
   void _openEpisode(HomeEpisode episode) {
@@ -1355,36 +1362,42 @@ class _StatTile extends StatelessWidget {
   final String value;
   final IconData icon;
   final Color color;
+  final VoidCallback onTap;
 
   const _StatTile({
     required this.title,
     required this.value,
     required this.icon,
     required this.color,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.12),
+    return Material(
+      color: color.withValues(alpha: 0.12),
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
         borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: color, size: 20),
-          const SizedBox(height: 8),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, color: color, size: 20),
+              const SizedBox(height: 8),
+              Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+              ),
+              Text(title, style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor)),
+            ],
           ),
-          Text(title, style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor)),
-        ],
+        ),
       ),
     );
   }
