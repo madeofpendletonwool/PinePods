@@ -27553,7 +27553,8 @@
           "is_favorite",
           "is_video",
           "play_count",
-          "unplayed_count"
+          "unplayed_count",
+          "new_count"
         ],
         "properties": {
           "podcastid": {
@@ -27645,6 +27646,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Episodes (and videos) of this podcast the user hasn't finished."
+          },
+          "new_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those of them that came out after the one the user last listened to; 0 when they haven't\nlistened to any."
           }
         }
       },

@@ -10,6 +10,7 @@ import 'package:pinepods_mobile/l10n/L.dart';
 import 'package:pinepods_mobile/ui/widgets/platform_progress_indicator.dart';
 import 'package:pinepods_mobile/ui/widgets/pinepods_podcast_grid_tile.dart';
 import 'package:pinepods_mobile/ui/widgets/pinepods_podcast_tile.dart';
+import 'package:pinepods_mobile/ui/widgets/podcast_grid_delegate.dart';
 import 'package:pinepods_mobile/ui/widgets/layout_selector.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/ui/widgets/server_error_page.dart';
@@ -29,6 +30,19 @@ enum PodcastSortDirection {
   leastEpisodes,
   newestSubscribed,
   oldestSubscribed,
+  latestEpisode,
+}
+
+/// Newest episode first. Podcasts without a date come last, and ties are in title order.
+int compareByLatestEpisode(Podcast a, Podcast b) {
+  final (x, y) = (a.newestEpisodeDate, b.newestEpisodeDate);
+  final byDate = switch ((x, y)) {
+    (null, null) => 0,
+    (null, _) => 1,
+    (_, null) => -1,
+    _ => y!.compareTo(x!),
+  };
+  return byDate != 0 ? byDate : a.title.toLowerCase().compareTo(b.title.toLowerCase());
 }
 
 /// Opens the library filtered to [category].
@@ -64,9 +78,13 @@ class PinepodsPodcasts extends StatefulWidget {
   /// Start filtered to this category.
   final String? initialCategory;
 
+  /// Replaces the server in tests.
+  final PinepodsService? service;
+
   const PinepodsPodcasts({
     super.key,
     this.initialCategory,
+    this.service,
   });
 
   @override
@@ -78,7 +96,7 @@ class _PinepodsPodcastsState extends State<PinepodsPodcasts> {
   List<Podcast>? _filteredPodcasts;
   bool _isLoading = true;
   String? _errorMessage;
-  final PinepodsService _pinepodsService = PinepodsService();
+  late final PinepodsService _pinepodsService = widget.service ?? PinepodsService();
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
@@ -87,24 +105,38 @@ class _PinepodsPodcastsState extends State<PinepodsPodcasts> {
   late String? _selectedCategory = widget.initialCategory;
   List<String> _availableCategories = [];
   Map<int, List<String>> _podcastCategories = {}; // podcastId -> categories
+  bool _favoritesOnly = false;
   static const String _sortPreferenceKey = 'podcasts_sort_direction';
+  static const String _favoritesPreferenceKey = 'podcasts_favorites_only';
 
   @override
   void initState() {
     super.initState();
-    _loadSortPreference();
+    _loadPreferences();
     _loadPodcasts();
     _searchController.addListener(_onSearchChanged);
   }
 
-  Future<void> _loadSortPreference() async {
+  Future<void> _loadPreferences() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     final savedSort = prefs.getString(_sortPreferenceKey);
-    if (savedSort != null) {
-      setState(() {
-        _sortDirection = _sortDirectionFromString(savedSort);
-      });
-    }
+    setState(() {
+      if (savedSort != null) _sortDirection = _sortDirectionFromString(savedSort);
+      // A category opened from elsewhere shows all its podcasts.
+      if (widget.initialCategory == null) _favoritesOnly = prefs.getBool(_favoritesPreferenceKey) ?? false;
+      _filterPodcasts();
+    });
+  }
+
+  Future<void> _setFavoritesOnly(bool on) async {
+    setState(() {
+      _favoritesOnly = on;
+      _filterPodcasts();
+    });
+    if (widget.initialCategory != null) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_favoritesPreferenceKey, on);
   }
 
   Future<void> _saveSortPreference(PodcastSortDirection direction) async {
@@ -126,6 +158,8 @@ class _PinepodsPodcastsState extends State<PinepodsPodcasts> {
         return 'newest_subscribed';
       case PodcastSortDirection.oldestSubscribed:
         return 'oldest_subscribed';
+      case PodcastSortDirection.latestEpisode:
+        return 'latest_episode';
     }
   }
 
@@ -141,6 +175,8 @@ class _PinepodsPodcastsState extends State<PinepodsPodcasts> {
         return PodcastSortDirection.newestSubscribed;
       case 'oldest_subscribed':
         return PodcastSortDirection.oldestSubscribed;
+      case 'latest_episode':
+        return PodcastSortDirection.latestEpisode;
       case 'title_az':
       default:
         return PodcastSortDirection.titleAZ;
@@ -167,8 +203,8 @@ class _PinepodsPodcastsState extends State<PinepodsPodcasts> {
       _selectedCategory = null;
       _searchController.clear();
       _searchQuery = '';
-      _filterPodcasts();
     });
+    _setFavoritesOnly(false);
   }
 
   @override
@@ -209,6 +245,10 @@ class _PinepodsPodcastsState extends State<PinepodsPodcasts> {
       }).toList();
     }
 
+    if (_favoritesOnly) {
+      filtered = filtered.where((podcast) => podcast.isFavorite).toList();
+    }
+
     // Apply sorting
     filtered.sort((a, b) {
       switch (_sortDirection) {
@@ -228,13 +268,16 @@ class _PinepodsPodcastsState extends State<PinepodsPodcasts> {
           final aDate = a.subscribedDate ?? DateTime(1970);
           final bDate = b.subscribedDate ?? DateTime(1970);
           return aDate.compareTo(bDate);
+        case PodcastSortDirection.latestEpisode:
+          return compareByLatestEpisode(a, b);
       }
     });
 
     _filteredPodcasts = filtered;
   }
 
-  Future<void> _loadPodcasts() async {
+  /// [quietly] keeps the list on screen, also when it can't be loaded.
+  Future<void> _loadPodcasts({bool quietly = false}) async {
     final settingsBloc = Provider.of<SettingsBloc>(context, listen: false);
     final settings = settingsBloc.currentSettings;
 
@@ -248,10 +291,12 @@ class _PinepodsPodcastsState extends State<PinepodsPodcasts> {
       return;
     }
 
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
+    if (!quietly) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+    }
 
     try {
       // Initialize the service with the stored credentials
@@ -272,6 +317,7 @@ class _PinepodsPodcastsState extends State<PinepodsPodcasts> {
         allCategories.addAll(cats.map((c) => c.trim()).where((c) => c.isNotEmpty));
       }
 
+      if (!mounted) return;
       setState(() {
         _podcasts = podcasts;
         _podcastCategories = categories;
@@ -285,11 +331,17 @@ class _PinepodsPodcastsState extends State<PinepodsPodcasts> {
         _isLoading = false;
       });
     } catch (e) {
+      if (!mounted || quietly) return;
       setState(() {
         _errorMessage = e.toString();
         _isLoading = false;
       });
     }
+  }
+
+  /// Picks up a star, or episodes played, on a podcast's page.
+  void _refresh() {
+    if (mounted) _loadPodcasts(quietly: true);
   }
 
   List<Widget> _buildHeaderSlivers() {
@@ -299,6 +351,15 @@ class _PinepodsPodcastsState extends State<PinepodsPodcasts> {
           title: L.of(context)!.podcasts,
           count: _filteredPodcasts?.length,
           trailing: [
+            IconButton(
+              tooltip: L.of(context)!.favorites,
+              isSelected: _favoritesOnly,
+              icon: Icon(
+                _favoritesOnly ? PhosphorIconsFill.star : PhosphorIconsRegular.star,
+                color: _favoritesOnly ? Colors.amber : null,
+              ),
+              onPressed: () => _setFavoritesOnly(!_favoritesOnly),
+            ),
             IconButton(
               tooltip: L.of(context)!.layout_label,
               icon: const Icon(PhosphorIconsRegular.squaresFour),
@@ -332,6 +393,7 @@ class _PinepodsPodcastsState extends State<PinepodsPodcasts> {
           sortOptions: {
             PodcastSortDirection.titleAZ: L.of(context)!.sort_title_az,
             PodcastSortDirection.titleZA: L.of(context)!.sort_title_za,
+            PodcastSortDirection.latestEpisode: L.of(context)!.sort_latest_episode,
             PodcastSortDirection.mostEpisodes: L.of(context)!.sort_most_episodes,
             PodcastSortDirection.leastEpisodes: L.of(context)!.sort_fewest_episodes,
             PodcastSortDirection.newestSubscribed: L.of(context)!.sort_recently_followed,
@@ -346,7 +408,18 @@ class _PinepodsPodcastsState extends State<PinepodsPodcasts> {
 
   Widget _buildPodcastList(AppSettings settings) {
     final podcasts = _filteredPodcasts ?? [];
-    final hasActiveFilters = _searchQuery.isNotEmpty || _selectedCategory != null;
+    final hasActiveFilters = _searchQuery.isNotEmpty || _selectedCategory != null || _favoritesOnly;
+
+    if (_favoritesOnly && !_podcasts!.any((p) => p.isFavorite)) {
+      return SliverToBoxAdapter(
+        child: SoftEmptyState(
+          icon: PhosphorIconsRegular.star,
+          title: L.of(context)!.no_favorite_podcasts,
+          body: L.of(context)!.no_favorite_podcasts_body,
+          action: TextButton(onPressed: _clearAllFilters, child: Text(L.of(context)!.clear_filters)),
+        ),
+      );
+    }
 
     if (podcasts.isEmpty && hasActiveFilters) {
       return SliverToBoxAdapter(
@@ -360,14 +433,13 @@ class _PinepodsPodcastsState extends State<PinepodsPodcasts> {
     }
 
     var mode = settings.layout;
-    var size = mode == 1 ? 100.0 : 160.0;
 
     if (mode == 0) {
       // List view
       return SliverList(
         delegate: SliverChildBuilderDelegate(
           (BuildContext context, int index) {
-            return PinepodsPodcastTile(podcast: podcasts[index]);
+            return PinepodsPodcastTile(podcast: podcasts[index], onReturn: _refresh);
           },
           childCount: podcasts.length,
           addAutomaticKeepAlives: false,
@@ -377,14 +449,10 @@ class _PinepodsPodcastsState extends State<PinepodsPodcasts> {
 
     // Grid view
     return SliverGrid(
-      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: size,
-        mainAxisSpacing: 10.0,
-        crossAxisSpacing: 10.0,
-      ),
+      gridDelegate: podcastGridDelegate(context, mode),
       delegate: SliverChildBuilderDelegate(
         (BuildContext context, int index) {
-          return PinepodsPodcastGridTile(podcast: podcasts[index]);
+          return PinepodsPodcastGridTile(podcast: podcasts[index], onReturn: _refresh);
         },
         childCount: podcasts.length,
       ),
@@ -478,6 +546,8 @@ class _PinepodsPodcastsState extends State<PinepodsPodcasts> {
 
   String _getNoResultsMessage() {
     final l = L.of(context)!;
+    // The category or search may well match podcasts that aren't favorites.
+    if (_favoritesOnly) return l.no_podcasts_match_filters;
     final hasQuery = _searchQuery.isNotEmpty;
     final category = _selectedCategory;
     if (category != null) {

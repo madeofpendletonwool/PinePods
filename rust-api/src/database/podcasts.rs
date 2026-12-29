@@ -1030,7 +1030,23 @@ impl DatabasePool {
                            AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" s
                                            WHERE s.userid = $1 AND s.episodeid = e.episodeid AND (s.completed = TRUE OR s.hidden = TRUE)))
                         + (SELECT COUNT(*) FROM "YouTubeVideos" v
-                           WHERE v.podcastid = "Podcasts".podcastid AND COALESCE(v.completed, FALSE) = FALSE AND v.hidden = FALSE) as unplayed_count
+                           WHERE v.podcastid = "Podcasts".podcastid AND COALESCE(v.completed, FALSE) = FALSE AND v.hidden = FALSE) as unplayed_count,
+                        (SELECT COUNT(*) FROM "Episodes" e
+                         WHERE e.feedid = "Podcasts".feedid
+                           AND e.episodepubdate > (SELECT l.episodepubdate FROM "UserEpisodeHistory" h
+                                                   JOIN "Episodes" l ON l.episodeid = h.episodeid
+                                                   WHERE h.userid = $1 AND l.feedid = "Podcasts".feedid
+                                                     AND h.listenduration > 0 AND h.listendate IS NOT NULL
+                                                   ORDER BY h.listendate DESC, l.episodepubdate DESC LIMIT 1)
+                           AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" s
+                                           WHERE s.userid = $1 AND s.episodeid = e.episodeid AND (s.completed = TRUE OR s.hidden = TRUE)))
+                        + (SELECT COUNT(*) FROM "YouTubeVideos" v
+                           WHERE v.podcastid = "Podcasts".podcastid AND COALESCE(v.completed, FALSE) = FALSE AND v.hidden = FALSE
+                             AND v.publishedat > (SELECT l.publishedat FROM "UserVideoHistory" h
+                                                  JOIN "YouTubeVideos" l ON l.videoid = h.videoid
+                                                  WHERE h.userid = $1 AND l.podcastid = "Podcasts".podcastid
+                                                    AND h.listenduration > 0 AND h.listendate IS NOT NULL
+                                                  ORDER BY h.listendate DESC, l.publishedat DESC LIMIT 1)) as new_count
                     FROM "Podcasts"
                     WHERE userid = $1 AND COALESCE(displaypodcast, TRUE) = TRUE AND subscribed = TRUE
                     ORDER BY podcastname"#
@@ -1062,6 +1078,7 @@ impl DatabasePool {
                         newest_episode_date: row.try_get("newest_episode_date")?,
                         play_count: row.try_get("play_count")?,
                         unplayed_count: row.try_get("unplayed_count")?,
+                        new_count: row.try_get("new_count")?,
                     });
                 }
                 Ok(podcasts)
@@ -1099,11 +1116,30 @@ impl DatabasePool {
                            AND NOT EXISTS (SELECT 1 FROM UserEpisodeState s
                                            WHERE s.UserID = ? AND s.EpisodeID = e.EpisodeID AND (s.Completed = 1 OR s.Hidden = 1)))
                         + (SELECT COUNT(*) FROM YouTubeVideos v
-                           WHERE v.PodcastID = Podcasts.PodcastID AND COALESCE(v.Completed, 0) = 0 AND v.Hidden = 0) as unplayed_count
+                           WHERE v.PodcastID = Podcasts.PodcastID AND COALESCE(v.Completed, 0) = 0 AND v.Hidden = 0) as unplayed_count,
+                        (SELECT COUNT(*) FROM Episodes e
+                         WHERE e.FeedID = Podcasts.FeedID
+                           AND e.EpisodePubDate > (SELECT l.EpisodePubDate FROM UserEpisodeHistory h
+                                                   JOIN Episodes l ON l.EpisodeID = h.EpisodeID
+                                                   WHERE h.UserID = ? AND l.FeedID = Podcasts.FeedID
+                                                     AND h.ListenDuration > 0 AND h.ListenDate IS NOT NULL
+                                                   ORDER BY h.ListenDate DESC, l.EpisodePubDate DESC LIMIT 1)
+                           AND NOT EXISTS (SELECT 1 FROM UserEpisodeState s
+                                           WHERE s.UserID = ? AND s.EpisodeID = e.EpisodeID AND (s.Completed = 1 OR s.Hidden = 1)))
+                        + (SELECT COUNT(*) FROM YouTubeVideos v
+                           WHERE v.PodcastID = Podcasts.PodcastID AND COALESCE(v.Completed, 0) = 0 AND v.Hidden = 0
+                             AND v.PublishedAt > (SELECT l.PublishedAt FROM UserVideoHistory h
+                                                  JOIN YouTubeVideos l ON l.VideoID = h.VideoID
+                                                  WHERE h.UserID = ? AND l.PodcastID = Podcasts.PodcastID
+                                                    AND h.ListenDuration > 0 AND h.ListenDate IS NOT NULL
+                                                  ORDER BY h.ListenDate DESC, l.PublishedAt DESC LIMIT 1)) as new_count
                     FROM Podcasts
                     WHERE UserID = ? AND COALESCE(DisplayPodcast, 1) = 1 AND Subscribed = 1
                     ORDER BY PodcastName"
                 )
+                .bind(user_id)
+                .bind(user_id)
+                .bind(user_id)
                 .bind(user_id)
                 .bind(user_id)
                 .bind(user_id)
@@ -1133,6 +1169,7 @@ impl DatabasePool {
                         newest_episode_date: row.try_get("newest_episode_date")?,
                         play_count: row.try_get("play_count")?,
                         unplayed_count: row.try_get("unplayed_count")?,
+                        new_count: row.try_get("new_count")?,
                     });
                 }
                 Ok(podcasts)

@@ -309,6 +309,8 @@ class PinepodsService {
               copyright: podData['author'] ?? '',
               guid: podData['feedurl'] ?? '',
               isFavorite: podData['is_favorite'] ?? false,
+              newestEpisodeDate: DateTime.tryParse(podData['newest_episode_date'] as String? ?? ''),
+              newCount: podData['new_count'] as int?,
               episodes: [],
             ),
           );

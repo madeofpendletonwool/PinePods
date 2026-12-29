@@ -8,6 +8,7 @@ import 'package:pinepods_mobile/entities/app_settings.dart';
 import 'package:pinepods_mobile/entities/podcast.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
 import 'package:pinepods_mobile/ui/widgets/platform_progress_indicator.dart';
+import 'package:pinepods_mobile/ui/widgets/podcast_grid_delegate.dart';
 import 'package:pinepods_mobile/ui/widgets/podcast_grid_tile.dart';
 import 'package:pinepods_mobile/ui/widgets/podcast_tile.dart';
 import 'package:flutter/material.dart';
@@ -63,7 +64,6 @@ class _LibraryState extends State<Library> {
                   builder: (context, settingsSnapshot) {
                     if (settingsSnapshot.hasData) {
                       var mode = settingsSnapshot.data!.layout;
-                      var size = mode == 1 ? 100.0 : 160.0;
 
                       if (mode == 0) {
                         return SliverList(
@@ -76,11 +76,7 @@ class _LibraryState extends State<Library> {
                         ));
                       }
                       return SliverGrid(
-                        gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                          maxCrossAxisExtent: size,
-                          mainAxisSpacing: 10.0,
-                          crossAxisSpacing: 10.0,
-                        ),
+                        gridDelegate: podcastGridDelegate(context, mode),
                         delegate: SliverChildBuilderDelegate(
                           (BuildContext context, int index) {
                             return PodcastGridTile(podcast: snapshot.data!.elementAt(index));
