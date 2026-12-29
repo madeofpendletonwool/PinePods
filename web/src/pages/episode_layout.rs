@@ -4968,7 +4968,7 @@ pub fn episode_layout() -> Html {
                                                         { if podcast_state.podcast_added.unwrap_or(false) {
                                                             html! {
                                                                 <>
-                                                                <button onclick={toggle_download} title="Download all episodes" class="ep-mobile-action-btn">
+                                                                <button onclick={toggle_download} title={i18n.t("episodes_layout.download_all_episodes").to_string()} class="ep-mobile-action-btn">
                                                                     { download_all }
                                                                 </button>
                                                                 <button

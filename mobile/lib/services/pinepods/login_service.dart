@@ -247,7 +247,7 @@ class PinepodsLoginService {
       final response = await http.get(
         Uri.parse('$normalizedUrl/api/data/download_status'),
         headers: {'Api-Key': apiKey, 'User-Agent': userAgent},
-      );
+      ).timeout(const Duration(seconds: 10));
       final enabled = response.statusCode == 200 ? jsonDecode(response.body) : null;
       return enabled is bool ? enabled : null;
     } catch (_) {
