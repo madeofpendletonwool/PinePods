@@ -180,7 +180,8 @@ const PAGES: &[PageDef] = &[
         title: "settings.page_downloads",
         group: Group::Server,
         sections: &[
-            sec("downloads", "ph-download-simple", "settings.download_settings", Some("download_settings.server_download_description"), "server downloads folder metadata cover id3"),
+            sec("downloads", "ph-download-simple", "settings.download_settings", Some("download_settings.server_download_description"), "server downloads folder metadata cover id3 track number"),
+            sec("download_naming", "ph-textbox", "download_naming.title", Some("download_naming.about"), "server downloads file name folder template variables rename plex jellyfin audiobookshelf"),
             sec("ytdlp", "ph-youtube-logo", "settings.ytdlp_management", None, "youtube yt-dlp update channel"),
         ],
     },
@@ -339,6 +340,7 @@ fn section_body(id: &str, themes_trigger: &UseStateHandle<u32>) -> Html {
         "self_service" => html! { <user_self_service::SelfServiceSettings /> },
         "oidc" => html! { <oidc::OIDCSettings /> },
         "downloads" => html! { <download_settings::DownloadSettings /> },
+        "download_naming" => html! { <download_naming::DownloadNamingSection /> },
         "ytdlp" => html! { <ytdlp_settings::YtDlpSettings /> },
         "update_services" => html! { <update_services::UpdateServicesSection /> },
         "email" => html! { <email_settings::EmailSettings /> },

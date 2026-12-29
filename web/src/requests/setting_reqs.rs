@@ -632,6 +632,9 @@ pub struct DownloadMetadataSettings {
     pub metadata_sidecar: bool,
     pub metadata_format: String,
     pub metadata_subfolder: bool,
+    /// None from a server that doesn't know it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track_numbers: Option<bool>,
 }
 
 pub async fn call_get_download_metadata_settings(
@@ -4108,4 +4111,110 @@ pub async fn call_remove_cast_device(server_name: &str, api_key: &str, id: i32) 
 pub async fn call_check_trusted_url(server_name: &str, api_key: &str, target: &str) -> Result<CheckUrlResult, Error> {
     let url = format!("{}/api/data/trusted_networks/check", server_name);
     sync_send(Request::post(&url).header("Api-Key", api_key).header("Content-Type", "application/json").json(&serde_json::json!({ "url": target }))).await
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct NamingVariable {
+    pub name: String,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct NamingPreset {
+    pub id: String,
+    pub template: String,
+}
+
+/// A podcast with a naming of its own.
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct PodcastNaming {
+    pub feed_id: i32,
+    pub podcast: String,
+    pub artwork: Option<String>,
+    pub template: String,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct DownloadNaming {
+    pub template: String,
+    pub podcasts: Vec<PodcastNaming>,
+    pub presets: Vec<NamingPreset>,
+    pub variables: Vec<NamingVariable>,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct NamingError {
+    pub code: String,
+    pub text: String,
+    /// In characters, counted from 0.
+    pub position: usize,
+    pub length: usize,
+    pub message: String,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct NamingSample {
+    pub path: String,
+    pub title: String,
+    pub reason: String,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct NamingPreview {
+    pub error: Option<NamingError>,
+    pub warnings: Vec<String>,
+    pub samples: Vec<NamingSample>,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct RenameItem {
+    pub from: String,
+    pub to: String,
+    /// rename, missing or outside.
+    pub outcome: String,
+    pub numbered: bool,
+    pub shared: bool,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct RenamePreview {
+    pub token: String,
+    pub renamed: usize,
+    pub unchanged: usize,
+    pub numbered: usize,
+    pub missing: usize,
+    pub outside: usize,
+    pub items: Vec<RenameItem>,
+    pub renaming: bool,
+}
+
+async fn naming_post<T: serde::de::DeserializeOwned>(server_name: &str, api_key: &str, path: &str, body: serde_json::Value) -> Result<T, Error> {
+    let url = format!("{}/api/data/download_naming{}", server_name, path);
+    sync_send(Request::post(&url).header("Api-Key", api_key).json(&body)).await
+}
+
+pub async fn call_get_download_naming(server_name: &str, api_key: &str) -> Result<DownloadNaming, Error> {
+    let url = format!("{}/api/data/download_naming", server_name);
+    sync_send(Request::get(&url).header("Api-Key", api_key).build()).await
+}
+
+pub async fn call_set_download_naming(server_name: &str, api_key: &str, template: &str) -> Result<DownloadNaming, Error> {
+    naming_post(server_name, api_key, "", serde_json::json!({ "template": template })).await
+}
+
+/// `template` None goes back to the server's naming.
+pub async fn call_set_podcast_download_naming(server_name: &str, api_key: &str, feed_id: Option<i32>, podcast_id: Option<i32>, template: Option<&str>) -> Result<DownloadNaming, Error> {
+    naming_post(server_name, api_key, "/podcast", serde_json::json!({ "feed_id": feed_id, "podcast_id": podcast_id, "template": template })).await
+}
+
+pub async fn call_preview_download_naming(server_name: &str, api_key: &str, template: &str, podcast_id: Option<i32>) -> Result<NamingPreview, Error> {
+    naming_post(server_name, api_key, "/preview", serde_json::json!({ "template": template, "podcast_id": podcast_id })).await
+}
+
+pub async fn call_preview_download_renames(server_name: &str, api_key: &str, offset: usize, limit: usize) -> Result<RenamePreview, Error> {
+    let url = format!("{}/api/data/download_naming/renames?offset={}&limit={}", server_name, offset, limit);
+    sync_send(Request::get(&url).header("Api-Key", api_key).build()).await
+}
+
+pub async fn call_start_download_renames(server_name: &str, api_key: &str, token: &str) -> Result<serde_json::Value, Error> {
+    naming_post(server_name, api_key, "/renames", serde_json::json!({ "token": token })).await
 }

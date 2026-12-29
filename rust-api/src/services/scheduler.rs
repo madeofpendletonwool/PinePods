@@ -431,6 +431,10 @@ impl BackgroundScheduler {
     // Run initial startup tasks immediately
     pub async fn run_startup_tasks(state: Arc<AppState>) -> AppResult<()> {
         info!("🚀 Running initial startup tasks...");
+
+        if let Err(e) = crate::services::download_files::finish_interrupted(&state.db_pool).await {
+            warn!("⚠️ Cleaning up after interrupted download renames failed: {}", e);
+        }
         
         // Initialize OIDC provider from environment variables if configured
         if let Err(e) = state.db_pool.init_oidc_from_env(&state.config.oidc).await {

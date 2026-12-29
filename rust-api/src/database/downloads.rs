@@ -946,12 +946,11 @@ impl DatabasePool {
         let now = chrono::Utc::now().naive_utc();
         let mut deleted: u64 = 0;
 
-        for (user_id, content_id, location, downloaded_date, feed_url, effective_days) in
+        for (user_id, content_id, _location, downloaded_date, feed_url, effective_days) in
             self.auto_delete_candidates_episodes().await?
         {
             if Self::should_auto_delete(now, downloaded_date, effective_days, feed_url.as_deref()) {
-                self.delete_episode(user_id, content_id, false).await?;
-                self.remove_download_file(location.as_deref()).await;
+                self.remove_episode_download(user_id, content_id).await?;
                 deleted += 1;
             }
         }
@@ -1050,9 +1049,8 @@ impl DatabasePool {
         });
 
         let mut deleted = 0;
-        for (user_id, episode_id, location) in rows {
-            self.delete_episode(user_id, episode_id, false).await?;
-            self.remove_download_file(location.as_deref()).await;
+        for (user_id, episode_id, _location) in rows {
+            self.remove_episode_download(user_id, episode_id).await?;
             deleted += 1;
         }
         if deleted > 0 {
@@ -1129,7 +1127,7 @@ impl DatabasePool {
         let mut deleted = 0;
         let mut podcast = None;
         let mut rank = 0;
-        for (user_id, podcast_id, episode_id, location, keep, in_use) in rows {
+        for (user_id, podcast_id, episode_id, _location, keep, in_use) in rows {
             if podcast != Some((user_id, podcast_id)) {
                 podcast = Some((user_id, podcast_id));
                 rank = 0;
@@ -1138,10 +1136,9 @@ impl DatabasePool {
             if rank <= keep || in_use {
                 continue;
             }
-            if self.delete_episode(user_id, episode_id, false).await? {
+            if self.remove_episode_download(user_id, episode_id).await? {
                 deleted += 1;
             }
-            self.remove_download_file(location.as_deref()).await;
         }
         if deleted > 0 {
             tracing::info!("Auto-delete: removed {} automatic download(s) beyond the newest to keep", deleted);
@@ -1230,7 +1227,8 @@ impl DatabasePool {
 
     // Remove a download's file after its row is gone. Users sharing a download each have their own
     // link to it, so the audio itself stays until the last one goes. A file another download row
-    // still points at stays, and so does anything in the local media folder.
+    // still points at stays, and so does anything in the local media folder. Call it with
+    // `download_files::lock` held.
     pub(crate) async fn remove_download_file(&self, path: Option<&str>) {
         let Some(path) = path.filter(|p| !p.is_empty()) else { return };
         if std::path::Path::new(path).starts_with(crate::paths::local_media_dir()) {
@@ -1263,7 +1261,7 @@ impl DatabasePool {
                     .await?
             },
             mysql(pool) => {
-                sqlx::query_scalar("SELECT COUNT(*) FROM DownloadedEpisodes WHERE DownloadedLocation = ?")
+                sqlx::query_scalar("SELECT COUNT(*) FROM DownloadedEpisodes WHERE BINARY DownloadedLocation = BINARY ?")
                     .bind(path)
                     .fetch_one(pool)
                     .await?
