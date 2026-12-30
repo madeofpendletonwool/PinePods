@@ -2322,7 +2322,7 @@ fn episode_page() -> Html {
                                             <p class="ep-mobile-subinfo">
                                                 { format!("{} · {}", format_duration, format_release) }
                                             </p>
-                                            <AdSummaryBadge episode={episode.clone()} />
+                                            <AdSummaryBadge episode={episode.clone()} show_none=true />
                                         </div>
                                     </div>
 
@@ -2455,7 +2455,7 @@ fn episode_page() -> Html {
                                                 <span><i class="ph ph-calendar-blank"></i>{ &format_release }</span>
                                                 <span class="ep-meta-dot">{"•"}</span>
                                                 <span><i class="ph ph-clock"></i>{ &format_duration }</span>
-                                                <AdSummaryBadge episode={episode.clone()} />
+                                                <AdSummaryBadge episode={episode.clone()} show_none=true />
                                                 { if *completion_status {
                                                     html! {
                                                         <>

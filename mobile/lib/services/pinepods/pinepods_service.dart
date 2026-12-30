@@ -2632,6 +2632,7 @@ class PinepodsService {
           adsFound: (episodeData['ads_found'] as num?)?.toInt() ?? 0,
           adCount: (episodeData['ad_count'] as num?)?.toInt() ?? 0,
           adSeconds: (episodeData['ad_seconds'] as num?)?.toDouble() ?? 0,
+          adsPending: (episodeData['ads_pending'] as num?)?.toInt() ?? 0,
           audioDuration: (episodeData['audio_duration'] as num?)?.toDouble(),
         );
       }

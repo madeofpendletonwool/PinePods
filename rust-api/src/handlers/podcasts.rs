@@ -136,6 +136,9 @@ pub struct PodcastEpisode {
     /// Seconds those skipped ranges cover.
     #[serde(default)]
     pub ad_seconds: f64,
+    /// Ad ranges waiting for the user to confirm or deny them.
+    #[serde(default)]
+    pub ads_pending: i32,
     /// Length of the analyzed audio copy, when a transcript recorded it.
     #[serde(default)]
     pub audio_duration: Option<f64>,
@@ -1753,9 +1756,7 @@ pub async fn podcast_episodes(
 
     // Ad-detection summary per episode: what the episode page and list row show.
     let episode_ids: Vec<i32> = episodes.iter().filter(|e| !e.is_youtube).map(|e| e.episodeid).collect();
-    let mut summaries = crate::services::ad_detection::episode_ad_summaries(&state.db_pool, query.user_id, &episode_ids)
-        .await
-        .map_err(AppError::internal)?;
+    let mut summaries = crate::services::ad_detection::ad_summaries_or_none(&state.db_pool, query.user_id, &episode_ids).await;
     let episodes: Vec<PodcastEpisode> = episodes
         .into_iter()
         .map(|mut e| {
@@ -1764,6 +1765,7 @@ pub async fn podcast_episodes(
                 e.ads_found = s.found;
                 e.ad_count = s.count;
                 e.ad_seconds = s.seconds;
+                e.ads_pending = s.pending;
                 e.audio_duration = s.audio_duration;
             }
             e
@@ -1918,14 +1920,15 @@ pub async fn get_episode_metadata(
         // segments).
         if !request.is_youtube.unwrap_or(false) {
             if let Some(episode_id) = episode.get("episodeid").and_then(|v| v.as_i64()) {
-                let mut summaries = crate::services::ad_detection::episode_ad_summaries(
+                let mut summaries = crate::services::ad_detection::ad_summaries_or_none(
                     &state.db_pool, request.user_id, &[episode_id as i32]
-                ).await.map_err(AppError::internal)?;
+                ).await;
                 if let Some(s) = summaries.remove(&(episode_id as i32)) {
                     episode["ads_detected"] = serde_json::json!(s.detected);
                     episode["ads_found"] = serde_json::json!(s.found);
                     episode["ad_count"] = serde_json::json!(s.count);
                     episode["ad_seconds"] = serde_json::json!(s.seconds);
+                    episode["ads_pending"] = serde_json::json!(s.pending);
                     episode["audio_duration"] = serde_json::json!(s.audio_duration);
                 }
             }

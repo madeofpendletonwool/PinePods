@@ -2432,7 +2432,7 @@
       }
     }
   },
-  "ad_summary": "{count, plural, =1{1 ad} other{{count} ads}} · {time} cut",
+  "ad_summary": "{count, plural, =1{1 ad} other{{count} ads}} · {time}",
   "@ad_summary": {
     "placeholders": {
       "count": {
@@ -2444,6 +2444,14 @@
     }
   },
   "ad_summary_none": "No ads found",
+  "ad_summary_pending": "{count, plural, =1{1 ad to review} other{{count} ads to review}}",
+  "@ad_summary_pending": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "minutes_count": "{count, plural, =1{1 minute} other{{count} minutes}}",
   "@minutes_count": {
     "placeholders": {

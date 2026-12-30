@@ -361,6 +361,13 @@ async fn the_episode_list_and_page_show_the_ad_summary() {
     assert_eq!(ep["ad_seconds"], 10.0, "{ep}");
     assert_eq!(ep["audio_duration"], 30.0, "{ep}");
 
+    // Waiting for confirmation: not skipped, and counted as such.
+    clear_auto_activate(&s.app, &s.user, s.pod).await;
+    let waiting = listed(&s).await;
+    let e = &waiting["episodes"][0];
+    assert_eq!(e["ads_pending"], 1, "{e}");
+    assert_eq!(e["ad_count"], 0, "{e}");
+
     // A rejected ad isn't skipped, so nothing is cut, but it was still found.
     s.app.post("/api/data/adjust_ad_segment_review")
         .key(&s.user)
@@ -373,6 +380,7 @@ async fn the_episode_list_and_page_show_the_ad_summary() {
     assert_eq!(e["ads_found"], 1, "{e}");
     assert_eq!(e["ad_count"], 0, "{e}");
     assert_eq!(e["ad_seconds"], 0.0, "{e}");
+    assert_eq!(e["ads_pending"], 0, "{e}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

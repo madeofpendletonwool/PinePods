@@ -941,7 +941,7 @@ class _PinepodsEpisodeDetailsState extends State<PinepodsEpisodeDetails> {
     final meta = [
       _episode!.formattedPubDate,
       if (_episode!.episodeDuration > 0) humanDuration(_episode!.episodeDuration),
-      if (adSummaryText(context, _episode!) case final ad?) ad,
+      if (adSummaryText(context, _episode!, showNone: true) case final ad?) ad,
     ].join('  ·  ');
 
     return DecoratedBox(

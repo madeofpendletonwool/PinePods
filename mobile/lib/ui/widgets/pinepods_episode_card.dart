@@ -515,12 +515,14 @@ class _ProgressRingPainter extends CustomPainter {
       old.progress != progress || old.color != color || old.trackColor != trackColor || old.fillColor != fillColor;
 }
 
-/// Short text for an episode's ad summary ("4 ads · 15m cut", or "No ads found"); null when ad
-/// detection has not run for it, or found ads but none of them are skipped.
-String? adSummaryText(BuildContext context, PinepodsEpisode episode) {
+/// Short text for an episode's ad summary: "4 ads · 15m", or "4 ads to review" while some wait for
+/// the user. Null when ad detection hasn't run or the user rejected all it found. [showNone] also
+/// says when it found none.
+String? adSummaryText(BuildContext context, PinepodsEpisode episode, {bool showNone = false}) {
   if (!episode.adsDetected) return null;
   final l = L.of(context)!;
-  if (episode.adsFound <= 0) return l.ad_summary_none;
+  if (episode.adsFound <= 0) return showNone ? l.ad_summary_none : null;
+  if (episode.adsPending > 0) return l.ad_summary_pending(episode.adsPending);
   if (episode.adCount <= 0) return null;
   return l.ad_summary(episode.adCount, humanDuration(episode.adSeconds.round()));
 }

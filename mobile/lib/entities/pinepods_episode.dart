@@ -37,6 +37,9 @@ class PinepodsEpisode {
   /// Seconds those skipped ranges cover.
   final double adSeconds;
 
+  /// Ad ranges waiting for the user to confirm or deny them.
+  final int adsPending;
+
   /// Length of the audio copy the ads were found on, when the transcript recorded it.
   final double? audioDuration;
 
@@ -70,6 +73,7 @@ class PinepodsEpisode {
     this.adsFound = 0,
     this.adCount = 0,
     this.adSeconds = 0,
+    this.adsPending = 0,
     this.audioDuration,
   });
 
@@ -98,6 +102,7 @@ class PinepodsEpisode {
       adsFound: (json['ads_found'] as num?)?.toInt() ?? 0,
       adCount: (json['ad_count'] as num?)?.toInt() ?? 0,
       adSeconds: (json['ad_seconds'] as num?)?.toDouble() ?? 0,
+      adsPending: (json['ads_pending'] as num?)?.toInt() ?? 0,
       audioDuration: (json['audio_duration'] as num?)?.toDouble(),
     );
   }
@@ -130,6 +135,7 @@ class PinepodsEpisode {
       adsFound: adsFound,
       adCount: adCount,
       adSeconds: adSeconds,
+      adsPending: adsPending,
       audioDuration: audioDuration,
     );
   }
@@ -156,6 +162,7 @@ class PinepodsEpisode {
       'ads_found': adsFound,
       'ad_count': adCount,
       'ad_seconds': adSeconds,
+      'ads_pending': adsPending,
       'audio_duration': audioDuration,
     };
   }

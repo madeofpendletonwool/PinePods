@@ -87,6 +87,9 @@ pub struct Episode {
     /// Seconds those skipped ranges cover.
     #[serde(default)]
     pub ad_seconds: f64,
+    /// Ad ranges waiting for the user to confirm or deny them.
+    #[serde(default)]
+    pub ads_pending: i32,
     /// Length of the analyzed audio copy, when a transcript recorded it.
     #[serde(default)]
     pub audio_duration: Option<f64>,

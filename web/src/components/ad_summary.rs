@@ -1,5 +1,5 @@
 //! The ad-detection badge shown next to an episode's length: how many ads were found and how much
-//! ad time skipping them cuts, or that detection ran and found none.
+//! time they take, how many wait for the user's review, or that detection found none.
 
 use crate::components::gen_funcs::{format_time, format_time_rm_hour};
 use crate::components::i18n::use_translation;
@@ -9,10 +9,12 @@ use yew::prelude::*;
 #[derive(Properties, PartialEq)]
 pub struct AdSummaryProps {
     pub episode: Episode,
+    /// Also say when detection found no ads.
+    #[prop_or_default]
+    pub show_none: bool,
 }
 
-/// Renders nothing unless ad detection ran for the episode, nor when it found ads but none of
-/// them are skipped (rejected, or waiting for confirmation).
+/// Renders nothing unless ad detection ran for the episode, nor when the user rejected all it found.
 #[function_component(AdSummaryBadge)]
 pub fn ad_summary_badge(props: &AdSummaryProps) -> Html {
     let (i18n, _) = use_translation();
@@ -21,9 +23,20 @@ pub fn ad_summary_badge(props: &AdSummaryProps) -> Html {
         return html! {};
     }
     if ep.ads_found <= 0 {
+        if !props.show_none {
+            return html! {};
+        }
         return html! {
             <span class="ep-ad-summary ep-ad-summary-none" title={i18n.t("episode.ad_summary_none_title")}>
                 <i class="ph ph-check"></i>{ i18n.t("episode.ad_summary_none") }
+            </span>
+        };
+    }
+    if ep.ads_pending > 0 {
+        let key = if ep.ads_pending == 1 { "episode.ad_summary_pending_one" } else { "episode.ad_summary_pending" };
+        return html! {
+            <span class="ep-ad-summary" title={i18n.t("episode.ad_summary_pending_title")}>
+                <i class="ph ph-scissors"></i>{ i18n.t(key).replace("{count}", &ep.ads_pending.to_string()) }
             </span>
         };
     }

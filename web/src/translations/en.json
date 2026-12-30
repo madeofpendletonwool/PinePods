@@ -607,10 +607,13 @@
     "reset_done": "Episode details reset"
   },
   "episode": {
-    "ad_summary": "{count} ads · {time} cut",
+    "ad_summary": "{count} ads · {time}",
     "ad_summary_none": "No ads found",
     "ad_summary_none_title": "Ad detection ran on this episode and found no ads",
-    "ad_summary_one": "1 ad · {time} cut",
+    "ad_summary_one": "1 ad · {time}",
+    "ad_summary_pending": "{count} ads to review",
+    "ad_summary_pending_one": "1 ad to review",
+    "ad_summary_pending_title": "Confirm or deny them on the episode's Transcript tab",
     "ad_summary_title": "Audio {total}: {ads} of ads, {time} without them",
     "add_podcast_to_enable_actions": "Add podcast to enable more actions",
     "add_to_queue": "Add to Queue",

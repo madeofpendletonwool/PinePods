@@ -26748,6 +26748,11 @@
             "format": "double",
             "description": "Seconds those skipped ranges cover."
           },
+          "ads_pending": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Ad ranges waiting for the user to confirm or deny them."
+          },
           "audio_duration": {
             "type": [
               "number",

@@ -1815,6 +1815,7 @@ impl DatabasePool {
                         ads_found: 0,
                         ad_count: 0,
                         ad_seconds: 0.0,
+                        ads_pending: 0,
                         audio_duration: None,
                     });
                 }
@@ -2073,6 +2074,7 @@ impl DatabasePool {
                         ads_found: 0,
                         ad_count: 0,
                         ad_seconds: 0.0,
+                        ads_pending: 0,
                         audio_duration: None,
                     });
                 }
