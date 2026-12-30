@@ -351,11 +351,11 @@ uv = [
 
 [package.metadata]
 requires-dist = [
-    { name = "argon2-cffi", specifier = ">=25.1.0" },
-    { name = "cryptography", specifier = ">=51.0.1" },
-    { name = "mariadb", marker = "extra == 'mariadb'", specifier = ">=1.1.15" },
-    { name = "mysql-connector-python", marker = "extra == 'mysql'", specifier = ">=26.10.0" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.10" },
+    { name = "argon2-cffi", specifier = ">=18.2.0" },
+    { name = "cryptography", specifier = ">=2.6.1" },
+    { name = "mariadb", marker = "extra == 'mariadb'", specifier = ">=1.1.11" },
+    { name = "mysql-connector-python", marker = "extra == 'mysql'", specifier = ">=8.4.0" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.0.17" },
 ]
 provides-extras = ["mariadb", "mysql"]
 
