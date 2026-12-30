@@ -767,7 +767,7 @@ impl Actor {
     async fn server_address(&mut self) -> Option<String> {
         let settings = db::settings(&self.state.db_pool).await.unwrap_or_default();
         let device = super::device_ip(&self.device.address).await?;
-        source::server_address(settings.server_url.as_deref(), self.hub.config().server_port, device).await
+        source::server_address(settings.server_url.as_deref(), self.hub.server(), device).await
     }
 
     /// Pick up what the device was playing when the last process stopped.

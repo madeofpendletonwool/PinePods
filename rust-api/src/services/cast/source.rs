@@ -5,8 +5,12 @@
 //! renderers often can't do HTTPS or redirects. Such a link carries a random key that opens that
 //! one episode, only while the device's session lasts.
 
-use std::net::IpAddr;
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::path::PathBuf;
+
+use socket2::SockRef;
+use tokio::net::TcpListener;
 
 use super::db::{self, Kind};
 use super::driver::clean_text;
@@ -260,17 +264,51 @@ impl Item {
     }
 }
 
-/// Where `device` reaches this server: what the admin set, else this server's address on the way
-/// to the device. `None` when that's a container's own address, which nothing outside can reach.
-pub async fn server_address(set: Option<&str>, port: u16, device: IpAddr) -> Option<String> {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Listening {
+    pub v4: Option<SocketAddrV4>,
+    pub v6: Option<SocketAddrV6>,
+}
+
+impl Listening {
+    pub fn on(listener: &TcpListener) -> io::Result<Self> {
+        Ok(match listener.local_addr()? {
+            SocketAddr::V4(v4) => Self { v4: Some(v4), v6: None },
+            SocketAddr::V6(v6) => match v6.ip().to_ipv4_mapped() {
+                Some(ip) => Self { v4: Some(SocketAddrV4::new(ip, v6.port())), v6: None },
+                None if v6.ip().is_unspecified() && !SockRef::from(listener).only_v6()? => {
+                    Self { v4: Some(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, v6.port())), v6: Some(v6) }
+                }
+                None => Self { v4: None, v6: Some(v6) },
+            },
+        })
+    }
+
+    fn towards(&self, device: IpAddr) -> Option<SocketAddr> {
+        match device {
+            IpAddr::V4(_) => self.v4.map(SocketAddr::V4),
+            IpAddr::V6(_) => self.v6.map(SocketAddr::V6),
+        }
+    }
+}
+
+/// Where `device` reaches this server: what the admin set, else where `server` listens for the
+/// device's kind of address, on this server's address on the way to the device when that's all of
+/// them. `None` when that's a container's own address or loopback, which nothing outside can reach.
+pub async fn server_address(set: Option<&str>, server: Listening, device: IpAddr) -> Option<String> {
     if let Some(url) = set {
         return Some(url.trim_end_matches('/').to_string());
     }
-    let local = local_address(device).await?;
-    if in_container() && is_bridge(local) && !same_network(local, device) {
+    let device = device.to_canonical();
+    let server = server.towards(device)?;
+    let local = match server.ip() {
+        ip if ip.is_unspecified() => local_address(device).await?,
+        ip => ip,
+    };
+    if (in_container() && is_bridge(local) && !same_network(local, device)) || (local.is_loopback() && !device.is_loopback()) {
         return None;
     }
-    Some(format!("http://{}", std::net::SocketAddr::new(local, port)))
+    Some(format!("http://{}", SocketAddr::new(local, server.port())))
 }
 
 async fn local_address(towards: IpAddr) -> Option<IpAddr> {
@@ -311,8 +349,51 @@ mod tests {
     #[tokio::test]
     async fn the_admins_address_wins() {
         let ip = "127.0.0.1".parse().unwrap();
-        assert_eq!(server_address(Some("http://10.0.0.2:8040/"), 1, ip).await.as_deref(), Some("http://10.0.0.2:8040"));
-        assert_eq!(server_address(None, 8040, ip).await.as_deref(), Some("http://127.0.0.1:8040"));
+        let any = Listening { v4: Some(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 8040)), v6: None };
+        assert_eq!(server_address(Some("http://10.0.0.2:8040/"), Listening::default(), ip).await.as_deref(), Some("http://10.0.0.2:8040"));
+        assert_eq!(server_address(None, any, ip).await.as_deref(), Some("http://127.0.0.1:8040"));
+    }
+
+    #[tokio::test]
+    async fn the_address_listened_on_is_handed_out() {
+        let tv = "192.168.1.20".parse().unwrap();
+        let on = |addr: &str| Listening { v4: addr.parse().ok(), v6: None };
+        assert_eq!(server_address(None, on("192.168.1.5:9000"), tv).await.as_deref(), Some("http://192.168.1.5:9000"));
+        assert_eq!(server_address(None, on("127.0.0.1:9000"), tv).await, None);
+        assert_eq!(server_address(None, Listening::default(), tv).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_device_is_handed_an_address_of_its_own_kind() {
+        let (tv4, tv6): (IpAddr, IpAddr) = ("192.168.1.20".parse().unwrap(), "2001:db8::20".parse().unwrap());
+        let v4 = Listening { v4: "192.168.1.5:9000".parse().ok(), v6: None };
+        let v6 = Listening { v4: None, v6: "[2001:db8::5]:9000".parse().ok() };
+        assert_eq!(server_address(None, v4, tv6).await, None);
+        assert_eq!(server_address(None, v6, tv4).await, None);
+        assert_eq!(server_address(None, v6, tv6).await.as_deref(), Some("http://[2001:db8::5]:9000"));
+        assert_eq!(server_address(None, v4, "::ffff:192.168.1.20".parse().unwrap()).await.as_deref(), Some("http://192.168.1.5:9000"));
+    }
+
+    fn listening_on(addr: &str, only_v6: bool) -> Listening {
+        let addr: SocketAddr = addr.parse().unwrap();
+        let socket = socket2::Socket::new(socket2::Domain::for_address(addr), socket2::Type::STREAM, None).unwrap();
+        if addr.is_ipv6() {
+            socket.set_only_v6(only_v6).unwrap();
+        }
+        socket.bind(&addr.into()).unwrap();
+        socket.listen(1).unwrap();
+        socket.set_nonblocking(true).unwrap();
+        Listening::on(&TcpListener::from_std(socket.into()).unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn what_a_socket_listens_on() {
+        let kinds = |l: Listening| (l.v4.map(|a| *a.ip()), l.v6.map(|a| *a.ip()));
+        let (any4, any6) = (Some(Ipv4Addr::UNSPECIFIED), Some(std::net::Ipv6Addr::UNSPECIFIED));
+        assert_eq!(kinds(listening_on("0.0.0.0:0", false)), (any4, None));
+        assert_eq!(kinds(listening_on("[::]:0", true)), (None, any6));
+        assert_eq!(kinds(listening_on("[::]:0", false)), (any4, any6));
+        assert_eq!(kinds(listening_on("[::ffff:127.0.0.1]:0", false)), (Some(Ipv4Addr::LOCALHOST), None));
     }
 
     fn item(origin: Origin, public: bool, content_type: &'static str) -> Item {

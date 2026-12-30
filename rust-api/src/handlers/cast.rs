@@ -66,7 +66,7 @@ async fn current(state: &AppState) -> AppResult<Json<CastSettings>> {
     Ok(Json(CastSettings {
         enabled: settings.enabled,
         server_url: settings.server_url,
-        detected_url: source::server_address(None, config.server_port, towards).await,
+        detected_url: source::server_address(None, state.cast.server(), towards).await,
         searches: config.mdns.is_some() || config.ssdp.is_some(),
         devices: devices
             .into_iter()
