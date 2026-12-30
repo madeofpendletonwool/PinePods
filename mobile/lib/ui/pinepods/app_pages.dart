@@ -52,15 +52,19 @@ void openAppPage(BuildContext context, String page) {
     Provider.of<PagerBloc>(context, listen: false).changePage(tab);
     return;
   }
+  pushAppPage(context, page);
+}
+
+/// Opens a page on top, with a back button, even if it has a tab.
+Future<void> pushAppPage(BuildContext context, String page) {
   if (page == 'Settings') {
-    Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(
+    return Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(
       fullscreenDialog: true,
       settings: const RouteSettings(name: 'settings'),
       builder: (_) => const Settings(),
     ));
-    return;
   }
-  Navigator.push(
+  return Navigator.push(
     context,
     MaterialPageRoute<void>(
       settings: RouteSettings(name: page.toLowerCase()),
