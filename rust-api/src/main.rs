@@ -71,6 +71,10 @@ async fn run() -> AppResult<()> {
           config.database.host, config.database.port, config.database.username, 
           config.database.name, config.database.db_type);
 
+    // Determine the address to bind to
+    let addr = SocketAddr::from(([0, 0, 0, 0], config.server.port));
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+
     // Initialize database pool
     let db_pool = DatabasePool::new(&config).await?;
     info!("Database pool initialized");
@@ -123,7 +127,7 @@ async fn run() -> AppResult<()> {
         ai_available: services::ai_client::AiAvailability::new(),
         ask: Default::default(),
         merged_episodes: Default::default(),
-        cast: services::cast::CastHub::new(config.cast.clone()),
+        cast: services::cast::CastHub::new(config.cast.clone(), services::cast::source::Listening::on(&listener)?),
         plugins: Default::default(),
     };
 
@@ -183,15 +187,10 @@ async fn run() -> AppResult<()> {
         }
     });
 
-    // Determine the address to bind to
-    let addr = SocketAddr::from(([0, 0, 0, 0], config.server.port));
     info!("🌐 PinePods Rust API listening on http://{}", addr);
     info!("📊 Health check available at: http://{}/api/health", addr);
     debug!("🔍 API check available at: http://{}/api/pinepods_check", addr);
     info!("Server listening on {}", addr);
-
-    // Start the server
-    let listener = tokio::net::TcpListener::bind(addr).await?;
     debug!("✅ PinePods Rust API server started successfully!");
 
     // The startup refresh runs in the background once requests are accepted.

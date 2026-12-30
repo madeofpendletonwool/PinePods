@@ -420,7 +420,7 @@ impl Config {
             oidc,
             api,
             demo: DemoConfig::from_env()?,
-            cast: crate::services::cast::CastConfig::from_env(8032),
+            cast: crate::services::cast::CastConfig::from_env(),
         })
     }
 

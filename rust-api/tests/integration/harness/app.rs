@@ -172,7 +172,7 @@ impl TestApp {
             task_manager.clone(),
             db_pool.clone(),
         ).with_demo(config.demo.enabled));
-        let cast = pinepods_api::services::cast::CastHub::new(config.cast.clone());
+        let cast = pinepods_api::services::cast::CastHub::new(config.cast.clone(), Default::default());
         let state = AppState {
             cast,
             plugins: Default::default(),

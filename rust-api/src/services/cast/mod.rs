@@ -29,7 +29,7 @@ pub mod tracker;
 pub mod upnp;
 
 use std::collections::BTreeMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -39,6 +39,7 @@ use tracing::{debug, info, warn};
 
 use self::db::{Device, Found, Kind};
 use self::device::{Handle, Msg};
+use self::source::Listening;
 use crate::error::AppResult;
 use crate::services::trusted_networks::{self, Suggestion};
 use crate::services::url_guard;
@@ -55,8 +56,6 @@ pub struct CastConfig {
     pub ssdp_port: u16,
     /// How long to wait for answers.
     pub search_time: Duration,
-    /// The port this server answers devices on.
-    pub server_port: u16,
     /// How often a device is looked at, playing and idle.
     pub poll: Duration,
     pub idle_poll: Duration,
@@ -73,13 +72,11 @@ pub struct CastConfig {
 
 impl CastConfig {
     /// `CAST_DISCOVERY=false` never sends multicast; devices can still be added by address.
-    pub fn from_env(api_port: u16) -> Self {
+    pub fn from_env() -> Self {
         let search = crate::config::env_switch("CAST_DISCOVERY");
         Self {
             mdns: search.then(|| SocketAddr::from(([224, 0, 0, 251], 5353))),
             ssdp: search.then(|| SocketAddr::from(([239, 255, 255, 250], 1900))),
-            // The container's web server is in front of the API.
-            server_port: if source::in_container() { 8040 } else { api_port },
             ..Self::default()
         }
     }
@@ -94,7 +91,6 @@ impl Default for CastConfig {
             mdns_port: 5353,
             ssdp_port: 1900,
             search_time: Duration::from_secs(4),
-            server_port: 8040,
             poll: Duration::from_secs(1),
             idle_poll: Duration::from_secs(20),
             offline_after: Duration::from_secs(30),
@@ -122,6 +118,7 @@ pub struct BlockedDevice {
 
 struct Inner {
     config: CastConfig,
+    server: Listening,
     changed: Notify,
     stopping: AtomicBool,
     handles: tokio::sync::Mutex<BTreeMap<i32, Handle>>,
@@ -134,12 +131,18 @@ struct Inner {
 pub struct CastHub(Arc<Inner>);
 
 impl CastHub {
-    pub fn new(config: CastConfig) -> Self {
-        Self(Arc::new(Inner { config, changed: Notify::new(), stopping: AtomicBool::new(false), handles: Default::default(), blocked: Default::default(), looking: Default::default() }))
+    pub fn new(config: CastConfig, listening: Listening) -> Self {
+        // The container's web server is in front of the API.
+        let server = if source::in_container() { Listening { v4: Some(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 8040)), v6: None } } else { listening };
+        Self(Arc::new(Inner { config, server, changed: Notify::new(), stopping: AtomicBool::new(false), handles: Default::default(), blocked: Default::default(), looking: Default::default() }))
     }
 
     pub fn config(&self) -> &CastConfig {
         &self.0.config
+    }
+
+    pub fn server(&self) -> Listening {
+        self.0.server
     }
 
     /// Settings, users or devices changed: act on it now rather than at the next look.
