@@ -995,6 +995,8 @@ impl DatabasePool {
     }
 
     // Return podcasts basic - matches Python return_pods function
+    // Unplayed and new episodes are counted once for all podcasts: a count per podcast is slow on
+    // big Postgres libraries.
     pub async fn return_pods(&self, user_id: i32) -> AppResult<Vec<crate::models::PodcastResponse>> {
         dialect_match!(self, {
             pg(pool) => {
@@ -1025,21 +1027,10 @@ impl DatabasePool {
                                 'YYYY-MM-DD"T"HH24:MI:SS') as newest_episode_date,
                         (SELECT COUNT(*) FROM "UserEpisodeHistory" h JOIN "Episodes" e ON e.episodeid = h.episodeid
                          WHERE h.userid = $1 AND e.feedid = "Podcasts".feedid) as play_count,
-                        (SELECT COUNT(*) FROM "Episodes" e
-                         WHERE e.feedid = "Podcasts".feedid
-                           AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" s
-                                           WHERE s.userid = $1 AND s.episodeid = e.episodeid AND (s.completed = TRUE OR s.hidden = TRUE)))
+                        COALESCE(c.unplayed, 0)
                         + (SELECT COUNT(*) FROM "YouTubeVideos" v
                            WHERE v.podcastid = "Podcasts".podcastid AND COALESCE(v.completed, FALSE) = FALSE AND v.hidden = FALSE) as unplayed_count,
-                        (SELECT COUNT(*) FROM "Episodes" e
-                         WHERE e.feedid = "Podcasts".feedid
-                           AND e.episodepubdate > (SELECT l.episodepubdate FROM "UserEpisodeHistory" h
-                                                   JOIN "Episodes" l ON l.episodeid = h.episodeid
-                                                   WHERE h.userid = $1 AND l.feedid = "Podcasts".feedid
-                                                     AND h.listenduration > 0 AND h.listendate IS NOT NULL
-                                                   ORDER BY h.listendate DESC, l.episodepubdate DESC LIMIT 1)
-                           AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" s
-                                           WHERE s.userid = $1 AND s.episodeid = e.episodeid AND (s.completed = TRUE OR s.hidden = TRUE)))
+                        COALESCE(c.fresh, 0)
                         + (SELECT COUNT(*) FROM "YouTubeVideos" v
                            WHERE v.podcastid = "Podcasts".podcastid AND COALESCE(v.completed, FALSE) = FALSE AND v.hidden = FALSE
                              AND v.publishedat > (SELECT l.publishedat FROM "UserVideoHistory" h
@@ -1048,6 +1039,24 @@ impl DatabasePool {
                                                     AND h.listenduration > 0 AND h.listendate IS NOT NULL
                                                   ORDER BY h.listendate DESC, l.publishedat DESC LIMIT 1)) as new_count
                     FROM "Podcasts"
+                    LEFT JOIN (
+                        SELECT e.feedid AS countedfeed, COUNT(*) AS unplayed,
+                               COUNT(CASE WHEN e.episodepubdate > lp.lastdate THEN 1 END) AS fresh
+                        FROM "Episodes" e
+                        LEFT JOIN (
+                            SELECT r.playedfeed, r.lastdate
+                            FROM (SELECT l.feedid AS playedfeed, l.episodepubdate AS lastdate,
+                                         ROW_NUMBER() OVER (PARTITION BY l.feedid ORDER BY h.listendate DESC, l.episodepubdate DESC) AS rn
+                                  FROM "UserEpisodeHistory" h
+                                  JOIN "Episodes" l ON l.episodeid = h.episodeid
+                                  WHERE h.userid = $1 AND h.listenduration > 0 AND h.listendate IS NOT NULL) r
+                            WHERE r.rn = 1
+                        ) lp ON lp.playedfeed = e.feedid
+                        WHERE e.feedid IN (SELECT p.feedid FROM "Podcasts" p WHERE p.userid = $1)
+                          AND NOT EXISTS (SELECT 1 FROM "UserEpisodeState" s
+                                          WHERE s.userid = $1 AND s.episodeid = e.episodeid AND (s.completed = TRUE OR s.hidden = TRUE))
+                        GROUP BY e.feedid
+                    ) c ON c.countedfeed = "Podcasts".feedid
                     WHERE userid = $1 AND COALESCE(displaypodcast, TRUE) = TRUE AND subscribed = TRUE
                     ORDER BY podcastname"#
                 )
@@ -1111,21 +1120,10 @@ impl DatabasePool {
                                     '%Y-%m-%dT%H:%i:%s') as newest_episode_date,
                         (SELECT COUNT(*) FROM UserEpisodeHistory h JOIN Episodes e ON e.EpisodeID = h.EpisodeID
                          WHERE h.UserID = ? AND e.FeedID = Podcasts.FeedID) as play_count,
-                        (SELECT COUNT(*) FROM Episodes e
-                         WHERE e.FeedID = Podcasts.FeedID
-                           AND NOT EXISTS (SELECT 1 FROM UserEpisodeState s
-                                           WHERE s.UserID = ? AND s.EpisodeID = e.EpisodeID AND (s.Completed = 1 OR s.Hidden = 1)))
+                        COALESCE(c.unplayed, 0)
                         + (SELECT COUNT(*) FROM YouTubeVideos v
                            WHERE v.PodcastID = Podcasts.PodcastID AND COALESCE(v.Completed, 0) = 0 AND v.Hidden = 0) as unplayed_count,
-                        (SELECT COUNT(*) FROM Episodes e
-                         WHERE e.FeedID = Podcasts.FeedID
-                           AND e.EpisodePubDate > (SELECT l.EpisodePubDate FROM UserEpisodeHistory h
-                                                   JOIN Episodes l ON l.EpisodeID = h.EpisodeID
-                                                   WHERE h.UserID = ? AND l.FeedID = Podcasts.FeedID
-                                                     AND h.ListenDuration > 0 AND h.ListenDate IS NOT NULL
-                                                   ORDER BY h.ListenDate DESC, l.EpisodePubDate DESC LIMIT 1)
-                           AND NOT EXISTS (SELECT 1 FROM UserEpisodeState s
-                                           WHERE s.UserID = ? AND s.EpisodeID = e.EpisodeID AND (s.Completed = 1 OR s.Hidden = 1)))
+                        COALESCE(c.fresh, 0)
                         + (SELECT COUNT(*) FROM YouTubeVideos v
                            WHERE v.PodcastID = Podcasts.PodcastID AND COALESCE(v.Completed, 0) = 0 AND v.Hidden = 0
                              AND v.PublishedAt > (SELECT l.PublishedAt FROM UserVideoHistory h
@@ -1134,6 +1132,24 @@ impl DatabasePool {
                                                     AND h.ListenDuration > 0 AND h.ListenDate IS NOT NULL
                                                   ORDER BY h.ListenDate DESC, l.PublishedAt DESC LIMIT 1)) as new_count
                     FROM Podcasts
+                    LEFT JOIN (
+                        SELECT e.FeedID AS countedfeed, COUNT(*) AS unplayed,
+                               COUNT(CASE WHEN e.EpisodePubDate > lp.lastdate THEN 1 END) AS fresh
+                        FROM Episodes e
+                        LEFT JOIN (
+                            SELECT r.playedfeed, r.lastdate
+                            FROM (SELECT l.FeedID AS playedfeed, l.EpisodePubDate AS lastdate,
+                                         ROW_NUMBER() OVER (PARTITION BY l.FeedID ORDER BY h.ListenDate DESC, l.EpisodePubDate DESC) AS rn
+                                  FROM UserEpisodeHistory h
+                                  JOIN Episodes l ON l.EpisodeID = h.EpisodeID
+                                  WHERE h.UserID = ? AND h.ListenDuration > 0 AND h.ListenDate IS NOT NULL) r
+                            WHERE r.rn = 1
+                        ) lp ON lp.playedfeed = e.FeedID
+                        WHERE e.FeedID IN (SELECT p.FeedID FROM Podcasts p WHERE p.UserID = ?)
+                          AND NOT EXISTS (SELECT 1 FROM UserEpisodeState s
+                                          WHERE s.UserID = ? AND s.EpisodeID = e.EpisodeID AND (s.Completed = 1 OR s.Hidden = 1))
+                        GROUP BY e.FeedID
+                    ) c ON c.countedfeed = Podcasts.FeedID
                     WHERE UserID = ? AND COALESCE(DisplayPodcast, 1) = 1 AND Subscribed = 1
                     ORDER BY PodcastName"
                 )
