@@ -89,6 +89,13 @@ class Podcast {
   /// (from the PinePods `isfavorite` column); not persisted to local disk.
   bool isFavorite;
 
+  /// When the newest episode came out. Server-derived; not persisted.
+  final DateTime? newestEpisodeDate;
+
+  /// Unfinished episodes newer than the one last listened to, or null when the
+  /// server is too old to say. Server-derived; not persisted.
+  final int? newCount;
+
   Podcast({
     required this.guid,
     required String url,
@@ -107,6 +114,8 @@ class Podcast {
     this.newEpisodes = false,
     this.persons,
     this.isFavorite = false,
+    this.newestEpisodeDate,
+    this.newCount,
     DateTime? lastUpdated,
   })  : url = url.forceHttps,
         imageUrl = imageUrl?.forceHttps,

@@ -175,6 +175,9 @@ pub struct PodcastResponse {
     pub play_count: i64,
     /// Episodes (and videos) of this podcast the user hasn't finished.
     pub unplayed_count: i64,
+    /// Those of them that came out after the one the user last listened to; 0 when they haven't
+    /// listened to any.
+    pub new_count: i64,
 }
 
 // Lean per-subscription inputs for the recommendation taste profile (#103). Deliberately

@@ -328,6 +328,10 @@
   "@semantics_layout_option_compact_grid": {
     "description": "Describes compact grid layout button"
   },
+  "semantics_layout_option_medium_grid": "Medium grid layout",
+  "@semantics_layout_option_medium_grid": {
+    "description": "Describes medium grid layout button"
+  },
   "semantics_layout_option_grid": "Grid layout",
   "@semantics_layout_option_grid": {
     "description": "Describes grid layout button"
@@ -1745,6 +1749,11 @@
   "sort_fewest_episodes": "Fewest episodes",
   "sort_recently_followed": "Recently followed",
   "sort_first_followed": "First followed",
+  "sort_latest_episode": "Latest episode",
+  "no_favorite_podcasts": "No favorite podcasts",
+  "no_favorite_podcasts_body": "Open a podcast and tap its star to see it here",
+  "new_episodes_count": "{count, plural, =1{1 new episode} other{{count} new episodes}}",
+  "@new_episodes_count": {"placeholders": {"count": {"type": "int"}}},
   "podcasts_unavailable": "Podcasts Unavailable",
   "failed_to_load_podcasts": "Failed to load your podcasts",
   "no_podcasts_subscribed": "You haven't subscribed to any podcasts yet. Search for podcasts to get started!",

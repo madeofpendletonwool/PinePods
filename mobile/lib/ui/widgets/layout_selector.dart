@@ -5,6 +5,7 @@
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/entities/app_settings.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
+import 'package:pinepods_mobile/ui/widgets/podcast_grid_delegate.dart';
 import 'package:pinepods_mobile/ui/widgets/slider_handle.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -65,10 +66,14 @@ class _LayoutSelectorWidgetState extends State<LayoutSelectorWidget> {
                               size: 18,
                             ),
                           ),
-                          ExcludeSemantics(
-                            child: Text(
-                              L.of(context)!.layout_label,
-                              style: Theme.of(context).textTheme.titleMedium,
+                          Flexible(
+                            child: ExcludeSemantics(
+                              child: Text(
+                                L.of(context)!.layout_label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
                             ),
                           ),
                         ],
@@ -83,6 +88,8 @@ class _LayoutSelectorWidgetState extends State<LayoutSelectorWidget> {
                             settingsBloc.layoutMode(0);
                           },
                           style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(48, 40),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
                             backgroundColor: mode == 0 ? Theme.of(context).primaryColor : null,
                           ),
                           child: Semantics(
@@ -104,14 +111,41 @@ class _LayoutSelectorWidgetState extends State<LayoutSelectorWidget> {
                             settingsBloc.layoutMode(1);
                           },
                           style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(48, 40),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
                             backgroundColor: mode == 1 ? Theme.of(context).primaryColor : null,
                           ),
                           child: Semantics(
                             selected: mode == 1,
                             label: L.of(context)!.semantics_layout_option_compact_grid,
                             child: Icon(
-                              PhosphorIconsRegular.gridFour,
+                              PhosphorIconsRegular.square,
+                              size: 12,
                               color: mode == 1 ? Theme.of(context).canvasColor : Theme.of(context).primaryColor,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          right: 8.0,
+                        ),
+                        child: OutlinedButton(
+                          onPressed: () {
+                            settingsBloc.layoutMode(mediumGridLayout);
+                          },
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(48, 40),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            backgroundColor: mode == mediumGridLayout ? Theme.of(context).primaryColor : null,
+                          ),
+                          child: Semantics(
+                            selected: mode == mediumGridLayout,
+                            label: L.of(context)!.semantics_layout_option_medium_grid,
+                            child: Icon(
+                              PhosphorIconsRegular.square,
+                              size: 18,
+                              color: mode == mediumGridLayout ? Theme.of(context).canvasColor : Theme.of(context).primaryColor,
                             ),
                           ),
                         ),
@@ -125,13 +159,16 @@ class _LayoutSelectorWidgetState extends State<LayoutSelectorWidget> {
                             settingsBloc.layoutMode(2);
                           },
                           style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(48, 40),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
                             backgroundColor: mode == 2 ? Theme.of(context).primaryColor : null,
                           ),
                           child: Semantics(
                             selected: mode == 2,
                             label: L.of(context)!.semantics_layout_option_grid,
                             child: Icon(
-                              PhosphorIconsRegular.squaresFour,
+                              PhosphorIconsRegular.square,
+                              size: 24,
                               color: mode == 2 ? Theme.of(context).canvasColor : Theme.of(context).primaryColor,
                             ),
                           ),

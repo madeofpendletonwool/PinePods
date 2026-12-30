@@ -4,16 +4,22 @@
 
 import 'package:pinepods_mobile/entities/podcast.dart';
 import 'package:pinepods_mobile/entities/pinepods_search.dart';
+import 'package:pinepods_mobile/l10n/L.dart';
 import 'package:pinepods_mobile/ui/pinepods/podcast_details.dart';
+import 'package:pinepods_mobile/ui/widgets/new_episodes_badge.dart';
 import 'package:pinepods_mobile/ui/widgets/tile_image.dart';
 import 'package:flutter/material.dart';
 
 class PinepodsPodcastGridTile extends StatelessWidget {
   final Podcast podcast;
 
+  /// Called when the user comes back from the podcast's page.
+  final VoidCallback? onReturn;
+
   const PinepodsPodcastGridTile({
     super.key,
     required this.podcast,
+    this.onReturn,
   });
 
   UnifiedPinepodsPodcast _convertToUnifiedPodcast() {
@@ -38,6 +44,7 @@ class PinepodsPodcastGridTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final newCount = podcast.newCount ?? 0;
     return GestureDetector(
       onTap: () {
         final unifiedPodcast = _convertToUnifiedPodcast();
@@ -50,17 +57,28 @@ class PinepodsPodcastGridTile extends StatelessWidget {
               isFollowing: true, // These are subscribed podcasts
             ),
           ),
-        );
+        ).then((_) => onReturn?.call());
       },
       child: Semantics(
-        label: podcast.title,
+        label: newCount > 0 ? '${podcast.title}, ${L.of(context)!.new_episodes_count(newCount)}' : podcast.title,
         child: GridTile(
-          child: KeyedSubtree(
-            key: Key('tilehero${podcast.imageUrl}:${podcast.link}'),
-            child: TileImage(
-              url: podcast.imageUrl!,
-              size: 18.0,
-            ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              KeyedSubtree(
+                key: Key('tilehero${podcast.imageUrl}:${podcast.link}'),
+                child: TileImage(
+                  url: podcast.imageUrl!,
+                  size: 18.0,
+                ),
+              ),
+              if (newCount > 0)
+                PositionedDirectional(
+                  top: 4,
+                  end: 4,
+                  child: ExcludeSemantics(child: NewEpisodesBadge(count: newCount)),
+                ),
+            ],
           ),
         ),
       ),

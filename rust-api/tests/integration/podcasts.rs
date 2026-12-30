@@ -501,6 +501,61 @@ async fn podcast_list_counts_each_users_unplayed_episodes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn podcast_list_counts_unplayed_episodes_since_the_last_one_listened_to() {
+    let app = TestApp::new().await;
+    let user = app.user("follower").await;
+    let other = app.user("bystander").await;
+    let mut feed = Feed::new("Weekly Show");
+    for n in 1..=5 {
+        feed = feed.episode(Episode::new(n).pub_date(chrono::Utc::now() - chrono::Duration::days(7 * (6 - n as i64))));
+    }
+    let url = app.feed("weekly.xml", &feed);
+    let pod = app.subscribe(&user, &url, 5).await;
+    app.subscribe(&other, &url, 5).await;
+    let mut eps = Vec::new();
+    for n in 1..=5 {
+        eps.push(app.episode_id(&user, pod, &format!("Episode {n}")).await);
+    }
+    let act = |path: &'static str, body: serde_json::Value| app.post(path).key(&user).json(&body).send();
+    let one = |ep: i32| json!({ "episode_id": ep, "user_id": user.id, "is_youtube": false });
+    let listen = |ep: i32| act("/api/data/record_listen_duration", json!({ "episode_id": ep, "user_id": user.id, "listen_duration": 60.0 }));
+    let listened_on = |ep: i32, day: &str| {
+        let sql = format!(r#"UPDATE "UserEpisodeHistory" SET ListenDate = '{day} 12:00:00' WHERE UserID = {} AND EpisodeID = {ep}"#, user.id);
+        let app = &app;
+        async move { exec(app, &sql).await }
+    };
+    let new_count = |who| {
+        let app = &app;
+        async move { app.podcasts(who).await[0]["new_count"].as_i64().unwrap() }
+    };
+
+    assert_eq!(new_count(&user).await, 0, "nothing listened to yet");
+
+    listen(eps[2]).await.assert_ok();
+    listened_on(eps[2], "2026-01-02").await;
+    assert_eq!(new_count(&user).await, 2);
+
+    // One finished before that isn't new, though it came out later.
+    act("/api/data/mark_episode_completed", one(eps[4])).await.assert_ok();
+    listened_on(eps[4], "2026-01-01").await;
+    assert_eq!(new_count(&user).await, 1);
+
+    // Going back to an old one counts everything unfinished since.
+    listen(eps[0]).await.assert_ok();
+    listened_on(eps[0], "2026-01-03").await;
+    assert_eq!(new_count(&user).await, 3);
+
+    act("/api/data/episodes/hide", json!({ "episodes": [{ "episode_id": eps[3], "is_youtube": false }] })).await.assert_ok();
+    assert_eq!(new_count(&user).await, 2, "hidden episodes aren't new");
+
+    // An episode reset to unplayed is no longer the last one listened to.
+    act("/api/data/mark_episode_uncompleted", one(eps[0])).await.assert_ok();
+    assert_eq!(new_count(&user).await, 0);
+
+    assert_eq!(new_count(&other).await, 0, "another user's plays don't count");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_podcast_count_display_setting_round_trips_and_is_private() {
     let app = TestApp::new().await;
     let user = app.user("counter").await;

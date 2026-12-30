@@ -5,15 +5,20 @@
 import 'package:pinepods_mobile/entities/podcast.dart';
 import 'package:pinepods_mobile/entities/pinepods_search.dart';
 import 'package:pinepods_mobile/ui/pinepods/podcast_details.dart';
+import 'package:pinepods_mobile/ui/widgets/new_episodes_badge.dart';
 import 'package:pinepods_mobile/ui/widgets/tile_image.dart';
 import 'package:flutter/material.dart';
 
 class PinepodsPodcastTile extends StatelessWidget {
   final Podcast podcast;
 
+  /// Called when the user comes back from the podcast's page.
+  final VoidCallback? onReturn;
+
   const PinepodsPodcastTile({
     super.key,
     required this.podcast,
+    this.onReturn,
   });
 
   UnifiedPinepodsPodcast _convertToUnifiedPodcast() {
@@ -38,6 +43,7 @@ class PinepodsPodcastTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final newCount = podcast.newCount ?? 0;
     return ListTile(
       onTap: () {
         final unifiedPodcast = _convertToUnifiedPodcast();
@@ -50,7 +56,7 @@ class PinepodsPodcastTile extends StatelessWidget {
               isFollowing: true, // These are subscribed podcasts
             ),
           ),
-        );
+        ).then((_) => onReturn?.call());
       },
       minVerticalPadding: 9,
       leading: ExcludeSemantics(
@@ -70,6 +76,7 @@ class PinepodsPodcastTile extends StatelessWidget {
         '${podcast.copyright ?? ''}\n',
         maxLines: 2,
       ),
+      trailing: newCount > 0 ? NewEpisodesBadge(count: newCount) : null,
       isThreeLine: false,
     );
   }
