@@ -49,11 +49,22 @@ jobs:
           echo "android/local.properties now:"
           grep -E "flutter.version(Name|Code)" android/local.properties
 
+      - name: Set up uv
+        uses: ./.github/actions/setup-uv
+
+      - name: Update Python project versions
+        env:
+          VERSION: ${{ github.event.inputs.version }}
+        run: |
+          uv version --no-sync "$VERSION"
+          uv version --no-sync --project pinepods-ai "$VERSION"
+
       - name: Commit and push version update
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
           git add mobile/pubspec.yaml mobile/lib/core/environment.dart
+          git add pyproject.toml uv.lock pinepods-ai/pyproject.toml pinepods-ai/uv.lock
           # local.properties is gitignored but tracked — force-stage so the modification is committed
           git add -f mobile/android/local.properties
           git commit -m "chore: update version to ${{ github.event.inputs.version }} [skip ci]"
