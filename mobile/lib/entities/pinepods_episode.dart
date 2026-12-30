@@ -25,6 +25,24 @@ class PinepodsEpisode {
   /// The user hid the episode. Older servers don't say.
   final bool hidden;
 
+  /// Ad detection has run for this episode. Older servers don't say.
+  final bool adsDetected;
+
+  /// Ad ranges ad detection found, skipped or not.
+  final int adsFound;
+
+  /// Ad ranges the player skips for this user (active or confirmed).
+  final int adCount;
+
+  /// Seconds those skipped ranges cover.
+  final double adSeconds;
+
+  /// Ad ranges waiting for the user to confirm or deny them.
+  final int adsPending;
+
+  /// Length of the audio copy the ads were found on, when the transcript recorded it.
+  final double? audioDuration;
+
   /// Absolute path to a locally-cached copy of [episodeArtwork], if one was
   /// downloaded alongside the audio. Lets the artwork render with no network
   /// (offline). Null for server/streamed episodes.
@@ -51,6 +69,12 @@ class PinepodsEpisode {
     this.saveDate,
     this.localImagePath,
     this.hidden = false,
+    this.adsDetected = false,
+    this.adsFound = 0,
+    this.adCount = 0,
+    this.adSeconds = 0,
+    this.adsPending = 0,
+    this.audioDuration,
   });
 
   factory PinepodsEpisode.fromJson(Map<String, dynamic> json) {
@@ -74,6 +98,12 @@ class PinepodsEpisode {
       listenDate: json['listendate'],
       saveDate: json['savedate'],
       hidden: json['hidden'] == true,
+      adsDetected: json['ads_detected'] == true,
+      adsFound: (json['ads_found'] as num?)?.toInt() ?? 0,
+      adCount: (json['ad_count'] as num?)?.toInt() ?? 0,
+      adSeconds: (json['ad_seconds'] as num?)?.toDouble() ?? 0,
+      adsPending: (json['ads_pending'] as num?)?.toInt() ?? 0,
+      audioDuration: (json['audio_duration'] as num?)?.toDouble(),
     );
   }
 
@@ -101,6 +131,12 @@ class PinepodsEpisode {
       saveDate: saveDate,
       localImagePath: localImagePath,
       hidden: hidden,
+      adsDetected: adsDetected,
+      adsFound: adsFound,
+      adCount: adCount,
+      adSeconds: adSeconds,
+      adsPending: adsPending,
+      audioDuration: audioDuration,
     );
   }
 
@@ -122,6 +158,12 @@ class PinepodsEpisode {
       'is_youtube': isYoutube,
       'is_video': isVideo,
       'podcastid': podcastId,
+      'ads_detected': adsDetected,
+      'ads_found': adsFound,
+      'ad_count': adCount,
+      'ad_seconds': adSeconds,
+      'ads_pending': adsPending,
+      'audio_duration': audioDuration,
     };
   }
 

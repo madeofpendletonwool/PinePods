@@ -301,7 +301,11 @@ class _PinepodsEpisodeCardState extends State<PinepodsEpisodeCard> {
                           children: [
                             Flexible(
                               child: Text(
-                                '${widget.episode.formattedPubDate}  ·  $_timeLabel',
+                                [
+                                  widget.episode.formattedPubDate,
+                                  _timeLabel,
+                                  if (adSummaryText(context, widget.episode) case final ad?) ad,
+                                ].join('  ·  '),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 12, color: muted),
@@ -522,6 +526,18 @@ class _ProgressRingPainter extends CustomPainter {
   @override
   bool shouldRepaint(_ProgressRingPainter old) =>
       old.progress != progress || old.color != color || old.trackColor != trackColor || old.fillColor != fillColor;
+}
+
+/// Short text for an episode's ad summary: "4 ads · 15m", or "4 ads to review" while some wait for
+/// the user. Null when ad detection hasn't run or the user rejected all it found. [showNone] also
+/// says when it found none.
+String? adSummaryText(BuildContext context, PinepodsEpisode episode, {bool showNone = false}) {
+  if (!episode.adsDetected) return null;
+  final l = L.of(context)!;
+  if (episode.adsFound <= 0) return showNone ? l.ad_summary_none : null;
+  if (episode.adsPending > 0) return l.ad_summary_pending(episode.adsPending);
+  if (episode.adCount <= 0) return null;
+  return l.ad_summary(episode.adCount, humanDuration(episode.adSeconds.round()));
 }
 
 /// Compact human duration: "1h 5m", "45m", "<1m".

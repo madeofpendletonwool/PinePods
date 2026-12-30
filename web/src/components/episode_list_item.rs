@@ -12,6 +12,7 @@ use crate::components::gen_funcs::format_time;
 use crate::components::safehtml::RawHtml;
 use crate::components::inbox_actions::{self, InboxAction};
 use crate::components::labels::LabelChips;
+use crate::components::ad_summary::AdSummaryBadge;
 use crate::requests::episode::Episode;
 use crate::components::i18n::use_translation;
 use yew_router::history::BrowserHistory;
@@ -775,6 +776,7 @@ fn episode_list_item_body(props: &EpisodeListItemProps) -> Html {
                                 html! { <span>{ episode_duration_str.clone() }</span> }
                             }
                         }
+                        <AdSummaryBadge episode={props.episode.clone()} />
                         <span class="ep-meta-icons">
                             if *is_hidden {
                                 <i class="ph ph-eye-slash" title={i18n.t("triage.hidden").to_string()}></i>

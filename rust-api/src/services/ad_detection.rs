@@ -15,7 +15,7 @@ use crate::services::shared_videos::{self, Work};
 use crate::services::{ad_detection_llm, ai_client, ai_settings, audio_processing, transcription};
 use serde::Serialize;
 use sqlx::Row;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use tracing::{debug, warn};
 use crate::database::dialect::dialect_match;
@@ -78,6 +78,23 @@ pub struct SkipSegmentView {
     /// SponsorBlock's category, for segments from there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
+}
+
+impl SkipSegmentView {
+    /// Whether the player skips this range: an ad only while active or confirmed, others always.
+    pub fn skips(&self) -> bool {
+        self.kind != KIND_AD || self.status.as_deref().is_some_and(ad_skips)
+    }
+}
+
+/// An ad's status for a user: their review, or what the podcast's settings say without one.
+fn ad_status(review: Option<String>, auto_activate: bool) -> String {
+    review.unwrap_or_else(|| if auto_activate { "active" } else { "pending" }.to_string())
+}
+
+/// Whether an ad with this status is skipped.
+fn ad_skips(status: &str) -> bool {
+    matches!(status, "active" | "confirmed")
 }
 
 /// Whether ad detection has already run for this episode or video (its own guard column).
@@ -551,14 +568,7 @@ pub async fn get_episode_skip_segments_for_user(
     Ok(rows
         .into_iter()
         .map(|(segment_id, kind, start_time, end_time, source, review_status, auto_activate)| {
-            let status = if kind == KIND_AD {
-                Some(match review_status {
-                    Some(s) => s, // 'confirmed' | 'rejected'
-                    None => if auto_activate { "active".to_string() } else { "pending".to_string() },
-                })
-            } else {
-                None
-            };
+            let status = (kind == KIND_AD).then(|| ad_status(review_status, auto_activate));
             SkipSegmentView { segment_id, kind, start_time, end_time, source, status, category: None }
         })
         .collect())
@@ -592,4 +602,139 @@ pub async fn ad_audio_match(db_pool: &DatabasePool, user_id: i32, episode_id: i3
         }
     };
     AdAudioMatch { analyzed, download: download.to_string() }
+}
+
+/// What ad detection found for an episode, as one user's player skips it.
+#[derive(Debug, Clone, Default, Serialize, utoipa::ToSchema)]
+pub struct AdSummary {
+    /// Whether ad detection has run for the episode.
+    pub detected: bool,
+    /// Ad ranges detection found, skipped or not.
+    pub found: i32,
+    /// Ad ranges the user's player skips (active or confirmed for them).
+    pub count: i32,
+    /// Seconds those skipped ranges cover.
+    pub seconds: f64,
+    /// Ad ranges waiting for the user to confirm or deny them.
+    pub pending: i32,
+    /// Length of the audio copy the ads were found on, when the transcript recorded it.
+    pub audio_duration: Option<f64>,
+}
+
+/// Ad-detection summaries for `user_id`, keyed by episode id. Ids with no episode row are absent.
+pub async fn episode_ad_summaries(
+    db_pool: &DatabasePool,
+    user_id: i32,
+    episode_ids: &[i32],
+) -> Result<HashMap<i32, AdSummary>, String> {
+    if episode_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(i32, bool, Option<f64>)> = dialect_match!(db_pool, {
+        pg(pool) => q::query(r#"
+            SELECT e.episodeid AS episodeid,
+                   COALESCE(e.adsdetected, FALSE) AS detected,
+                   (SELECT t.audioduration FROM "EpisodeTranscripts" t
+                     WHERE t.episodeid = e.episodeid AND t.status = 'complete'
+                       AND t.audioduration IS NOT NULL
+                     ORDER BY t.transcriptid DESC LIMIT 1) AS audioduration
+            FROM "Episodes" e
+            WHERE e.episodeid = ANY($1)
+        "#)
+        .bind(episode_ids)
+        .fetch_all(pool).await.map_err(|e| e.to_string())?
+        .into_iter().map(|r| (
+            r.try_get::<i32, _>("episodeid").unwrap_or(0),
+            r.try_get::<bool, _>("detected").unwrap_or(false),
+            r.try_get::<Option<f64>, _>("audioduration").ok().flatten(),
+        )).collect(),
+        mysql(pool) => {
+            let marks = vec!["?"; episode_ids.len()].join(",");
+            let sql = format!(
+                "SELECT e.EpisodeID AS episodeid, COALESCE(e.AdsDetected, 0) AS detected, \
+                 (SELECT t.AudioDuration FROM EpisodeTranscripts t WHERE t.EpisodeID = e.EpisodeID AND t.Status = 'complete' AND t.AudioDuration IS NOT NULL ORDER BY t.TranscriptID DESC LIMIT 1) AS audioduration \
+                 FROM Episodes e WHERE e.EpisodeID IN ({marks})"
+            );
+            let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
+            for id in episode_ids {
+                query = query.bind(*id);
+            }
+            query.fetch_all(pool).await.map_err(|e| e.to_string())?
+                .into_iter().map(|r| (
+                    r.try_get::<i32, _>("episodeid").unwrap_or(0),
+                    r.try_get::<i64, _>("detected").map(|d| d != 0).unwrap_or(false),
+                    r.try_get::<Option<f64>, _>("audioduration").ok().flatten(),
+                )).collect()
+        },
+    });
+    let mut summaries: HashMap<i32, AdSummary> = rows
+        .into_iter()
+        .map(|(id, detected, audio_duration)| (id, AdSummary { detected, audio_duration, ..AdSummary::default() }))
+        .collect();
+    let detected: Vec<i32> = summaries.iter().filter(|(_, s)| s.detected).map(|(id, _)| *id).collect();
+    if detected.is_empty() {
+        return Ok(summaries);
+    }
+    let ads: Vec<(i32, f64, Option<String>, bool)> = dialect_match!(db_pool, {
+        pg(pool) => q::query(r#"
+            SELECT s.episodeid, s.endtime - s.starttime AS seconds, r.status AS review_status,
+                   COALESCE(p.adskipautoactivate, TRUE) AS auto_activate
+            FROM "EpisodeSkipSegments" s
+            JOIN "Episodes" e ON e.episodeid = s.episodeid
+            LEFT JOIN "EpisodeAdSkipReview" r ON r.segmentid = s.segmentid AND r.userid = $2
+            LEFT JOIN "Podcasts" p ON p.feedid = e.feedid AND p.userid = $2
+            WHERE s.episodeid = ANY($1) AND s.kind = 'ad' AND s.source <> 'sponsorblock'
+        "#)
+        .bind(&detected[..]).bind(user_id)
+        .fetch_all(pool).await.map_err(|e| e.to_string())?
+        .into_iter().map(|r| (
+            r.try_get::<i32, _>("episodeid").unwrap_or(0),
+            r.try_get::<f64, _>("seconds").unwrap_or(0.0),
+            r.try_get::<Option<String>, _>("review_status").ok().flatten(),
+            r.try_get::<bool, _>("auto_activate").unwrap_or(true),
+        )).collect(),
+        mysql(pool) => {
+            let marks = vec!["?"; detected.len()].join(",");
+            let sql = format!(
+                "SELECT s.EpisodeID AS episodeid, s.EndTime - s.StartTime AS seconds, r.Status AS review_status, \
+                 COALESCE(p.AdSkipAutoActivate, 1) AS auto_activate \
+                 FROM EpisodeSkipSegments s \
+                 JOIN Episodes e ON e.EpisodeID = s.EpisodeID \
+                 LEFT JOIN EpisodeAdSkipReview r ON r.SegmentID = s.SegmentID AND r.UserID = ? \
+                 LEFT JOIN Podcasts p ON p.FeedID = e.FeedID AND p.UserID = ? \
+                 WHERE s.EpisodeID IN ({marks}) AND s.Kind = 'ad' AND s.Source <> 'sponsorblock'"
+            );
+            let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str())).bind(user_id).bind(user_id);
+            for id in &detected {
+                query = query.bind(*id);
+            }
+            query.fetch_all(pool).await.map_err(|e| e.to_string())?
+                .into_iter().map(|r| (
+                    r.try_get::<i32, _>("episodeid").unwrap_or(0),
+                    r.try_get::<f64, _>("seconds").unwrap_or(0.0),
+                    r.try_get::<Option<String>, _>("review_status").ok().flatten(),
+                    r.try_get::<i8, _>("auto_activate").map(|v| v != 0).unwrap_or(true),
+                )).collect()
+        },
+    });
+    for (episode_id, seconds, review, auto_activate) in ads {
+        let Some(summary) = summaries.get_mut(&episode_id) else { continue };
+        let status = ad_status(review, auto_activate);
+        summary.found += 1;
+        if ad_skips(&status) {
+            summary.count += 1;
+            summary.seconds += seconds;
+        } else if status == "pending" {
+            summary.pending += 1;
+        }
+    }
+    Ok(summaries)
+}
+
+/// [`episode_ad_summaries`], or none when they can't be read: episodes are shown without them.
+pub async fn ad_summaries_or_none(db_pool: &DatabasePool, user_id: i32, episode_ids: &[i32]) -> HashMap<i32, AdSummary> {
+    episode_ad_summaries(db_pool, user_id, episode_ids).await.unwrap_or_else(|e| {
+        warn!("Could not read ad summaries: {e}");
+        HashMap::new()
+    })
 }

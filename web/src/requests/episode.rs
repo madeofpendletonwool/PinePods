@@ -75,6 +75,24 @@ pub struct Episode {
     pub match_rank: Option<i32>,
     /// The user hid the episode.
     pub hidden: bool,
+    /// Ad detection has run for this episode.
+    #[serde(default)]
+    pub ads_detected: bool,
+    /// Ad ranges detection found, skipped or not.
+    #[serde(default)]
+    pub ads_found: i32,
+    /// Ad ranges the player skips for this user.
+    #[serde(default)]
+    pub ad_count: i32,
+    /// Seconds those skipped ranges cover.
+    #[serde(default)]
+    pub ad_seconds: f64,
+    /// Ad ranges waiting for the user to confirm or deny them.
+    #[serde(default)]
+    pub ads_pending: i32,
+    /// Length of the analyzed audio copy, when a transcript recorded it.
+    #[serde(default)]
+    pub audio_duration: Option<f64>,
 }
 
 impl Episode {

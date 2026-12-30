@@ -2658,6 +2658,12 @@ class PinepodsService {
           isYoutube: episodeData['is_youtube'] ?? isYoutube,
           isVideo: episodeData['is_video'] == true,
           podcastId: episodeData['podcastid'],
+          adsDetected: episodeData['ads_detected'] == true,
+          adsFound: (episodeData['ads_found'] as num?)?.toInt() ?? 0,
+          adCount: (episodeData['ad_count'] as num?)?.toInt() ?? 0,
+          adSeconds: (episodeData['ad_seconds'] as num?)?.toDouble() ?? 0,
+          adsPending: (episodeData['ads_pending'] as num?)?.toInt() ?? 0,
+          audioDuration: (episodeData['audio_duration'] as num?)?.toDouble(),
         );
       }
       return null;
