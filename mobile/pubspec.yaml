@@ -102,15 +102,9 @@ flutter:
     - assets/ca/globalsign-gcc-r6-alphassl-ca-2023.pem
 
   fonts:
-    - family: MontserratMedium
-      fonts:
-        - asset: assets/fonts/Montserrat-Medium.otf
     - family: MontserratRegular
       fonts:
         - asset: assets/fonts/Montserrat-Regular.otf
-    - family: MontserratBold
-      fonts:
-        - asset: assets/fonts/Montserrat-Bold.otf
     # Phosphor icons (MIT, see assets/fonts/Phosphor-LICENSE.txt); constants in lib/ui/icons/phosphor_icons.dart
     - family: PhosphorRegular
       fonts:

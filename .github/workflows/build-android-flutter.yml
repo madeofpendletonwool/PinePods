@@ -79,6 +79,18 @@ jobs:
           cd mobile
           flutter build apk --release --split-per-abi
 
+      - name: Check APK sizes
+        run: |
+          cd mobile/build/app/outputs/flutter-apk
+          for apk in app-*-release.apk; do
+            size=$(stat -c %s "$apk")
+            echo "$apk: $size bytes"
+            if [ "$size" -ge 30000000 ]; then
+              echo "::error::$apk is over IzzyOnDroid's 30 MB limit"
+              exit 1
+            fi
+          done
+
       - name: Build AAB
         run: |
           cd mobile
