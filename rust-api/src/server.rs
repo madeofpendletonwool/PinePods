@@ -18,14 +18,16 @@ use tokio_util::sync::{CancellationToken, DropGuard, WaitForCancellationFutureOw
 use crate::AppState;
 
 /// Serve until `stop`, and then until the requests under way are done.
-pub async fn serve(listener: TcpListener, app: Router, state: AppState, stop: impl Future<Output = ()> + Send + 'static) -> io::Result<()> {
+pub async fn serve(listener: TcpListener, app: Router, stop: impl Future<Output = ()> + Send + 'static) -> io::Result<()> {
     axum::serve(Connections(listener), app.into_make_service_with_connect_info::<Hangup>())
-        .with_graceful_shutdown(async move {
-            stop.await;
-            // Speakers play on; the next process picks them up where this one left them.
-            tokio::join!(state.plugins.stop(), state.cast.stop(&state));
-        })
+        .with_graceful_shutdown(stop)
         .await
+}
+
+pub async fn shutdown(state: AppState, signal: impl Future<Output = ()>) {
+    signal.await;
+    // Speakers play on; the next process picks them up where this one left them.
+    tokio::join!(state.plugins.stop(), state.cast.stop(&state));
 }
 
 /// Closes a request's connection, also while the other side doesn't read: ending the response

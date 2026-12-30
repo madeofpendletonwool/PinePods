@@ -311,9 +311,9 @@ impl TestApp {
     pub async fn listen(&self) -> u16 {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let (router, state) = (self.router.clone(), self.state.clone());
+        let router = self.router.clone();
         tokio::spawn(async move {
-            let _ = pinepods_api::server::serve(listener, router, state, std::future::pending()).await;
+            let _ = pinepods_api::server::serve(listener, router, std::future::pending()).await;
         });
         port
     }

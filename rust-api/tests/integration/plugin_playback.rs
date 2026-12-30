@@ -587,7 +587,7 @@ async fn stopping_the_server_does_not_wait_for_plugins() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let server = pinepods_api::server::serve(listener, app.router.clone(), app.state.clone(), async move { drop(stopped.await) });
+    let server = pinepods_api::server::serve(listener, app.router.clone(), pinepods_api::server::shutdown(app.state.clone(), async move { drop(stopped.await) }));
     let server = tokio::spawn(server);
 
     let mut playing = Vec::new();

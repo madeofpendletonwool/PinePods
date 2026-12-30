@@ -11,6 +11,7 @@ use pinepods_api::{
     openapi_router,
     redis_client::RedisClient,
     redis_manager::{ImportProgressManager, NotificationManager},
+    server,
     services::{self, scheduler::BackgroundScheduler, task_manager::TaskManager, tasks::TaskSpawner},
     AppState,
 };
@@ -195,7 +196,7 @@ async fn run() -> AppResult<()> {
 
     // The startup refresh runs in the background once requests are accepted.
     tokio::spawn(BackgroundScheduler::run_startup_refresh(scheduler_state.clone()));
-    pinepods_api::server::serve(listener, app, app_state, shutdown_signal()).await?;
+    server::serve(listener, app, server::shutdown(app_state, shutdown_signal())).await?;
 
     Ok(())
 }
