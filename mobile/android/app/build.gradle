@@ -86,6 +86,13 @@ android {
         disable 'InvalidPackage'
     }
 
+    // Compress native libraries in the APK. IzzyOnDroid rejects APKs over 30 MB.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     // Disable PNG crunching for reproducible builds
     aaptOptions {
         cruncherEnabled = false
