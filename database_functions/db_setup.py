@@ -9,7 +9,6 @@ with a proper migration-based system that is fully idempotent.
 import os
 import sys
 import logging
-from pathlib import Path
 
 # Set up basic configuration for logging
 logging.basicConfig(
@@ -19,9 +18,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # Add pinepods directory to sys.path for module import
-pinepods_path = Path(__file__).parent.parent
-sys.path.insert(0, str(pinepods_path))
-sys.path.insert(0, '/pinepods')  # Also add the container path for Docker
+sys.path.insert(0, '/pinepods')
 
 DEFAULT_DB_WAIT_TIMEOUT = 300
 
@@ -249,7 +246,7 @@ def ensure_web_api_key_file():
     logger.info("Web API key file creation skipped - background tasks now authenticate via database")
 
 
-def main():
+def setup_database():
     """Main setup function"""
     try:
         logger.info("Starting PinePods database setup...")
@@ -289,14 +286,17 @@ def main():
         return False
 
 
-if __name__ == "__main__":
+def main():
     # `--export-sqlite <file>`: write this database out as a SQLite server backup instead.
     if len(sys.argv) >= 2 and sys.argv[1] == "--export-sqlite":
         from database_functions import sqlite_export
-        sys.exit(sqlite_export.main(sys.argv[2:]))
+        return sqlite_export.main(sys.argv[2:])
     # `--import-sqlite <file> [--replace]`: fill this database from a SQLite server's data.
     if len(sys.argv) >= 2 and sys.argv[1] == "--import-sqlite":
         from database_functions import sqlite_import
-        sys.exit(sqlite_import.main(sys.argv[2:]))
-    success = main()
-    sys.exit(0 if success else 1)
+        return sqlite_import.main(sys.argv[2:])
+    return 0 if setup_database() else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

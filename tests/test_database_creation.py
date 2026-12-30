@@ -4,7 +4,7 @@ import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
-import setup_database_new as setup
+from database_functions import db_setup as setup
 
 
 class DatabaseCreation(unittest.TestCase):

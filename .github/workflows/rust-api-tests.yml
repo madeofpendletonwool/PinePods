@@ -13,7 +13,6 @@ on:
     paths:
       - 'rust-api/**'
       - 'database_functions/**'
-      - 'startup/setup_database_new.py'
       - 'mobile/lib/services/pinepods/**'
       - 'mobile/lib/entities/**'
       - 'mobile/test/contract/**'
@@ -26,7 +25,6 @@ on:
     paths:
       - 'rust-api/**'
       - 'database_functions/**'
-      - 'startup/setup_database_new.py'
       - 'mobile/lib/services/pinepods/**'
       - 'mobile/lib/entities/**'
       - 'mobile/test/contract/**'
@@ -97,7 +95,7 @@ jobs:
         uses: ./.github/actions/setup-uv
 
       - name: Database startup unit tests
-        run: python -m unittest discover -s startup -p 'test_*.py'
+        run: python -m unittest discover -s tests -p 'test_*.py'
 
       - name: Install migration dependencies
         run: |

@@ -53,12 +53,11 @@ RUN --mount=from=uv,source=/uv,target=/bin/uv uv python install
 # Install Python dependencies including PyInstaller
 COPY ./pyproject.toml ./uv.lock ./
 RUN --mount=from=uv,source=/uv,target=/bin/uv \
-    uv sync --locked --no-cache --extra mariadb --group build
+    uv sync --locked --no-install-project --no-cache --extra mariadb --group build
 ENV PATH="/build/.venv/bin:$PATH"
 
 # Copy Python source files
 COPY ./database_functions ./database_functions
-COPY ./startup/setup_database_new.py ./startup/setup_database_new.py
 
 # Build standalone database setup binary
 RUN pyinstaller --onefile \
@@ -74,7 +73,7 @@ RUN pyinstaller --onefile \
     --hidden-import argon2._password_hasher \
     --add-data "database_functions:database_functions" \
     --console \
-    startup/setup_database_new.py
+    database_functions/db_setup.py
 
 # Rust API builder stage
 FROM rust:alpine AS rust-api-builder

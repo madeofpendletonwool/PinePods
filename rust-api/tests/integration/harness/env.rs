@@ -140,7 +140,7 @@ fn schema_fingerprint() -> String {
     for rel in [
         "database_functions/migration_definitions.py",
         "database_functions/migrations.py",
-        "startup/setup_database_new.py",
+        "database_functions/db_setup.py",
         "database_functions/sqlite_baseline.py",
         "database_functions/sqlite_baseline.sql",
     ] {
@@ -265,13 +265,13 @@ async fn ensure_template(env: &TestEnv) -> String {
     name
 }
 
-/// Run the real production migration path (startup/setup_database_new.py) into `db_name`.
+/// Run the real production migration path (database_functions/db_setup.py) into `db_name`.
 pub fn run_migrations(env: &TestEnv, db_name: &str) {
     let python = var("PINEPODS_TEST_PYTHON", "python3");
     let root = repo_root();
     eprintln!("[harness] migrating template database {db_name} ({:?}) with {python}", env.backend);
     let out = Command::new(&python)
-        .arg(root.join("startup/setup_database_new.py"))
+        .args(["-m", "database_functions.db_setup"])
         .current_dir(&root)
         // Migration 004 seeds an admin from these if present; a developer's shell may well
         // have USERNAME set, which would silently plant an extra admin in every test DB.

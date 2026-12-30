@@ -22,6 +22,7 @@ updates:
     directory: "/" # Location of package manifests
     patterns: ["*"]
     multi-ecosystem-group: "uv"
+    versioning-strategy: "increase-if-necessary"
 
   - package-ecosystem: "uv" # See documentation for possible values
     directory: "/pinepods-ai" # Location of package manifests
