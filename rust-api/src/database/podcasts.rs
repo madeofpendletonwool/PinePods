@@ -175,6 +175,10 @@ async fn apply_new_podcast_defaults_mysql(conn: &mut sqlx::MySqlConnection, podc
     Ok(())
 }
 
+/// Whether a podcast has video episodes. Written as `e.is_video`, not `= true`: SQLite only uses the
+/// partial index on video episodes when the condition reads the same.
+pub(crate) const HAS_VIDEO_SQL: &str = r#"EXISTS(SELECT 1 FROM "Episodes" e WHERE e.feedid = "Podcasts".feedid AND e.is_video)"#;
+
 impl DatabasePool {
     // Add podcast - matches Python add_podcast function exactly
     pub async fn add_podcast(
@@ -1001,7 +1005,7 @@ impl DatabasePool {
         dialect_match!(self, {
             pg(pool) => {
                 let rows = q::query(
-                    r#"SELECT
+                    sqlx::AssertSqlSafe(format!(r#"SELECT
                         podcastid as podcastid,
                         COALESCE(podcastname, 'Unknown Podcast') as podcastname,
                         CASE
@@ -1018,7 +1022,7 @@ impl DatabasePool {
                         COALESCE(explicit, false) as explicit,
                         COALESCE(podcastindexid, 0) as podcastindexid,
                         COALESCE(isfavorite, false) as isfavorite,
-                        EXISTS(SELECT 1 FROM "Episodes" e WHERE e.feedid = "Podcasts".feedid AND e.is_video) as is_video,
+                        {HAS_VIDEO_SQL} as is_video,
                         TO_CHAR(COALESCE((SELECT MIN(e.episodepubdate) FROM "Episodes" e WHERE e.feedid = "Podcasts".feedid),
                                          (SELECT MIN(v.publishedat) FROM "YouTubeVideos" v WHERE v.podcastid = "Podcasts".podcastid)),
                                 'YYYY-MM-DD"T"HH24:MI:SS') as oldest_episode_date,
@@ -1058,7 +1062,7 @@ impl DatabasePool {
                         GROUP BY e.feedid
                     ) c ON c.countedfeed = "Podcasts".feedid
                     WHERE userid = $1 AND COALESCE(displaypodcast, TRUE) = TRUE AND subscribed = TRUE
-                    ORDER BY podcastname"#
+                    ORDER BY podcastname"#))
                 )
                 .bind(user_id)
                 .fetch_all(pool)

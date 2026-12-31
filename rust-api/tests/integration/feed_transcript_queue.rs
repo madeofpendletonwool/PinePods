@@ -211,6 +211,29 @@ async fn removed_links_are_not_due_and_the_text_stays() {
     assert_eq!(transcript_text(&app, ep).await.as_deref(), Some("First transcript words."));
     feed_transcripts::run_due(app.db()).await.unwrap();
     assert_eq!(hits(&app, "t/a.vtt"), 1);
+
+    // The feed brings the same link back: the text is still there.
+    app.fixtures().serve_feed("gone.xml", feed(&a).to_xml());
+    app.refresh().await;
+    feed_transcripts::run_due(app.db()).await.unwrap();
+    assert_eq!(hits(&app, "t/a.vtt"), 1, "a link that comes back is not fetched again");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn links_that_come_back_are_due_without_a_transcript() {
+    let app = TestApp::new().await;
+    let user = app.user("listener").await;
+    let missing = app.fixtures().url("t/missing.vtt");
+    let url = app.fixtures().serve_feed("back.xml", feed(&missing).to_xml());
+    app.subscribe(&user, &url, 1).await;
+    feed_transcripts::run_due(app.db()).await.unwrap();
+
+    app.fixtures().serve_feed("back.xml", Feed::new("Queue Show").episode(Episode::new(1)).to_xml());
+    app.refresh().await;
+    app.fixtures().serve_feed("back.xml", feed(&missing).to_xml());
+    app.refresh().await;
+    feed_transcripts::run_due(app.db()).await.unwrap();
+    assert_eq!(hits(&app, "t/missing.vtt"), 2, "the failed try is not mistaken for a transcript");
 }
 
 /// Rows from before the due column are marked by migration 177, including failed rows.
@@ -253,6 +276,11 @@ async fn migration_backfills_missing_transcripts() {
         }
     }
     sql::exec(&app, r#"ALTER TABLE "Episodes" DROP COLUMN transcriptdue"#).await;
+    if app.backend() == Backend::Postgres {
+        // The marks are UTC, whatever zone the server is set to.
+        let zone = "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET timezone TO %L', current_database(), 'Asia/Tokyo'); END $$";
+        sql::exec(&app, zone).await;
+    }
     sql::rerun_migrations(&app, &["177"]).await;
 
     assert_eq!(mark_count(&app, one, "TranscriptDue IS NOT NULL AND TranscriptDue <= NOW()").await, Some(1), "no transcript: due now");

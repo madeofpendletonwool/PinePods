@@ -351,22 +351,26 @@ pub async fn apply_feed_tags(db: &DatabasePool, podcast_id: i32, tags: &FeedTags
             continue;
         }
         if want.transcripts != stored.transcripts {
-            // A new or changed link is due now, unless it's the same link (only the query string
-            // moved) and a feed transcript or failed try is already stored.
-            let picked_changed = picked_link(want.transcripts.as_deref()) != picked_link(stored.transcripts.as_deref());
+            // Another link is due now, and so are links for an episode without a feed transcript
+            // that isn't waiting for a retry. Links that a feed left out for a while and brings
+            // back don't fetch the stored transcript again.
+            let link_changed = match (picked_link(stored.transcripts.as_deref()), picked_link(want.transcripts.as_deref())) {
+                (Some(old), Some(new)) => old != new,
+                _ => false,
+            };
             let now = chrono::Utc::now().naive_utc();
             execute!(
                 db,
                 r#"UPDATE "Episodes" SET chaptersurl = $1, transcriptsjson = $2, inlinechapters = $3, episodelink = $4,
                    transcriptdue = CASE
                        WHEN $5 IS NULL THEN NULL
-                       WHEN $6 OR NOT EXISTS (
+                       WHEN $6 OR (transcriptdue IS NULL AND NOT EXISTS (
                            SELECT 1 FROM "EpisodeTranscripts" t
-                           WHERE t.episodeid = "Episodes".episodeid AND t.source = 'feed') THEN $7
+                           WHERE t.episodeid = "Episodes".episodeid AND t.source = 'feed' AND t.status = 'complete')) THEN $7
                        ELSE transcriptdue END
                    WHERE episodeid = $8"#,
                 [want.chapters_url, want.transcripts.clone(), want.inline_chapters, want.link,
-                 want.transcripts, picked_changed, now, *episode_id]
+                 want.transcripts, link_changed, now, *episode_id]
             );
         } else {
             execute!(

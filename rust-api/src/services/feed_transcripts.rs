@@ -636,26 +636,24 @@ mod tests {
         assert_eq!(format_of(None, "<p>x</p>"), Format::Html);
     }
 
+    /// These queries run often, and without their index they read every episode or transcript.
     #[tokio::test]
-    async fn due_query_uses_the_partial_index_on_sqlite() {
-        use crate::database::dialect::translate;
-        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-        for sql in [
-            "CREATE TABLE Episodes (episodeid INTEGER PRIMARY KEY, transcriptsjson TEXT, feedid INTEGER, transcriptdue TIMESTAMP, episodepubdate TIMESTAMP)",
-            "CREATE TABLE Podcasts (feedid INTEGER)",
-            "CREATE INDEX idx_episodes_transcriptdue ON Episodes(transcriptdue) WHERE transcriptdue IS NOT NULL",
+    async fn frequent_queries_use_their_index_on_sqlite() {
+        use crate::database::{dialect::translate, podcasts::HAS_VIDEO_SQL};
+        let mut db = <sqlx::SqliteConnection as sqlx::Connection>::connect("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql(include_str!("../../../database_functions/sqlite_baseline.sql")).execute(&mut db).await.unwrap();
+        for (sql, index) in [
+            (DUE_SQL, "USING INDEX idx_episodes_transcriptdue"),
+            (&format!(r#"SELECT {HAS_VIDEO_SQL} FROM "Podcasts""#), "INDEX idx_episodes_feedid_video"),
+            (crate::services::ad_detection::DETECTED_SQL, "USING COVERING INDEX idx_episode_transcripts_complete_duration"),
         ] {
-            sqlx::query(sql).execute(&pool).await.unwrap();
+            let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {}", translate(sql))))
+                .fetch_all(&mut db)
+                .await
+                .unwrap();
+            let plan: Vec<String> = rows.iter().map(|r| r.try_get("detail").unwrap()).collect();
+            assert!(plan.iter().any(|p| p.contains(index)), "{index}: {plan:?}");
         }
-        let sql = translate(DUE_SQL);
-        let rows = sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
-            .bind(chrono::Utc::now().naive_utc())
-            .bind(BATCH)
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-        let plan: Vec<String> = rows.iter().map(|r| r.try_get::<String, _>("detail").unwrap()).collect();
-        assert!(plan.iter().any(|p| p.contains("idx_episodes_transcriptdue")), "{plan:?}");
     }
 
     #[test]

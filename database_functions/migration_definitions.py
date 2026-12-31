@@ -10648,7 +10648,9 @@ def migration_177_feed_transcript_queue(conn, db_type: str) -> None:
     table and EpisodeTranscripts. It is NULL when there is nothing to do. The backfill covers
     servers from before the column: episodes with links and no feed transcript are due now, and
     those with only a failed try are due when that try is a week old.
-    The other two indexes serve `return_pods`' is_video check and `episode_ad_summaries`."""
+    The other two indexes serve `return_pods`' is_video check and `episode_ad_summaries`. The
+    latter has status as a column although it only holds complete rows: without it SQLite picks
+    the index on episodeid alone and reads the rows, transcript text and all."""
     cursor = conn.cursor()
     try:
         timestamp = "DATETIME" if db_type == "mysql" else "TIMESTAMP"
@@ -10658,7 +10660,7 @@ def migration_177_feed_transcript_queue(conn, db_type: str) -> None:
                 UPDATE "Episodes" SET transcriptdue = COALESCE(
                     (SELECT MAX(t.createdat) + INTERVAL '7 days' FROM "EpisodeTranscripts" t
                      WHERE t.episodeid = "Episodes".episodeid AND t.source = 'feed' AND t.status = 'failed'),
-                    NOW())
+                    NOW() AT TIME ZONE 'UTC')
                 WHERE transcriptdue IS NULL AND transcriptsjson IS NOT NULL AND feedid IS NOT NULL
                   AND NOT EXISTS (
                       SELECT 1 FROM "EpisodeTranscripts" t
@@ -10692,7 +10694,7 @@ def migration_177_feed_transcript_queue(conn, db_type: str) -> None:
                 UPDATE Episodes SET TranscriptDue = COALESCE(
                     (SELECT DATE_ADD(MAX(t.CreatedAt), INTERVAL 7 DAY) FROM EpisodeTranscripts t
                      WHERE t.EpisodeID = Episodes.EpisodeID AND t.Source = 'feed' AND t.Status = 'failed'),
-                    NOW())
+                    UTC_TIMESTAMP())
                 WHERE TranscriptDue IS NULL AND TranscriptsJSON IS NOT NULL AND FeedID IS NOT NULL
                   AND NOT EXISTS (
                       SELECT 1 FROM EpisodeTranscripts t
