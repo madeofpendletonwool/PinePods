@@ -266,7 +266,9 @@ impl DatabasePool {
                     "This backup came from a PostgreSQL or MySQL server. A SQLite server can only restore its own backups.",
                 ));
             }
-            return super::sqlite_backup::restore(pool, path).await;
+            super::sqlite_backup::restore(pool, path).await?;
+            crate::services::feed_transcripts::backfill_due(self).await?;
+            return Ok(());
         }
         if sqlite_file {
             return Err(AppError::bad_request("This is a SQLite backup and can only be restored on a SQLite server."));
@@ -472,6 +474,7 @@ impl DatabasePool {
                 tracing::info!("mysql restore completed successfully");
             },
         });
+        crate::services::feed_transcripts::backfill_due(self).await?;
 
         Ok(())
     }

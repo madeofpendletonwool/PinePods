@@ -23,7 +23,7 @@ mod users;
 mod demo;
 mod user_settings;
 mod server_settings;
-mod podcasts;
+pub(crate) mod podcasts;
 mod podcast_settings;
 mod episodes;
 mod queue;

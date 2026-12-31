@@ -10633,3 +10633,86 @@ def migration_176_inbox_added(conn, db_type: str) -> None:
         raise
     finally:
         cursor.close()
+
+
+@register_migration(
+    "177",
+    "feed_transcript_queue",
+    "Episodes.TranscriptDue: when the episode's feed transcript is next fetched, and indexes for feed transcripts, video shows and ad summaries",
+    requires=["001", "005", "051"],
+    sqlite=True,
+)
+def migration_177_feed_transcript_queue(conn, db_type: str) -> None:
+    """`TranscriptDue` is set when an episode's feed transcript links appear or change, and on a
+    failed try, so the 10-minute job reads a small partial index instead of the whole Episodes
+    table and EpisodeTranscripts. It is NULL when there is nothing to do. The backfill covers
+    servers from before the column: episodes with links and no feed transcript are due now, and
+    those with only a failed try are due when that try is a week old.
+    The other two indexes serve `return_pods`' is_video check and `episode_ad_summaries`. The
+    latter has status as a column although it only holds complete rows: without it SQLite picks
+    the index on episodeid alone and reads the rows, transcript text and all."""
+    cursor = conn.cursor()
+    try:
+        timestamp = "DATETIME" if db_type == "mysql" else "TIMESTAMP"
+        _add_column(cursor, db_type, "Episodes", "TranscriptDue", timestamp)
+        if db_type == "postgresql":
+            cursor.execute("""
+                UPDATE "Episodes" SET transcriptdue = COALESCE(
+                    (SELECT MAX(t.createdat) + INTERVAL '7 days' FROM "EpisodeTranscripts" t
+                     WHERE t.episodeid = "Episodes".episodeid AND t.source = 'feed' AND t.status = 'failed'),
+                    NOW() AT TIME ZONE 'UTC')
+                WHERE transcriptdue IS NULL AND transcriptsjson IS NOT NULL AND feedid IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM "EpisodeTranscripts" t
+                      WHERE t.episodeid = "Episodes".episodeid AND t.source = 'feed' AND t.status = 'complete')
+            """)
+            for sql in (
+                'CREATE INDEX IF NOT EXISTS idx_episodes_transcriptdue ON "Episodes"(transcriptdue) WHERE transcriptdue IS NOT NULL',
+                'CREATE INDEX IF NOT EXISTS idx_episodes_feedid_video ON "Episodes"(feedid) WHERE is_video',
+                'CREATE INDEX IF NOT EXISTS idx_episode_transcripts_complete_duration ON "EpisodeTranscripts"(episodeid, status, transcriptid, audioduration) WHERE status = \'complete\' AND audioduration IS NOT NULL',
+            ):
+                cursor.execute(sql)
+        elif db_type == "sqlite":
+            cursor.execute("""
+                UPDATE "Episodes" SET transcriptdue = COALESCE(
+                    (SELECT strftime('%Y-%m-%d %H:%M:%f', MAX(t.createdat), '+7 days') FROM "EpisodeTranscripts" t
+                     WHERE t.episodeid = "Episodes".episodeid AND t.source = 'feed' AND t.status = 'failed'),
+                    strftime('%Y-%m-%d %H:%M:%f', 'now'))
+                WHERE transcriptdue IS NULL AND transcriptsjson IS NOT NULL AND feedid IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM "EpisodeTranscripts" t
+                      WHERE t.episodeid = "Episodes".episodeid AND t.source = 'feed' AND t.status = 'complete')
+            """)
+            for sql in (
+                'CREATE INDEX IF NOT EXISTS idx_episodes_transcriptdue ON "Episodes"(transcriptdue) WHERE transcriptdue IS NOT NULL',
+                'CREATE INDEX IF NOT EXISTS idx_episodes_feedid_video ON "Episodes"(feedid) WHERE is_video',
+                'CREATE INDEX IF NOT EXISTS idx_episode_transcripts_complete_duration ON "EpisodeTranscripts"(episodeid, status, transcriptid, audioduration) WHERE status = \'complete\' AND audioduration IS NOT NULL',
+            ):
+                cursor.execute(sql)
+        else:
+            cursor.execute("""
+                UPDATE Episodes SET TranscriptDue = COALESCE(
+                    (SELECT DATE_ADD(MAX(t.CreatedAt), INTERVAL 7 DAY) FROM EpisodeTranscripts t
+                     WHERE t.EpisodeID = Episodes.EpisodeID AND t.Source = 'feed' AND t.Status = 'failed'),
+                    UTC_TIMESTAMP())
+                WHERE TranscriptDue IS NULL AND TranscriptsJSON IS NOT NULL AND FeedID IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM EpisodeTranscripts t
+                      WHERE t.EpisodeID = Episodes.EpisodeID AND t.Source = 'feed' AND t.Status = 'complete')
+            """)
+            for name, sql in (
+                ("idx_episodes_transcriptdue", "CREATE INDEX idx_episodes_transcriptdue ON Episodes(TranscriptDue)"),
+                ("idx_episodes_feedid_video", "CREATE INDEX idx_episodes_feedid_video ON Episodes(FeedID, IsVideo)"),
+                (
+                    "idx_episode_transcripts_complete_duration",
+                    "CREATE INDEX idx_episode_transcripts_complete_duration ON EpisodeTranscripts(EpisodeID, Status, TranscriptID, AudioDuration)",
+                ),
+            ):
+                if not check_index_exists(cursor, db_type, name):
+                    cursor.execute(sql)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cursor.close()

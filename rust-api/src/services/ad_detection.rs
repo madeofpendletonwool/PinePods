@@ -621,6 +621,18 @@ pub struct AdSummary {
     pub audio_duration: Option<f64>,
 }
 
+/// Whether ads were looked for in each episode, and the length of the audio they were found in.
+pub(crate) const DETECTED_SQL: &str = r#"
+    SELECT e.episodeid AS episodeid,
+           COALESCE(e.adsdetected, FALSE) AS detected,
+           (SELECT t.audioduration FROM "EpisodeTranscripts" t
+             WHERE t.episodeid = e.episodeid AND t.status = 'complete'
+               AND t.audioduration IS NOT NULL
+             ORDER BY t.transcriptid DESC LIMIT 1) AS audioduration
+    FROM "Episodes" e
+    WHERE e.episodeid = ANY($1)
+"#;
+
 /// Ad-detection summaries for `user_id`, keyed by episode id. Ids with no episode row are absent.
 pub async fn episode_ad_summaries(
     db_pool: &DatabasePool,
@@ -631,16 +643,7 @@ pub async fn episode_ad_summaries(
         return Ok(HashMap::new());
     }
     let rows: Vec<(i32, bool, Option<f64>)> = dialect_match!(db_pool, {
-        pg(pool) => q::query(r#"
-            SELECT e.episodeid AS episodeid,
-                   COALESCE(e.adsdetected, FALSE) AS detected,
-                   (SELECT t.audioduration FROM "EpisodeTranscripts" t
-                     WHERE t.episodeid = e.episodeid AND t.status = 'complete'
-                       AND t.audioduration IS NOT NULL
-                     ORDER BY t.transcriptid DESC LIMIT 1) AS audioduration
-            FROM "Episodes" e
-            WHERE e.episodeid = ANY($1)
-        "#)
+        pg(pool) => q::query(DETECTED_SQL)
         .bind(episode_ids)
         .fetch_all(pool).await.map_err(|e| e.to_string())?
         .into_iter().map(|r| (
