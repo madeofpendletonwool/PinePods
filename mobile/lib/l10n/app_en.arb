@@ -1757,6 +1757,8 @@
   "no_favorite_podcasts_body": "Open a podcast and tap its star to see it here",
   "new_episodes_count": "{count, plural, =1{1 new episode} other{{count} new episodes}}",
   "@new_episodes_count": {"placeholders": {"count": {"type": "int"}}},
+  "show_details": "Show details",
+  "hide_details": "Hide details",
   "podcasts_unavailable": "Podcasts Unavailable",
   "failed_to_load_podcasts": "Failed to load your podcasts",
   "no_podcasts_subscribed": "You haven't subscribed to any podcasts yet. Search for podcasts to get started!",
