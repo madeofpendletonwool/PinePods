@@ -5,7 +5,7 @@ requires-python = ">=3.11"
 dependencies = [
     "argon2-cffi>=25.1.0",
     "cryptography>=51.0.1",
-    "psycopg[binary]>=3.3.10",
+    "psycopg[binary]>=3.3.11",
 ]
 
 [project.optional-dependencies]
