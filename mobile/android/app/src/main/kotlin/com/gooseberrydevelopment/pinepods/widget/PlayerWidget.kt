@@ -183,12 +183,17 @@ object PlayerWidget {
         views.setOnClickPendingIntent(R.id.widget_play, control(context, ACTION_PLAY_PAUSE, 1))
         views.setOnClickPendingIntent(R.id.widget_rewind, control(context, ACTION_REWIND, 2))
         views.setOnClickPendingIntent(R.id.widget_forward, control(context, ACTION_FORWARD, 3))
-        context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launch ->
-            views.setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(
-                context, 0, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
-        }
+        val open = if (state.title != null) OpenPlayerPlugin.pendingIntent(context) else launch(context)
+        open?.let { views.setOnClickPendingIntent(R.id.widget_root, it) }
         return views
     }
+
+    /** Opens the app the way its icon does. */
+    private fun launch(context: Context): PendingIntent? =
+        context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
+            PendingIntent.getActivity(
+                context, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        }
 
     private fun control(context: Context, action: String, requestCode: Int): PendingIntent =
         PendingIntent.getBroadcast(

@@ -1,4 +1,5 @@
-// The app goes back to its first tab after the time chosen in the navigation settings.
+// The app goes back to its first tab after the time chosen in the navigation settings, and a
+// tap on the widget or the playback notification opens the player on top of that.
 
 import 'dart:async';
 import 'dart:convert';
@@ -15,6 +16,8 @@ import 'package:pinepods_mobile/bloc/podcast/podcast_bloc.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/bloc/ui/pager_bloc.dart';
 import 'package:pinepods_mobile/entities/app_settings.dart';
+import 'package:pinepods_mobile/entities/episode.dart';
+import 'package:pinepods_mobile/entities/sleep.dart';
 import 'package:pinepods_mobile/l10n/app_localizations.dart';
 import 'package:pinepods_mobile/navigation/navigation_route_observer.dart';
 import 'package:pinepods_mobile/repository/repository.dart';
@@ -34,6 +37,7 @@ import 'package:provider/provider.dart';
 import 'package:rxdart/rxdart.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/factories.dart';
 import '../support/fakes.dart';
 
 class _MockRepository extends Mock implements Repository {}
@@ -41,6 +45,7 @@ class _MockRepository extends Mock implements Repository {}
 class _MockDownloadService extends Mock implements DownloadService {}
 
 const _links = 'com.llfbandit.app_links/events';
+const _openPlayer = 'com.pinepods/open_player';
 
 void main() {
   late MobileSettingsService service;
@@ -48,10 +53,19 @@ void main() {
   late PagerBloc pager;
   late DateTime now;
 
+  late MockAudioPlayerService audio;
+  late BehaviorSubject<AudioState> playing;
+  late BehaviorSubject<Episode?> episode;
+
+  /// A tap that started the app, which Android hands over once.
+  late bool startedByTap;
+
   late bool serverUp;
 
   /// Set to keep the server from answering until it completes.
   Completer<void>? serverHolds;
+
+  setUpAll(registerCommonFallbacks);
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -65,6 +79,9 @@ void main() {
       ..bottomBarHidden = defaultBottomBarHidden
       ..returnToFirstTabMinutes = 30;
     now = DateTime(2026, 5, 1, 12);
+    playing = BehaviorSubject.seeded(AudioState.none);
+    episode = BehaviorSubject.seeded(null);
+    startedByTap = false;
     serverUp = true;
     serverHolds = null;
   });
@@ -97,11 +114,22 @@ void main() {
     mock(_links, (_) => null);
     mock('dev.fluttercommunity.plus/connectivity', (_) => ['wifi']);
     mock('dev.fluttercommunity.plus/connectivity_status', (_) => null);
+    mock(_openPlayer, (_) {
+      final tapped = startedByTap;
+      startedByTap = false;
+      return tapped;
+    });
 
-    final audio = MockAudioPlayerService();
+    audio = MockAudioPlayerService();
     when(() => audio.suspend()).thenAnswer((_) async {});
     when(() => audio.resume()).thenAnswer((_) async => null);
-    when(() => audio.playingState).thenAnswer((_) => BehaviorSubject.seeded(AudioState.none));
+    when(() => audio.playingState).thenAnswer((_) => playing);
+    when(() => audio.episodeEvent).thenAnswer((_) => episode);
+    when(() => audio.playbackSpeed).thenAnswer((_) => BehaviorSubject.seeded(1.0));
+    when(() => audio.playbackError).thenAnswer((_) => const Stream<int>.empty());
+    when(() => audio.sleepStream).thenAnswer((_) => const Stream<Sleep>.empty());
+    when(() => audio.playPosition).thenAnswer((_) => BehaviorSubject.seeded(PositionState(
+        position: const Duration(minutes: 1), length: const Duration(minutes: 10), percentage: 10)));
     final podcasts = MockPodcastService();
     final repository = _MockRepository();
     when(repository.getPendingActions).thenAnswer((_) async => []);
@@ -303,6 +331,180 @@ void main() {
       // Only that once.
       await away(tester, const Duration(hours: 5));
       expect(pager.page.value, 0);
+    });
+  });
+
+  group('a tap on the widget', () {
+    final player = find.byType(NowPlaying);
+
+    setUp(() {
+      playing.add(AudioState.pausing);
+      episode.add(buildEpisode());
+    });
+
+    Future<void> tap(WidgetTester tester) => tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          _openPlayer,
+          const StandardMethodCodec().encodeMethodCall(const MethodCall('openPlayer')),
+          (_) {},
+        );
+
+    /// Android delivers the tap before the app is in front again.
+    Future<void> tapAfter(WidgetTester tester, Duration time) async {
+      leave(tester);
+      now = now.add(time);
+      await tap(tester);
+      await comeBack(tester);
+    }
+
+    Future<void> closePlayer(WidgetTester tester) async {
+      Navigator.of(tester.element(player)).pop();
+      await settle(tester);
+      expect(player, findsNothing);
+    }
+
+    testApp('opens the player, once, and leaves playback alone', (tester) async {
+      await tapAfter(tester, const Duration(minutes: 1));
+      expect(player, findsOneWidget);
+      expect(find.text('Some Episode'), findsWidgets);
+
+      await tap(tester);
+      await tapAfter(tester, const Duration(minutes: 1));
+      expect(player, findsOneWidget);
+      await closePlayer(tester);
+
+      // That tap is dealt with.
+      await away(tester, const Duration(minutes: 1));
+      expect(player, findsNothing);
+
+      verifyNever(() => audio.play());
+      verifyNever(() => audio.pause());
+      verifyNever(() => audio.stop());
+      verifyNever(() => audio.seek(position: any(named: 'position')));
+      verifyNever(() => audio.playEpisode(episode: any(named: 'episode'), resume: any(named: 'resume')));
+    });
+
+    testApp('works with the app still in front', (tester) async {
+      await tap(tester);
+      await tap(tester);
+      await settle(tester);
+      expect(player, findsOneWidget);
+    });
+
+    testApp('stays clear of a status bar that is only known later', (tester) async {
+      await tap(tester);
+      await settle(tester);
+      final before = tester.getTopLeft(find.text('Some Podcast')).dy;
+      tester.view.padding = const FakeViewPadding(top: 40);
+      await settle(tester);
+      expect(tester.getTopLeft(find.text('Some Podcast')).dy, before + 40);
+    });
+
+    testApp('opens nothing when nothing is loaded', (tester) async {
+      // Stopped: the last episode is still known, but not loaded.
+      playing.add(AudioState.stopped);
+      await tapAfter(tester, const Duration(minutes: 1));
+      expect(player, findsNothing);
+
+      playing.add(AudioState.none);
+      episode.add(null);
+      await tapAfter(tester, const Duration(minutes: 1));
+      expect(player, findsNothing);
+
+      // Nor later, by itself.
+      episode.add(buildEpisode());
+      playing.add(AudioState.playing);
+      await settle(tester);
+      expect(player, findsNothing);
+    });
+
+    testApp('has the first tab underneath after the set time', (tester) async {
+      await openTab(tester, 'Inbox');
+      pushOnTab();
+      await settle(tester);
+      await tapAfter(tester, const Duration(minutes: 31));
+      expect(player, findsOneWidget);
+      expect(pager.page.value, 0);
+      await closePlayer(tester);
+      expect(find.text('a podcast'), findsNothing);
+      expect(pager.page.value, 0);
+    });
+
+    testApp('has the same page underneath after a shorter time', (tester) async {
+      await openTab(tester, 'Inbox');
+      pushOnTab();
+      await settle(tester);
+      await tapAfter(tester, const Duration(minutes: 20));
+      await closePlayer(tester);
+      expect(find.text('a podcast'), findsOneWidget);
+      expect(pager.page.value, tabOf('Inbox'));
+    });
+
+    testApp('has Downloads underneath once the server turns out to be gone', (tester) async {
+      await openTab(tester, 'Inbox');
+      serverUp = false;
+      serverHolds = Completer<void>();
+      await tapAfter(tester, const Duration(hours: 1));
+      expect(pager.page.value, 0);
+      serverHolds!.complete();
+      await settle(tester);
+      expect(player, findsOneWidget);
+      expect(pager.page.value, tabOf('Downloads'));
+    });
+
+    testApp('keeps a dialog, and its tab, underneath', (tester) async {
+      await openTab(tester, 'Inbox');
+      unawaited(showDialog<void>(
+        context: tabNavigatorKey.currentContext!,
+        builder: (_) => const AlertDialog(content: Text('sure?')),
+      ));
+      await settle(tester);
+      await tapAfter(tester, const Duration(hours: 5));
+      expect(player, findsOneWidget);
+      await closePlayer(tester);
+      expect(find.text('sure?'), findsOneWidget);
+      expect(pager.page.value, tabOf('Inbox'));
+    });
+
+    testApp('stays with a player that was open already, and what is on top of it', (tester) async {
+      await openTab(tester, 'Inbox');
+      await tap(tester);
+      await settle(tester);
+      unawaited(showDialog<void>(
+        context: tester.element(player),
+        builder: (_) => const AlertDialog(content: Text('speed')),
+      ));
+      await settle(tester);
+      await tapAfter(tester, const Duration(hours: 5));
+      expect(player, findsOneWidget);
+      expect(find.text('speed'), findsOneWidget);
+      expect(pager.page.value, tabOf('Inbox'));
+    });
+
+    testApp('is forgotten when the app is left again first', (tester) async {
+      leave(tester);
+      await tap(tester);
+      go(tester, const [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]);
+      leave(tester);
+      await settle(tester);
+      await comeBack(tester);
+      expect(player, findsNothing);
+    });
+
+    testWidgets('that started the app opens the player, once', (tester) async {
+      startedByTap = true;
+      await http.runWithClient(() async {
+        await pump(tester);
+        expect(player, findsOneWidget);
+        await closePlayer(tester);
+
+        // The page is built anew, after a new login say.
+        await tester.pumpWidget(const SizedBox());
+        await tap(tester);
+        await pump(tester);
+        expect(player, findsNothing);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 30));
+      }, () => MockClient(answer));
     });
   });
 

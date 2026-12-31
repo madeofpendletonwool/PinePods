@@ -66,6 +66,9 @@ Future<void> showNowPlaying(BuildContext context) {
   );
 }
 
+/// Whether the full-screen player is open, also with something on top of it.
+bool get isNowPlayingOpen => _NowPlayingState._mounted.any((s) => ModalRoute.of(s.context)?.isActive ?? false);
+
 class NowPlaying extends StatefulWidget {
   /// Height of the status bar area the player draws behind.
   final double topInset;
@@ -76,7 +79,11 @@ class NowPlaying extends StatefulWidget {
   State<NowPlaying> createState() => _NowPlayingState();
 }
 
-class _NowPlayingState extends State<NowPlaying> {
+class _NowPlayingState extends State<NowPlaying> with WidgetsBindingObserver {
+  static final Set<_NowPlayingState> _mounted = {};
+
+  late double _topInset = widget.topInset;
+
   StreamSubscription<AudioState>? _stoppedSubscription;
   String? _artUrl;
   Color? _artColor;
@@ -85,6 +92,8 @@ class _NowPlayingState extends State<NowPlaying> {
   @override
   void initState() {
     super.initState();
+    _mounted.add(this);
+    WidgetsBinding.instance.addObserver(this);
     final audioBloc = Provider.of<AudioBloc>(context, listen: false);
 
     // Close once nothing is playing any more.
@@ -100,8 +109,19 @@ class _NowPlayingState extends State<NowPlaying> {
 
   @override
   void dispose() {
+    _mounted.remove(this);
+    WidgetsBinding.instance.removeObserver(this);
     _stoppedSubscription?.cancel();
     super.dispose();
+  }
+
+  /// Opened while the app comes to the front, the player can be there before the window
+  /// says how high the status bar is.
+  @override
+  void didChangeMetrics() {
+    final view = View.of(context);
+    final inset = view.padding.top / view.devicePixelRatio;
+    if (inset > _topInset) setState(() => _topInset = inset);
   }
 
   /// Artwork-derived accent when that setting is on, else the theme's.
@@ -148,7 +168,7 @@ class _NowPlayingState extends State<NowPlaying> {
               tween: ColorTween(end: _accent(theme, episode)),
               duration: const Duration(milliseconds: 350),
               builder: (context, accent, _) =>
-                  _PlayerSurface(episode: episode, accent: accent!, topInset: widget.topInset),
+                  _PlayerSurface(episode: episode, accent: accent!, topInset: _topInset),
             );
           },
         ),

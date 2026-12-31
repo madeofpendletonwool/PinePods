@@ -1,7 +1,6 @@
 package com.gooseberrydevelopment.pinepods.audio
 
 import android.app.Notification
-import android.app.PendingIntent
 import android.content.Intent
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
@@ -49,6 +48,7 @@ import com.gooseberrydevelopment.pinepods.MainActivity
 import com.gooseberrydevelopment.pinepods.R
 import com.gooseberrydevelopment.pinepods.network.ServerRetryPolicy
 import com.gooseberrydevelopment.pinepods.network.ServerRoutingDataSource
+import com.gooseberrydevelopment.pinepods.widget.OpenPlayerPlugin
 import com.gooseberrydevelopment.pinepods.widget.PlayerWidget
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
@@ -195,16 +195,6 @@ class PinepodsMediaService : MediaLibraryService() {
         Log.d(TAG, "Early initialization of media library session for Android Auto")
         AudioPlayerPlugin.logToFlutter("INFO", TAG, "Early initialization of media library session for Android Auto")
 
-        // Create session activity intent
-        val sessionActivityIntent = packageManager?.getLaunchIntentForPackage(packageName)?.let {
-            PendingIntent.getActivity(
-                this,
-                0,
-                it,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-        }
-
         // Create minimal callback for early initialization
         sessionCallback = PinepodsLibrarySessionCallback(this, null, eventStreamHandler)
 
@@ -221,7 +211,8 @@ class PinepodsMediaService : MediaLibraryService() {
                 MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor()),
                 DefaultDataSource.Factory(this, httpDataSourceFactory()),
             )))
-            .also { sessionActivityIntent?.let { intent -> it.setSessionActivity(intent) } }
+            // Also what a tap on the playback notification opens.
+            .setSessionActivity(OpenPlayerPlugin.pendingIntent(this))
 
         mediaSession = builder.build()
 
@@ -424,16 +415,6 @@ class PinepodsMediaService : MediaLibraryService() {
                 refreshWidget()
             }
         })
-
-        // Create media session
-        val sessionActivityIntent = packageManager?.getLaunchIntentForPackage(packageName)?.let {
-            PendingIntent.getActivity(
-                this,
-                0,
-                it,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-        }
 
         Log.d(TAG, "Player initialized, media session will be created when plugin connects")
     }
@@ -1154,15 +1135,6 @@ class PinepodsMediaService : MediaLibraryService() {
     }
 
     private fun createNotification(): Notification {
-        val sessionActivity = packageManager?.getLaunchIntentForPackage(packageName)?.let {
-            PendingIntent.getActivity(
-                this,
-                0,
-                it,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-        }
-
         val currentMetadata = player?.currentMediaItem?.mediaMetadata
         val title = currentMetadata?.title?.toString() ?: "Pinepods"
         val artist = currentMetadata?.artist?.toString() ?: "Loading..."
@@ -1171,7 +1143,7 @@ class PinepodsMediaService : MediaLibraryService() {
             .setContentTitle(title)
             .setContentText(artist)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentIntent(sessionActivity)
+            .setContentIntent(OpenPlayerPlugin.pendingIntent(this))
             .setOngoing(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
 

@@ -33,6 +33,7 @@ import 'package:pinepods_mobile/repository/sembast/sembast_repository.dart';
 import 'dart:io';
 import 'package:pinepods_mobile/services/audio/audio_player_service.dart';
 import 'package:pinepods_mobile/services/audio/native_audio_player_service.dart';
+import 'package:pinepods_mobile/services/audio/open_player_requests.dart';
 import 'package:pinepods_mobile/services/download/download_service.dart';
 import 'package:pinepods_mobile/services/download/mobile_download_manager.dart';
 import 'package:pinepods_mobile/services/download/mobile_download_service.dart';
@@ -59,6 +60,7 @@ import 'package:pinepods_mobile/services/carplay/carplay_service.dart';
 import 'package:pinepods_mobile/services/settings/mobile_settings_service.dart';
 import 'package:pinepods_mobile/ui/library/library.dart';
 import 'package:pinepods_mobile/ui/podcast/mini_player.dart';
+import 'package:pinepods_mobile/ui/podcast/now_playing.dart';
 import 'package:pinepods_mobile/ui/podcast/podcast_details.dart';
 import 'package:pinepods_mobile/ui/tab_navigator.dart';
 import 'package:pinepods_mobile/ui/search/search.dart';
@@ -440,6 +442,13 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
 
   /// A link or a notification chose the page since the app was left.
   bool _openedFromOutside = false;
+
+  /// The widget or the playback notification was tapped while the app was away.
+  bool _playerRequested = false;
+
+  /// Whether something was open below the player such a tap opened. Null without that
+  /// player, or once the app is left with it: from then on it counts as open itself.
+  bool? _openBelowPlayer;
   Widget? library;
 
   @override
@@ -466,6 +475,26 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
     ServerConnection.instance.addListener(_onServerConnectionChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _onServerConnectionChanged());
     unawaited(_openDownloadsFromNotification());
+    unawaited(OpenPlayerRequests.listen(_onPlayerRequested));
+  }
+
+  /// The tap arrives just before the app is back in front. The tab below is settled
+  /// first then, see [didChangeAppLifecycleState].
+  void _onPlayerRequested() {
+    if (_leftAt != null) {
+      _playerRequested = true;
+    } else {
+      _openPlayer();
+    }
+  }
+
+  /// Opens the player on top of whatever is open, unless it's there already or has
+  /// nothing to show (the app doesn't reload the last episode when it starts).
+  void _openPlayer() {
+    if (!mounted || _openBelowPlayer != null || isNowPlayingOpen) return;
+    if (!MiniPlayer.isVisible(_audioBloc.playingState?.valueOrNull, _audioBloc.nowPlaying?.valueOrNull)) return;
+    _openBelowPlayer = _somethingOpen;
+    unawaited(showNowPlaying(context).whenComplete(() => _openBelowPlayer = null));
   }
 
   Future<void> _openDownloadsFromNotification() async {
@@ -743,6 +772,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
   void dispose() {
     _audioBloc.transitionLifecycleState(LifecycleState.pause);
 
+    OpenPlayerRequests.stop();
     deepLinkSubscription?.cancel();
     _pageSub?.cancel();
     _askCheck?.cancel();
@@ -764,6 +794,8 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
         final leftAt = _leftAt;
         final resumedAt = widget.clock();
         _leftAt = null;
+        final openPlayer = _playerRequested;
+        _playerRequested = false;
         audioBloc.transitionLifecycleState(LifecycleState.resume);
         GlobalServices.nowPlayingService?.setVisible(true);
         PhoneDownloads.instance?.setForeground(true);
@@ -797,6 +829,8 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
         }
         // After the links, so a page one of them opened stays.
         if (mounted) unawaited(_returnToFirstTab(leftAt, resumedAt, connectivity));
+        // On top of the tab that was just chosen, unless the app was left again.
+        if (openPlayer && _leftAt == null) _openPlayer();
         break;
       case AppLifecycleState.paused:
         print('Deep Link: App paused');
@@ -805,6 +839,8 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
           _leftAt = widget.clock();
           _openedFromOutside = false;
         }
+        _playerRequested = false;
+        _openBelowPlayer = null;
         audioBloc.transitionLifecycleState(LifecycleState.pause);
         GlobalServices.nowPlayingService?.setVisible(false);
         PhoneDownloads.instance?.setForeground(false);
@@ -817,7 +853,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
 
   /// Whether a page, dialog or sheet is open that shouldn't close by itself. Settings, the
   /// player and dialogs are above the whole page; search and some sheets are above the tab.
-  bool get _somethingOpen => Navigator.of(context).canPop() || _tabDepth.keepsOpen;
+  bool get _somethingOpen => _openBelowPlayer ?? (Navigator.of(context).canPop() || _tabDepth.keepsOpen);
 
   bool get _typing {
     final focused = FocusManager.instance.primaryFocus?.context;
