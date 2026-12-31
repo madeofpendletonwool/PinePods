@@ -1,0 +1,43 @@
+{
+  "collections": {
+    "done": "Valmis"
+  },
+  "connection": {
+    "check_again": "Kontrolli uuesti"
+  },
+  "downloads": {
+    "offline_retry": "Proovi uuesti",
+    "retry": "Proovi uuesti"
+  },
+  "feed_problems": {
+    "kind_auth": "Server keelab juurdepääsu voole.",
+    "kind_gone": "Voogu enam pole (server vastab „ei leitud”).",
+    "kind_other": "Voo värskendamine ebaõnnestub ikka.",
+    "kind_server": "Voo server vastab ikka veaga.",
+    "kind_unreachable": "Voo serverit ei saa kätte.",
+    "msg_import_failed": "Sünkroonimisrakenduse taskuhäälingut ei õnnestunud lisada",
+    "msg_problem": "{name} ei värskene",
+    "msg_recovered": "{name} värskeneb jälle",
+    "retry": "Proovi uuesti"
+  },
+  "now_playing": {
+    "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "Valmis",
+    "max_minutes": "Pikim (minutit)",
+    "min_minutes": "Lühim (minutit)",
+    "title_contains": "Pealkiri sisaldab",
+    "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "Rakenduste paroolid",
+    "devices": "Seadmed",
+    "revoke": "Tühista",
+    "server_search": "Otsinguteenus",
+    "sync_device": "Seadme nimi",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Sünkrooni kohe",
+    "task_done": "Valmis"
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "collections": {
+    "done": "完成"
+  },
+  "connection": {
+    "check_again": "重新檢查"
+  },
+  "downloads": {
+    "offline_retry": "重試",
+    "retry": "重試"
+  },
+  "feed_problems": {
+    "kind_auth": "伺服器拒絕存取訂閱來源。",
+    "kind_gone": "訂閱來源已不存在（伺服器回應「找不到」）。",
+    "kind_other": "訂閱來源更新持續失敗。",
+    "kind_server": "訂閱來源的伺服器持續回應錯誤。",
+    "kind_unreachable": "無法連線到訂閱來源的伺服器。",
+    "msg_import_failed": "無法加入同步應用程式中的一個 Podcast",
+    "msg_problem": "{name} 未更新",
+    "msg_recovered": "{name} 已恢復更新",
+    "retry": "重試"
+  },
+  "now_playing": {
+    "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "完成",
+    "max_minutes": "最長（分鐘）",
+    "min_minutes": "最短（分鐘）",
+    "title_contains": "標題包含",
+    "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "應用程式密碼",
+    "devices": "裝置",
+    "revoke": "撤銷",
+    "server_search": "搜尋服務",
+    "sync_device": "裝置名稱",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "立即同步",
+    "task_done": "完成"
+  }
+}

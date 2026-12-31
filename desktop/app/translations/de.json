@@ -1,0 +1,170 @@
+{
+  "account": {
+    "copy": "Kopieren",
+    "email": "Email",
+    "password": "Passwort"
+  },
+  "add_link": {
+    "password": "Passwort",
+    "username": "Benutzername"
+  },
+  "backups": {
+    "every_12_hours": "Alle 12 Stunden",
+    "every_6_hours": "Alle 6 Stunden"
+  },
+  "collections": {
+    "description": "Beschreibung",
+    "done": "Fertig",
+    "name": "Name"
+  },
+  "common": {
+    "back": "Zurück",
+    "cancel": "Abbrechen",
+    "copy": "Kopieren",
+    "show_more": "Mehr anzeigen"
+  },
+  "connection": {
+    "check_again": "Erneut prüfen"
+  },
+  "downloads": {
+    "in_progress": "Lade herunter",
+    "offline_retry": "Erneut versuchen",
+    "retry": "Erneut versuchen",
+    "settings_section": "Downloads"
+  },
+  "episode": {
+    "chapters": "Kapitel",
+    "saved": "Gespeichert"
+  },
+  "feed_problems": {
+    "kind_auth": "Der Host verweigert den Zugriff auf den Feed.",
+    "kind_gone": "Den Feed gibt es nicht mehr (der Host meldet „nicht gefunden“).",
+    "kind_other": "Die Aktualisierung des Feeds schlägt immer wieder fehl.",
+    "kind_server": "Der Host des Feeds antwortet immer wieder mit einem Fehler.",
+    "kind_unreachable": "Der Host des Feeds ist nicht erreichbar.",
+    "msg_import_failed": "Ein Podcast aus deiner Sync-App konnte nicht hinzugefügt werden",
+    "msg_problem": "{name} aktualisiert sich nicht",
+    "msg_recovered": "{name} aktualisiert sich wieder",
+    "retry": "Erneut versuchen"
+  },
+  "home": {
+    "playlists": "Wiedergabelisten"
+  },
+  "login": {
+    "email": "Email",
+    "password": "Passwort",
+    "server": "Server",
+    "sso_cancel": "Abbrechen",
+    "username": "Benutzername"
+  },
+  "menu": {
+    "back": "Zurück",
+    "copy": "Kopieren",
+    "edit": "Bearbeiten",
+    "select_all": "Alles auswahlen",
+    "sign_out": "Ausloggen"
+  },
+  "nav": {
+    "downloads": "Downloads",
+    "feed": "Feed",
+    "history": "Verlauf",
+    "home": "Startseite",
+    "playlists": "Wiedergabelisten",
+    "podcasts": "Podcasts",
+    "saved": "Gespeichert",
+    "search": "Suchen",
+    "settings": "Einstellungen"
+  },
+  "now_playing": {
+    "close": "Close"
+  },
+  "oidc": {
+    "add_oidc_provider": "OIDC-Anbieter hinzufügen",
+    "admin_role": "Admin-Rolle",
+    "authorization_url": "Autorisierungs-URL",
+    "button_color": "Schaltflächen-Farbe",
+    "button_text": "Schaltflächentext",
+    "button_text_color": "Schaltflächen-Textfarbe",
+    "client_id": "Client-ID",
+    "client_secret": "Client-Geheimnis",
+    "edit_oidc_provider": "OIDC-Anbieter bearbeiten",
+    "email_claim": "E-Mail beanspruchen",
+    "name_claim": "Name beanspruchen",
+    "no_oidc_providers_configured": "Keine OIDC-Anbieter konfiguriert. Einen hinzufügen, um die Single Sign-On-Funktion zu aktivieren.",
+    "oidc_redirect_url": "OIDC-Weiterleitungs-URL",
+    "provider_name": "Anbietername",
+    "roles_claim": "Rollenanspruch",
+    "scopes": "Bereiche",
+    "token_url": "Token-URL",
+    "use_this_url_when_configuring": "Verwende diese URL bei der Konfiguration der Callback-/Weiterleitungseinstellungen deines OIDC-Anbieters.",
+    "user_info_url": "Benutzerinformationen-URL",
+    "user_role": "Benutzerrolle",
+    "username_claim": "Benutzername-Anspruch"
+  },
+  "playlist_edit": {
+    "arrange": "Podcasts",
+    "icon": "Symbol",
+    "name": "Name"
+  },
+  "podcast": {
+    "author": "Autor",
+    "category_new": "Neue Kategorie",
+    "name": "Name",
+    "unsubscribe": "Abbestellen"
+  },
+  "podcast_settings": {
+    "done": "Fertig",
+    "max_minutes": "Längste (Minuten)",
+    "min_minutes": "Kürzeste (Minuten)",
+    "open": "Einstellungen",
+    "title_contains": "Titel enthält",
+    "trim_silence": "Trim silence"
+  },
+  "podcasts": {
+    "bulk_settings": "Einstellungen",
+    "unsubscribe": "Abbestellen"
+  },
+  "rewind": {
+    "next": "Nächste",
+    "previous": "Vorheriges"
+  },
+  "search": {
+    "podcast_index": "Podcast-Index",
+    "search": "Suchen",
+    "youtube": "YouTube"
+  },
+  "select": {
+    "start": "Auswählen"
+  },
+  "settings": {
+    "app_passwords": "App-Passwörter",
+    "appearance": "Design",
+    "copy": "Kopieren",
+    "devices": "Geräte",
+    "email_encryption": "Verschlüsselung",
+    "email_password": "Passwort",
+    "email_port": "Port",
+    "email_username": "Benutzername",
+    "group_server": "Server",
+    "notify_password": "Passwort (optional)",
+    "notify_username": "Benutzername (optional)",
+    "revoke": "Widerrufen",
+    "saved": "Gespeichert",
+    "section_email": "Email",
+    "section_notifications": "Benachrichtigungen",
+    "server_search": "Suchdienst",
+    "sync_device": "Gerätename",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Jetzt synchronisieren",
+    "sync_password": "Passwort",
+    "sync_username": "Benutzername",
+    "task_done": "Fertig",
+    "task_failed": "Fehlgeschlagen",
+    "users_email": "Email",
+    "users_password": "Passwort",
+    "users_username": "Benutzername"
+  },
+  "transcript": {
+    "title": "Transkript"
+  }
+}

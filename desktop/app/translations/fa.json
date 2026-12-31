@@ -1,0 +1,43 @@
+{
+  "collections": {
+    "done": "انجام شد"
+  },
+  "connection": {
+    "check_again": "بررسی دوباره"
+  },
+  "downloads": {
+    "offline_retry": "تلاش دوباره",
+    "retry": "تلاش دوباره"
+  },
+  "feed_problems": {
+    "kind_auth": "سرور دسترسی به فید را رد می‌کند.",
+    "kind_gone": "فید دیگر وجود ندارد (سرور پاسخ «یافت نشد» می‌دهد).",
+    "kind_other": "به‌روزرسانی فید مدام ناموفق است.",
+    "kind_server": "سرور فید مدام با خطا پاسخ می‌دهد.",
+    "kind_unreachable": "سرور فید در دسترس نیست.",
+    "msg_import_failed": "پادکستی از برنامهٔ همگام‌سازی شما افزوده نشد",
+    "msg_problem": "{name} به‌روز نمی‌شود",
+    "msg_recovered": "{name} دوباره به‌روز می‌شود",
+    "retry": "تلاش دوباره"
+  },
+  "now_playing": {
+    "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "انجام شد",
+    "max_minutes": "بلندترین (دقیقه)",
+    "min_minutes": "کوتاه‌ترین (دقیقه)",
+    "title_contains": "عنوان شامل",
+    "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "گذرواژه‌های برنامه",
+    "devices": "دستگاه‌ها",
+    "revoke": "لغو دسترسی",
+    "server_search": "سرویس جست‌وجو",
+    "sync_device": "نام دستگاه",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "اکنون همگام‌سازی کن",
+    "task_done": "انجام شد"
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "collections": {
+    "done": "हो गया"
+  },
+  "connection": {
+    "check_again": "फिर से जाँचें"
+  },
+  "downloads": {
+    "offline_retry": "फिर कोशिश करें",
+    "retry": "फिर कोशिश करें"
+  },
+  "feed_problems": {
+    "kind_auth": "सर्वर फ़ीड तक पहुँच से मना करता है।",
+    "kind_gone": "फ़ीड अब मौजूद नहीं है (सर्वर \"नहीं मिला\" बताता है)।",
+    "kind_other": "फ़ीड का अपडेट बार-बार विफल हो रहा है।",
+    "kind_server": "फ़ीड का सर्वर बार-बार त्रुटि के साथ जवाब दे रहा है।",
+    "kind_unreachable": "फ़ीड के सर्वर तक नहीं पहुँचा जा सकता।",
+    "msg_import_failed": "आपके सिंक ऐप का एक पॉडकास्ट जोड़ा नहीं जा सका",
+    "msg_problem": "{name} अपडेट नहीं हो रहा",
+    "msg_recovered": "{name} फिर से अपडेट हो रहा है",
+    "retry": "फिर कोशिश करें"
+  },
+  "now_playing": {
+    "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "हो गया",
+    "max_minutes": "सबसे लंबा (मिनट)",
+    "min_minutes": "सबसे छोटा (मिनट)",
+    "title_contains": "शीर्षक में शामिल है",
+    "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "ऐप पासवर्ड",
+    "devices": "डिवाइस",
+    "revoke": "रद्द करें",
+    "server_search": "खोज सेवा",
+    "sync_device": "डिवाइस का नाम",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "अभी सिंक करें",
+    "task_done": "हो गया"
+  }
+}

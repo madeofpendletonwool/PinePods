@@ -1,0 +1,43 @@
+{
+  "collections": {
+    "done": "হয়ে গেছে"
+  },
+  "connection": {
+    "check_again": "আবার দেখুন"
+  },
+  "downloads": {
+    "offline_retry": "আবার চেষ্টা করুন",
+    "retry": "আবার চেষ্টা করুন"
+  },
+  "feed_problems": {
+    "kind_auth": "সার্ভার ফিডে প্রবেশাধিকার দিচ্ছে না।",
+    "kind_gone": "ফিডটি আর নেই (সার্ভার \"পাওয়া যায়নি\" জানায়)।",
+    "kind_other": "ফিডের আপডেট বারবার ব্যর্থ হচ্ছে।",
+    "kind_server": "ফিডের সার্ভার বারবার ত্রুটি দিয়ে উত্তর দিচ্ছে।",
+    "kind_unreachable": "ফিডের সার্ভারে পৌঁছানো যাচ্ছে না।",
+    "msg_import_failed": "আপনার সিঙ্ক অ্যাপের একটি পডকাস্ট যোগ করা যায়নি",
+    "msg_problem": "{name} আপডেট হচ্ছে না",
+    "msg_recovered": "{name} আবার আপডেট হচ্ছে",
+    "retry": "আবার চেষ্টা করুন"
+  },
+  "now_playing": {
+    "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "হয়ে গেছে",
+    "max_minutes": "সবচেয়ে বড় (মিনিট)",
+    "min_minutes": "সবচেয়ে ছোট (মিনিট)",
+    "title_contains": "শিরোনামে আছে",
+    "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "অ্যাপ পাসওয়ার্ড",
+    "devices": "ডিভাইস",
+    "revoke": "বাতিল করুন",
+    "server_search": "সার্চ পরিষেবা",
+    "sync_device": "ডিভাইসের নাম",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "এখনই সিঙ্ক করুন",
+    "task_done": "হয়ে গেছে"
+  }
+}

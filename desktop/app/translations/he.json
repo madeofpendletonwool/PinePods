@@ -1,0 +1,43 @@
+{
+  "collections": {
+    "done": "סיום"
+  },
+  "connection": {
+    "check_again": "בדיקה חוזרת"
+  },
+  "downloads": {
+    "offline_retry": "ניסיון חוזר",
+    "retry": "ניסיון חוזר"
+  },
+  "feed_problems": {
+    "kind_auth": "השרת מסרב לגישה לפיד.",
+    "kind_gone": "הפיד כבר לא קיים (השרת משיב „לא נמצא”).",
+    "kind_other": "עדכון הפיד ממשיך להיכשל.",
+    "kind_server": "השרת של הפיד ממשיך להשיב בשגיאה.",
+    "kind_unreachable": "לא ניתן להגיע לשרת של הפיד.",
+    "msg_import_failed": "לא ניתן היה להוסיף פודקאסט מאפליקציית הסנכרון",
+    "msg_problem": "{name} לא מתעדכן",
+    "msg_recovered": "{name} מתעדכן שוב",
+    "retry": "ניסיון חוזר"
+  },
+  "now_playing": {
+    "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "סיום",
+    "max_minutes": "הארוך ביותר (דקות)",
+    "min_minutes": "הקצר ביותר (דקות)",
+    "title_contains": "הכותרת מכילה",
+    "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "סיסמאות יישומים",
+    "devices": "מכשירים",
+    "revoke": "ביטול הרשאה",
+    "server_search": "שירות חיפוש",
+    "sync_device": "שם המכשיר",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "סנכרן עכשיו",
+    "task_done": "סיום"
+  }
+}

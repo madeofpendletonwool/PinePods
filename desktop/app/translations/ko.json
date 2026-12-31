@@ -1,0 +1,43 @@
+{
+  "collections": {
+    "done": "완료"
+  },
+  "connection": {
+    "check_again": "다시 확인"
+  },
+  "downloads": {
+    "offline_retry": "다시 시도",
+    "retry": "다시 시도"
+  },
+  "feed_problems": {
+    "kind_auth": "서버가 피드 접근을 거부합니다.",
+    "kind_gone": "피드가 더 이상 없습니다(서버가 '찾을 수 없음'으로 응답).",
+    "kind_other": "피드 업데이트가 계속 실패합니다.",
+    "kind_server": "피드 서버가 계속 오류로 응답합니다.",
+    "kind_unreachable": "피드 서버에 연결할 수 없습니다.",
+    "msg_import_failed": "동기화 앱의 팟캐스트를 추가하지 못했습니다",
+    "msg_problem": "{name} 업데이트 안 됨",
+    "msg_recovered": "{name} 다시 업데이트됨",
+    "retry": "다시 시도"
+  },
+  "now_playing": {
+    "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "완료",
+    "max_minutes": "최장 (분)",
+    "min_minutes": "최단 (분)",
+    "title_contains": "제목에 포함",
+    "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "앱 비밀번호",
+    "devices": "기기",
+    "revoke": "취소하기",
+    "server_search": "검색 서비스",
+    "sync_device": "기기 이름",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "지금 동기화",
+    "task_done": "완료"
+  }
+}

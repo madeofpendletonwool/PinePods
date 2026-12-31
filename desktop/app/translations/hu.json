@@ -1,0 +1,43 @@
+{
+  "collections": {
+    "done": "Kész"
+  },
+  "connection": {
+    "check_again": "Ellenőrzés újra"
+  },
+  "downloads": {
+    "offline_retry": "Újra",
+    "retry": "Újra"
+  },
+  "feed_problems": {
+    "kind_auth": "A kiszolgáló megtagadja a hozzáférést a hírcsatornához.",
+    "kind_gone": "A hírcsatorna már nem létezik (a kiszolgáló „nem található” választ ad).",
+    "kind_other": "A hírcsatorna frissítése folyamatosan meghiúsul.",
+    "kind_server": "A hírcsatorna kiszolgálója folyamatosan hibával válaszol.",
+    "kind_unreachable": "A hírcsatorna kiszolgálója nem érhető el.",
+    "msg_import_failed": "Nem sikerült hozzáadni egy podcastot a szinkronizáló alkalmazásodból",
+    "msg_problem": "{name} nem frissül",
+    "msg_recovered": "{name} újra frissül",
+    "retry": "Újra"
+  },
+  "now_playing": {
+    "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "Kész",
+    "max_minutes": "Leghosszabb (perc)",
+    "min_minutes": "Legrövidebb (perc)",
+    "title_contains": "A cím tartalmazza",
+    "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "Alkalmazásjelszavak",
+    "devices": "Eszközök",
+    "revoke": "Visszavonás",
+    "server_search": "Keresőszolgáltatás",
+    "sync_device": "Eszköznév",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "Szinkronizálás most",
+    "task_done": "Kész"
+  }
+}

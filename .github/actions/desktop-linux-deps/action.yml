@@ -1,0 +1,18 @@
+name: Desktop Linux dependencies
+description: System packages the native desktop app (GPUI, audio, bindgen) builds against on Ubuntu.
+runs:
+  using: composite
+  steps:
+    - name: Install packages
+      shell: bash
+      run: |
+        sudo apt-get update
+        # GPUI: Wayland/X11, xkbcommon, fontconfig/freetype, Vulkan loader.
+        # rodio: ALSA. signalsmith-stretch: libclang for bindgen.
+        sudo apt-get install -y --no-install-recommends \
+          pkg-config clang libclang-dev cmake \
+          libasound2-dev \
+          libfontconfig1-dev libfreetype-dev \
+          libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+          libx11-dev libx11-xcb-dev libxcb1-dev \
+          libvulkan1 mesa-vulkan-drivers

@@ -1,0 +1,43 @@
+{
+  "collections": {
+    "done": "完了"
+  },
+  "connection": {
+    "check_again": "再確認"
+  },
+  "downloads": {
+    "offline_retry": "再試行",
+    "retry": "再試行"
+  },
+  "feed_problems": {
+    "kind_auth": "サーバーがフィードへのアクセスを拒否しています。",
+    "kind_gone": "フィードはもう存在しません（サーバーが「見つかりません」と応答）。",
+    "kind_other": "フィードの更新に失敗し続けています。",
+    "kind_server": "フィードのサーバーがエラーを返し続けています。",
+    "kind_unreachable": "フィードのサーバーに接続できません。",
+    "msg_import_failed": "同期アプリのポッドキャストを追加できませんでした",
+    "msg_problem": "{name} が更新されていません",
+    "msg_recovered": "{name} が再び更新されています",
+    "retry": "再試行"
+  },
+  "now_playing": {
+    "close": "Close"
+  },
+  "podcast_settings": {
+    "done": "完了",
+    "max_minutes": "最長（分）",
+    "min_minutes": "最短（分）",
+    "title_contains": "タイトルに含む",
+    "trim_silence": "Trim silence"
+  },
+  "settings": {
+    "app_passwords": "アプリパスワード",
+    "devices": "デバイス",
+    "revoke": "取り消す",
+    "server_search": "検索サービス",
+    "sync_device": "デバイス名",
+    "sync_nextcloud": "Nextcloud",
+    "sync_now": "今すぐ同期",
+    "task_done": "完了"
+  }
+}
