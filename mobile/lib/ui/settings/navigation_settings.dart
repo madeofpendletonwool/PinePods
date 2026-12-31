@@ -6,13 +6,15 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/bloc/ui/pager_bloc.dart';
+import 'package:pinepods_mobile/core/tab_return.dart';
 import 'package:pinepods_mobile/entities/app_settings.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
 import 'package:pinepods_mobile/ui/pinepods/app_pages.dart';
 import 'package:pinepods_mobile/ui/widgets/pinepods_bottom_nav.dart';
 
-/// Which pages are in the bottom bar and in what order, and the page the top bar's button opens.
+/// Which pages are in the bottom bar and in what order, the page the top bar's button opens,
+/// and when the app goes back to its first tab.
 class NavigationSettings extends StatefulWidget {
   const NavigationSettings({super.key});
 
@@ -24,6 +26,7 @@ class _NavigationSettingsState extends State<NavigationSettings> {
   late List<String> _order;
   late Set<String> _hidden;
   late String _shortcut;
+  late int _returnMinutes;
 
   @override
   void initState() {
@@ -32,6 +35,7 @@ class _NavigationSettingsState extends State<NavigationSettings> {
     _order = List.of(settings.bottomBarOrder);
     _hidden = settings.bottomBarHidden.toSet();
     _shortcut = settings.topBarShortcut;
+    _returnMinutes = settings.returnToFirstTabMinutes;
   }
 
   void _save() {
@@ -42,6 +46,7 @@ class _NavigationSettingsState extends State<NavigationSettings> {
 
     settings.setBottomBar(_order, _order.where(_hidden.contains).toList());
     settings.setTopBarShortcut(_shortcut);
+    settings.setReturnToFirstTabMinutes(_returnMinutes);
 
     // Tabs are found by position, so stay on the open one wherever it went.
     final after = _order.where((p) => !_hidden.contains(p)).toList();
@@ -79,6 +84,35 @@ class _NavigationSettingsState extends State<NavigationSettings> {
       ),
     );
     if (chosen != null && mounted) setState(() => _shortcut = chosen);
+  }
+
+  String _returnLabel(int minutes) {
+    final l = L.of(context)!;
+    if (minutes <= 0) return l.return_to_first_tab_never;
+    return minutes % 60 == 0 ? l.hours_count(minutes ~/ 60) : l.minutes_count(minutes);
+  }
+
+  Future<void> _chooseReturnTime() async {
+    final chosen = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final minutes in returnToFirstTabChoices)
+              ListTile(
+                title: Text(_returnLabel(minutes)),
+                trailing: minutes == _returnMinutes ? const Icon(PhosphorIconsRegular.check) : null,
+                selected: minutes == _returnMinutes,
+                onTap: () => Navigator.pop(context, minutes),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (chosen != null && mounted) setState(() => _returnMinutes = chosen);
   }
 
   Widget _pageTile(int index) {
@@ -146,6 +180,13 @@ class _NavigationSettingsState extends State<NavigationSettings> {
               trailing: Text(bottomNavLabel(context, shortcut)),
               onTap: _chooseShortcut,
             ),
+            ListTile(
+              leading: const Icon(PhosphorIconsRegular.clockCounterClockwise),
+              title: Text(l.return_to_first_tab),
+              subtitle: Text(l.return_to_first_tab_description),
+              trailing: Text(_returnLabel(_returnMinutes)),
+              onTap: _chooseReturnTime,
+            ),
             const Divider(),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -163,6 +204,7 @@ class _NavigationSettingsState extends State<NavigationSettings> {
               _order = List.of(defaultBottomBarOrder);
               _hidden = defaultBottomBarHidden.toSet();
               _shortcut = defaultTopBarShortcut;
+              _returnMinutes = 0;
             }),
             child: Text(l.reset_to_default),
           ),

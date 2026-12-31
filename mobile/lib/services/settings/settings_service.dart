@@ -174,4 +174,7 @@ abstract class SettingsService {
 
   String get topBarShortcut;
   set topBarShortcut(String value);
+
+  int get returnToFirstTabMinutes;
+  set returnToFirstTabMinutes(int value);
 }
