@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/ui/settings/server_addresses_section.dart';
@@ -17,6 +18,7 @@ import 'package:pinepods_mobile/bloc/search/search_bloc.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/bloc/ui/pager_bloc.dart';
 import 'package:pinepods_mobile/core/environment.dart';
+import 'package:pinepods_mobile/core/tab_return.dart';
 import 'package:pinepods_mobile/entities/app_settings.dart';
 import 'package:pinepods_mobile/entities/feed.dart';
 import 'package:pinepods_mobile/entities/podcast.dart';
@@ -81,6 +83,7 @@ import 'package:app_links/app_links.dart';
 import 'package:crypto/crypto.dart';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_dialogs/flutter_dialogs.dart';
@@ -409,7 +412,10 @@ class PinepodsHomePage extends StatefulWidget {
   final String? title;
   final bool topBarVisible;
 
-  const PinepodsHomePage({super.key, this.title, this.topBarVisible = true});
+  /// Tells how long the app was away; tests set their own.
+  final DateTime Function() clock;
+
+  const PinepodsHomePage({super.key, this.title, this.topBarVisible = true, this.clock = DateTime.now});
 
   @override
   State<PinepodsHomePage> createState() => _PinepodsHomePageState();
@@ -425,13 +431,22 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
 
   final log = Logger('_PinepodsHomePageState');
   bool handledInitialLink = false;
+
+  /// Kept for [dispose], which can't look it up any more.
+  late final AudioBloc _audioBloc;
+
+  /// When the app went to the background; null while it's in front.
+  DateTime? _leftAt;
+
+  /// A link or a notification chose the page since the app was left.
+  bool _openedFromOutside = false;
   Widget? library;
 
   @override
   void initState() {
     super.initState();
 
-    final audioBloc = Provider.of<AudioBloc>(context, listen: false);
+    final audioBloc = _audioBloc = Provider.of<AudioBloc>(context, listen: false);
 
     WidgetsBinding.instance.addObserver(this);
     _askCheck = Timer.periodic(const Duration(minutes: 1), (_) {
@@ -454,7 +469,11 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
   }
 
   Future<void> _openDownloadsFromNotification() async {
-    void open() => openDownloadCentre(tabNavigatorKey.currentContext);
+    void open() {
+      _openedFromOutside = true;
+      openDownloadCentre(tabNavigatorKey.currentContext);
+    }
+
     DownloadDevice.onNotificationTapped(open);
     if (await DownloadDevice.openedFromNotification() && mounted) open();
   }
@@ -526,6 +545,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
     deepLinkSubscription = appLinks.uriLinkStream.listen(
       (uri) {
         print('Deep Link: App received link while running: ${uri.scheme}://${uri.host}${uri.path}');
+        _openedFromOutside = true;
         _handleLinkEvent(uri);
       },
       onError: (err) {
@@ -721,8 +741,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
 
   @override
   void dispose() {
-    final audioBloc = Provider.of<AudioBloc>(context, listen: false);
-    audioBloc.transitionLifecycleState(LifecycleState.pause);
+    _audioBloc.transitionLifecycleState(LifecycleState.pause);
 
     deepLinkSubscription?.cancel();
     _pageSub?.cancel();
@@ -742,6 +761,9 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
     switch (state) {
       case AppLifecycleState.resumed:
         print('Deep Link: App resumed - checking for pending deep links...');
+        final leftAt = _leftAt;
+        final resumedAt = widget.clock();
+        _leftAt = null;
         audioBloc.transitionLifecycleState(LifecycleState.resume);
         GlobalServices.nowPlayingService?.setVisible(true);
         PhoneDownloads.instance?.setForeground(true);
@@ -750,7 +772,7 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
         // the outbox, so retry whenever we come back to the foreground.
         GlobalServices.offlineActionQueue?.flush();
         // The same goes for whether the server can be reached (#935).
-        unawaited(ConnectivityService.instance.refresh());
+        final connectivity = ConnectivityService.instance.refresh();
 
         final settings = Provider.of<SettingsBloc>(context, listen: false).currentSettings;
         ServerFeatures.refresh(settings.pinepodsServer, settings.pinepodsApiKey);
@@ -773,9 +795,16 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
         } catch (e) {
           print('Deep Link: Error checking for pending links on resume: $e');
         }
+        // After the links, so a page one of them opened stays.
+        if (mounted) unawaited(_returnToFirstTab(leftAt, resumedAt, connectivity));
         break;
       case AppLifecycleState.paused:
         print('Deep Link: App paused');
+        // It can pause twice without coming to the front in between.
+        if (_leftAt == null) {
+          _leftAt = widget.clock();
+          _openedFromOutside = false;
+        }
         audioBloc.transitionLifecycleState(LifecycleState.pause);
         GlobalServices.nowPlayingService?.setVisible(false);
         PhoneDownloads.instance?.setForeground(false);
@@ -784,6 +813,64 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
       default:
         break;
     }
+  }
+
+  /// Whether a page, dialog or sheet is open that shouldn't close by itself. Settings, the
+  /// player and dialogs are above the whole page; search and some sheets are above the tab.
+  bool get _somethingOpen => Navigator.of(context).canPop() || _tabDepth.keepsOpen;
+
+  bool get _typing {
+    final focused = FocusManager.instance.primaryFocus?.context;
+    final field = focused?.findAncestorWidgetOfExactType<EditableText>();
+    return field != null && !field.readOnly;
+  }
+
+  /// The first tab, or Downloads while the server can't be reached and it's in the bar.
+  int get _landingTab {
+    if (!ConnectivityService.instance.isOffline) return 0;
+    final pages = Provider.of<SettingsBloc>(context, listen: false).currentSettings.bottomBarPages;
+    return math.max(0, pages.indexOf('Downloads'));
+  }
+
+  /// Opens a tab at its first page, unless that's showing already.
+  void _showTab(int index) {
+    final pager = Provider.of<PagerBloc>(context, listen: false);
+    if (pager.page.value == index && _tabNavigatorKey.currentState?.canPop() != true) return;
+    pager.changePage(index);
+  }
+
+  /// Goes back to the first tab if the app was away for as long as the user chose.
+  Future<void> _returnToFirstTab(DateTime? leftAt, DateTime resumedAt, Future<void> connectivity) async {
+    // Left again while the links were checked.
+    if (_leftAt != null) return;
+    final settings = Provider.of<SettingsBloc>(context, listen: false).currentSettings;
+    if (!shouldReturnToFirstTab(
+      leftAt: leftAt,
+      now: resumedAt,
+      afterMinutes: settings.returnToFirstTabMinutes,
+      somethingOpen: _somethingOpen,
+      typing: _typing,
+      openedFromOutside: _openedFromOutside,
+    )) {
+      return;
+    }
+    final tab = _landingTab;
+    _showTab(tab);
+
+    // Whether the server can be reached is still from before the app was left. Correct
+    // the tab once that's known, but only for someone who hasn't touched anything yet.
+    var touched = false;
+    void onPointer(PointerEvent event) => touched = touched || event is PointerDownEvent;
+    GestureBinding.instance.pointerRouter.addGlobalRoute(onPointer);
+    try {
+      await connectivity.timeout(const Duration(seconds: 5), onTimeout: () {});
+    } finally {
+      GestureBinding.instance.pointerRouter.removeGlobalRoute(onPointer);
+    }
+    if (!mounted || touched || _leftAt != null || _openedFromOutside || _somethingOpen || _typing) return;
+    if (Provider.of<PagerBloc>(context, listen: false).page.value != tab) return;
+    if (_tabNavigatorKey.currentState?.canPop() ?? false) return;
+    _showTab(_landingTab);
   }
 
   @override
@@ -1178,6 +1265,11 @@ class _PinepodsHomePageState extends State<PinepodsHomePage> with WidgetsBinding
 class _TabDepthObserver extends NavigatorObserver {
   final ValueNotifier<bool> atRoot = ValueNotifier<bool>(true);
   int _pages = 0;
+  final List<Route<dynamic>> _routes = [];
+
+  /// Whether a dialog, a sheet or search is open on the tab.
+  bool get keepsOpen =>
+      _routes.any((route) => route is PopupRoute || const ['pinepods_search', 'search'].contains(route.settings.name));
 
   void _update(Route<dynamic> route, int delta) {
     if (route is! PageRoute) return;
@@ -1187,13 +1279,28 @@ class _TabDepthObserver extends NavigatorObserver {
   }
 
   @override
-  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => _update(route, 1);
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _routes.add(route);
+    _update(route, 1);
+  }
 
   @override
-  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => _update(route, -1);
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _routes.remove(route);
+    _update(route, -1);
+  }
 
   @override
-  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) => _update(route, -1);
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _routes.remove(route);
+    _update(route, -1);
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    _routes.remove(oldRoute);
+    if (newRoute != null) _routes.add(newRoute);
+  }
 }
 
 class TitleWidget extends StatelessWidget {

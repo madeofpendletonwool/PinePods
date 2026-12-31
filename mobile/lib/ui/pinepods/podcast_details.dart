@@ -95,8 +95,17 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
   bool _isRefreshingDetails = false;
   bool _isLoading = false;
   bool _isFollowing = false;
+  // Until the server has answered, a podcast may turn out to be followed.
+  late bool _followKnown = widget.isFollowing;
   bool _isFollowButtonLoading = false;
   bool _isFavorite = false;
+
+  /// Whether everything under the action row shows, for every followed podcast; null until read.
+  bool? _detailsShown;
+  static const String _detailsPreferenceKey = 'podcast_details_shown';
+
+  /// Set once the details have been shown, so hiding them keeps their state and what they loaded.
+  bool _detailsBuilt = false;
 
   /// Drives the app bar title only, so scrolling never rebuilds the page.
   final ValueNotifier<bool> _collapsed = ValueNotifier<bool>(false);
@@ -173,6 +182,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
     super.initState();
     _isFollowing = widget.isFollowing;
     _initializeCredentials();
+    _loadDetailsPreference();
     _loadSortPreference();
     _loadAutoDownloadPreference();
     _loadAutoPlayNextPreference();
@@ -188,6 +198,23 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _resolveArtColor();
     });
+  }
+
+  Future<void> _loadDetailsPreference() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (mounted) setState(() => _detailsShown = prefs.getBool(_detailsPreferenceKey) ?? true);
+  }
+
+  Future<void> _toggleDetails() async {
+    final shown = !(_detailsShown ?? true);
+    setState(() => _detailsShown = shown);
+    // The details are at the top, so go there or nothing seems to happen.
+    final scroll = PrimaryScrollController.maybeOf(context);
+    if (scroll != null && scroll.hasClients && scroll.offset > 0) {
+      unawaited(scroll.animateTo(0, duration: const Duration(milliseconds: 300), curve: Curves.easeOut));
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_detailsPreferenceKey, shown);
   }
 
   /// Per-podcast preference key: the podcast id when known, as the feed URL can
@@ -1378,6 +1405,7 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
     if (userId == null) {
       setState(() {
         _isFollowing = false;
+        _followKnown = true;
       });
       _loadPodcastFeed();
       return;
@@ -1404,12 +1432,14 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
       print('Follow status result: $isFollowing');
       setState(() {
         _isFollowing = isFollowing;
+        _followKnown = true;
       });
       
       _loadPodcastFeed();
     } catch (e) {
       print('Error checking follow status: $e');
       // Use the passed value as fallback
+      if (mounted) setState(() => _followKnown = true);
       _loadPodcastFeed();
     }
   }
@@ -2584,6 +2614,14 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
                       ),
                       child: Text(_podcast.title, maxLines: 1, overflow: TextOverflow.ellipsis),
                     ),
+                    actions: [
+                      if (_isFollowing && _detailsShown != null)
+                        IconButton(
+                          tooltip: _detailsShown! ? L.of(context)!.hide_details : L.of(context)!.show_details,
+                          icon: Icon(_detailsShown! ? PhosphorIconsFill.info : PhosphorIconsRegular.info),
+                          onPressed: _toggleDetails,
+                        ),
+                    ],
                   ),
                   SliverToBoxAdapter(child: _buildHeader(theme, accent, headerTint, bg)),
                   ..._buildEpisodeSlivers(theme, accent),
@@ -2666,52 +2704,83 @@ class _PinepodsPodcastDetailsState extends State<PinepodsPodcastDetails> with Hi
             ),
             const SizedBox(height: 16),
             _buildActionRow(theme, accent),
-            if (_podcast.description.isNotEmpty) ...[
-              const SizedBox(height: 14),
-              _ExpandableDescription(description: _podcast.description, accent: accent),
-            ],
-            if (_categories.isNotEmpty) ...[
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final category in _categories)
-                    SizedBox(
-                      height: 34,
-                      child: FilterPill(
-                        label: category,
-                        selected: false,
-                        onTap: () => openPodcastCategory(context, category),
-                      ),
-                    ),
-                ],
-              ),
-            ],
-            if (_credits.people.isNotEmpty || _peoplePodcastId != null) ...[
-              const SizedBox(height: 16),
-              PeopleStrip(
-                title: L.of(context)!.hosts,
-                people: _credits.people,
-                onAdd: _peoplePodcastId != null ? _addPeople : null,
-                emptyPrompt: L.of(context)!.hosts_empty_prompt,
-              ),
-            ],
-            if (_credits.guests.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              PeopleStrip(title: L.of(context)!.guests, people: _credits.guests, showEpisodeCount: true),
-            ],
-            if (_isFollowing && _podcast.id > 0 && !_isYoutube)
-              PodcastAskActions(podcastId: _podcast.id, title: _podcast.title),
-            if (_isFollowing && _podcast.id > 0)
-              NotesSection(
-                target: NoteTarget.podcast(_podcast.id),
-                podcastName: _podcast.title,
-                artwork: _podcast.artwork,
-              ),
+            _buildDetailsSection(accent),
           ],
         ),
       ),
+    );
+  }
+
+  /// Everything under the action row, which the app bar's button hides for followed podcasts.
+  Widget _buildDetailsSection(Color accent) {
+    final shown = _detailsShown;
+    // Wait rather than show details that are then taken away.
+    if (shown == null || (!shown && !_followKnown)) return const SizedBox.shrink();
+    final visible = shown || !_isFollowing;
+    _detailsBuilt = _detailsBuilt || visible;
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOut,
+      alignment: Alignment.topCenter,
+      child: !_detailsBuilt
+          ? const SizedBox(width: double.infinity)
+          // Also keeps hidden details from being focused or read out.
+          : Visibility(
+              visible: visible,
+              maintainState: true,
+              child: _buildDetails(accent),
+            ),
+    );
+  }
+
+  Widget _buildDetails(Color accent) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_podcast.description.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          _ExpandableDescription(description: _podcast.description, accent: accent),
+        ],
+        if (_categories.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final category in _categories)
+                SizedBox(
+                  height: 34,
+                  child: FilterPill(
+                    label: category,
+                    selected: false,
+                    onTap: () => openPodcastCategory(context, category),
+                  ),
+                ),
+            ],
+          ),
+        ],
+        if (_credits.people.isNotEmpty || _peoplePodcastId != null) ...[
+          const SizedBox(height: 16),
+          PeopleStrip(
+            title: L.of(context)!.hosts,
+            people: _credits.people,
+            onAdd: _peoplePodcastId != null ? _addPeople : null,
+            emptyPrompt: L.of(context)!.hosts_empty_prompt,
+          ),
+        ],
+        if (_credits.guests.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          PeopleStrip(title: L.of(context)!.guests, people: _credits.guests, showEpisodeCount: true),
+        ],
+        if (_isFollowing && _podcast.id > 0 && !_isYoutube)
+          PodcastAskActions(podcastId: _podcast.id, title: _podcast.title),
+        if (_isFollowing && _podcast.id > 0)
+          NotesSection(
+            target: NoteTarget.podcast(_podcast.id),
+            podcastName: _podcast.title,
+            artwork: _podcast.artwork,
+          ),
+      ],
     );
   }
 

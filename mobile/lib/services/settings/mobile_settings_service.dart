@@ -347,6 +347,15 @@ class MobileSettingsService extends SettingsService {
   }
 
   @override
+  int get returnToFirstTabMinutes => _sharedPreferences.getInt('return_to_first_tab_minutes') ?? 0;
+
+  @override
+  set returnToFirstTabMinutes(int value) {
+    _sharedPreferences.setInt('return_to_first_tab_minutes', value);
+    settingsNotifier.sink.add('return_to_first_tab_minutes');
+  }
+
+  @override
   bool get autoDownloadWifiOnly => _sharedPreferences.getBool('autoDownloadWifiOnly') ?? true;
 
   @override
