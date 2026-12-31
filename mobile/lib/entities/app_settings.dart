@@ -91,6 +91,9 @@ class AppSettings {
   /// The page the top bar's button opens.
   final String topBarShortcut;
 
+  /// Minutes away after which the app comes back on its first tab (0 = never).
+  final int returnToFirstTabMinutes;
+
   /// The pages in the bottom bar. A tab's index is its position here.
   List<String> get bottomBarPages {
     final pages = bottomBarOrder.where((p) => !bottomBarHidden.contains(p)).toList();
@@ -171,6 +174,7 @@ class AppSettings {
     required this.bottomBarOrder,
     this.bottomBarHidden = defaultBottomBarHidden,
     this.topBarShortcut = defaultTopBarShortcut,
+    this.returnToFirstTabMinutes = 0,
     this.autoDownloadWifiOnly = true,
     this.preferServerDownloadSource = true,
     this.pinepodsUseGravatar = false,
@@ -214,6 +218,7 @@ class AppSettings {
         bottomBarOrder = defaultBottomBarOrder,
         bottomBarHidden = defaultBottomBarHidden,
         topBarShortcut = defaultTopBarShortcut,
+        returnToFirstTabMinutes = 0,
         autoDownloadWifiOnly = true,
         preferServerDownloadSource = true,
         pinepodsUseGravatar = false,
@@ -256,6 +261,7 @@ class AppSettings {
     List<String>? bottomBarOrder,
     List<String>? bottomBarHidden,
     String? topBarShortcut,
+    int? returnToFirstTabMinutes,
     bool? autoDownloadWifiOnly,
     bool? preferServerDownloadSource,
     bool? pinepodsUseGravatar,
@@ -298,6 +304,7 @@ class AppSettings {
         bottomBarOrder: bottomBarOrder ?? this.bottomBarOrder,
         bottomBarHidden: bottomBarHidden ?? this.bottomBarHidden,
         topBarShortcut: topBarShortcut ?? this.topBarShortcut,
+        returnToFirstTabMinutes: returnToFirstTabMinutes ?? this.returnToFirstTabMinutes,
         autoDownloadWifiOnly: autoDownloadWifiOnly ?? this.autoDownloadWifiOnly,
         preferServerDownloadSource: preferServerDownloadSource ?? this.preferServerDownloadSource,
         pinepodsUseGravatar: pinepodsUseGravatar ?? this.pinepodsUseGravatar,

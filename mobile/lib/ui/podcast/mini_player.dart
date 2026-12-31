@@ -31,7 +31,8 @@ class MiniPlayer extends StatelessWidget {
     super.key,
   });
 
-  static bool _isVisible(AudioState? state, Episode? episode) {
+  /// Whether there is an episode to show here, or in the full-screen player.
+  static bool isVisible(AudioState? state, Episode? episode) {
     if (episode == null) return false;
     return state != null && state != AudioState.stopped && state != AudioState.none;
   }
@@ -44,7 +45,7 @@ class MiniPlayer extends StatelessWidget {
         stream: audioBloc.playingState,
         initialData: audioBloc.playingState?.valueOrNull,
         builder: (context, snapshot) {
-          final active = _isVisible(snapshot.data, audioBloc.nowPlaying?.valueOrNull);
+          final active = isVisible(snapshot.data, audioBloc.nowPlaying?.valueOrNull);
           return AnimatedSize(
             duration: const Duration(milliseconds: 250),
             curve: Curves.easeOut,

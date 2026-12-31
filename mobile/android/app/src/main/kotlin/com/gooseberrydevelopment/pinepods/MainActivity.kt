@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import com.gooseberrydevelopment.pinepods.audio.PinepodsMediaService
 import com.gooseberrydevelopment.pinepods.download.DownloadsPlugin
+import com.gooseberrydevelopment.pinepods.widget.OpenPlayerPlugin
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
@@ -15,11 +16,14 @@ class MainActivity: FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DownloadsPlugin.onIntent(intent)
+        // An activity Android brings back gets the intent it once started with.
+        if (savedInstanceState == null) OpenPlayerPlugin.onIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         DownloadsPlugin.onIntent(intent)
+        OpenPlayerPlugin.onIntent(intent)
     }
 
     override fun onStart() {
@@ -30,5 +34,6 @@ class MainActivity: FlutterActivity() {
     override fun onStop() {
         super.onStop()
         PinepodsMediaService.appVisible = false
+        OpenPlayerPlugin.forget()
     }
 }

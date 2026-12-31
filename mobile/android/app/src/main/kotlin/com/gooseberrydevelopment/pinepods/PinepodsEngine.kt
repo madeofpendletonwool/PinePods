@@ -3,6 +3,7 @@ package com.gooseberrydevelopment.pinepods
 import android.content.Context
 import com.gooseberrydevelopment.pinepods.audio.AudioPlayerPlugin
 import com.gooseberrydevelopment.pinepods.download.DownloadsPlugin
+import com.gooseberrydevelopment.pinepods.widget.OpenPlayerPlugin
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.embedding.engine.dart.DartExecutor
@@ -24,6 +25,7 @@ object PinepodsEngine {
         val engine = FlutterEngine(context.applicationContext)
         engine.plugins.add(AudioPlayerPlugin())
         engine.plugins.add(DownloadsPlugin())
+        engine.plugins.add(OpenPlayerPlugin())
         engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
         FlutterEngineCache.getInstance().put(ID, engine)
         return engine

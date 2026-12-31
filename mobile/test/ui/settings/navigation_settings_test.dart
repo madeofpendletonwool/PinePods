@@ -34,7 +34,8 @@ void main() {
     service
       ..bottomBarOrder = defaultBottomBarOrder
       ..bottomBarHidden = defaultBottomBarHidden
-      ..topBarShortcut = defaultTopBarShortcut;
+      ..topBarShortcut = defaultTopBarShortcut
+      ..returnToFirstTabMinutes = 0;
     settings = SettingsBloc(service);
     pager = PagerBloc();
     await tester.pumpWidget(MultiProvider(
@@ -165,6 +166,38 @@ void main() {
     await tester.tap(find.byTooltip('Podcasts'));
     await tester.pumpAndSettle();
     expect(settings.currentSettings.bottomBarPages[pager.page.value], 'Podcasts');
+  });
+
+  testWidgets('the time before going back to the first tab is saved with the page', (tester) async {
+    Future<void> choose(String time) async {
+      await tester.tap(find.text('Return to the first tab'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, time).last);
+      await tester.pumpAndSettle();
+    }
+
+    await pump(tester);
+    await open(tester);
+    expect(find.text('Never'), findsOneWidget);
+    await choose('1 hour');
+    expect(find.text('1 hour'), findsOneWidget);
+
+    // Leaving without saving drops it, like the rest of the page.
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(settings.currentSettings.returnToFirstTabMinutes, 0);
+
+    await open(tester);
+    await choose('30 minutes');
+    await save(tester);
+    expect(settings.currentSettings.returnToFirstTabMinutes, 30);
+    expect(SettingsBloc(service).currentSettings.returnToFirstTabMinutes, 30);
+
+    await open(tester);
+    await tester.tap(find.text('Reset to Default'));
+    await tester.pumpAndSettle();
+    await save(tester);
+    expect(settings.currentSettings.returnToFirstTabMinutes, 0);
   });
 
   testWidgets('reset brings the defaults back', (tester) async {

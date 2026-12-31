@@ -40,6 +40,7 @@ class SettingsBloc extends Bloc {
   final BehaviorSubject<String?> _pinepodsEmail = BehaviorSubject<String?>();
   final BehaviorSubject<({List<String> order, List<String> hidden})> _bottomBar = BehaviorSubject();
   final BehaviorSubject<String> _topBarShortcut = BehaviorSubject<String>();
+  final BehaviorSubject<int> _returnToFirstTabMinutes = BehaviorSubject<int>();
   final BehaviorSubject<bool> _autoDownloadWifiOnly = BehaviorSubject<bool>();
   final BehaviorSubject<bool> _preferServerDownloadSource = BehaviorSubject<bool>();
   final BehaviorSubject<bool> _pinepodsUseGravatar = BehaviorSubject<bool>();
@@ -124,6 +125,7 @@ class SettingsBloc extends Bloc {
       bottomBarOrder: _settingsService.bottomBarOrder,
       bottomBarHidden: _settingsService.bottomBarHidden,
       topBarShortcut: _settingsService.topBarShortcut,
+      returnToFirstTabMinutes: _settingsService.returnToFirstTabMinutes,
       autoDownloadWifiOnly: _settingsService.autoDownloadWifiOnly,
       preferServerDownloadSource: _settingsService.preferServerDownloadSource,
       pinepodsUseGravatar: _settingsService.pinepodsUseGravatar,
@@ -294,6 +296,12 @@ class SettingsBloc extends Bloc {
       _settingsService.topBarShortcut = page;
     });
 
+    _returnToFirstTabMinutes.listen((minutes) {
+      _currentSettings = _currentSettings.copyWith(returnToFirstTabMinutes: minutes);
+      _settings.add(_currentSettings);
+      _settingsService.returnToFirstTabMinutes = minutes;
+    });
+
     _autoDownloadWifiOnly.listen((value) {
       _currentSettings = _currentSettings.copyWith(autoDownloadWifiOnly: value);
       _settings.add(_currentSettings);
@@ -413,6 +421,8 @@ class SettingsBloc extends Bloc {
   void setBottomBar(List<String> order, List<String> hidden) => _bottomBar.add((order: order, hidden: hidden));
 
   void Function(String) get setTopBarShortcut => _topBarShortcut.add;
+
+  void Function(int) get setReturnToFirstTabMinutes => _returnToFirstTabMinutes.add;
 
   void Function(bool) get setAutoDownloadWifiOnly => _autoDownloadWifiOnly.add;
 
@@ -626,6 +636,7 @@ class SettingsBloc extends Bloc {
     _pinepodsEmail.close();
     _bottomBar.close();
     _topBarShortcut.close();
+    _returnToFirstTabMinutes.close();
     _autoDownloadWifiOnly.close();
     _preferServerDownloadSource.close();
     _pinepodsUseGravatar.close();
