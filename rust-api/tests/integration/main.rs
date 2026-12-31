@@ -30,6 +30,7 @@ mod episode_link;
 mod episode_search;
 mod feature_overlap;
 mod feed_health;
+mod feed_transcript_queue;
 mod feeds;
 mod foreign_resources;
 mod gpodder;

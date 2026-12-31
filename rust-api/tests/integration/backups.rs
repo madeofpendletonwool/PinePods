@@ -123,6 +123,8 @@ async fn restoring_a_backup_file_brings_the_data_back() {
     let admin = app.admin().await.clone();
     let user = app.user("listener").await;
     let pod = app.subscribe(&user, &app.feed("show.xml", &Feed::with_episodes("Keeper", 2)), 2).await;
+    // As in a backup from before TranscriptDue: a transcript is missing, and nothing marks it.
+    crate::harness::sql::exec(&app, r#"UPDATE "Episodes" SET TranscriptsJSON = '[]', TranscriptDue = NULL"#).await;
 
     let filename = manual_backup(&app, &admin).await;
 
@@ -146,6 +148,11 @@ async fn restoring_a_backup_file_brings_the_data_back() {
     let podcasts = app.podcasts(&user).await;
     assert_eq!(podcasts.len(), 1, "{podcasts:?}");
     assert_eq!(app.episodes(&user, pod).await.len(), 2);
+    assert_eq!(
+        crate::harness::sql::int(&app, r#"SELECT COUNT(*) FROM "Episodes" WHERE TranscriptDue IS NOT NULL"#).await,
+        Some(2),
+        "missing transcripts are due after a restore"
+    );
     app.login(&user.username, &user.password).await;
 }
 

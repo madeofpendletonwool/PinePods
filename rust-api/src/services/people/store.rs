@@ -9,7 +9,7 @@ use super::{
 };
 use crate::database::DatabasePool;
 use crate::error::{AppError, AppResult};
-use crate::services::podcasting2::{normalize_name, normalize_role, FeedPerson, FeedTags};
+use crate::services::podcasting2::{normalize_name, normalize_role, FeedPerson, FeedTags, Transcript};
 use crate::database::dialect::dialect_match;
 
 /// Bump to make every podcast re-apply its stored tags on the next refresh (when the way tags
@@ -27,6 +27,12 @@ fn cut(s: &str, max: usize) -> String {
 
 fn url_base(url: &str) -> &str {
     url.split('?').next().unwrap_or(url)
+}
+
+/// The transcript link a fetch would use, without its query string.
+fn picked_link(links: Option<&str>) -> Option<String> {
+    let links: Vec<Transcript> = links.and_then(|l| serde_json::from_str(l).ok()).unwrap_or_default();
+    crate::services::feed_transcripts::pick(&links).map(|t| url_base(&t.url).to_string())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -341,7 +347,28 @@ pub async fn apply_feed_tags(db: &DatabasePool, podcast_id: i32, tags: &FeedTags
 
     for (episode_id, stored) in &keys.stored {
         let want = wanted.remove(episode_id).unwrap_or_default();
-        if &want != stored {
+        if &want == stored {
+            continue;
+        }
+        if want.transcripts != stored.transcripts {
+            // A new or changed link is due now, unless it's the same link (only the query string
+            // moved) and a feed transcript or failed try is already stored.
+            let picked_changed = picked_link(want.transcripts.as_deref()) != picked_link(stored.transcripts.as_deref());
+            let now = chrono::Utc::now().naive_utc();
+            execute!(
+                db,
+                r#"UPDATE "Episodes" SET chaptersurl = $1, transcriptsjson = $2, inlinechapters = $3, episodelink = $4,
+                   transcriptdue = CASE
+                       WHEN $5 IS NULL THEN NULL
+                       WHEN $6 OR NOT EXISTS (
+                           SELECT 1 FROM "EpisodeTranscripts" t
+                           WHERE t.episodeid = "Episodes".episodeid AND t.source = 'feed') THEN $7
+                       ELSE transcriptdue END
+                   WHERE episodeid = $8"#,
+                [want.chapters_url, want.transcripts.clone(), want.inline_chapters, want.link,
+                 want.transcripts, picked_changed, now, *episode_id]
+            );
+        } else {
             execute!(
                 db,
                 r#"UPDATE "Episodes" SET chaptersurl = $1, transcriptsjson = $2, inlinechapters = $3, episodelink = $4 WHERE episodeid = $5"#,

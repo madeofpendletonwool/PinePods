@@ -234,26 +234,26 @@ fn ends_sentence(s: &str) -> bool {
 // Storing
 // ---------------------------------------------------------------------------------------------
 
-/// Episodes with feed transcript links and nothing stored for them, newest first. A failed
-/// fetch counts as stored until it's [`RETRY_DAYS`] old.
+/// Episodes whose feed transcript is due, newest first: the links are stored, the podcast is
+/// followed and `transcriptdue` has come. `transcriptdue` is set by `apply_feed_tags` and kept
+/// on retries, so this never reads `EpisodeTranscripts`.
+const DUE_SQL: &str = r#"
+    SELECT e.episodeid AS episodeid, e.transcriptsjson AS transcriptsjson FROM "Episodes" e
+    WHERE e.transcriptdue IS NOT NULL AND e.transcriptdue <= $1
+      AND e.transcriptsjson IS NOT NULL AND e.feedid IS NOT NULL
+      AND EXISTS (SELECT 1 FROM "Podcasts" p WHERE p.feedid = e.feedid)
+    ORDER BY e.episodepubdate DESC LIMIT $2
+"#;
+
 async fn due(db: &DatabasePool) -> AppResult<Vec<(i32, String)>> {
-    let retry_before = chrono::Utc::now().naive_utc() - chrono::Duration::days(RETRY_DAYS);
+    let now = chrono::Utc::now().naive_utc();
     Ok(dialect_match!(db, {
         pg(pool) => {
-            let rows = q::query(r#"
-                SELECT e.episodeid, e.transcriptsjson FROM "Episodes" e
-                WHERE e.transcriptsjson IS NOT NULL AND e.feedid IS NOT NULL
-                  AND EXISTS (SELECT 1 FROM "Podcasts" p WHERE p.feedid = e.feedid)
-                  AND NOT EXISTS (
-                      SELECT 1 FROM "EpisodeTranscripts" t
-                      WHERE t.episodeid = e.episodeid AND t.source = 'feed'
-                        AND (t.status = 'complete' OR t.createdat > $1))
-                ORDER BY e.episodepubdate DESC LIMIT $2
-            "#)
-            .bind(retry_before)
-            .bind(BATCH)
-            .fetch_all(pool)
-            .await?;
+            let rows = q::query(DUE_SQL)
+                .bind(now)
+                .bind(BATCH)
+                .fetch_all(pool)
+                .await?;
             let mut out = Vec::with_capacity(rows.len());
             for r in rows {
                 out.push((r.try_get::<i32, _>("episodeid")?, r.try_get::<String, _>("transcriptsjson")?));
@@ -261,74 +261,150 @@ async fn due(db: &DatabasePool) -> AppResult<Vec<(i32, String)>> {
             out
         },
         mysql(pool) => {
-            let rows = sqlx::query("
-                SELECT e.EpisodeID, e.TranscriptsJSON FROM Episodes e
-                WHERE e.TranscriptsJSON IS NOT NULL AND e.FeedID IS NOT NULL
-                  AND EXISTS (SELECT 1 FROM Podcasts p WHERE p.FeedID = e.FeedID)
-                  AND NOT EXISTS (
-                      SELECT 1 FROM EpisodeTranscripts t
-                      WHERE t.EpisodeID = e.EpisodeID AND t.Source = 'feed'
-                        AND (t.Status = 'complete' OR t.CreatedAt > ?))
-                ORDER BY e.EpisodePubDate DESC LIMIT ?
-            ")
-            .bind(retry_before)
-            .bind(BATCH)
-            .fetch_all(pool)
-            .await?;
+            let sql = crate::services::people::sql::my(DUE_SQL);
+            let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(now)
+                .bind(BATCH)
+                .fetch_all(pool)
+                .await?;
             let mut out = Vec::with_capacity(rows.len());
             for r in rows {
-                out.push((r.try_get::<i32, _>("EpisodeID")?, r.try_get::<String, _>("TranscriptsJSON")?));
+                out.push((r.try_get::<i32, _>("episodeid")?, r.try_get::<String, _>("transcriptsjson")?));
             }
             out
         },
     }))
 }
 
-/// Replace the episode's feed transcript with `parsed`, or with a failed row when it's None.
-pub async fn store(db: &DatabasePool, episode_id: i32, language: Option<&str>, parsed: Option<&Parsed>) -> AppResult<()> {
+/// Replace the episode's feed transcript with `parsed`, or record a failed fetch. A failed fetch
+/// keeps a complete transcript already stored; either way the next try is `RETRY_DAYS` away,
+/// unless the links changed while fetching (the due mark then stays as `apply_feed_tags` set it).
+/// `fetched_json` is the `transcriptsjson` the fetch used.
+pub async fn store(
+    db: &DatabasePool,
+    episode_id: i32,
+    fetched_json: &str,
+    language: Option<&str>,
+    parsed: Option<&Parsed>,
+) -> AppResult<()> {
     let status = if parsed.is_some() { "complete" } else { "failed" };
     let text = parsed.map(|p| p.text.as_str());
     let segments = parsed
         .filter(|p| !p.segments.is_empty())
         .map(|p| serde_json::to_string(&p.segments).unwrap_or_else(|_| "[]".into()));
     let language = language.map(|l| l.chars().take(20).collect::<String>());
+    let retry_at = chrono::Utc::now().naive_utc() + chrono::Duration::days(RETRY_DAYS);
     dialect_match!(db, {
         pg(pool) => {
             let mut tx = q::begin(pool).await?;
-            q::query(r#"DELETE FROM "EpisodeTranscripts" WHERE episodeid = $1 AND source = 'feed'"#)
+            if parsed.is_some() {
+                q::query(r#"DELETE FROM "EpisodeTranscripts" WHERE episodeid = $1 AND source = 'feed'"#)
+                    .bind(episode_id)
+                    .execute(&mut *tx)
+                    .await?;
+                q::query(r#"
+                    INSERT INTO "EpisodeTranscripts" (episodeid, source, language, transcripttext, segments, status)
+                    VALUES ($1, 'feed', $2, $3, $4::jsonb, $5)
+                "#)
                 .bind(episode_id)
+                .bind(language)
+                .bind(text)
+                .bind(segments)
+                .bind(status)
                 .execute(&mut *tx)
                 .await?;
-            q::query(r#"
-                INSERT INTO "EpisodeTranscripts" (episodeid, source, language, transcripttext, segments, status)
-                VALUES ($1, 'feed', $2, $3, $4::jsonb, $5)
-            "#)
-            .bind(episode_id)
-            .bind(language)
-            .bind(text)
-            .bind(segments)
-            .bind(status)
-            .execute(&mut *tx)
-            .await?;
+                q::query(r#"UPDATE "Episodes" SET transcriptdue = NULL WHERE episodeid = $1 AND transcriptsjson = $2"#)
+                    .bind(episode_id)
+                    .bind(fetched_json)
+                    .execute(&mut *tx)
+                    .await?;
+            } else {
+                let complete: i64 = q::query_scalar(
+                    r#"SELECT COUNT(*) FROM "EpisodeTranscripts" WHERE episodeid = $1 AND source = 'feed' AND status = 'complete'"#,
+                )
+                .bind(episode_id)
+                .fetch_one(&mut *tx)
+                .await?;
+                q::query(r#"DELETE FROM "EpisodeTranscripts" WHERE episodeid = $1 AND source = 'feed' AND status <> 'complete'"#)
+                    .bind(episode_id)
+                    .execute(&mut *tx)
+                    .await?;
+                if complete == 0 {
+                    q::query(r#"
+                        INSERT INTO "EpisodeTranscripts" (episodeid, source, language, transcripttext, segments, status)
+                        VALUES ($1, 'feed', $2, $3, $4::jsonb, $5)
+                    "#)
+                    .bind(episode_id)
+                    .bind(language)
+                    .bind(text)
+                    .bind(segments)
+                    .bind(status)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                q::query(r#"UPDATE "Episodes" SET transcriptdue = $3 WHERE episodeid = $1 AND transcriptsjson = $2"#)
+                    .bind(episode_id)
+                    .bind(fetched_json)
+                    .bind(retry_at)
+                    .execute(&mut *tx)
+                    .await?;
+            }
             tx.commit().await?;
         },
         mysql(pool) => {
             let mut tx = pool.begin().await?;
-            sqlx::query("DELETE FROM EpisodeTranscripts WHERE EpisodeID = ? AND Source = 'feed'")
+            if parsed.is_some() {
+                sqlx::query("DELETE FROM EpisodeTranscripts WHERE EpisodeID = ? AND Source = 'feed'")
+                    .bind(episode_id)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query("
+                    INSERT INTO EpisodeTranscripts (EpisodeID, Source, Language, TranscriptText, Segments, Status)
+                    VALUES (?, 'feed', ?, ?, ?, ?)
+                ")
                 .bind(episode_id)
+                .bind(language)
+                .bind(text)
+                .bind(segments)
+                .bind(status)
                 .execute(&mut *tx)
                 .await?;
-            sqlx::query("
-                INSERT INTO EpisodeTranscripts (EpisodeID, Source, Language, TranscriptText, Segments, Status)
-                VALUES (?, 'feed', ?, ?, ?, ?)
-            ")
-            .bind(episode_id)
-            .bind(language)
-            .bind(text)
-            .bind(segments)
-            .bind(status)
-            .execute(&mut *tx)
-            .await?;
+                sqlx::query("UPDATE Episodes SET TranscriptDue = NULL WHERE EpisodeID = ? AND TranscriptsJSON = ?")
+                    .bind(episode_id)
+                    .bind(fetched_json)
+                    .execute(&mut *tx)
+                    .await?;
+            } else {
+                let complete: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM EpisodeTranscripts WHERE EpisodeID = ? AND Source = 'feed' AND Status = 'complete'",
+                )
+                .bind(episode_id)
+                .fetch_one(&mut *tx)
+                .await?;
+                sqlx::query("DELETE FROM EpisodeTranscripts WHERE EpisodeID = ? AND Source = 'feed' AND Status <> 'complete'")
+                    .bind(episode_id)
+                    .execute(&mut *tx)
+                    .await?;
+                if complete == 0 {
+                    sqlx::query("
+                        INSERT INTO EpisodeTranscripts (EpisodeID, Source, Language, TranscriptText, Segments, Status)
+                        VALUES (?, 'feed', ?, ?, ?, ?)
+                    ")
+                    .bind(episode_id)
+                    .bind(language)
+                    .bind(text)
+                    .bind(segments)
+                    .bind(status)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                sqlx::query("UPDATE Episodes SET TranscriptDue = ? WHERE EpisodeID = ? AND TranscriptsJSON = ?")
+                    .bind(retry_at)
+                    .bind(episode_id)
+                    .bind(fetched_json)
+                    .execute(&mut *tx)
+                    .await?;
+            }
             tx.commit().await?;
         },
     });
@@ -391,8 +467,58 @@ pub async fn store_now(db: &DatabasePool, episode_id: i32) -> AppResult<()> {
     });
     if let Some(links) = links.flatten() {
         let (language, parsed) = fetch_transcript(episode_id, &links).await;
-        store(db, episode_id, language.as_deref(), parsed.as_ref()).await?;
+        store(db, episode_id, &links, language.as_deref(), parsed.as_ref()).await?;
     }
+    Ok(())
+}
+
+/// After restoring a backup from before `transcriptdue` existed, mark what is still missing a
+/// complete feed transcript due, as migration 177 does. Only rows with a NULL mark are touched.
+pub async fn backfill_due(db: &DatabasePool) -> AppResult<()> {
+    dialect_match!(db, {
+        pg(pool) => {
+            q::query(r#"
+                UPDATE "Episodes" SET transcriptdue = COALESCE(
+                    (SELECT MAX(t.createdat) + INTERVAL '7 days' FROM "EpisodeTranscripts" t
+                     WHERE t.episodeid = "Episodes".episodeid AND t.source = 'feed' AND t.status = 'failed'),
+                    NOW())
+                WHERE transcriptdue IS NULL AND transcriptsjson IS NOT NULL AND feedid IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM "EpisodeTranscripts" t
+                      WHERE t.episodeid = "Episodes".episodeid AND t.source = 'feed' AND t.status = 'complete')
+            "#)
+            .execute(pool)
+            .await?;
+        },
+        sqlite(pool) => {
+            sqlx::query(r#"
+                UPDATE "Episodes" SET transcriptdue = COALESCE(
+                    (SELECT strftime('%Y-%m-%d %H:%M:%f', MAX(t.createdat), '+7 days') FROM "EpisodeTranscripts" t
+                     WHERE t.episodeid = "Episodes".episodeid AND t.source = 'feed' AND t.status = 'failed'),
+                    strftime('%Y-%m-%d %H:%M:%f', 'now'))
+                WHERE transcriptdue IS NULL AND transcriptsjson IS NOT NULL AND feedid IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM "EpisodeTranscripts" t
+                      WHERE t.episodeid = "Episodes".episodeid AND t.source = 'feed' AND t.status = 'complete')
+            "#)
+            .execute(pool)
+            .await?;
+        },
+        mysql(pool) => {
+            sqlx::query(r#"
+                UPDATE Episodes SET TranscriptDue = COALESCE(
+                    (SELECT DATE_ADD(MAX(t.CreatedAt), INTERVAL 7 DAY) FROM EpisodeTranscripts t
+                     WHERE t.EpisodeID = Episodes.EpisodeID AND t.Source = 'feed' AND t.Status = 'failed'),
+                    NOW())
+                WHERE TranscriptDue IS NULL AND TranscriptsJSON IS NOT NULL AND FeedID IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM EpisodeTranscripts t
+                      WHERE t.EpisodeID = Episodes.EpisodeID AND t.Source = 'feed' AND t.Status = 'complete')
+            "#)
+            .execute(pool)
+            .await?;
+        },
+    });
     Ok(())
 }
 
@@ -404,11 +530,14 @@ pub async fn run_due(db: &DatabasePool) -> AppResult<()> {
         return Ok(());
     }
     let mut fetched = futures::stream::iter(due)
-        .map(|(id, json)| async move { (id, fetch_transcript(id, &json).await) })
+        .map(|(id, json)| async move {
+            let fetched = fetch_transcript(id, &json).await;
+            (id, json, fetched)
+        })
         .buffer_unordered(CONCURRENCY);
     let (mut seen, mut stored) = (0, 0);
-    while let Some((id, (language, parsed))) = fetched.next().await {
-        store(db, id, language.as_deref(), parsed.as_ref()).await?;
+    while let Some((id, json, (language, parsed))) = fetched.next().await {
+        store(db, id, &json, language.as_deref(), parsed.as_ref()).await?;
         seen += 1;
         stored += usize::from(parsed.is_some());
     }
@@ -505,6 +634,28 @@ mod tests {
         assert_eq!(format_of(Some("application/octet-stream"), "1\n00:00:01,000 --> 00:00:02,000\nx"), Format::Cues);
         assert_eq!(format_of(None, "{\"segments\":[]}"), Format::Json);
         assert_eq!(format_of(None, "<p>x</p>"), Format::Html);
+    }
+
+    #[tokio::test]
+    async fn due_query_uses_the_partial_index_on_sqlite() {
+        use crate::database::dialect::translate;
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        for sql in [
+            "CREATE TABLE Episodes (episodeid INTEGER PRIMARY KEY, transcriptsjson TEXT, feedid INTEGER, transcriptdue TIMESTAMP, episodepubdate TIMESTAMP)",
+            "CREATE TABLE Podcasts (feedid INTEGER)",
+            "CREATE INDEX idx_episodes_transcriptdue ON Episodes(transcriptdue) WHERE transcriptdue IS NOT NULL",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+        let sql = translate(DUE_SQL);
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
+            .bind(chrono::Utc::now().naive_utc())
+            .bind(BATCH)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        let plan: Vec<String> = rows.iter().map(|r| r.try_get::<String, _>("detail").unwrap()).collect();
+        assert!(plan.iter().any(|p| p.contains("idx_episodes_transcriptdue")), "{plan:?}");
     }
 
     #[test]
