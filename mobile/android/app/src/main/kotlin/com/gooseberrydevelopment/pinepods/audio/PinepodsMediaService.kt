@@ -346,7 +346,9 @@ class PinepodsMediaService : MediaLibraryService() {
             override fun onPositionDiscontinuity(
                 oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int
             ) {
-                if (reason == Player.DISCONTINUITY_REASON_SEEK) refreshPositionUpdates()
+                if (reason != Player.DISCONTINUITY_REASON_SEEK) return
+                refreshWidgetProgress(atOnce = true)
+                refreshPositionUpdates()
             }
 
             override fun onIsLoadingChanged(isLoading: Boolean) {
@@ -654,7 +656,12 @@ class PinepodsMediaService : MediaLibraryService() {
             subtitle = meta?.artist?.toString(),
             artworkUri = meta?.artworkUri?.toString(),
             isPlaying = p.playWhenReady && active,
-        ))
+        ), getCurrentPosition(), getDuration())
+    }
+
+    private fun refreshWidgetProgress(atOnce: Boolean) {
+        if (player?.currentMediaItem == null) return
+        PlayerWidget.progress(this, getCurrentPosition(), getDuration(), atOnce)
     }
 
     private fun sendPlaybackStateEvent() {
@@ -690,6 +697,7 @@ class PinepodsMediaService : MediaLibraryService() {
             override fun run() {
                 applyAdSkipIfNeeded()
                 sendPlaybackStateEvent()
+                refreshWidgetProgress(atOnce = false)
                 // The skip can have started a new round of looks.
                 if (positionUpdateRunnable !== this) return
                 handler.postDelayed(this, PositionTicks.delayMs(

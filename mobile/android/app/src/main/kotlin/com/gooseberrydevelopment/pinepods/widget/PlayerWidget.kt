@@ -16,7 +16,9 @@ import android.graphics.Shader
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
+import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
 import androidx.media3.session.MediaController
@@ -125,36 +127,102 @@ object PlayerWidget {
     private var live: State? = null
     private var artUri: String? = null
     private var art: Bitmap? = null
+
+    // How far the bar is (see WidgetProgress), null until it's known in this process.
+    private var step: Int? = null
+    private var drawnStep = WidgetProgress.HIDDEN
+    private var drawnAt = 0L
+    private var savedStep = WidgetProgress.HIDDEN
+    private var savedAt = 0L
     private val artLoader = Executors.newSingleThreadExecutor()
 
-    /** Called by the media service whenever what's playing changes. */
-    fun update(context: Context, reported: State) {
+    /**
+     * Called by the media service whenever what's playing changes. [durationMs] is 0
+     * for a live stream or while the length isn't known.
+     */
+    fun update(context: Context, reported: State, positionMs: Long = 0, durationMs: Long = 0) {
         // Nothing loaded (stopped, or the queue ran out): keep showing the
         // last episode, paused, so play picks up from there.
         val state = if (reported.title == null && reported.artworkUri == null) {
             (live ?: saved(context)).copy(isPlaying = false)
         } else {
+            step = WidgetProgress.step(positionMs, durationMs)
             reported
         }
-        if (state == live) return
+        if (state == live) {
+            moveBar(context, atOnce = !state.isPlaying)
+            return
+        }
         live = state
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("title", state.title)
             .putString("subtitle", state.subtitle)
             .putString("artwork", state.artworkUri)
+            .putInt("progress", currentStep(context))
             .apply()
+        markSaved(currentStep(context))
         render(context)
     }
+
+    /** Called while playing, and [atOnce] after a seek. */
+    fun progress(context: Context, positionMs: Long, durationMs: Long, atOnce: Boolean) {
+        // Not before the episode itself was reported.
+        if (live == null) return
+        step = WidgetProgress.step(positionMs, durationMs)
+        moveBar(context, atOnce)
+    }
+
+    private fun moveBar(context: Context, atOnce: Boolean) {
+        val step = currentStep(context)
+        val now = SystemClock.elapsedRealtime()
+        if (WidgetProgress.shouldSave(step, savedStep, now - savedAt, atOnce)) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("progress", step).apply()
+            markSaved(step)
+        }
+        if (!WidgetProgress.shouldDraw(step, drawnStep, now - drawnAt, atOnce)) return
+        markDrawn(step)
+        val app = context.applicationContext
+        val manager = AppWidgetManager.getInstance(app)
+        val ids = placed(app, manager)
+        if (ids.isEmpty()) return
+        // Just the bar, so the cover isn't sent again.
+        manager.partiallyUpdateAppWidget(ids,
+            RemoteViews(app.packageName, R.layout.widget_player).also { showStep(it, step) })
+    }
+
+    private fun currentStep(context: Context): Int = step
+        ?: context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getInt("progress", WidgetProgress.HIDDEN).also { step = it }
+
+    private fun markSaved(step: Int) {
+        savedStep = step
+        savedAt = SystemClock.elapsedRealtime()
+    }
+
+    private fun markDrawn(step: Int) {
+        drawnStep = step
+        drawnAt = SystemClock.elapsedRealtime()
+    }
+
+    private fun showStep(views: RemoteViews, step: Int) {
+        val hidden = step == WidgetProgress.HIDDEN
+        views.setViewVisibility(R.id.widget_progress, if (hidden) View.GONE else View.VISIBLE)
+        if (!hidden) views.setProgressBar(R.id.widget_progress, WidgetProgress.STEPS, step, false)
+    }
+
+    private fun placed(app: Context, manager: AppWidgetManager): IntArray =
+        manager.getAppWidgetIds(ComponentName(app, PlayerWidgetProvider::class.java))
 
     /** Draws every placed widget from the latest state. */
     fun render(context: Context) {
         val app = context.applicationContext
         val manager = AppWidgetManager.getInstance(app)
-        val ids = manager.getAppWidgetIds(ComponentName(app, PlayerWidgetProvider::class.java))
+        val ids = placed(app, manager)
         if (ids.isEmpty()) return
         val state = live ?: saved(app)
         loadArtIfNeeded(app, state.artworkUri)
         manager.updateAppWidget(ids, views(app, state))
+        markDrawn(currentStep(app))
     }
 
     private fun saved(context: Context): State {
@@ -179,6 +247,8 @@ object PlayerWidget {
             if (state.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play)
         views.setContentDescription(R.id.widget_play, context.getString(
             if (state.isPlaying) R.string.widget_pause else R.string.widget_play))
+
+        showStep(views, currentStep(context))
 
         views.setOnClickPendingIntent(R.id.widget_play, control(context, ACTION_PLAY_PAUSE, 1))
         views.setOnClickPendingIntent(R.id.widget_rewind, control(context, ACTION_REWIND, 2))
