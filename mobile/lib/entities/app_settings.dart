@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 import 'package:pinepods_mobile/entities/search_providers.dart';
+import 'package:pinepods_mobile/entities/sleep.dart';
 
 /// Every page the bottom bar can have, in the default order.
 /// These are page ids, not display text; see bottomNavLabel.
@@ -135,6 +136,16 @@ class AppSettings {
   /// for any time.
   final String sleepTimerWindow;
 
+  /// Android: a shake as the sleep timer ends, or just after, continues playback.
+  final bool shakeToContinue;
+  final ShakeSensitivity shakeSensitivity;
+
+  /// With [shakeToContinue], turning the phone over does the same.
+  final bool turnToContinue;
+
+  /// How long a timed sleep fades the volume out before it pauses.
+  final int sleepFadeSeconds;
+
   /// UI language code (e.g. en, pt-BR, zh-Hans); empty follows the device.
   final String language;
 
@@ -183,6 +194,10 @@ class AppSettings {
     this.pauseForInterruptions = true,
     this.keepSleepTimer = false,
     this.sleepTimerWindow = '',
+    this.shakeToContinue = false,
+    this.shakeSensitivity = ShakeSensitivity.medium,
+    this.turnToContinue = false,
+    this.sleepFadeSeconds = defaultSleepFadeSeconds,
     this.language = '',
     this.matchSystemTheme = false,
     this.lightTheme,
@@ -226,6 +241,10 @@ class AppSettings {
         pauseForInterruptions = true,
         keepSleepTimer = false,
         sleepTimerWindow = '',
+        shakeToContinue = false,
+        shakeSensitivity = ShakeSensitivity.medium,
+        turnToContinue = false,
+        sleepFadeSeconds = defaultSleepFadeSeconds,
         language = '',
         matchSystemTheme = false,
         lightTheme = null,
@@ -268,6 +287,10 @@ class AppSettings {
     bool? pauseForInterruptions,
     bool? keepSleepTimer,
     String? sleepTimerWindow,
+    bool? shakeToContinue,
+    ShakeSensitivity? shakeSensitivity,
+    bool? turnToContinue,
+    int? sleepFadeSeconds,
     String? language,
     bool? matchSystemTheme,
     String? lightTheme,
@@ -310,6 +333,10 @@ class AppSettings {
         pauseForInterruptions: pauseForInterruptions ?? this.pauseForInterruptions,
         keepSleepTimer: keepSleepTimer ?? this.keepSleepTimer,
         sleepTimerWindow: sleepTimerWindow ?? this.sleepTimerWindow,
+        shakeToContinue: shakeToContinue ?? this.shakeToContinue,
+        shakeSensitivity: shakeSensitivity ?? this.shakeSensitivity,
+        turnToContinue: turnToContinue ?? this.turnToContinue,
+        sleepFadeSeconds: sleepFadeSeconds ?? this.sleepFadeSeconds,
         language: language ?? this.language,
         matchSystemTheme: matchSystemTheme ?? this.matchSystemTheme,
         lightTheme: lightTheme ?? this.lightTheme,

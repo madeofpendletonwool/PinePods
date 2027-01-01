@@ -208,6 +208,10 @@ class AudioBloc extends Bloc {
 
   void Function(Sleep) get sleep => _sleepEvent.sink.add;
 
+  /// See [AudioPlayerService.canShake] and [AudioPlayerService.tryShake].
+  Future<bool> canShake() => audioPlayerService.canShake();
+  void tryShake(bool on) => audioPlayerService.tryShake(on);
+
   @override
   void dispose() {
     _play.close();

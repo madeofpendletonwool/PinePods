@@ -2,6 +2,11 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+/// How long a timed sleep can fade the volume out before it pauses, in seconds.
+const int minSleepFadeSeconds = 5;
+const int maxSleepFadeSeconds = 30;
+const int defaultSleepFadeSeconds = 8;
+
 enum SleepType {
   none,
   time,
@@ -37,6 +42,9 @@ final class Sleep {
   @override
   int get hashCode => type.hashCode ^ duration.hashCode ^ episodeCount.hashCode;
 
+  /// The same timer, starting now.
+  Sleep again() => Sleep(type: type, duration: duration, episodeCount: episodeCount);
+
   Duration get timeRemaining => endTime.difference(DateTime.now());
 
   /// Stored form, e.g. "time:30" (minutes), "episodes:3", "episode", "chapter".
@@ -64,6 +72,15 @@ final class Sleep {
     }
     return null;
   }
+}
+
+/// How easily "shake to continue" takes a movement for a shake.
+enum ShakeSensitivity {
+  low,
+  medium,
+  high;
+
+  static ShakeSensitivity decode(String? value) => values.asNameMap()[value] ?? medium;
 }
 
 /// The part of the day a kept sleep timer applies in, in minutes after

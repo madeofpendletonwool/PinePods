@@ -85,6 +85,16 @@ class NativeAudioPlayerService extends AudioPlayerService {
 
   Timer? _sleepTimer;
 
+  /// Native listens for a shake during the fade-out of the running timer.
+  bool _watchingShake = false;
+
+  /// The timer that just ended and can still be continued with a shake. Native decides for how
+  /// long; anything else that is done with the player ends it too.
+  Sleep? _endedSleep;
+
+  /// What the end of the last timer is still busy with: saving the position, restoring the volume.
+  Future<void> _sleepEnding = Future.value();
+
   /// The app is on screen (or was never seen to leave it).
   bool _visible = true;
   StreamSubscription? _nativeEventSubscription;
@@ -130,6 +140,10 @@ class NativeAudioPlayerService extends AudioPlayerService {
         _applySkipIntervals();
       } else if (key == 'pauseForInterruptions') {
         unawaited(_applyPauseForInterruptions());
+      } else if (key == 'shakeToContinue' && !settingsService.shakeToContinue) {
+        _stopShake();
+      } else if (key == 'sleepFadeSeconds') {
+        _sleepFadeChanged();
       }
     });
 
@@ -270,6 +284,9 @@ class NativeAudioPlayerService extends AudioPlayerService {
         break;
       case 'mediaButtonAction':
         _handleMediaButtonAction(event);
+        break;
+      case 'shake':
+        _handleShake(event['fadeStart'] as int?);
         break;
     }
   }
@@ -490,6 +507,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
       return;
     }
     _advanceInProgress = true;
+    _endedSleep = null;
     // Enter the hand-off: keep the player visible (loading) and suppress the
     // transient stopped/idle states native emits while switching episodes, until
     // the next one is actually underway (cleared in _handlePlaybackStateEvent).
@@ -508,52 +526,76 @@ class NativeAudioPlayerService extends AudioPlayerService {
         if (_sleepEpisodesRemaining <= 0) {
           log.info('Sleep timer triggered - episode count reached');
           // The episode did finish, so record it before stopping.
-          _pinepodsAudioService?.markCurrentEpisodeCompleted();
+          final recorded = _pinepodsAudioService?.markCurrentEpisodeCompleted() ?? false;
+          final ended = _sleep;
           _sleep = Sleep(type: SleepType.none);
           _sleepState.add(_sleep);
+          final goesOn = settingsService.shakeToContinue && await _findNextAfterSleep(recorded);
+          // Something else was started meanwhile.
+          if (!_handlingCompletion || !identical(_currentEpisode, completedEpisode)) return;
           // Don't suppress the stop that follows — we intend to hide the player.
           _handlingCompletion = false;
-          stop();
+          _sleepEnding = _stop(ended: goesOn ? ended : null);
           return;
         }
       }
 
-      // Legacy Anytime "Up Next" queue (never populated by PinePods playback,
-      // but kept for the non-PinePods path).
-      if (_queue.isNotEmpty) {
-        final nextEpisode = _queue.removeAt(0);
-        _updateQueueState();
-        await playEpisode(episode: nextEpisode, resume: false);
-        return;
-      }
-
-      // PinePods auto-advance: continue the playlist / auto-play-next / server
-      // queue. Keep the player on screen (buffering) during the network round
-      // trip so it doesn't flicker to "stopped"; the next episode's playEpisode
-      // emits its own buffering/playing, and if nothing is queued we stop.
-      //
-      // NOTE: we deliberately do NOT gate on the Episode.guid here — PinePods
-      // episodes are played with guid == episode URL (see
-      // PinepodsAudioService._convertToEpisode), not "pinepods_<id>". The
-      // PinepodsAudioService knows whether it is tracking an episode and returns
-      // false (→ stop) when it is not.
-      if (_pinepodsAudioService != null) {
-        _setPlayingState(AudioState.buffering);
-        final advanced = await _pinepodsAudioService!.handleEpisodeCompleted();
-        if (advanced) {
-          // Leave _handlingCompletion set: the next episode's native
-          // playing/buffering event clears it (see _handlePlaybackStateEvent),
-          // which keeps the player visible across the media switch.
-        } else {
-          // Nothing left to play — allow the hide and stop.
-          await _unloadFinished();
-        }
-      } else {
-        await _unloadFinished();
-      }
+      await _playNext(() => _pinepodsAudioService!.handleEpisodeCompleted());
     } finally {
       _advanceInProgress = false;
     }
+  }
+
+  /// What a shake after the last episode of a sleep timer starts.
+  Future<bool> Function()? _startAfterSleep;
+
+  /// Whether the next episode would have started by itself without the sleep timer. Normally
+  /// that was worked out before the end already.
+  Future<bool> _findNextAfterSleep(bool recorded) async {
+    _startAfterSleep = null;
+    if (_queue.isNotEmpty) return true;
+    final service = _pinepodsAudioService;
+    if (!recorded || service == null) return false;
+    try {
+      _startAfterSleep = await service.nextAfterCompleted().timeout(const Duration(seconds: 10));
+    } catch (e) {
+      log.fine('Could not find out what plays next: $e');
+    }
+    return _startAfterSleep != null;
+  }
+
+  /// Starts what follows the finished episode, or unloads it if nothing does.
+  /// [advance] has the PinePods service pick and start it.
+  Future<bool> _playNext(Future<bool> Function() advance) async {
+    // Legacy Anytime "Up Next" queue (never populated by PinePods playback,
+    // but kept for the non-PinePods path).
+    if (_queue.isNotEmpty) {
+      final nextEpisode = _queue.removeAt(0);
+      _updateQueueState();
+      await playEpisode(episode: nextEpisode, resume: false);
+      return true;
+    }
+
+    // PinePods auto-advance: continue the playlist / auto-play-next / server
+    // queue. Keep the player on screen (buffering) during the network round
+    // trip so it doesn't flicker to "stopped"; the next episode's playEpisode
+    // emits its own buffering/playing, and if nothing is queued we stop.
+    //
+    // NOTE: we deliberately do NOT gate on the Episode.guid here — PinePods
+    // episodes are played with guid == episode URL (see
+    // PinepodsAudioService._convertToEpisode), not "pinepods_<id>". The
+    // PinepodsAudioService knows whether it is tracking an episode and returns
+    // false (→ stop) when it is not.
+    if (_pinepodsAudioService != null) {
+      _setPlayingState(AudioState.buffering);
+      // Leave _handlingCompletion set: the next episode's native
+      // playing/buffering event clears it (see _handlePlaybackStateEvent),
+      // which keeps the player visible across the media switch.
+      if (await advance()) return true;
+    }
+    // Nothing left to play — allow the hide and stop.
+    await _unloadFinished();
+    return false;
   }
 
   /// Played to the end with nothing after it. Unload the finished episode so
@@ -597,6 +639,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
   @override
   Future<void> playEpisode({required Episode episode, bool resume = true, double? playbackSpeed}) async {
     log.info('playEpisode: ${episode.title}, resume: $resume');
+    _endedSleep = null;
     _startWatch = Stopwatch()..start();
 
     if (_currentEpisode?.guid != episode.guid) _setVideoState(const VideoState.unknown());
@@ -676,6 +719,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
   @override
   Future<void> play() async {
     log.info('play');
+    _endedSleep = null;
 
     // After a failure (or once the track has run out) native has nothing it
     // can resume, so a plain play() is a silent no-op. Reload instead.
@@ -698,13 +742,17 @@ class NativeAudioPlayerService extends AudioPlayerService {
   }
 
   @override
-  Future<void> pause() async {
+  Future<void> pause() => _pause();
+
+  /// [ended] is the sleep timer that pauses, if one does: a shake can continue from there.
+  Future<void> _pause({Sleep? ended}) async {
     log.info('pause');
+    final shake = _offerShake(ended);
 
     // Pause first so the tap takes effect at once; the position read after
     // the pause is also the exact one to save.
     try {
-      await platform.invokeMethod('pause');
+      await platform.invokeMethod('pause', shake);
     } catch (e) {
       log.severe('Error pausing: $e');
     }
@@ -717,8 +765,12 @@ class NativeAudioPlayerService extends AudioPlayerService {
   }
 
   @override
-  Future<void> stop() async {
+  Future<void> stop() => _stop();
+
+  /// [ended] as for [_pause].
+  Future<void> _stop({Sleep? ended}) async {
     log.info('stop');
+    final shake = _offerShake(ended);
 
     // Read the position before stopping: native clears the item on stop and
     // reports 0 afterwards, which would replace newer unsynced progress.
@@ -732,7 +784,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
     }
 
     try {
-      await platform.invokeMethod('stop');
+      await platform.invokeMethod('stop', shake);
     } catch (e) {
       log.severe('Error stopping: $e');
     }
@@ -756,6 +808,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
   @override
   Future<void> rewind() async {
     log.info('rewind');
+    _endedSleep = null;
     _pinepodsAudioService?.playerMoved(by: -settingsService.rewindInterval.toDouble());
     try {
       await platform.invokeMethod('rewind', {'milliseconds': settingsService.rewindInterval * 1000});
@@ -767,6 +820,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
   @override
   Future<void> fastForward() async {
     log.info('fastForward');
+    _endedSleep = null;
     _pinepodsAudioService?.playerMoved(by: settingsService.fastForwardInterval.toDouble());
     try {
       await platform.invokeMethod('fastForward', {'milliseconds': settingsService.fastForwardInterval * 1000});
@@ -811,10 +865,14 @@ class NativeAudioPlayerService extends AudioPlayerService {
   @override
   Future<void> seek({required int position}) async {
     log.info('seek to $position seconds');
-    _pinepodsAudioService?.playerMoved(to: position.toDouble());
+    _endedSleep = null;
+    // Convert seconds to milliseconds for native player
+    await _seekTo(position * 1000);
+  }
+
+  Future<void> _seekTo(int positionMs) async {
+    _pinepodsAudioService?.playerMoved(to: positionMs / 1000);
     try {
-      // Convert seconds to milliseconds for native player
-      final positionMs = position * 1000;
       await platform.invokeMethod('seek', {'position': positionMs});
       // Persist the new position immediately so a crash/quick-close right after
       // a scrub doesn't lose it (steady-state saver only runs every 15s).
@@ -990,7 +1048,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
   }
 
   /// How long a timed sleep fades the volume out before pausing.
-  static const _sleepFade = Duration(seconds: 8);
+  Duration get _sleepFade => Duration(seconds: settingsService.sleepFadeSeconds);
   static const _sleepFadeStep = Duration(milliseconds: 500);
   static const _sleepCheck = Duration(seconds: 30);
 
@@ -998,6 +1056,7 @@ class NativeAudioPlayerService extends AudioPlayerService {
   void sleep(Sleep sleep) {
     log.info('sleep: ${sleep.type}');
     _sleep = sleep;
+    _stopShake();
     if (sleep.type != SleepType.none) settingsService.lastSleepTimer = sleep.encode();
     _sleepState.add(sleep);
 
@@ -1024,13 +1083,125 @@ class NativeAudioPlayerService extends AudioPlayerService {
       unawaited(_endSleep());
       return;
     }
-    if (remaining < _sleepFade) {
-      unawaited(_setVolume(remaining.inMilliseconds / _sleepFade.inMilliseconds));
+    final fade = _sleepFade;
+    if (remaining < fade) {
+      unawaited(_setVolume(remaining.inMilliseconds / fade.inMilliseconds));
     }
-    final untilFade = remaining - _sleepFade;
+    final untilFade = remaining - fade;
     var next = untilFade < _sleepFadeStep ? _sleepFadeStep : untilFade;
+    if (settingsService.shakeToContinue) {
+      if (untilFade <= _shakeLead) {
+        _watchShake(untilFade, remaining);
+      } else {
+        next = untilFade - _shakeLead;
+      }
+    }
     if (next > _sleepCheck) next = _sleepCheck;
     _sleepTimer = Timer(next, () => _watchSleepTime(sleep));
+  }
+
+  /// A running timer goes by the new length at once, also when it is fading already.
+  void _sleepFadeChanged() {
+    if (_sleepTimer == null) return;
+    _sleepTimer?.cancel();
+    _stopShake();
+    if (_sleep.endTime.difference(DateTime.now()) >= _sleepFade) unawaited(_setVolume(1.0));
+    _watchSleepTime(_sleep);
+  }
+
+  /// How long before the fade-out the accelerometer goes on, to know which way is down by then.
+  static const _shakeLead = Duration(seconds: 1);
+
+  Map<String, Object> get _shakeOptions => {
+        'sensitivity': settingsService.shakeSensitivity.name,
+        'turns': settingsService.turnToContinue,
+      };
+
+  void _watchShake(Duration untilFade, Duration untilEnd) {
+    if (_watchingShake) return;
+    _watchingShake = true;
+    _callShake('watchShake', {
+      ..._shakeOptions,
+      'fadeInMs': untilFade.isNegative ? 0 : untilFade.inMilliseconds,
+      'endsInMs': untilEnd.inMilliseconds,
+    });
+  }
+
+  /// What to tell native when [ended] pauses or stops playback, for it to listen for a shake
+  /// for a while. Null, and nothing to continue, when something else does.
+  Map<String, Object>? _offerShake(Sleep? ended) {
+    _endedSleep = ended != null && settingsService.shakeToContinue ? ended : null;
+    return _endedSleep == null ? null : _shakeOptions;
+  }
+
+  /// Another timer, or the setting was turned off.
+  void _stopShake() {
+    if (!_watchingShake && _endedSleep == null) return;
+    _watchingShake = false;
+    _endedSleep = null;
+    _callShake('stopShake');
+  }
+
+  void _callShake(String method, [Map<String, Object>? arguments]) {
+    platform.invokeMethod(method, arguments).catchError((Object e) {
+      log.warning('Shake to continue: $method failed: $e');
+    });
+  }
+
+  @override
+  Future<bool> canShake() async {
+    try {
+      return await platform.invokeMethod<bool>('hasShakeSensor') ?? false;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  @override
+  void tryShake(bool on) => _callShake('tryShake', on ? _shakeOptions : null);
+
+  /// Native noticed a shake, or the phone being turned over. Whether the timer has ended by now
+  /// is for this side to say: it may have since.
+  void _handleShake(int? fadeStartMs) {
+    final ended = _endedSleep;
+    _endedSleep = null;
+    if (ended != null) {
+      unawaited(_continueAfterSleep(ended, fadeStartMs));
+    } else if (_watchingShake && _sleep.type == SleepType.time) {
+      log.info('Shaken during the fade-out - starting the sleep timer again');
+      _watchingShake = false;
+      sleep(_sleep.again());
+    }
+  }
+
+  /// Playback goes on where it began to fade, or right where it stopped if it didn't, with the
+  /// same timer. After whole episodes that is the next one.
+  Future<void> _continueAfterSleep(Sleep ended, int? fadeStartMs) async {
+    log.info('Shaken after the sleep timer (${ended.encode()}) - continuing');
+    await _sleepEnding;
+    if (ended.type == SleepType.episode || ended.type == SleepType.episodes) {
+      // Before playback starts, so a kept timer doesn't start as well.
+      sleep(ended.again());
+      _handlingCompletion = true;
+      final start = _startAfterSleep;
+      final playing = await _playNext(() async => start != null && await start());
+      if (!playing) sleep(Sleep(type: SleepType.none));
+      return;
+    }
+    // The episode may have ended by itself at the same moment. That is not for a shake to undo.
+    final state = _playingState.valueOrNull;
+    if (_handlingCompletion || state == AudioState.stopped || state == AudioState.none || state == AudioState.error) {
+      return;
+    }
+    sleep(ended.again());
+    final position = _playPosition.valueOrNull;
+    if (fadeStartMs != null &&
+        position != null &&
+        !position.live &&
+        fadeStartMs < position.position.inMilliseconds) {
+      await _seekTo(fadeStartMs);
+    }
+    await play();
   }
 
   /// A timer that stops at the end of a chapter follows the position closely; otherwise
@@ -1075,14 +1246,15 @@ class NativeAudioPlayerService extends AudioPlayerService {
 
   /// The sleep timer ran out: pause, restore the volume for next time and
   /// clear the timer.
-  Future<void> _endSleep() async {
+  Future<void> _endSleep() {
     _sleepTimer?.cancel();
     _sleepTimer = null;
+    _watchingShake = false;
+    final ended = _sleep;
     _sleep = Sleep(type: SleepType.none);
     _sleepState.add(_sleep);
     unawaited(_applyPrecisePosition());
-    await pause();
-    await _setVolume(1.0);
+    return _sleepEnding = _pause(ended: ended).then((_) => _setVolume(1.0));
   }
 
   Future<void> _setVolume(double volume) async {

@@ -6,6 +6,7 @@ import 'package:pinepods_mobile/bloc/bloc.dart';
 import 'package:pinepods_mobile/core/environment.dart';
 import 'package:pinepods_mobile/entities/app_settings.dart';
 import 'package:pinepods_mobile/entities/search_providers.dart';
+import 'package:pinepods_mobile/entities/sleep.dart';
 import 'package:pinepods_mobile/services/settings/settings_service.dart';
 import 'package:pinepods_mobile/services/pinepods/pinepods_service.dart';
 import 'package:pinepods_mobile/ui/themes.dart';
@@ -51,6 +52,10 @@ class SettingsBloc extends Bloc {
   final BehaviorSubject<bool> _pauseForInterruptions = BehaviorSubject<bool>();
   final BehaviorSubject<bool> _keepSleepTimer = BehaviorSubject<bool>();
   final BehaviorSubject<String> _sleepTimerWindow = BehaviorSubject<String>();
+  final BehaviorSubject<bool> _shakeToContinue = BehaviorSubject<bool>();
+  final BehaviorSubject<ShakeSensitivity> _shakeSensitivity = BehaviorSubject<ShakeSensitivity>();
+  final BehaviorSubject<bool> _turnToContinue = BehaviorSubject<bool>();
+  final BehaviorSubject<int> _sleepFadeSeconds = BehaviorSubject<int>();
   final BehaviorSubject<String> _language = BehaviorSubject<String>();
   var _currentSettings = AppSettings.sensibleDefaults();
 
@@ -136,6 +141,10 @@ class SettingsBloc extends Bloc {
       pauseForInterruptions: _settingsService.pauseForInterruptions,
       keepSleepTimer: _settingsService.keepSleepTimer,
       sleepTimerWindow: _settingsService.sleepTimerWindow,
+      shakeToContinue: _settingsService.shakeToContinue,
+      shakeSensitivity: _settingsService.shakeSensitivity,
+      turnToContinue: _settingsService.turnToContinue,
+      sleepFadeSeconds: _settingsService.sleepFadeSeconds,
       language: _settingsService.language,
       matchSystemTheme: _settingsService.matchSystemTheme,
       lightTheme: _settingsService.lightTheme,
@@ -354,6 +363,30 @@ class SettingsBloc extends Bloc {
       _settingsService.keepSleepTimer = value;
     });
 
+    _shakeToContinue.listen((value) {
+      _currentSettings = _currentSettings.copyWith(shakeToContinue: value);
+      _settings.add(_currentSettings);
+      _settingsService.shakeToContinue = value;
+    });
+
+    _shakeSensitivity.listen((value) {
+      _currentSettings = _currentSettings.copyWith(shakeSensitivity: value);
+      _settings.add(_currentSettings);
+      _settingsService.shakeSensitivity = value;
+    });
+
+    _turnToContinue.listen((value) {
+      _currentSettings = _currentSettings.copyWith(turnToContinue: value);
+      _settings.add(_currentSettings);
+      _settingsService.turnToContinue = value;
+    });
+
+    _sleepFadeSeconds.listen((value) {
+      _currentSettings = _currentSettings.copyWith(sleepFadeSeconds: value);
+      _settings.add(_currentSettings);
+      _settingsService.sleepFadeSeconds = value;
+    });
+
     _sleepTimerWindow.listen((value) {
       _currentSettings = _currentSettings.copyWith(sleepTimerWindow: value);
       _settings.add(_currentSettings);
@@ -435,6 +468,14 @@ class SettingsBloc extends Bloc {
   void Function(bool) get setKeepSleepTimer => _keepSleepTimer.add;
 
   void Function(String) get setSleepTimerWindow => _sleepTimerWindow.add;
+
+  void Function(bool) get setShakeToContinue => _shakeToContinue.add;
+
+  void Function(ShakeSensitivity) get setShakeSensitivity => _shakeSensitivity.add;
+
+  void Function(bool) get setTurnToContinue => _turnToContinue.add;
+
+  void Function(int) get setSleepFadeSeconds => _sleepFadeSeconds.add;
 
   void Function(String) get setLanguage => _language.add;
 
@@ -637,6 +678,10 @@ class SettingsBloc extends Bloc {
     _pauseForInterruptions.close();
     _keepSleepTimer.close();
     _sleepTimerWindow.close();
+    _shakeToContinue.close();
+    _shakeSensitivity.close();
+    _turnToContinue.close();
+    _sleepFadeSeconds.close();
     _language.close();
     _settings.close();
   }

@@ -27,6 +27,8 @@ void main() {
     when(() => settings.rewindInterval).thenReturn(10);
     when(() => settings.pauseForInterruptions).thenReturn(true);
     when(() => settings.keepSleepTimer).thenReturn(false);
+    when(() => settings.shakeToContinue).thenReturn(false);
+    when(() => settings.sleepFadeSeconds).thenReturn(8);
     calls = [];
     messenger.setMockMethodCallHandler(NativeAudioPlayerService.platform, (call) async {
       calls.add(call);
