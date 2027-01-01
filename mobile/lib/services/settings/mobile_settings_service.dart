@@ -7,6 +7,7 @@ import 'dart:math';
 import 'package:pinepods_mobile/core/environment.dart';
 import 'package:pinepods_mobile/core/extensions.dart';
 import 'package:pinepods_mobile/entities/app_settings.dart';
+import 'package:pinepods_mobile/entities/sleep.dart';
 import 'package:pinepods_mobile/services/network/server_connection.dart';
 import 'package:pinepods_mobile/services/settings/settings_service.dart';
 import 'package:rxdart/rxdart.dart';
@@ -460,6 +461,43 @@ class MobileSettingsService extends SettingsService {
   set sleepTimerWindow(String value) {
     _sharedPreferences.setString('sleepTimerWindow', value);
     settingsNotifier.sink.add('sleepTimerWindow');
+  }
+
+  @override
+  bool get shakeToContinue => _sharedPreferences.getBool('shakeToContinue') ?? false;
+
+  @override
+  set shakeToContinue(bool value) {
+    _sharedPreferences.setBool('shakeToContinue', value);
+    settingsNotifier.sink.add('shakeToContinue');
+  }
+
+  @override
+  ShakeSensitivity get shakeSensitivity => ShakeSensitivity.decode(_sharedPreferences.getString('shakeSensitivity'));
+
+  @override
+  set shakeSensitivity(ShakeSensitivity value) {
+    _sharedPreferences.setString('shakeSensitivity', value.name);
+    settingsNotifier.sink.add('shakeSensitivity');
+  }
+
+  @override
+  bool get turnToContinue => _sharedPreferences.getBool('turnToContinue') ?? false;
+
+  @override
+  set turnToContinue(bool value) {
+    _sharedPreferences.setBool('turnToContinue', value);
+    settingsNotifier.sink.add('turnToContinue');
+  }
+
+  @override
+  int get sleepFadeSeconds => (_sharedPreferences.getInt('sleepFadeSeconds') ?? defaultSleepFadeSeconds)
+      .clamp(minSleepFadeSeconds, maxSleepFadeSeconds);
+
+  @override
+  set sleepFadeSeconds(int value) {
+    _sharedPreferences.setInt('sleepFadeSeconds', value);
+    settingsNotifier.sink.add('sleepFadeSeconds');
   }
 
   @override

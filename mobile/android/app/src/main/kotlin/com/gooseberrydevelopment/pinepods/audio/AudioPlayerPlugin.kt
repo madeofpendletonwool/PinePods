@@ -111,6 +111,8 @@ class AudioPlayerPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
         textures = null
         if (serviceBound) {
             mediaService?.onWatchingChanged = null
+            mediaService?.tryShake(null)
+            mediaService?.stopShake()
             context?.unbindService(serviceConnection)
             serviceBound = false
         }
@@ -173,6 +175,10 @@ class AudioPlayerPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
         producer.release()
     }
 
+    private fun shakeOptions(call: MethodCall): ShakeOptions? = call.argument<String>("sensitivity")?.let {
+        ShakeOptions(ShakeDetector.Sensitivity.of(it), call.argument<Boolean>("turns") ?: false)
+    }
+
     override fun onMethodCall(call: MethodCall, result: Result) {
         if (mediaService == null) {
             result.error("SERVICE_NOT_READY", "Media service is not ready", null)
@@ -214,12 +220,33 @@ class AudioPlayerPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
                 }
 
                 "pause" -> {
-                    mediaService?.pause()
+                    val shake = shakeOptions(call)
+                    if (shake == null) mediaService?.pause() else mediaService?.pauseForSleep(shake)
                     result.success(null)
                 }
 
                 "stop" -> {
-                    mediaService?.stop()
+                    val shake = shakeOptions(call)
+                    if (shake == null) mediaService?.stop() else mediaService?.stopForSleep(shake)
+                    result.success(null)
+                }
+
+                "hasShakeSensor" -> result.success(mediaService?.hasShakeSensor() ?: false)
+
+                "watchShake" -> {
+                    val fadeInMs = (call.argument<Int>("fadeInMs") ?: 0).toLong()
+                    val endsInMs = (call.argument<Int>("endsInMs") ?: 0).toLong()
+                    shakeOptions(call)?.let { mediaService?.watchShake(it, fadeInMs, endsInMs) }
+                    result.success(null)
+                }
+
+                "stopShake" -> {
+                    mediaService?.stopShake()
+                    result.success(null)
+                }
+
+                "tryShake" -> {
+                    mediaService?.tryShake(shakeOptions(call))
                     result.success(null)
                 }
 

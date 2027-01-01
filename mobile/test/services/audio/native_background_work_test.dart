@@ -59,6 +59,8 @@ void main() {
     when(() => settings.rewindInterval).thenReturn(10);
     when(() => settings.pauseForInterruptions).thenReturn(true);
     when(() => settings.keepSleepTimer).thenReturn(false);
+    when(() => settings.shakeToContinue).thenReturn(false);
+    when(() => settings.sleepFadeSeconds).thenReturn(8);
     final service = NativeAudioPlayerService(repository: repository, settingsService: settings);
     async.elapse(const Duration(seconds: 1));
     return service;

@@ -53,6 +53,8 @@ void main() {
     when(() => settings.settingsListener).thenAnswer((_) => const Stream.empty());
     when(() => settings.pinepodsUserId).thenReturn(null);
     when(() => settings.keepSleepTimer).thenReturn(false);
+    when(() => settings.shakeToContinue).thenReturn(false);
+    when(() => settings.sleepFadeSeconds).thenReturn(8);
     when(() => settings.sleepTimerWindow).thenReturn('');
     when(() => settings.lastSleepTimer).thenAnswer((_) => lastSleepTimer);
     when(() => settings.lastSleepTimer = any()).thenAnswer((i) {

@@ -126,6 +126,15 @@ class PinepodsMediaService : MediaLibraryService() {
         mediaSession?.let { onUpdateNotification(it, false) }
     }
 
+    // After the pause Media3 keeps the service in the foreground for ten minutes, so the app
+    // isn't frozen and may start playback again. An unloaded player would end that at once:
+    // after an episode-count sleep the finished episode stays loaded for the window.
+    private val shake by lazy {
+        SleepShake(this, handler, canContinue = ::audible, position = ::getCurrentPosition,
+            onShake = ::continueAfterShake, onExpired = { closeShakeWindow() })
+    }
+    private var stopAfterWindow = false
+
     inner class LocalBinder : Binder() {
         fun getService(): PinepodsMediaService = this@PinepodsMediaService
     }
@@ -355,7 +364,12 @@ class PinepodsMediaService : MediaLibraryService() {
             override fun onPositionDiscontinuity(
                 oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int
             ) {
-                if (reason == Player.DISCONTINUITY_REASON_SEEK) refreshPositionUpdates()
+                if (reason != Player.DISCONTINUITY_REASON_SEEK) return
+                refreshPositionUpdates()
+                shake.movedTo(newPosition.positionMs)
+                // Media3 goes back to the start before playing a finished episode; see play()
+                // in createSeekOnlyPlayer.
+                if (!stopAfterWindow || newPosition.positionMs > 0) closeShakeWindow()
             }
 
             override fun onIsLoadingChanged(isLoading: Boolean) {
@@ -394,11 +408,13 @@ class PinepodsMediaService : MediaLibraryService() {
             // headphones unplugged, a media controller) are otherwise invisible.
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 logPlayer("playWhenReady=$playWhenReady (reason ${playWhenReadyReason(reason)})")
+                closeShakeWindow()
                 refreshWidget()
             }
 
             override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
                 logPlayer("Playback suppression reason: $playbackSuppressionReason")
+                if (playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) closeShakeWindow()
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
@@ -578,6 +594,7 @@ class PinepodsMediaService : MediaLibraryService() {
         AudioPlayerPlugin.logToFlutter("INFO", TAG, "onTaskRemoved - app task removed")
         // Media3 stops the service unless sound is coming out at this very moment, which
         // it isn't while a stream loads or the next episode is being picked.
+        closeShakeWindow()
         if (awaitingNext || player?.playWhenReady == true) return
         super.onTaskRemoved(rootIntent)
     }
@@ -589,6 +606,7 @@ class PinepodsMediaService : MediaLibraryService() {
         if (running === this) running = null
         stopPositionUpdates()
         endAwaitNext()
+        shake.release()
         savePositionLock?.let { if (it.isHeld) it.release() }
         PlayerWidget.update(this, PlayerWidget.State(null, null, null, isPlaying = false))
         mediaSession?.run {
@@ -744,6 +762,9 @@ class PinepodsMediaService : MediaLibraryService() {
 
     fun playEpisode(url: String, startPosition: Int, isLocal: Boolean, metadata: Map<String, Any>?) {
         Log.d(TAG, "playEpisode: url=$url, startPosition=$startPosition, isLocal=$isLocal")
+        stopAfterWindow = false
+        closeShakeWindow()
+        shake.movedTo(startPosition.toLong())
 
         player?.let { p ->
             try {
@@ -805,6 +826,7 @@ class PinepodsMediaService : MediaLibraryService() {
 
     fun play() {
         Log.d(TAG, "play")
+        closeShakeWindow()
         player?.let { p ->
             // After an error (or a stop) the player is idle and play() alone is a
             // no-op; re-prepare so the current item loads again from where it was.
@@ -817,11 +839,77 @@ class PinepodsMediaService : MediaLibraryService() {
 
     fun pause() {
         Log.d(TAG, "pause")
+        closeShakeWindow()
         player?.pause()
+    }
+
+    /** The sleep timer's own pause: a shake continues for a while after it. */
+    internal fun pauseForSleep(options: ShakeOptions) {
+        val wasPlaying = audible()
+        pause()
+        if (!wasPlaying) return shake.stop()
+        shake.setOptions(options)
+        shake.openWindow()
+    }
+
+    /**
+     * The last episode of a sleep timer finished: [stop], but a shake goes on to the next. Only
+     * for when the app knows of a next one that would have played without the timer.
+     */
+    internal fun stopForSleep(options: ShakeOptions) {
+        if (player?.playbackState != Player.STATE_ENDED) return stop()
+        endAwaitNext()
+        player?.pause()
+        shake.setOptions(options)
+        shake.openWindow()
+        if (shake.windowOpen) stopAfterWindow = true else stop()
+    }
+
+    /** Sound is coming out, or about to. Not at the end of an episode: what follows is up to the app. */
+    private fun audible(): Boolean = player?.run {
+        playWhenReady && playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+            (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
+    } ?: false
+
+    internal fun watchShake(options: ShakeOptions, fadeInMs: Long, endsInMs: Long) {
+        shake.setOptions(options)
+        shake.watchFade(fadeInMs, endsInMs)
+    }
+
+    fun stopShake() {
+        closeShakeWindow()
+        shake.stop()
+    }
+
+    /** The sleep timer menu is open and has shakes on ([options]), or not any more (null). */
+    internal fun tryShake(options: ShakeOptions?) {
+        options?.let { shake.setOptions(it) }
+        shake.setVisible(appVisible)
+        shake.setTrying(options != null)
+    }
+
+    fun hasShakeSensor() = shake.available
+
+    private fun continueAfterShake(fadeStartMs: Long?) {
+        logPlayer("Shaken: continuing after the sleep timer")
+        stopAfterWindow = false
+        // Awake and in the foreground until the app has playback going again.
+        if (!audible()) beginAwaitNext()
+        sendEvent(buildMap {
+            put("type", "shake")
+            fadeStartMs?.let { put("fadeStart", it) }
+        })
+    }
+
+    private fun closeShakeWindow() {
+        if (shake.windowOpen) shake.stop()
+        if (stopAfterWindow) stop()
     }
 
     fun stop() {
         Log.d(TAG, "stop")
+        stopAfterWindow = false
+        shake.stop()
         endAwaitNext()
         player?.stop()
         player?.clearMediaItems()
@@ -908,6 +996,18 @@ class PinepodsMediaService : MediaLibraryService() {
                 }
                 logPlayer("Stop requested by a media controller; pausing - ${describePlayer(base)}")
                 pause()
+            }
+
+            override fun pause() {
+                closeShakeWindow()
+                super.pause()
+            }
+
+            override fun play() {
+                if (!stopAfterWindow) return super.play()
+                // The sleep timer is done with this episode: go on as after any other stop.
+                closeShakeWindow()
+                serviceScope.launch { awaitDart()?.resumePlayback() }
             }
 
             override fun getAvailableCommands(): Player.Commands {
@@ -1208,6 +1308,7 @@ class PinepodsMediaService : MediaLibraryService() {
                 field = value
                 running?.refreshPositionUpdates()
                 running?.updatePicture()
+                running?.shake?.setVisible(value)
             }
 
         private const val PLAYBACK_PREFS = "pinepods_playback"

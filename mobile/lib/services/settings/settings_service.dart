@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 import 'package:pinepods_mobile/entities/app_settings.dart';
+import 'package:pinepods_mobile/entities/sleep.dart';
 
 abstract class SettingsService {
   AppSettings? get settings;
@@ -140,6 +141,22 @@ abstract class SettingsService {
   /// (minutes after midnight; may wrap past midnight). Empty means any time.
   String get sleepTimerWindow;
   set sleepTimerWindow(String value);
+
+  /// Android: a shake as the sleep timer ends, or just after, continues
+  /// playback. Off by default.
+  bool get shakeToContinue;
+  set shakeToContinue(bool value);
+
+  ShakeSensitivity get shakeSensitivity;
+  set shakeSensitivity(ShakeSensitivity value);
+
+  /// With [shakeToContinue], turning the phone over does the same. Off by default.
+  bool get turnToContinue;
+  set turnToContinue(bool value);
+
+  /// How many seconds a timed sleep fades the volume out before it pauses.
+  int get sleepFadeSeconds;
+  set sleepFadeSeconds(int value);
 
   /// The last sleep timer picked (see Sleep.encode); empty if none.
   String get lastSleepTimer;

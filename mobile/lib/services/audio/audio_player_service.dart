@@ -167,6 +167,12 @@ abstract class AudioPlayerService {
 
   void sleep(Sleep sleep);
 
+  /// Whether "shake to continue" works on this phone.
+  Future<bool> canShake();
+
+  /// While on, a shake only vibrates, to try the settings. They are read each time this is called.
+  void tryShake(bool on);
+
   void setPlaylistContext(int? playlistId);
 
   /// Whether another episode is likely to start when the current one ends. Android then keeps

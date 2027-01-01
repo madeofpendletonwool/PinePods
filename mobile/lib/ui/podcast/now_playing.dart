@@ -1044,6 +1044,7 @@ Future<void> _showSheet(BuildContext context, Widget child, {bool scrollControll
     context: context,
     useRootNavigator: true,
     isScrollControlled: scrollControlled,
+    useSafeArea: scrollControlled,
     backgroundColor: Theme.of(context).secondaryHeaderColor,
     builder: (_) => child,
   );

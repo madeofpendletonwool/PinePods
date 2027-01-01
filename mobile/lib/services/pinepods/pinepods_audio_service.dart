@@ -943,11 +943,17 @@ class PinepodsAudioService {
   /// to play (so the caller can stop playback / hide the player). Every network
   /// call is guarded so a transient failure never leaves playback wedged.
   Future<bool> handleEpisodeCompleted() async {
+    if (!markCurrentEpisodeCompleted()) return false;
+    final start = await nextAfterCompleted();
+    return start != null && await start();
+  }
+
+  /// What [handleEpisodeCompleted] would play after the finished episode, as a
+  /// function that starts it; null when nothing plays by itself.
+  Future<Future<bool> Function()?> nextAfterCompleted() async {
     final episodeId = _currentEpisodeId;
     final userId = _currentUserId;
-    if (!markCurrentEpisodeCompleted() || episodeId == null || userId == null) {
-      return false;
-    }
+    if (episodeId == null || userId == null) return null;
 
     final prefetch = _prefetch;
     _prefetch = null;
@@ -960,14 +966,23 @@ class PinepodsAudioService {
 
     if (next == null) {
       log.info('Nothing left to play - stopping playback');
-      return false;
+      return null;
     }
+    if (!_mayStart(next)) return null;
+    return () => _startNext(next);
+  }
+
+  bool _mayStart(_NextEpisode next) {
     // Picked before the user turned off playing the queue automatically.
     if (next.fromQueue && !_settingsBloc.currentSettings.autoPlayQueue) {
       log.info('Not starting the next queued episode: queue auto-play is off');
       return false;
     }
+    return true;
+  }
 
+  Future<bool> _startNext(_NextEpisode next) async {
+    if (!_mayStart(next)) return false;
     try {
       log.info('Auto-advancing to ${next.episode.episodeTitle}');
       await playPinepodsEpisode(

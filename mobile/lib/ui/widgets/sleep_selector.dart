@@ -2,12 +2,15 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+import 'dart:async';
+
 import 'package:pinepods_mobile/bloc/podcast/audio_bloc.dart';
 import 'package:pinepods_mobile/bloc/settings/settings_bloc.dart';
 import 'package:pinepods_mobile/entities/app_settings.dart';
 import 'package:pinepods_mobile/entities/sleep.dart';
 import 'package:pinepods_mobile/l10n/L.dart';
 import 'package:pinepods_mobile/ui/widgets/slider_handle.dart';
+import 'package:pinepods_mobile/ui/widgets/soft_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:pinepods_mobile/ui/icons/phosphor_icons.dart';
@@ -80,6 +83,7 @@ class _SleepSelectorWidgetState extends State<SleepSelectorWidget> {
                         onPressed: () {
                           showModalBottomSheet<void>(
                               isScrollControlled: true,
+                              useSafeArea: true,
                               context: context,
                               backgroundColor: theme.secondaryHeaderColor,
                               barrierLabel: L.of(context)!.scrim_sleep_timer_selector,
@@ -183,12 +187,16 @@ class _SleepSliderState extends State<SleepSlider> {
                         '${L.of(context)!.semantic_current_value_label} ${s.episodeCount} episodes',
                     style: Theme.of(context).textTheme.bodyLarge,
                   ),
-                const KeepSleepTimerTile(),
-                Padding(
-                  padding: const EdgeInsets.all(16.0),
+                // Everything below the title scrolls when it doesn't fit.
+                Flexible(
                   child: ListView(
                     shrinkWrap: true,
+                    padding: EdgeInsets.fromLTRB(16.0, 0.0, 16.0, 16.0 + MediaQuery.paddingOf(context).bottom),
                     children: [
+                      const KeepSleepTimerTile(),
+                      const SleepFadeTile(),
+                      if (Theme.of(context).platform == TargetPlatform.android) const ShakeToContinueTile(),
+                      const SizedBox(height: 16.0),
                       SleepSelectorEntry(
                         sleep: Sleep(type: SleepType.none),
                         current: s,
@@ -330,29 +338,39 @@ class SleepSelectorEntry extends StatelessWidget {
           mainAxisSize: MainAxisSize.max,
           children: [
             if (sleep.type == SleepType.none)
-              Text(
-                L.of(context)!.sleep_off_label,
-                style: Theme.of(context).textTheme.bodyLarge,
+              Flexible(
+                child: Text(
+                  L.of(context)!.sleep_off_label,
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
               ),
             if (sleep.type == SleepType.time)
-              Text(
-                L.of(context)!.sleep_minute_label(sleep.duration.inMinutes.toString()),
-                style: Theme.of(context).textTheme.bodyLarge,
+              Flexible(
+                child: Text(
+                  L.of(context)!.sleep_minute_label(sleep.duration.inMinutes.toString()),
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
               ),
             if (sleep.type == SleepType.episode)
-              Text(
-                L.of(context)!.sleep_episode_label,
-                style: Theme.of(context).textTheme.bodyLarge,
+              Flexible(
+                child: Text(
+                  L.of(context)!.sleep_episode_label,
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
               ),
             if (sleep.type == SleepType.episodes)
-              Text(
-                L.of(context)!.episodes_count(sleep.episodeCount),
-                style: Theme.of(context).textTheme.bodyLarge,
+              Flexible(
+                child: Text(
+                  L.of(context)!.episodes_count(sleep.episodeCount),
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
               ),
             if (sleep.type == SleepType.chapter)
-              Text(
-                L.of(context)!.sleep_chapter_label,
-                style: Theme.of(context).textTheme.bodyLarge,
+              Flexible(
+                child: Text(
+                  L.of(context)!.sleep_chapter_label,
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
               ),
             if (sleep == current)
               const Icon(
@@ -408,7 +426,7 @@ class KeepSleepTimerTile extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             SwitchListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16.0),
+              contentPadding: EdgeInsets.zero,
               title: Text(l.sleep_keep_on_label),
               subtitle: Text(l.sleep_keep_on_hint),
               value: settings.keepSleepTimer,
@@ -416,7 +434,7 @@ class KeepSleepTimerTile extends StatelessWidget {
             ),
             if (settings.keepSleepTimer)
               ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16.0),
+                contentPadding: EdgeInsets.zero,
                 title: Text(l.sleep_keep_on_window_label),
                 subtitle: Text(window == null
                     ? l.sleep_keep_on_any_time
@@ -433,6 +451,196 @@ class KeepSleepTimerTile extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// How long the volume goes down before a timed sleep pauses.
+class SleepFadeTile extends StatefulWidget {
+  const SleepFadeTile({super.key});
+
+  @override
+  State<SleepFadeTile> createState() => _SleepFadeTileState();
+}
+
+class _SleepFadeTileState extends State<SleepFadeTile> {
+  late final _settingsBloc = Provider.of<SettingsBloc>(context, listen: false);
+  late int _seconds = _settingsBloc.currentSettings.sleepFadeSeconds;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context)!;
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44.0),
+      child: Row(
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 120.0),
+            child: Text(l.sleep_fade_label, style: Theme.of(context).textTheme.bodyLarge),
+          ),
+          Expanded(
+            child: Slider(
+              value: _seconds.toDouble(),
+              min: minSleepFadeSeconds.toDouble(),
+              max: maxSleepFadeSeconds.toDouble(),
+              divisions: maxSleepFadeSeconds - minSleepFadeSeconds,
+              semanticFormatterCallback: (value) => l.seconds_short(value.round()),
+              onChanged: (value) => setState(() => _seconds = value.round()),
+              onChangeEnd: (value) => _settingsBloc.setSleepFadeSeconds(value.round()),
+            ),
+          ),
+          Text(l.seconds_short(_seconds)),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Shake to continue" (off unless turned on) and what counts as a shake. While it is shown, a
+/// shake only vibrates.
+class ShakeToContinueTile extends StatefulWidget {
+  const ShakeToContinueTile({super.key});
+
+  @override
+  State<ShakeToContinueTile> createState() => _ShakeToContinueTileState();
+}
+
+class _ShakeToContinueTileState extends State<ShakeToContinueTile> {
+  late final _audioBloc = Provider.of<AudioBloc>(context, listen: false);
+  late final _settingsBloc = Provider.of<SettingsBloc>(context, listen: false);
+  late final Future<bool> _canShake = _audioBloc.canShake();
+  StreamSubscription<(bool, ShakeSensitivity, bool)>? _changes;
+
+  @override
+  void initState() {
+    super.initState();
+    _changes = _settingsBloc.settings
+        .map((s) => (s.shakeToContinue, s.shakeSensitivity, s.turnToContinue))
+        .distinct()
+        .listen((s) => _audioBloc.tryShake(s.$1));
+  }
+
+  @override
+  void dispose() {
+    _changes?.cancel();
+    _audioBloc.tryShake(false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context)!;
+    final labels = {
+      ShakeSensitivity.low: l.sleep_shake_low,
+      ShakeSensitivity.medium: l.sleep_shake_medium,
+      ShakeSensitivity.high: l.sleep_shake_high,
+    };
+
+    return FutureBuilder<bool>(
+      future: _canShake,
+      builder: (context, canShake) {
+        if (canShake.data != true) return const SizedBox.shrink();
+        return StreamBuilder<AppSettings>(
+          stream: _settingsBloc.settings,
+          initialData: _settingsBloc.currentSettings,
+          builder: (context, snapshot) {
+            final settings = snapshot.data!;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // On one line, or two where that doesn't fit.
+                Wrap(
+                  spacing: 16.0,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _SmallSwitch(
+                      label: l.sleep_shake_label,
+                      value: settings.shakeToContinue,
+                      onChanged: _settingsBloc.setShakeToContinue,
+                    ),
+                    _SmallSwitch(
+                      label: l.sleep_shake_turn_label,
+                      value: settings.shakeToContinue && settings.turnToContinue,
+                      onChanged: settings.shakeToContinue ? _settingsBloc.setTurnToContinue : null,
+                    ),
+                  ],
+                ),
+                if (settings.shakeToContinue) ...[
+                  Semantics(
+                    label: l.sleep_shake_sensitivity,
+                    child: Wrap(
+                      spacing: 8.0,
+                      runSpacing: 8.0,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        for (final MapEntry(key: sensitivity, value: label) in labels.entries)
+                          Semantics(
+                            button: true,
+                            selected: settings.shakeSensitivity == sensitivity,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(minHeight: 38.0),
+                                child: FilterPill(
+                                  label: label,
+                                  selected: settings.shakeSensitivity == sensitivity,
+                                  onTap: () => _settingsBloc.setShakeSensitivity(sensitivity),
+                                ),
+                              ),
+                            ),
+                          ),
+                        Text(l.sleep_shake_try, style: Theme.of(context).textTheme.bodySmall),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+/// A label with its switch right behind it, so that two fit on a line.
+class _SmallSwitch extends StatelessWidget {
+  const _SmallSwitch({required this.label, required this.value, required this.onChanged});
+
+  final String label;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final onChanged = this.onChanged;
+    final theme = Theme.of(context);
+
+    return MergeSemantics(
+      child: InkWell(
+        onTap: onChanged == null ? null : () => onChanged(!value),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48.0),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  label,
+                  style: theme.textTheme.bodyLarge!.copyWith(color: onChanged == null ? theme.disabledColor : null),
+                ),
+              ),
+              Switch(
+                value: value,
+                onChanged: onChanged,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -286,4 +286,24 @@ void main() {
     expect((call[0] as Episode).position, 720000);
     expect(call[1], isTrue);
   });
+
+  group('what would play next, without starting it', () {
+    test('is what completion starts', () async {
+      queue([101, 202]);
+      expect(service.markCurrentEpisodeCompleted(), isTrue);
+      final start = await service.nextAfterCompleted();
+      verifyNever(() => audio.playEpisode(
+            episode: any(named: 'episode'),
+            resume: any(named: 'resume'),
+            playbackSpeed: any(named: 'playbackSpeed'),
+          ));
+      expect(await start!(), isTrue);
+      expect(started().title, 'Episode 202');
+    });
+
+    test('is nothing with an empty queue', () async {
+      queue([101]);
+      expect(await service.nextAfterCompleted(), isNull);
+    });
+  });
 }
