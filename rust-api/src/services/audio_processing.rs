@@ -25,8 +25,8 @@ pub const KIND_SILENCE: &str = "silence";
 /// shorter and slightly louder gaps as skippable silence.
 fn threshold_params(level: i32) -> (f64, f64) {
     match level {
-        1 => (-30.0, 1.0), // low: only long, very quiet gaps
-        3 => (-45.0, 0.3), // high: shorter/louder gaps count as silence
+        1 => (-45.0, 1.0), // low: only long, very quiet gaps
+        3 => (-30.0, 0.3), // high: shorter/louder gaps count as silence
         _ => (-40.0, 0.5), // medium (default)
     }
 }
