@@ -340,6 +340,7 @@ class PinepodsAudioPlayer: NSObject {
             }
             sendPlaybackStateEvent()
             reportVideo(item)
+            applySilenceSkipIfNeeded(at: CMTimeGetSeconds(player?.currentTime() ?? .zero))
         case .failed:
             var errorMessage = "Unknown error"
             var errorCode = -2
@@ -741,6 +742,7 @@ class PinepodsAudioPlayer: NSObject {
         player?.play()
         // AVPlayer.play() resets rate to 1.0, including lock-screen resume.
         if playbackIntent.rate != 1 { player?.rate = playbackIntent.rate }
+        applySilenceSkipIfNeeded(at: CMTimeGetSeconds(player?.currentTime() ?? .zero))
         let attempt = playbackIntent.startingPlayer()
         let startedAt = ProcessInfo.processInfo.systemUptime
         DispatchQueue.main.async { [weak self] in self?.checkStarted(attempt: attempt, startedAt: startedAt) }
@@ -879,12 +881,13 @@ class PinepodsAudioPlayer: NSObject {
         }
         guard let player = player, !ranges.isEmpty else { return }
         let times = ranges.map {
-            NSValue(time: CMTime(seconds: $0.start + 0.05, preferredTimescale: CMTimeScale(NSEC_PER_SEC)))
+            NSValue(time: CMTime(seconds: $0.start + 0.01, preferredTimescale: CMTimeScale(NSEC_PER_SEC)))
         }
         skipBoundaryObserver = player.addBoundaryTimeObserver(forTimes: times, queue: .main) { [weak self] in
             guard let self = self, let now = self.player?.currentTime(), now.isValid else { return }
             self.applySilenceSkipIfNeeded(at: now.seconds)
         }
+        applySilenceSkipIfNeeded(at: CMTimeGetSeconds(player.currentTime()))
     }
 
     /// Called from the 1s periodic observer: if the playhead is inside a skip
@@ -903,7 +906,7 @@ class PinepodsAudioPlayer: NSObject {
 
         guard let index = skipSegments.indices.first(where: {
             !abandonedSkipIndices.contains($0)
-                && seconds >= skipSegments[$0].start && seconds < skipSegments[$0].end - 0.25
+                && seconds >= skipSegments[$0].start && seconds < skipSegments[$0].end - 0.05
         }) else { return }
 
         // Back inside the range just skipped: the seek didn't take (or the user
